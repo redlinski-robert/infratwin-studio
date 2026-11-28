@@ -1,0 +1,175 @@
+# Chmura, Sieć Enterprise, Urządzenia brzegowe i DNS/CDN
+- key: cisco_asa
+  version: 1
+  label: Cisco ASA / Firepower FTD
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja ASA/FTD, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: citrix_netscaler
+  version: 1
+  label: Citrix NetScaler ADC
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja ADC, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: f5_bigip
+  version: 1
+  label: F5 BIG-IP LTM / ASM
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja TMOS, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: mikrotik_routeros
+  version: 1
+  label: MikroTik RouterOS
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja RouterOS, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: core_switch
+  version: 1
+  label: Switch rdzeniowy L3 (Core)
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Model / Firmware, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      bandwidth_mbps: { type: number, title: Przepustowość portów, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bind_dns
+  version: 1
+  label: BIND / CoreDNS Server
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Zapytania DNS/s, minimum: 0, x-unit: qps, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: envoy_proxy
+  version: 1
+  label: Envoy Proxy / Service Mesh
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: aws_rds
+  version: 1
+  label: Managed Cloud SQL (RDS / CloudSQL)
+  category: Database
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Silnik / Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń dyskowa, minimum: 0, x-unit: GB, x-profile: resource }
+      data_size_gb: { type: number, title: Rozmiar danych, minimum: 0, x-unit: GB, x-profile: workload }
+      monthly_growth_gb: { type: number, title: Przyrost/mies., minimum: 0, x-unit: GB/mies., x-profile: workload }
+      backup_enabled: { type: boolean, title: Backup automatyczny, default: true, x-profile: availability }
+      rpo_minutes: { type: number, title: RPO, minimum: 0, x-unit: min, x-profile: availability }
+      rto_minutes: { type: number, title: RTO, minimum: 0, x-unit: min, x-profile: availability }
+      replica_count: { type: integer, title: Multi-AZ / Repliki, minimum: 0, default: 2, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: managed_k8s
+  version: 1
+  label: Managed Kubernetes (EKS / AKS / GKE)
+  category: Platform
+  resource_role: provider
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja K8s, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      location: { type: string, title: Region chmurowy, x-profile: identity }
+      cpu_cores: { type: integer, title: Łączne vCPU puli, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: Łączny RAM puli, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Storage PVC, minimum: 0, x-unit: GB, x-profile: resource }
+      node_count: { type: integer, title: Liczba węzłów, minimum: 0, x-profile: configuration }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: serverless_faas
+  version: 1
+  label: Serverless Functions (Lambda / Cloud Run)
+  category: Compute
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Runtime, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      memory_gb: { type: number, title: Limit RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Wywołania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

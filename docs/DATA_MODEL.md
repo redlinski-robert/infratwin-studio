@@ -1,0 +1,84 @@
+# Model domenowy i kontrakty
+
+```mermaid
+erDiagram
+ PROJECT ||--o{ ENVIRONMENT : contains
+ ENVIRONMENT ||--o{ DIGITAL_TWIN : contains
+ DIGITAL_TWIN ||--o{ COMPONENT : contains
+ DIGITAL_TWIN ||--o{ RELATIONSHIP : contains
+ DIGITAL_TWIN ||--o{ SNAPSHOT : versions
+ COMPONENT_TYPE ||--o{ COMPONENT : defines
+ RELATIONSHIP_TYPE ||--o{ RELATIONSHIP : defines
+ COMPONENT ||--o{ RELATIONSHIP : source
+ COMPONENT ||--o{ RELATIONSHIP : target
+```
+
+| Encja | Klucz | Znaczenie |
+|---|---|---|
+| projects | id UUID string | Projekt |
+| environments | id UUID string | Środowisko, unikalna nazwa w projekcie |
+| digital_twins | id UUID string | Wariant modelu, revision i graph_revision |
+| component_types | key, version | Katalog niezmiennych definicji JSON Schema, kategoria, rola zasobowa |
+| components | twin_id, id | Instancja, typ+wersja, JSONB parametrów, layout x/y |
+| relationship_types | key | Typ i schemat parametrów relacji |
+| relationships | twin_id, id | Źródło, cel, typ, parametry JSONB |
+| snapshots | id UUID string | Niezmienny zapis modelu i rewizji |
+| outbox_events | id integer | Zadanie projekcji grafu (także po usunięciu modelu) |
+
+Klucze obce relacji złożone z `twin_id` i ID komponentu ograniczają końce relacji do jednego wariantu. Model ma maksymalnie 2000 komponentów i 10000 relacji. Nazwa komponentu jest unikalna wśród zasobów o tym samym `parent_id`. Trójka `(source, target, type_key)` jest unikalna w wariancie. To samo ID komponentu może występować w kilku wariantach, na przykład po sklonowaniu modelu.
+
+Neo4j odwzorowuje relacje jako `(:Component)-[:RELATES_TO]->(:Component)`. Pole `kind` wskazuje typ relacji, a `properties_json` przechowuje właściwości jako tekst JSON.
+
+## Konwencje parametrów
+
+- `cpu_cores`: vCPU lub logiczne rdzenie, `memory_gb`, `storage_gb`, `data_size_gb`: GB dziesiętne.
+- `monthly_cost_pln`, `setup_cost_pln`: koszty bezpośrednie, deklarowane dla całego węzła, nie jednej repliki. Nie wpisuj tej samej pozycji kosztowej na hoście i usłudze.
+- W `replica_count` deklarujesz liczbę replik. Wpisz łączne zasoby i koszty węzła. Gdy instancje mają osobne zasoby, dodaj je jako oddzielne węzły.
+- Brak pola: wartość nieznana. 0: jawne zero. Nieznane wartości są liczone osobno w analizie.
+- `HOSTED_ON`: zasób korzystający → bezpośredni dostawca zasobów. `CONTAINS`: rodzic → dziecko. `PART_OF`: dziecko → rodzic. `REQUIRES`: zależny → wymagany.
+- `failure_impact` i parametry ruchu są na razie wyłącznie deklaracjami, nie symulacją.
+
+## API
+
+Pełna dokumentacja OpenAPI jest generowana przez FastAPI i dostępna pod `/docs`.
+
+### Import Ansible i Proxmox VE
+
+Wynik `POST /api/v1/discovery/probe` zawiera proponowane zmiany, ostrzeżenia i zasoby. Każda pozycja zasobu ma migawkę przed i po zmianie. `POST /api/v1/discovery/apply-inventory` przyjmuje szkic modelu i zaznaczone pozycje. Sprawdza ich zgodność z aktualnym szkicem oraz waliduje wynik wspólnymi regułami modelu. Zapis rewizji odbywa się przez standardowe `PUT /api/v1/twins/{id}/model`.
+
+`properties.discovery_source` przechowuje konektor, lokalny identyfikator zakresu i identyfikator zewnętrzny. Ansible używa klucza hosta w inwentarzu. Proxmox rozpoznaje gości po typie i VMID, zatem zmiana gospodarza może być zatwierdzona bez zmiany ID gościa. Zgodność nazw sygnalizuje możliwy konflikt i wymaga jawnego wyboru. Grupy Ansible opisują organizację inwentarza. Współrzędne, dodatkowe ustawienia i ręcznie nadana nazwa istniejącego zasobu są zachowywane podczas typowego reimportu.
+
+Podgląd Proxmox oferuje ręczne powiązanie `qemu/VMID` z VM i `lxc/VMID` z LXC. Kandydat musi być niepowiązanym zasobem tego samego rodzaju, umieszczonym w wybranym klastrze lub poza hierarchiami Proxmox. Kolizja nazwy z kandydatem oznacza pozycję do sprawdzenia. `proxmox_links` w `POST /api/v1/discovery/apply-inventory` przenosi zatwierdzony identyfikator na istniejący komponent w szkicu. API sprawdza aktualność obiektu z podglądu i unikatowość identyfikatora w zakresie. Powiązanie zachowuje nazwę, hierarchię, konfigurację, układ i relacje. Zapis modelu utrwala powiązanie i pozwala porównać już zebrane odczyty z tym zasobem.
+
+Obsługiwane są eksport inwentarza i fakty Ansible oraz lista zasobów Proxmox z `/cluster/resources`. Zakres Proxmox zależy od uprawnień tokena. Brak wpisu w kolejnej odpowiedzi nie usuwa zasobu z modelu. [Format inwentarza Ansible](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_inventory.html) · [Kontrakt listy zasobów Proxmox VE](https://raw.githubusercontent.com/proxmox/pve-manager/master/PVE/API2/Cluster.pm)
+
+### Historia odczytów Proxmox VE
+
+`proxmox_observations` przechowuje odczyty w zakresie zapisanego komponentu Proxmox VE i wariantu modelu. Rekord zawiera czas, rewizję modelu, tryb odczytu, status, ostrzeżenia oraz znormalizowane zasoby. Dla udanego połączenia API zapisywany jest host i port. Dane wejściowe, ścieżka URL i poświadczenia służą bieżącemu żądaniu. Zarówno import, jak i odczyt historii korzystają z tej samej normalizacji Proxmox.
+
+Odczyt trafia do historii z własnym statusem. Odczyt z brakami względem zakresu zapisanego w modelu ma status częściowy. W razie błędu API zapisywana jest próba z opisem błędu, a użytkownik może wybrać wcześniejszy odczyt. Bieżąca rewizja planowana jest podstawą porównania CPU, RAM, dysku i wersji. Porównanie zasobów wykorzystuje tożsamość źródła. W tabeli widać też brakujące lub niepowiązane zasoby. Zmiana konfiguracji planowanej nadal przebiega przez zatwierdzenie importu albo edycję i zapis modelu.
+
+`POST /api/v1/discovery/twins/{twin_id}/proxmox/{scope_id}/observations` zapisuje próbę odczytu. `GET` na tej samej ścieżce zwraca porównanie oraz ostatnie wpisy historii. Parametr `observation_id` wybiera odczyt do porównania w ramach tego zakresu.
+
+### Topologia RabbitMQ
+
+Podgląd dla komponentu RabbitMQ przetwarza plik definicji oraz odczyt `/api/definitions` tym samym adapterem. Odczyt `/api/overview` dostarcza wersję i dane instancji. Brak dostępu do jednego endpointu jest sygnalizowany jako odczyt częściowy, jeśli drugi dostarczył dane. Adapter rozpoznaje obiekty po zakresie brokera, vhoście, rodzaju i nazwie. Starsze obiekty o zgodnej tożsamości można powiązać z odczytem po zatwierdzeniu propozycji. [Format definicji RabbitMQ](https://www.rabbitmq.com/docs/definitions) · [Dokumentacja API](https://www.rabbitmq.com/docs/http-api-reference)
+
+Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta. `ROUTES_TO.properties.rabbitmq_routes` grupuje klucze dla pary końców i rozróżnia binding oraz DLX. Adapter uwzględnia wbudowane exchange’y, do których odnoszą się odczytane bindingi. Nieznane warunki routingu i ustawienia polityk spoza obsługiwanego zakresu pojawiają się w ostrzeżeniach. Eksport natywny odtwarza modelowany zakres topologii. [Routing i exchange’e RabbitMQ](https://www.rabbitmq.com/docs/exchanges) · [Polityki](https://www.rabbitmq.com/docs/policies)
+
+| Endpoint | Funkcja |
+|---|---|
+| GET/POST /api/v1/projects | lista/utworzenie projektu |
+| GET/POST /api/v1/projects/{id}/environments | środowiska |
+| GET/POST /api/v1/environments/{id}/twins | warianty modeli |
+| PUT/DELETE /api/v1/{projects\|environments\|twins}/{id} | zmiana nazwy/usunięcie |
+| GET/POST /api/v1/registry/components | typy komponentów |
+| GET /api/v1/registry/relationships | typy relacji |
+| GET/PUT /api/v1/twins/{id}/model | odczyt/zapis całego modelu |
+| POST /api/v1/twins/{id}/clone | klon |
+| GET/POST /api/v1/twins/{id}/snapshots | lista/zapis snapshotu |
+| GET /api/v1/twins/{id}/snapshots/{sid} | odczyt snapshotu |
+| POST /api/v1/analysis | walidacja i analiza deklarowanego modelu |
+| GET /api/v1/twins/{id}/graph | graf Neo4j po synchronizacji |
+
+Plik modelu przenosi instancje i relacje. Przed wczytaniem zarejestruj typy własne i ich wersje użyte w modelu. [Przykładowy plik JSON](../examples/modular-web-app.json).

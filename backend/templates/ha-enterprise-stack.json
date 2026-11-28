@@ -1,0 +1,235 @@
+{
+  "key": "ha-enterprise-stack",
+  "name": "HA Enterprise Multi-Host Cluster",
+  "category": "Enterprise",
+  "description": "Wysokodostępna architektura wieloserwerowa: 2 serwery fizyczne, 3 VM, WAF + HAProxy, zduplikowany Backend, PostgreSQL Primary + Replica, RabbitMQ, Prometheus i proces biznesowy.",
+  "model": {
+    "schema_version": "0.1",
+    "components": [
+      {
+        "id": "srv-01",
+        "name": "srv-01",
+        "type_key": "physical_server",
+        "type_version": 1,
+        "properties": {
+          "version": "Dell PowerEdge R760",
+          "location": "DC-Warsaw-A",
+          "cpu_cores": 64,
+          "memory_gb": 256,
+          "storage_gb": 4000,
+          "monthly_cost_pln": 1800,
+          "setup_cost_pln": 32000
+        },
+        "layout": { "x": 30, "y": 30 }
+      },
+      {
+        "id": "srv-02",
+        "name": "srv-02",
+        "type_key": "physical_server",
+        "type_version": 1,
+        "properties": {
+          "version": "Dell PowerEdge R760",
+          "location": "DC-Warsaw-B",
+          "cpu_cores": 64,
+          "memory_gb": 256,
+          "storage_gb": 4000,
+          "monthly_cost_pln": 1800,
+          "setup_cost_pln": 32000
+        },
+        "layout": { "x": 30, "y": 360 }
+      },
+      {
+        "id": "vm-app-01",
+        "name": "vm-app-01",
+        "type_key": "virtual_machine",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 16,
+          "memory_gb": 64,
+          "storage_gb": 500
+        },
+        "layout": { "x": 290, "y": 30 }
+      },
+      {
+        "id": "vm-db-01",
+        "name": "vm-db-01",
+        "type_key": "virtual_machine",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 16,
+          "memory_gb": 64,
+          "storage_gb": 1200
+        },
+        "layout": { "x": 290, "y": 210 }
+      },
+      {
+        "id": "vm-db-02",
+        "name": "vm-db-02",
+        "type_key": "virtual_machine",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 16,
+          "memory_gb": 64,
+          "storage_gb": 1200
+        },
+        "layout": { "x": 290, "y": 390 }
+      },
+      {
+        "id": "waf-01",
+        "name": "waf-01",
+        "type_key": "waf",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 2,
+          "memory_gb": 4,
+          "bandwidth_mbps": 2000,
+          "tls_enabled": true,
+          "exposed_public": true,
+          "monthly_cost_pln": 450
+        },
+        "layout": { "x": 580, "y": 30 }
+      },
+      {
+        "id": "lb-01",
+        "name": "lb-01",
+        "type_key": "haproxy",
+        "type_version": 1,
+        "properties": {
+          "version": "3.0",
+          "cpu_cores": 2,
+          "memory_gb": 4,
+          "bandwidth_mbps": 2000
+        },
+        "layout": { "x": 850, "y": 30 }
+      },
+      {
+        "id": "api-cluster",
+        "name": "api-cluster",
+        "type_key": "fastapi",
+        "type_version": 1,
+        "properties": {
+          "version": "0.115",
+          "cpu_cores": 8,
+          "memory_gb": 16,
+          "requests_per_second": 900,
+          "latency_p95_ms": 28,
+          "replica_count": 3
+        },
+        "layout": { "x": 580, "y": 210 }
+      },
+      {
+        "id": "mq-01",
+        "name": "mq-01",
+        "type_key": "rabbitmq",
+        "type_version": 1,
+        "properties": {
+          "version": "4.0",
+          "cpu_cores": 4,
+          "memory_gb": 8,
+          "messages_per_second": 2500,
+          "replica_count": 2
+        },
+        "layout": { "x": 850, "y": 210 }
+      },
+      {
+        "id": "pg-primary",
+        "name": "pg-primary",
+        "type_key": "postgresql",
+        "type_version": 1,
+        "properties": {
+          "version": "17.2",
+          "cpu_cores": 12,
+          "memory_gb": 48,
+          "storage_gb": 1000,
+          "data_size_gb": 420,
+          "monthly_growth_gb": 45,
+          "max_connections": 500,
+          "queries_per_second": 1200,
+          "read_ratio": 0.75,
+          "backup_enabled": true,
+          "rpo_minutes": 5,
+          "rto_minutes": 10,
+          "mttr_hours": 2,
+          "replica_count": 2,
+          "tls_enabled": true,
+          "auth_required": true,
+          "encryption_at_rest": true,
+          "network_zone": "data_restricted",
+          "data_classification": "financial_pci",
+          "records_count": 650000,
+          "cost_per_leaked_record_pln": 24,
+          "downtime_cost_per_hour_pln": 8000,
+          "incident_response_cost_pln": 120000,
+          "reputational_loss_pln": 600000,
+          "regulatory_regime": "dora",
+          "annual_revenue_pln": 120000000
+        },
+        "layout": { "x": 580, "y": 390 }
+      },
+      {
+        "id": "pg-replica",
+        "name": "pg-replica",
+        "type_key": "postgresql",
+        "type_version": 1,
+        "properties": {
+          "version": "17.2",
+          "cpu_cores": 12,
+          "memory_gb": 48,
+          "storage_gb": 1000,
+          "data_size_gb": 420,
+          "monthly_growth_gb": 45,
+          "backup_enabled": true,
+          "replica_count": 1
+        },
+        "layout": { "x": 850, "y": 390 }
+      },
+      {
+        "id": "prom-01",
+        "name": "prom-01",
+        "type_key": "prometheus",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 2,
+          "memory_gb": 8,
+          "storage_gb": 150,
+          "retention_days": 30
+        },
+        "layout": { "x": 1120, "y": 210 }
+      },
+      {
+        "id": "biz-core",
+        "name": "biz-core",
+        "type_key": "business_service",
+        "type_version": 1,
+        "properties": {
+          "description": "Krytyczna platforma transakcyjna",
+          "downtime_cost_per_hour_pln": 12000,
+          "criticality": "critical",
+          "sla_target_pct": 99.95
+        },
+        "layout": { "x": 1120, "y": 30 }
+      }
+    ],
+    "relationships": [
+      { "id": "h1", "source": "vm-app-01", "target": "srv-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h2", "source": "vm-db-01", "target": "srv-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h3", "source": "vm-db-02", "target": "srv-02", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h4", "source": "waf-01", "target": "vm-app-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h5", "source": "lb-01", "target": "vm-app-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h6", "source": "api-cluster", "target": "vm-app-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h7", "source": "mq-01", "target": "vm-app-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h8", "source": "pg-primary", "target": "vm-db-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h9", "source": "pg-replica", "target": "vm-db-02", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "h10", "source": "prom-01", "target": "vm-db-02", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "f1", "source": "lb-01", "target": "waf-01", "type_key": "PROTECTED_BY", "properties": {} },
+      { "id": "f2", "source": "lb-01", "target": "api-cluster", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTPS", "port": 8443 } },
+      { "id": "f3", "source": "api-cluster", "target": "pg-primary", "type_key": "WRITES_TO", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } },
+      { "id": "f4", "source": "api-cluster", "target": "pg-replica", "type_key": "READS_FROM", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "degraded" } },
+      { "id": "f5", "source": "api-cluster", "target": "mq-01", "type_key": "REQUIRES", "properties": { "protocol": "AMQP", "port": 5672, "failure_impact": "degraded" } },
+      { "id": "f6", "source": "pg-primary", "target": "pg-replica", "type_key": "REPLICATES_TO", "properties": { "protocol": "TCP", "port": 5432, "latency_ms": 2 } },
+      { "id": "f7", "source": "pg-primary", "target": "pg-replica", "type_key": "FAILOVER_TO", "properties": {} },
+      { "id": "f8", "source": "api-cluster", "target": "prom-01", "type_key": "MONITORED_BY", "properties": { "port": 9090 } },
+      { "id": "f9", "source": "biz-core", "target": "lb-01", "type_key": "REQUIRES", "properties": { "failure_impact": "unavailable" } }
+    ]
+  }
+}

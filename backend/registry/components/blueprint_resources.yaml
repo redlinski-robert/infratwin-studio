@@ -1,0 +1,530 @@
+# Deklaratywne definicje komponentu Artifactory oraz zasobów wewnętrznych blueprintów
+# (RabbitMQ, PostgreSQL, Kubernetes, Artifactory)
+
+# --- JFrog Artifactory (główny graf) ---
+- key: artifactory
+  version: 1
+  label: JFrog Artifactory
+  category: DevOps & CI/CD
+  resource_role: consumer
+  presentation_scope: main_graph
+  blueprint_domain: artifactory
+  hierarchy_rules:
+    allowed_child_types:
+      - artifactory_repo_local
+      - artifactory_repo_remote
+      - artifactory_repo_virtual
+    group_field: package_type
+    default_group: docker
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Artifactory, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń artefaktów, minimum: 0, x-unit: GB, x-profile: resource }
+      replica_count: { type: integer, title: Liczba węzłów HA, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+# --- Zasoby wewnętrzne: Artifactory ---
+- key: artifactory_repo_local
+  version: 1
+  label: Repozytorium lokalne (Artifactory)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: artifactory
+  hierarchy_rules:
+    allowed_parent_types: [artifactory, nexus_artifactory]
+    default_parent_type: artifactory
+    group_field: package_type
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      package_type:
+        type: string
+        title: Typ pakietów
+        enum: [docker, maven, npm, pypi, helm, nuget, generic]
+        default: docker
+        x-profile: configuration
+      storage_gb: { type: number, title: Zajęta przestrzeń, minimum: 0, x-unit: GB, x-profile: resource }
+      retention_days: { type: integer, title: Retencja artefaktów, minimum: 0, default: 180, x-unit: dni, x-profile: configuration }
+      xray_scan_enabled: { type: boolean, title: Skanowanie bezpieczeństwa (Xray / SCA), default: true, x-profile: security }
+      immutable_releases: { type: boolean, title: Niezmienność wydań (Immutable), default: true, x-profile: security }
+      anonymous_access: { type: boolean, title: Dostęp anonimowy (Read/Pull), default: false, x-profile: security }
+
+- key: artifactory_repo_remote
+  version: 1
+  label: Repozytorium zdalne / Proxy (Artifactory)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: artifactory
+  hierarchy_rules:
+    allowed_parent_types: [artifactory, nexus_artifactory]
+    default_parent_type: artifactory
+    group_field: package_type
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: route
+    color: "#38bdf8"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      package_type:
+        type: string
+        title: Typ pakietów
+        enum: [docker, maven, npm, pypi, helm, nuget, generic]
+        default: docker
+        x-profile: configuration
+      upstream_url: { type: string, title: Adres upstream (URL), x-profile: network }
+      cache_ttl_hours: { type: integer, title: TTL pamięci podręcznej, minimum: 0, default: 24, x-unit: h, x-profile: configuration }
+      verify_tls: { type: boolean, title: Weryfikacja certyfikatu TLS upstream, default: true, x-profile: security }
+      xray_scan_enabled: { type: boolean, title: Skanowanie bezpieczeństwa (Xray / SCA), default: true, x-profile: security }
+      anonymous_access: { type: boolean, title: Dostęp anonimowy, default: false, x-profile: security }
+
+- key: artifactory_repo_virtual
+  version: 1
+  label: Repozytorium wirtualne (Artifactory)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: artifactory
+  hierarchy_rules:
+    allowed_parent_types: [artifactory, nexus_artifactory]
+    default_parent_type: artifactory
+    group_field: package_type
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: route
+    color: "#a855f7"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      package_type:
+        type: string
+        title: Typ pakietów
+        enum: [docker, maven, npm, pypi, helm, nuget, generic]
+        default: docker
+        x-profile: configuration
+      default_deployment_repo: { type: string, title: Domyślne repozytorium publikacji, x-profile: configuration }
+      anonymous_access: { type: boolean, title: Dostęp anonimowy, default: false, x-profile: security }
+
+# --- Zasoby wewnętrzne: RabbitMQ ---
+- key: rabbitmq_vhost
+  version: 1
+  label: Virtual Host (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq]
+    default_parent_type: rabbitmq
+    allowed_child_types: [rabbitmq_exchange, rabbitmq_queue, rabbitmq_policy]
+    group_field: vhost
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONTAINS
+    pin_type: auth
+    color: "#8b5cf6"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Ścieżka vhost, default: "/prod", x-profile: configuration }
+      default_queue_type:
+        type: string
+        title: Domyślny typ kolejek
+        enum: [quorum, classic, stream]
+        default: quorum
+        x-profile: configuration
+      strict_isolation: { type: boolean, title: Ścisła izolacja uprawnień vhost, default: true, x-profile: security }
+      max_connections: { type: integer, title: Limit połączeń vhost, minimum: 0, x-profile: configuration }
+
+- key: rabbitmq_exchange
+  version: 1
+  label: Exchange (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq, rabbitmq_vhost]
+    default_parent_type: rabbitmq
+    group_field: vhost
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: message
+    color: "#0ea5e9"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Virtual Host, default: "/prod", x-profile: configuration }
+      rabbitmq_name: { type: string, title: Nazwa w RabbitMQ, x-profile: identity }
+      exchange_type:
+        type: string
+        title: Typ Exchange
+        enum: [topic, direct, fanout, headers]
+        default: topic
+        x-profile: configuration
+      durable: { type: boolean, title: Durable (trwały), default: true, x-profile: availability }
+      auto_delete: { type: boolean, title: Auto-delete, default: false, x-profile: configuration }
+      alternate_exchange: { type: string, title: Alternate Exchange (AE), x-profile: availability }
+
+- key: rabbitmq_queue
+  version: 1
+  label: Kolejka (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq, rabbitmq_vhost]
+    default_parent_type: rabbitmq
+    group_field: vhost
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: message
+    color: "#10b981"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Virtual Host, default: "/prod", x-profile: configuration }
+      rabbitmq_name: { type: string, title: Nazwa w RabbitMQ, x-profile: identity }
+      auto_delete: { type: boolean, title: Auto-delete, x-profile: configuration }
+      queue_type:
+        type: string
+        title: Typ kolejki
+        enum: [quorum, classic, stream]
+        default: quorum
+        x-profile: availability
+      durable: { type: boolean, title: Durable (trwała), default: true, x-profile: availability }
+      max_length: { type: integer, title: Maks. długość kolejki, minimum: 0, default: 100000, x-profile: configuration }
+      ttl_ms: { type: integer, title: Message TTL, minimum: 0, default: 86400000, x-unit: ms, x-profile: configuration }
+      dead_letter_exchange: { type: string, title: Dead-Letter Exchange (DLX), x-profile: availability }
+      routing_key: { type: string, title: Klucz routingu (binding), x-profile: configuration }
+
+- key: rabbitmq_policy
+  version: 1
+  label: Polityka / Binding (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq, rabbitmq_vhost]
+    default_parent_type: rabbitmq
+    group_field: vhost
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: REQUIRES
+    pin_type: policy
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Virtual Host, default: "/prod", x-profile: configuration }
+      rabbitmq_name: { type: string, title: Nazwa w RabbitMQ, x-profile: identity }
+      pattern: { type: string, title: Wzorzec (regex), default: ".*", x-profile: configuration }
+      apply_to:
+        type: string
+        title: Zakres (apply-to)
+        enum: [queues, exchanges, all, classic_queues, quorum_queues, streams]
+        default: queues
+        x-profile: configuration
+      priority: { type: integer, title: Priorytet, default: 10, x-profile: configuration }
+      max_length: { type: integer, title: Maks. długość kolejki, minimum: 0, x-profile: configuration }
+      ttl_ms: { type: integer, title: Message TTL, minimum: 0, x-unit: ms, x-profile: configuration }
+      dead_letter_exchange: { type: string, title: Dead-Letter Exchange (DLX), x-profile: availability }
+      routing_key: { type: string, title: Klucz routingu DLX, x-profile: configuration }
+      alternate_exchange: { type: string, title: Alternate Exchange (AE), x-profile: availability }
+      guest_user_enabled: { type: boolean, title: Konto guest aktywne (niezalecane), default: false, x-profile: security }
+
+# --- Zasoby wewnętrzne: PostgreSQL ---
+- key: pg_database
+  version: 1
+  label: Baza danych (PostgreSQL)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: postgresql
+  hierarchy_rules:
+    allowed_parent_types: [postgresql]
+    default_parent_type: postgresql
+    allowed_child_types: [pg_schema, pg_table, pg_role]
+    group_field: database_name
+    propagate_failure_to_parent: failed
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#3b82f6"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      database_name: { type: string, title: Nazwa logiczna bazy, x-profile: configuration }
+      owner: { type: string, title: Właściciel (Owner), x-profile: identity }
+      encoding: { type: string, title: Kodowanie znaków, default: "UTF8", x-profile: configuration }
+      data_size_gb: { type: number, title: Rozmiar bazy, minimum: 0, x-unit: GB, x-profile: workload }
+      monthly_growth_gb: { type: number, title: Przyrost miesięczny, minimum: 0, x-unit: GB/mies., x-profile: workload }
+      backup_enabled: { type: boolean, title: Backup / PITR aktywny, default: true, x-profile: availability }
+      encryption_at_rest: { type: boolean, title: Szyfrowanie danych w spoczynku, default: true, x-profile: security }
+
+- key: pg_schema
+  version: 1
+  label: Schemat (PostgreSQL)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: postgresql
+  hierarchy_rules:
+    allowed_parent_types: [postgresql, pg_database]
+    default_parent_type: postgresql
+    allowed_child_types: [pg_table]
+    group_field: database_name
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#0ea5e9"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      database_name: { type: string, title: Baza danych, default: "app_db", x-profile: configuration }
+      owner: { type: string, title: Właściciel schematu, x-profile: identity }
+      row_level_security: { type: boolean, title: Row-Level Security (RLS), default: true, x-profile: security }
+      public_create_revoked: { type: boolean, title: Odebrano CREATE na public, default: true, x-profile: security }
+
+- key: pg_table
+  version: 1
+  label: Tabela (PostgreSQL)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: postgresql
+  hierarchy_rules:
+    allowed_parent_types: [postgresql, pg_database, pg_schema]
+    default_parent_type: postgresql
+    group_field: database_name
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#06b6d4"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      database_name: { type: string, title: Baza danych, default: "app_db", x-profile: configuration }
+      schema_name: { type: string, title: Schemat, default: "public", x-profile: configuration }
+      data_size_gb: { type: number, title: Rozmiar tabeli, minimum: 0, x-unit: GB, x-profile: workload }
+      row_level_security: { type: boolean, title: Row-Level Security (RLS), default: false, x-profile: security }
+      encrypted_columns: { type: boolean, title: Szyfrowanie kolumn wrażliwych, default: false, x-profile: security }
+      partitioned: { type: boolean, title: Partycjonowanie tabeli, default: false, x-profile: configuration }
+
+- key: pg_role
+  version: 1
+  label: Rola / Użytkownik (PostgreSQL)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: postgresql
+  hierarchy_rules:
+    allowed_parent_types: [postgresql, pg_database]
+    default_parent_type: postgresql
+    group_field: database_name
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: AUTHENTICATES_VIA
+    pin_type: auth
+    color: "#a855f7"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      database_name: { type: string, title: Baza danych, default: "app_db", x-profile: configuration }
+      superuser: { type: boolean, title: Uprawnienia SUPERUSER, default: false, x-profile: security }
+      can_login: { type: boolean, title: Możliwość logowania (LOGIN), default: true, x-profile: security }
+      read_only: { type: boolean, title: Tylko do odczytu, default: false, x-profile: security }
+      ssl_only: { type: boolean, title: Wymagane połączenie SSL/TLS, default: true, x-profile: security }
+      connection_limit: { type: integer, title: Limit połączeń roli, minimum: 0, x-profile: configuration }
+
+# --- Zasoby wewnętrzne: Kubernetes ---
+- key: k8s_namespace
+  version: 1
+  label: Namespace (Kubernetes)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_parent_types: [kubernetes, openshift]
+    default_parent_type: kubernetes
+    allowed_child_types: [k8s_deployment, k8s_pod, k8s_service]
+    group_field: namespace
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONTAINS
+    pin_type: policy
+    color: "#6366f1"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      namespace: { type: string, title: Nazwa Namespace, default: "default", x-profile: configuration }
+      network_policy_enabled: { type: boolean, title: NetworkPolicy (Default Deny), default: true, x-profile: security }
+      pod_security_standard:
+        type: string
+        title: Pod Security Standard (PSS)
+        enum: [restricted, baseline, privileged]
+        default: baseline
+        x-profile: security
+      resource_quota_cpu: { type: number, title: Quota CPU, minimum: 0, x-unit: vCPU, x-profile: resource }
+      resource_quota_mem_gb: { type: number, title: Quota RAM, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: k8s_deployment
+  version: 1
+  label: Deployment / Workload (Kubernetes)
+  category: Blueprint Resource
+  resource_role: consumer
+  presentation_scope: blueprint_only
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_parent_types: [kubernetes, openshift, k8s_namespace]
+    default_parent_type: kubernetes
+    allowed_child_types: [k8s_pod]
+    group_field: namespace
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CALLS_API
+    pin_type: route
+    color: "#10b981"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      version: { type: string, title: Wersja obrazu, x-profile: identity }
+      namespace: { type: string, title: Namespace, default: "default", x-profile: configuration }
+      workload_kind:
+        type: string
+        title: Rodzaj workloadu
+        enum: [Deployment, StatefulSet, DaemonSet, CronJob]
+        default: Deployment
+        x-profile: configuration
+      image: { type: string, title: Obraz kontenera (Image), x-profile: identity }
+      replica_count: { type: integer, title: Repliki, minimum: 0, default: 2, x-profile: availability }
+      cpu_cores: { type: number, title: Limit CPU, minimum: 0, x-unit: vCPU, x-profile: resource }
+      memory_gb: { type: number, title: Limit RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      run_as_non_root: { type: boolean, title: Uruchamiany jako non-root, default: true, x-profile: security }
+      read_only_root_fs: { type: boolean, title: System plików tylko do odczytu, default: true, x-profile: security }
+      privileged: { type: boolean, title: Kontener uprzywilejowany (privileged), default: false, x-profile: security }
+
+- key: k8s_pod
+  version: 1
+  label: Pod (Kubernetes)
+  category: Blueprint Resource
+  resource_role: consumer
+  presentation_scope: blueprint_only
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_parent_types: [kubernetes, openshift, k8s_namespace, k8s_deployment]
+    default_parent_type: kubernetes
+    group_field: namespace
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CALLS_API
+    pin_type: route
+    color: "#22c55e"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      version: { type: string, title: Wersja obrazu, x-profile: identity }
+      namespace: { type: string, title: Namespace, default: "default", x-profile: configuration }
+      image: { type: string, title: Obraz kontenera, x-profile: identity }
+      service_account: { type: string, title: ServiceAccount, default: "default", x-profile: security }
+      privileged: { type: boolean, title: Privileged Pod, default: false, x-profile: security }
+      host_network: { type: boolean, title: HostNetwork włączone, default: false, x-profile: security }
+      run_as_non_root: { type: boolean, title: Uruchamiany jako non-root, default: true, x-profile: security }
+
+- key: k8s_service
+  version: 1
+  label: Service / Ingress (Kubernetes)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_parent_types: [kubernetes, openshift, k8s_namespace]
+    default_parent_type: kubernetes
+    group_field: namespace
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: route
+    color: "#38bdf8"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      namespace: { type: string, title: Namespace, default: "default", x-profile: configuration }
+      service_type:
+        type: string
+        title: Typ ekspozycji
+        enum: [ClusterIP, NodePort, LoadBalancer, Ingress]
+        default: ClusterIP
+        x-profile: network
+      port: { type: integer, title: Port usługi, minimum: 1, maximum: 65535, default: 80, x-profile: network }
+      target_port: { type: integer, title: Port docelowy (Pod), minimum: 1, maximum: 65535, default: 8080, x-profile: network }
+      exposed_public: { type: boolean, title: Ekspozycja publiczna (Ingress / LB), default: false, x-profile: security }
+      tls_enabled: { type: boolean, title: Szyfrowanie TLS, default: true, x-profile: security }

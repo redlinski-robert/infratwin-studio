@@ -1,0 +1,205 @@
+# Aplikacje biznesowe, ERP, Poczta, Collaboration, CMS i frameworki
+- key: exchange_server
+  version: 1
+  label: Microsoft Exchange Server
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Exchange, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Skrzynki pocztowe, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: postfix_mail
+  version: 1
+  label: Postfix / Dovecot Mail Server
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Poczta, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: nextcloud
+  version: 1
+  label: Nextcloud (Files & Collab)
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Pliki użytkowników, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: jira_confluence
+  version: 1
+  label: Atlassian Jira / Confluence
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Załączniki i indeksy, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: sap_erp
+  version: 1
+  label: SAP S/4HANA / ERP
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja SAP, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń HANA, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: odoo_erp
+  version: 1
+  label: Odoo ERP / CRM
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Odoo, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: metabase_bi
+  version: 1
+  label: Metabase / Superset BI
+  category: AI & Analytics
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: django_app
+  version: 1
+  label: Django (Python Web)
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Django, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba instancji, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: nodejs_express
+  version: 1
+  label: Node.js / Express / NestJS API
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Node.js, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba instancji, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: golang_service
+  version: 1
+  label: Go Microservice (Gin / Fiber)
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Go, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba instancji, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: php_laravel
+  version: 1
+  label: PHP / Laravel App
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja PHP/Laravel, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: magento_shop
+  version: 1
+  label: Magento / E-Commerce Engine
+  category: Enterprise Apps
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Transakcje/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

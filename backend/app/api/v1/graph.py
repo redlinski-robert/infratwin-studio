@@ -1,0 +1,49 @@
+"""Graph projection & dependency impact query endpoints."""
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from app.api.v1.helpers import found
+from app.domain.repository import read_model
+from app.domain.validation import InvalidModel, compute_impact_from_model
+from app.persistence.db import get_db
+from app.persistence.models import Twin
+
+router = APIRouter(prefix="/api/v1", tags=["graph"])
+
+
+@router.get("/twins/{twin_id}/graph")
+def get_projected_graph(twin_id: str, db: Session = Depends(get_db)):
+    t = found(db, Twin, twin_id, lock=True)
+    if t.graph_revision != t.revision:
+        raise HTTPException(status_code=409, detail=f"Graf zależności oczekuje na aktualizację do rewizji {t.revision}.")
+    try:
+        from app.persistence.neo4j_graph import read_graph
+        result = read_graph(twin_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Graf zależności jest chwilowo niedostępny.") from exc
+    return {"revision": t.graph_revision, **result}
+
+
+@router.get("/twins/{twin_id}/components/{component_id}/impact")
+def get_component_impact(
+    twin_id: str,
+    component_id: str,
+    max_depth: int = Query(default=6, ge=1, le=10),
+    db: Session = Depends(get_db),
+):
+    """Return upstream blast radius & downstream dependencies (prefers synced Neo4j, falls back to PostgreSQL)."""
+    t = found(db, Twin, twin_id)
+    model = read_model(db, twin_id)
+    if not any(c.id == component_id for c in model.components):
+        raise HTTPException(status_code=404, detail="Component not found")
+
+    if t.graph_revision == t.revision:
+        try:
+            from app.persistence.neo4j_graph import query_component_impact
+            return query_component_impact(twin_id, component_id, max_depth=max_depth)
+        except Exception:
+            pass
+
+    try:
+        return compute_impact_from_model(model, component_id, max_depth=max_depth)
+    except InvalidModel as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

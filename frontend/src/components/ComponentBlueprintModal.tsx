@@ -1,0 +1,2560 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  Handle,
+  MarkerType,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  applyNodeChanges,
+  type Connection,
+  type Edge as FlowEdge,
+  type Node as FlowNode,
+  type NodeChange,
+  type NodeProps,
+} from '@xyflow/react';
+import {
+  AlertTriangle,
+  ArrowRightCircle,
+  Bot,
+  Check,
+  CheckCircle2,
+  Code2,
+  Copy,
+  Cpu,
+  Download,
+  FileUp,
+  GitBranch,
+  Layers,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Upload,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { api } from '../api/client';
+import type {
+  BlueprintEditorTab,
+  BlueprintNode,
+  BlueprintPinType,
+  BlueprintWire,
+  ComponentNode,
+  ComponentPropValue,
+  ComponentTypeDef,
+  DiscoveryChangeItem,
+  DiscoveryInput,
+  DiscoveryInventoryChange,
+  DiscoveryInventoryRelationshipChange,
+  DiscoveryConnector,
+  DiscoveryProbeResult,
+  IacExportFormat,
+  IacExportResult,
+  IacImportFormat,
+  InfraModel,
+  LogicalBlueprint,
+  MisconfigCatalogItem,
+  ModelVulnerabilityMatchResponse,
+  ProxmoxInventoryLink,
+  PropValue,
+  RelationshipEdge,
+  RelationshipTypeDef,
+  RuntimeStackItem,
+  RuntimeSubRole,
+} from '../types/infratwin';
+import { downloadTextFile } from '../utils/format';
+import { getAllowedChildTypes, getDescendants } from '../utils/hierarchy';
+import { getInventoryImportSource, type InventoryImportSource } from '../utils/inventoryImport';
+import { DiscoveryChecklistModal, getConnectorSample } from './DiscoveryChecklistModal';
+import { HierarchicalBlueprintWorkspace } from './HierarchicalBlueprintWorkspace';
+import { ManualLinkControl } from './ManualLinkControl';
+import {
+  BLUEPRINT_PALETTES,
+  PIN_STYLES,
+  RUNTIME_ROLE_COLORS,
+  RUNTIME_ROLE_LABELS,
+  RUNTIME_SUBCOMPONENT_CATALOG,
+  buildDefaultLogicalBlueprint,
+  buildDefaultRuntimeStack,
+  compileComponentBlueprint,
+  inferBlueprintPreset,
+  readLogicalBlueprint,
+  readRuntimeStack,
+} from '../utils/blueprints';
+
+interface ComponentBlueprintModalProps {
+  open: boolean;
+  initialTab: BlueprintEditorTab;
+  importOnly?: boolean;
+  importSource?: InventoryImportSource;
+  observationTwinId?: string;
+  focusChildId?: string;
+  focusChildField?: string;
+  node: ComponentNode | null;
+  nodeType: ComponentTypeDef | undefined;
+  allTypes?: ComponentTypeDef[];
+  relationshipTypes?: RelationshipTypeDef[];
+  model: InfraModel;
+  vulnMatch: ModelVulnerabilityMatchResponse | null;
+  externalSyncVersion?: number;
+  onTabChange?: (tab: BlueprintEditorTab) => void;
+  onGroupChange?: (group: string) => void;
+  onBlueprintSnapshot?: (componentId: string, bp: LogicalBlueprint) => void;
+  onOpenAi?: () => void;
+  onSwitchBlueprint?: (componentId: string) => void;
+  onClose: () => void;
+  onApplyInventory: (model: InfraModel, count: number) => void;
+  onObservationSaved?: (scopeId: string) => void;
+  onSave: (
+    componentId: string,
+    nextStack: RuntimeStackItem[],
+    nextBlueprint: LogicalBlueprint,
+    extraProps?: Record<string, ComponentPropValue>,
+    nextHierarchicalModel?: InfraModel
+  ) => void;
+}
+
+interface BpNodeRenderData {
+  [key: string]: unknown;
+  label: string;
+  kindLabel: string;
+  color: string;
+  pinType: BlueprintPinType;
+  summary: string;
+  hasDlxPin?: boolean;
+  hasWarning?: boolean;
+}
+
+function BlueprintInnerNode({ data, selected }: NodeProps) {
+  const d = data as BpNodeRenderData;
+  const pinColor = PIN_STYLES[d.pinType]?.color ?? '#38bdf8';
+  return (
+    <div
+      className={`bp-flow-node${selected ? ' bp-node-selected' : ''}${d.hasWarning ? ' bp-node-warn' : ''}`}
+      style={{ '--bp-accent': d.color } as React.CSSProperties}
+    >
+      <Handle
+        id="in-main"
+        type="target"
+        position={Position.Left}
+        className="bp-pin bp-pin-in"
+        style={{ background: pinColor }}
+        title={`Wejście (${PIN_STYLES[d.pinType]?.label ?? d.pinType})`}
+      />
+      <div className="bp-flow-head">
+        <span className="bp-kind-tag">{d.kindLabel}</span>
+        {d.hasWarning && <AlertTriangle size={12} className="text-warn" />}
+      </div>
+      <div className="bp-flow-body">
+        <div className="bp-flow-title" title={d.label}>
+          {d.label}
+        </div>
+        {d.summary && <div className="bp-flow-sub">{d.summary}</div>}
+      </div>
+      <Handle
+        id="out-main"
+        type="source"
+        position={Position.Right}
+        className="bp-pin bp-pin-out"
+        style={{ background: pinColor, top: d.hasDlxPin ? '40%' : '50%' }}
+        title={`Wyjście (${PIN_STYLES[d.pinType]?.label ?? d.pinType})`}
+      />
+      {d.hasDlxPin && (
+        <Handle
+          id="out-dlx"
+          type="source"
+          position={Position.Right}
+          className="bp-pin bp-pin-dlx"
+          style={{ background: PIN_STYLES.dlx.color, top: '76%' }}
+          title="Wyjście Dead-Letter (DLX)"
+        />
+      )}
+    </div>
+  );
+}
+
+interface TunnelNodeData {
+  [key: string]: unknown;
+  direction: 'in' | 'out';
+  label: string;
+  relType: string;
+}
+
+function BlueprintTunnelNode({ data }: NodeProps) {
+  const d = data as TunnelNodeData;
+  const isIn = d.direction === 'in';
+  return (
+    <div className={`bp-tunnel-node bp-tunnel-${d.direction}`}>
+      <div className="bp-tunnel-tag">
+        <ArrowRightCircle size={11} /> {isIn ? 'TUNEL WEJŚCIA (GŁÓWNY GRAF)' : 'TUNEL WYJŚCIA (GŁÓWNY GRAF)'}
+      </div>
+      <div className="bp-tunnel-name">{d.label}</div>
+      <div className="bp-tunnel-rel">{d.relType}</div>
+      {isIn ? (
+        <Handle
+          id="tunnel-out"
+          type="source"
+          position={Position.Right}
+          className="bp-pin bp-pin-tunnel"
+          style={{ background: '#34d399' }}
+          title="Połącz z obiektem wewnątrz Blueprintu"
+        />
+      ) : (
+        <Handle
+          id="tunnel-in"
+          type="target"
+          position={Position.Left}
+          className="bp-pin bp-pin-tunnel"
+          style={{ background: '#f59e0b' }}
+          title="Wyprowadź przepływ do komponentu na głównym grafie"
+        />
+      )}
+    </div>
+  );
+}
+
+const BP_NODE_TYPES = {
+  bpNode: BlueprintInnerNode,
+  bpTunnel: BlueprintTunnelNode,
+};
+
+function uid(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function ComponentBlueprintModal({
+  open,
+  initialTab,
+  importOnly = false,
+  importSource,
+  observationTwinId,
+  focusChildId,
+  focusChildField,
+  node,
+  nodeType,
+  allTypes = [],
+  relationshipTypes = [],
+  model,
+  vulnMatch,
+  externalSyncVersion = 0,
+  onTabChange,
+  onGroupChange,
+  onBlueprintSnapshot,
+  onOpenAi,
+  onSwitchBlueprint,
+  onClose,
+  onApplyInventory,
+  onObservationSaved,
+  onSave,
+}: ComponentBlueprintModalProps) {
+  const [tab, setTab] = useState<BlueprintEditorTab>(initialTab);
+  const [stack, setStack] = useState<RuntimeStackItem[]>([]);
+  const [bp, setBp] = useState<LogicalBlueprint | null>(null);
+  const [draftModel, setDraftModel] = useState<InfraModel>(model);
+  const latestModel = useRef(model);
+  latestModel.current = model;
+  const [draftModelTouched, setDraftModelTouched] = useState(false);
+  const [selectedStackId, setSelectedStackId] = useState<string | null>(null);
+  const [activeGroup, setActiveGroup] = useState<string>('/prod');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [selectedBpNodeId, setSelectedBpNodeId] = useState<string | null>(null);
+  const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
+  const [showCompileDrawer, setShowCompileDrawer] = useState(false);
+
+  // Per-component IaC export/import state
+  const [iacExportFormat, setIacExportFormat] = useState<IacExportFormat>('docker_compose');
+  const [iacExportRes, setIacExportRes] = useState<IacExportResult | null>(null);
+  const [iacExportErr, setIacExportErr] = useState('');
+  const [iacCopied, setIacCopied] = useState(false);
+  const [iacImportFmt, setIacImportFmt] = useState<IacImportFormat>('auto');
+  const [iacImportText, setIacImportText] = useState('');
+  const [iacImportMsg, setIacImportMsg] = useState('');
+  const [iacImportErr, setIacImportErr] = useState('');
+  const [iacImportedProps, setIacImportedProps] = useState<Record<string, ComponentPropValue> | undefined>(undefined);
+
+  // System Discovery / Sync state (Ansible, RabbitMQ/K8s/Proxmox/Docker/REST API)
+  const [manualDiscConnector, setDiscConnector] = useState<DiscoveryConnector>('ansible_facts');
+  const inventorySource = importOnly && node ? importSource ?? getInventoryImportSource(node.type_key) : undefined;
+  const discConnector = inventorySource?.connector ?? manualDiscConnector;
+  const [discMode, setDiscMode] = useState<'payload' | 'live_api'>('payload');
+  const [discUrl, setDiscUrl] = useState('');
+  const [discAuthType, setDiscAuthType] = useState<'none' | 'basic' | 'bearer' | 'api_key'>('none');
+  const [discUser, setDiscUser] = useState('');
+  const [discPass, setDiscPass] = useState('');
+  const [discToken, setDiscToken] = useState('');
+  const [discVerifyTls, setDiscVerifyTls] = useState(true);
+  const [discPayload, setDiscPayload] = useState('');
+  const [discBusy, setDiscBusy] = useState(false);
+  const [discErr, setDiscErr] = useState('');
+  const [discStatusMsg, setDiscStatusMsg] = useState('');
+  const [discResult, setDiscResult] = useState<DiscoveryProbeResult | null>(null);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+
+  // Documented Misconfigurations (Hardening / CIS) state
+  const [misconfigCatalog, setMisconfigCatalog] = useState<MisconfigCatalogItem[]>([]);
+  const [activeMisconfigs, setActiveMisconfigs] = useState<string[]>([]);
+  const [misconfigDocUrls, setMisconfigDocUrls] = useState<Record<string, string>>({});
+  const [misSearch, setMisSearch] = useState('');
+  const [misSevFilter, setMisSevFilter] = useState<'ALL' | 'CRITICAL' | 'HIGH' | 'MEDIUM'>('ALL');
+
+  // External neighbors on the main graph -> Unreal-style Tunnel IN / Tunnel OUT nodes
+  const { incomingNeighbors, outgoingNeighbors } = useMemo(() => {
+    if (!node) return { incomingNeighbors: [], outgoingNeighbors: [] };
+    const nodeMap = new Map(model.components.map((c) => [c.id, c]));
+    const inc: { id: string; name: string; relType: string }[] = [];
+    const out: { id: string; name: string; relType: string }[] = [];
+    const seenInc = new Set<string>();
+    const seenOut = new Set<string>();
+    for (const rel of model.relationships) {
+      if (rel.type_key === 'HOSTED_ON' || rel.type_key === 'PROTECTED_BY' || rel.type_key === 'MONITORED_BY') {
+        continue;
+      }
+      if (rel.target === node.id && !seenInc.has(rel.source)) {
+        const src = nodeMap.get(rel.source);
+        if (src) {
+          seenInc.add(src.id);
+          inc.push({ id: src.id, name: src.name, relType: rel.type_key });
+        }
+      }
+      if (rel.source === node.id && !seenOut.has(rel.target)) {
+        const tgt = nodeMap.get(rel.target);
+        if (tgt) {
+          seenOut.add(tgt.id);
+          out.push({ id: tgt.id, name: tgt.name, relType: rel.type_key });
+        }
+      }
+    }
+    return { incomingNeighbors: inc, outgoingNeighbors: out };
+  }, [node, model]);
+
+  useEffect(() => {
+    if (!open || !node) return;
+    setTab(initialTab);
+    setDraftModel({
+      ...model,
+      components: model.components.map((c) => ({
+        ...c,
+        properties: { ...c.properties },
+        layout: { ...c.layout },
+      })),
+      relationships: model.relationships.map((r) => ({ ...r, properties: { ...r.properties } })),
+    });
+    setDraftModelTouched(false);
+    const cat = nodeType?.category ?? 'Custom';
+    const loadedStack = importOnly
+      ? Array.isArray(node.properties.runtime_stack) ? node.properties.runtime_stack as RuntimeStackItem[] : []
+      : readRuntimeStack(node, cat);
+    const loadedBp = readLogicalBlueprint(
+      node,
+      cat,
+      incomingNeighbors.map((x) => x.id),
+      outgoingNeighbors.map((x) => x.id)
+    );
+    setStack(loadedStack.map((i) => ({ ...i })));
+    setBp({
+      ...loadedBp,
+      groups: [...loadedBp.groups],
+      nodes: loadedBp.nodes.map((n) => ({ ...n, config: { ...n.config } })),
+      wires: loadedBp.wires.map((w) => ({ ...w })),
+      variables: loadedBp.variables.map((v) => ({ ...v })),
+    });
+    setSelectedStackId(loadedStack[0]?.id ?? null);
+    setActiveGroup(loadedBp.groups[0] ?? 'default');
+    setSelectedBpNodeId(loadedBp.nodes[0]?.id ?? null);
+    setSelectedWireId(null);
+    setShowCompileDrawer(false);
+    setIacImportText('');
+    setIacImportMsg('');
+    setIacImportErr('');
+    setIacImportedProps(undefined);
+    // Pick best matching default connector for this component type
+    const suggestedConnector: DiscoveryConnector =
+      node.type_key === 'rabbitmq' || node.type_key === 'queue_basic'
+        ? 'rabbitmq_api'
+        : node.type_key === 'postgresql'
+        ? 'postgresql_metadata'
+        : node.type_key === 'artifactory' || node.type_key === 'nexus_artifactory'
+        ? 'artifactory_api'
+        : node.type_key === 'proxmox'
+        ? 'proxmox_api'
+        : node.type_key === 'kubernetes'
+        ? 'kubernetes_api'
+        : node.type_key === 'docker'
+        ? 'docker_api'
+        : ['elasticsearch', 'prometheus', 'grafana', 'gitlab', 'hashicorp_vault'].includes(node.type_key)
+        ? 'rest_json'
+        : 'ansible_facts';
+    const defaultConn = inventorySource?.connector ?? suggestedConnector;
+    setDiscConnector(defaultConn);
+    setDiscMode(importOnly && defaultConn !== 'ansible_facts' ? 'live_api' : 'payload');
+    setDiscAuthType(defaultConn === 'proxmox_api' ? 'api_key' : defaultConn === 'rabbitmq_api' ? 'basic' : 'none');
+    setDiscUrl('');
+    setDiscUser('');
+    setDiscPass('');
+    setDiscToken('');
+    setDiscVerifyTls(true);
+    setDiscPayload('');
+    setDiscErr('');
+    setDiscStatusMsg('');
+    setDiscResult(null);
+    setChecklistOpen(false);
+    const existingMis = Array.isArray(node.properties.active_misconfigs)
+      ? (node.properties.active_misconfigs as string[])
+      : [];
+    setActiveMisconfigs([...existingMis]);
+    const existingMisUrls =
+      node.properties.misconfig_doc_urls &&
+      typeof node.properties.misconfig_doc_urls === 'object' &&
+      !Array.isArray(node.properties.misconfig_doc_urls)
+        ? (node.properties.misconfig_doc_urls as Record<string, string>)
+        : {};
+    setMisconfigDocUrls({ ...existingMisUrls });
+    setMisSearch('');
+    setMisSevFilter('ALL');
+  }, [open, node?.id, node?.type_key, initialTab, importOnly, inventorySource?.connector, observationTwinId]);
+
+  // Live sync when AI Assistant mutates the currently open component's internals
+  useEffect(() => {
+    if (!open || !node || externalSyncVersion === 0) return;
+    const cat = nodeType?.category ?? 'Custom';
+    const loadedStack = readRuntimeStack(node, cat);
+    const loadedBp = readLogicalBlueprint(
+      node,
+      cat,
+      incomingNeighbors.map((x) => x.id),
+      outgoingNeighbors.map((x) => x.id)
+    );
+    setStack(loadedStack.map((i) => ({ ...i })));
+    setBp((prev) => {
+      const prevGroups = new Set(prev?.groups ?? []);
+      const newlyAddedGroup = loadedBp.groups.find((g) => !prevGroups.has(g));
+      if (newlyAddedGroup) {
+        setActiveGroup(newlyAddedGroup);
+      } else if (loadedBp.groups.length > 0 && !loadedBp.groups.includes(activeGroup)) {
+        setActiveGroup(loadedBp.groups[0]);
+      }
+      return {
+        ...loadedBp,
+        groups: [...loadedBp.groups],
+        nodes: loadedBp.nodes.map((n) => ({ ...n, config: { ...n.config } })),
+        wires: loadedBp.wires.map((w) => ({ ...w })),
+        variables: loadedBp.variables.map((v) => ({ ...v })),
+      };
+    });
+    const existingMis = Array.isArray(node.properties.active_misconfigs)
+      ? (node.properties.active_misconfigs as string[])
+      : [];
+    setActiveMisconfigs([...existingMis]);
+  }, [externalSyncVersion]);
+
+  useEffect(() => {
+    if (open) onTabChange?.(tab);
+  }, [open, tab, onTabChange]);
+
+  useEffect(() => {
+    if (open && activeGroup) onGroupChange?.(activeGroup);
+  }, [open, activeGroup, onGroupChange]);
+
+  useEffect(() => {
+    if (open && node && bp) onBlueprintSnapshot?.(node.id, bp);
+  }, [open, node?.id, bp, onBlueprintSnapshot]);
+
+  // Fetch authoritative documented misconfigurations catalog for this component type
+  useEffect(() => {
+    if (!open || !node) return;
+    let cancelled = false;
+    api
+      .listTypeMisconfigs(node.type_key)
+      .then((items) => {
+        if (!cancelled) setMisconfigCatalog(items);
+      })
+      .catch(() => {
+        if (!cancelled) setMisconfigCatalog([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, node?.type_key]);
+
+  // Live IaC generation for this component when on the IaC tab
+  useEffect(() => {
+    if (!open || tab !== 'iac' || !node || !bp) return;
+    let cancelled = false;
+    setIacExportErr('');
+    const base = draftModelTouched ? draftModel : model;
+    const previewModel: InfraModel = {
+      ...base,
+      components: base.components.map((c) =>
+        c.id === node.id
+          ? {
+              ...c,
+              properties: {
+                ...c.properties,
+                ...(iacImportedProps ?? {}),
+                runtime_stack: stack,
+                logical_blueprint: bp,
+              },
+            }
+          : c
+      ),
+    };
+    api
+      .exportIac({ model: previewModel, format: iacExportFormat, component_id: node.id })
+      .then((res) => {
+        if (!cancelled) setIacExportRes(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setIacExportErr(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, iacExportFormat, node, model, draftModel, draftModelTouched, stack, bp, iacImportedProps]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !checklistOpen) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose, checklistOpen]);
+
+  const compileReport = useMemo(() => {
+    if (!node || !bp) return { status: 'ok' as const, diagnostics: [] };
+    return compileComponentBlueprint(node, stack, bp);
+  }, [node, stack, bp]);
+
+  const nodeVulns = useMemo(() => {
+    if (!node || !vulnMatch) return [];
+    return vulnMatch.components.find((c) => c.component_id === node.id)?.vulnerabilities ?? [];
+  }, [node, vulnMatch]);
+
+  const palette = useMemo(() => {
+    const preset = bp?.preset ?? inferBlueprintPreset(node?.type_key ?? '', nodeType?.category ?? 'Custom');
+    return BLUEPRINT_PALETTES[preset] ?? BLUEPRINT_PALETTES.generic;
+  }, [bp?.preset, node?.type_key, nodeType?.category]);
+
+  const warnTargetIds = useMemo(
+    () => new Set(compileReport.diagnostics.map((d) => d.targetId).filter(Boolean) as string[]),
+    [compileReport]
+  );
+
+  // Build ReactFlow nodes & edges for the active Logical Blueprint group (e.g. Vhost)
+  const { flowNodes, flowEdges } = useMemo(() => {
+    if (!bp) return { flowNodes: [] as FlowNode[], flowEdges: [] as FlowEdge[] };
+    const groupNodes = bp.nodes.filter((n) => n.group === activeGroup);
+    const visibleIds = new Set(groupNodes.map((n) => n.id));
+    const fNodes: FlowNode[] = [];
+
+    // Left Tunnel IN nodes (from main graph incoming edges)
+    incomingNeighbors.forEach((nb, idx) => {
+      const tid = `in:${nb.id}`;
+      visibleIds.add(tid);
+      fNodes.push({
+        id: tid,
+        type: 'bpTunnel',
+        position: { x: 16, y: 48 + idx * 105 },
+        draggable: false,
+        data: { direction: 'in', label: nb.name, relType: nb.relType } satisfies TunnelNodeData,
+      });
+    });
+
+    // Blueprint internal nodes for active group
+    for (const bn of groupNodes) {
+      const def = palette.find((p) => p.kind === bn.kind) ?? palette[0];
+      const summaryParts = Object.entries(bn.config)
+        .slice(0, 3)
+        .map(([k, v]) => (typeof v === 'boolean' ? (v ? k : `!${k}`) : `${k}: ${v}`));
+      fNodes.push({
+        id: bn.id,
+        type: 'bpNode',
+        position: { x: bn.x, y: bn.y },
+        selected: selectedBpNodeId === bn.id,
+        data: {
+          label: bn.label,
+          kindLabel: def?.label ?? bn.kind,
+          color: def?.color ?? '#38bdf8',
+          pinType: def?.pinType ?? 'message',
+          summary: summaryParts.join(' · '),
+          hasDlxPin: bn.kind === 'queue' || bn.kind === 'consumer_group',
+          hasWarning: warnTargetIds.has(bn.id),
+        } satisfies BpNodeRenderData,
+      });
+    }
+
+    // Right Tunnel OUT nodes (to main graph outgoing edges)
+    const maxX = Math.max(760, ...groupNodes.map((n) => n.x + 250));
+    outgoingNeighbors.forEach((nb, idx) => {
+      const tid = `out:${nb.id}`;
+      visibleIds.add(tid);
+      fNodes.push({
+        id: tid,
+        type: 'bpTunnel',
+        position: { x: maxX, y: 48 + idx * 105 },
+        draggable: false,
+        data: { direction: 'out', label: nb.name, relType: nb.relType } satisfies TunnelNodeData,
+      });
+    });
+
+    const fEdges: FlowEdge[] = bp.wires
+      .filter((w) => visibleIds.has(w.source) && visibleIds.has(w.target))
+      .map((w) => {
+        const pinMeta = PIN_STYLES[w.pinType] ?? PIN_STYLES.message;
+        const isSel = selectedWireId === w.id;
+        return {
+          id: w.id,
+          source: w.source,
+          target: w.target,
+          sourceHandle: w.source.startsWith('in:') ? 'tunnel-out' : w.pinType === 'dlx' ? 'out-dlx' : 'out-main',
+          targetHandle: w.target.startsWith('out:') ? 'tunnel-in' : 'in-main',
+          label: w.label || pinMeta.label,
+          selected: isSel,
+          animated: w.pinType === 'message' || w.pinType === 'route',
+          markerEnd: { type: MarkerType.ArrowClosed, color: isSel ? '#ffffff' : pinMeta.color },
+          style: {
+            stroke: isSel ? '#ffffff' : pinMeta.color,
+            strokeWidth: isSel ? 2.6 : 2,
+            strokeDasharray: w.pinType === 'dlx' || w.pinType === 'policy' ? '5 4' : undefined,
+          },
+        };
+      });
+
+    return { flowNodes: fNodes, flowEdges: fEdges };
+  }, [bp, activeGroup, incomingNeighbors, outgoingNeighbors, palette, selectedBpNodeId, selectedWireId, warnTargetIds]);
+
+  const allowedChildTypes = useMemo(
+    () => getAllowedChildTypes(nodeType, allTypes),
+    [nodeType, allTypes]
+  );
+  const currentDescendants = useMemo(
+    () => (node ? getDescendants(node.id, draftModel.components) : []),
+    [node, draftModel.components]
+  );
+
+  if (!open || !node || !bp) return null;
+
+  const selectedStackItem = stack.find((s) => s.id === selectedStackId) ?? null;
+  const selectedBpNode = bp.nodes.find((n) => n.id === selectedBpNodeId) ?? null;
+  const selectedWire = bp.wires.find((w) => w.id === selectedWireId) ?? null;
+
+  const updateStackItem = (id: string, patch: Partial<RuntimeStackItem>) => {
+    setStack((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  const addRuntimeFromCatalog = (tplKey: string) => {
+    const tpl = RUNTIME_SUBCOMPONENT_CATALOG.find((t) => t.key === tplKey);
+    if (!tpl) return;
+    const created: RuntimeStackItem = {
+      id: uid('rt'),
+      key: tpl.key,
+      name: tpl.name,
+      role: tpl.role,
+      version: tpl.defaultVersion,
+      enabled: true,
+      patch_level: tpl.knownVersions[0]?.patch_level ?? 'up_to_date',
+      cve_product: tpl.cve_product,
+      port: tpl.port,
+      failure_note: tpl.failure_note,
+    };
+    setStack((prev) => [...prev, created]);
+    setSelectedStackId(created.id);
+  };
+
+  const addCustomRuntimeItem = () => {
+    const created: RuntimeStackItem = {
+      id: uid('rt'),
+      key: 'custom_lib',
+      name: 'Nowy podkomponent / biblioteka',
+      role: 'library',
+      version: '1.0.0',
+      enabled: true,
+      patch_level: 'up_to_date',
+    };
+    setStack((prev) => [...prev, created]);
+    setSelectedStackId(created.id);
+  };
+
+  const swapMnesiaToKhepri = (id: string) => {
+    updateStackItem(id, {
+      key: 'khepri',
+      name: 'Khepri (Raft Metadata Store)',
+      version: '0.16',
+      patch_level: 'up_to_date',
+      failure_note: 'Konsensus Raft – odporny na split-brain przy zachowaniu kworum.',
+    });
+  };
+
+  const addBpNode = (kind: string, connectFromId?: string, wirePin?: BlueprintPinType) => {
+    const def = palette.find((p) => p.kind === kind) ?? palette[0];
+    const groupCount = bp.nodes.filter((n) => n.group === activeGroup).length;
+    const fromNode = connectFromId ? bp.nodes.find((n) => n.id === connectFromId) : null;
+    const created: BlueprintNode = {
+      id: uid(kind.slice(0, 3)),
+      kind: def.kind,
+      label: `${def.defaultLabel}_${groupCount + 1}`,
+      group: activeGroup,
+      x: fromNode ? fromNode.x + 250 : 250 + (groupCount % 3) * 230,
+      y: fromNode ? fromNode.y + (wirePin === 'dlx' ? 120 : 0) : 60 + Math.floor(groupCount / 3) * 140,
+      config: { ...def.defaultConfig },
+    };
+    const nextWires = [...bp.wires];
+    if (connectFromId) {
+      nextWires.push({
+        id: uid('w'),
+        source: connectFromId,
+        target: created.id,
+        pinType: wirePin ?? def.pinType,
+        label: wirePin === 'dlx' ? 'x-dead-letter' : def.kind === 'queue' ? 'routing.key' : '',
+      });
+    }
+    setBp({ ...bp, nodes: [...bp.nodes, created], wires: nextWires });
+    setSelectedBpNodeId(created.id);
+    setSelectedWireId(null);
+  };
+
+  const handleBpNodesChange = (changes: NodeChange[]) => {
+    const posChanges = changes.filter((c) => c.type === 'position' && c.position);
+    if (posChanges.length === 0) return;
+    const updated = applyNodeChanges(posChanges, flowNodes);
+    const posMap = new Map(updated.map((u) => [u.id, { x: Math.round(u.position.x), y: Math.round(u.position.y) }]));
+    setBp((prev) =>
+      prev
+        ? {
+            ...prev,
+            nodes: prev.nodes.map((n) => {
+              const p = posMap.get(n.id);
+              return p ? { ...n, x: p.x, y: p.y } : n;
+            }),
+          }
+        : prev
+    );
+  };
+
+  const handleBpConnect = (conn: Connection) => {
+    if (!conn.source || !conn.target || conn.source === conn.target) return;
+    const exists = bp.wires.some((w) => w.source === conn.source && w.target === conn.target);
+    if (exists) return;
+    let pinType: BlueprintPinType = 'message';
+    if (conn.sourceHandle === 'out-dlx') {
+      pinType = 'dlx';
+    } else {
+      const srcNode = bp.nodes.find((n) => n.id === conn.source);
+      const srcDef = srcNode ? palette.find((p) => p.kind === srcNode.kind) : undefined;
+      if (srcDef) pinType = srcDef.pinType;
+    }
+    const created: BlueprintWire = {
+      id: uid('w'),
+      source: conn.source,
+      target: conn.target,
+      pinType,
+      label: pinType === 'dlx' ? 'x-dead-letter' : pinType === 'message' ? 'binding.key' : '',
+    };
+    setBp({ ...bp, wires: [...bp.wires, created] });
+    setSelectedWireId(created.id);
+    setSelectedBpNodeId(null);
+  };
+
+  const handleAddGroup = () => {
+    const clean = newGroupName.trim();
+    if (!clean || bp.groups.includes(clean)) return;
+    setBp({ ...bp, groups: [...bp.groups, clean] });
+    setActiveGroup(clean);
+    setNewGroupName('');
+  };
+
+  const handleResetDefaults = () => {
+    const cat = nodeType?.category ?? 'Custom';
+    const ver = typeof node.properties.version === 'string' ? node.properties.version : undefined;
+    if (tab === 'stack') {
+      const defStack = buildDefaultRuntimeStack(node.type_key, cat, ver);
+      setStack(defStack);
+      setSelectedStackId(defStack[0]?.id ?? null);
+    } else {
+      const defBp = buildDefaultLogicalBlueprint(
+        node.type_key,
+        cat,
+        incomingNeighbors.map((x) => x.id),
+        outgoingNeighbors.map((x) => x.id)
+      );
+      setBp(defBp);
+      setActiveGroup(defBp.groups[0] ?? 'default');
+      setSelectedBpNodeId(defBp.nodes[0]?.id ?? null);
+      setSelectedWireId(null);
+    }
+  };
+
+  const activeStackCount = stack.filter((s) => s.enabled).length;
+  const selectedBpDef = selectedBpNode ? palette.find((p) => p.kind === selectedBpNode.kind) : undefined;
+  const usesHierarchicalWorkspace =
+    Boolean(nodeType) && (allowedChildTypes.length > 0 || currentDescendants.length > 0);
+  const hasLegacyBlueprintToMigrate =
+    usesHierarchicalWorkspace &&
+    currentDescendants.length === 0 &&
+    Array.isArray((node.properties.logical_blueprint as LogicalBlueprint | undefined)?.nodes) &&
+    ((node.properties.logical_blueprint as LogicalBlueprint).nodes?.length ?? 0) > 0;
+
+  const handleMigrateLegacyToDraft = () => {
+    if (!node || !bp) return;
+    const domain = nodeType?.blueprint_domain ?? bp.preset;
+    const kindToType: Record<string, string> = {
+      'rabbitmq:exchange': 'rabbitmq_exchange',
+      'rabbitmq:dlx': 'rabbitmq_exchange',
+      'rabbitmq:queue': 'rabbitmq_queue',
+      'rabbitmq:policy': 'rabbitmq_policy',
+      'postgresql:database': 'pg_database',
+      'postgresql:schema': 'pg_schema',
+      'postgresql:table': 'pg_table',
+      'postgresql:role': 'pg_role',
+      'database:database': 'pg_database',
+      'database:schema': 'pg_schema',
+      'database:table': 'pg_table',
+      'database:role': 'pg_role',
+      'kubernetes:namespace': 'k8s_namespace',
+      'kubernetes:deployment': 'k8s_deployment',
+      'kubernetes:workload': 'k8s_deployment',
+      'kubernetes:policy': 'k8s_deployment',
+      'kubernetes:pod': 'k8s_pod',
+      'kubernetes:service': 'k8s_service',
+      'platform:policy': 'k8s_deployment',
+      'artifactory:registry': 'artifactory_repo_local',
+      'devops:registry': 'artifactory_repo_local',
+    };
+    const typeByKey = new Map(allTypes.map((t) => [t.key, t]));
+    const idMap = new Map<string, string>();
+    const createdNodes: ComponentNode[] = [];
+    const existingNames = new Set(
+      draftModel.components.filter((c) => c.parent_id === node.id).map((c) => c.name)
+    );
+
+    bp.nodes.forEach((bn, idx) => {
+      const tk = kindToType[`${domain}:${bn.kind}`] ?? kindToType[`${bp.preset}:${bn.kind}`];
+      const ct = tk ? typeByKey.get(tk) : undefined;
+      if (!ct) return;
+      const cid = `${node.id.slice(0, 28)}--${bn.id.replace(/[^a-zA-Z0-9_.:-]/g, '-')}`.slice(0, 80);
+      idMap.set(bn.id, cid);
+      let cname = bn.label || `${ct.key}-${idx + 1}`;
+      let suffix = 2;
+      while (existingNames.has(cname)) cname = `${bn.label}-${suffix++}`;
+      existingNames.add(cname);
+      const cleanProps: Record<string, ComponentPropValue> = {};
+      const allowedProps = ct.schema.properties;
+      for (const [pk, pv] of Object.entries(bn.config ?? {})) {
+        if (pk in allowedProps) cleanProps[pk] = pv;
+      }
+      const gfield = ct.hierarchy_rules?.group_field;
+      if (gfield && bn.group && gfield in allowedProps && !(gfield in cleanProps)) {
+        cleanProps[gfield] = bn.group;
+      }
+      createdNodes.push({
+        id: cid,
+        name: cname,
+        type_key: ct.key,
+        type_version: ct.version,
+        parent_id: node.id,
+        properties: cleanProps,
+        layout: { x: bn.x || 240 + (idx % 3) * 230, y: bn.y || 60 + Math.floor(idx / 3) * 120 },
+      });
+    });
+
+    const createdEdges: RelationshipEdge[] = [];
+    const seenEdge = new Set<string>();
+    for (const w of bp.wires) {
+      const src = idMap.get(w.source);
+      const tgt = idMap.get(w.target);
+      if (!src || !tgt || src === tgt) continue;
+      const rtype = w.pinType === 'auth' ? 'AUTHENTICATES_VIA' : w.pinType === 'data' ? 'READS_WRITES' : 'ROUTES_TO';
+      const sig = `${src}:${tgt}:${rtype}`;
+      if (seenEdge.has(sig)) continue;
+      seenEdge.add(sig);
+      createdEdges.push({
+        id: uid('rel-bp'),
+        source: src,
+        target: tgt,
+        type_key: rtype,
+        properties: w.label ? { description: `Routing: ${w.label}` } : {},
+      });
+    }
+
+    if (createdNodes.length > 0) {
+      setDraftModel((m) => ({
+        ...m,
+        components: [...m.components, ...createdNodes],
+        relationships: [...m.relationships, ...createdEdges],
+      }));
+      setDraftModelTouched(true);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className={`modal-card bp-modal${importOnly ? ' inventory-import-modal' : ''}`} onClick={(e) => e.stopPropagation()}>
+        {/* Top Bar */}
+        <div className="bp-topbar">
+          <div className="bp-topbar-title">
+            <div>
+              <h3>
+                {observationTwinId ? 'Odczytaj Proxmox VE' : importOnly ? 'Importuj zasoby' : node.name}{' '}
+                <small className="muted-text">
+                  ({importOnly ? node.name : nodeType?.label ?? node.type_key}
+                  {typeof node.properties.version === 'string' && node.properties.version
+                    ? ` · v${node.properties.version}`
+                    : ''}
+                  )
+                </small>
+              </h3>
+            </div>
+          </div>
+
+          {!importOnly && <div className="bp-mode-tabs">
+            <button
+              type="button"
+              className={`bp-mode-btn${tab === 'stack' ? ' bp-mode-active' : ''}`}
+              onClick={() => setTab('stack')}
+            >
+              <Cpu size={14} /> Stos wykonawczy ({activeStackCount}/{stack.length})
+            </button>
+            <button
+              type="button"
+              className={`bp-mode-btn${tab === 'logical' ? ' bp-mode-active' : ''}`}
+              onClick={() => setTab('logical')}
+            >
+              <GitBranch size={14} />{' '}
+              {usesHierarchicalWorkspace
+                ? `Topologia (${currentDescendants.length})`
+                : `Obiekty logiczne (${bp.nodes.length})`}
+            </button>
+            <button
+              type="button"
+              className={`bp-mode-btn${tab === 'misconfigs' ? ' bp-mode-active' : ''}`}
+              onClick={() => setTab('misconfigs')}
+            >
+              <AlertTriangle size={14} /> Błędy konfig. ({activeMisconfigs.length})
+            </button>
+            <button
+              type="button"
+              className={`bp-mode-btn${tab === 'iac' ? ' bp-mode-active' : ''}`}
+              onClick={() => setTab('iac')}
+            >
+              <Code2 size={14} /> IaC (Kod)
+            </button>
+            <button
+              type="button"
+              className={`bp-mode-btn${tab === 'sync' ? ' bp-mode-active' : ''}`}
+              onClick={() => setTab('sync')}
+            >
+              <RefreshCw size={14} /> Synchronizacja
+            </button>
+          </div>}
+
+          <div className="bp-topbar-actions">
+            {!importOnly && onOpenAi && (
+              <button
+                type="button"
+                className="btn-xs btn-ai-accent"
+                onClick={onOpenAi}
+                title="Otwórz Asystenta AI (tworzenie obiektów logicznych i podpowiedzi)"
+              >
+                <Bot size={13} /> Asystent AI
+              </button>
+            )}
+            {!importOnly && <button
+              type="button"
+              className={`btn-xs bp-compile-btn bp-compile-${compileReport.status}`}
+              onClick={() => setShowCompileDrawer((v) => !v)}
+              title="Sprawdź poprawność stosu wykonawczego i obiektów logicznych"
+            >
+              {compileReport.status === 'ok' ? (
+                <CheckCircle2 size={13} />
+              ) : compileReport.status === 'warning' ? (
+                <AlertTriangle size={13} />
+              ) : (
+                <XCircle size={13} />
+              )}
+              Sprawdź:{' '}
+              {compileReport.status === 'ok'
+                ? 'OK'
+                : `${compileReport.diagnostics.length} uwag`}
+            </button>}
+            {!importOnly && tab !== 'iac' && tab !== 'sync' && tab !== 'misconfigs' && (
+              <button
+                type="button"
+                className="btn-xs"
+                onClick={handleResetDefaults}
+                title="Przywróć domyślną konfigurację dla tego typu komponentu"
+              >
+                <RotateCcw size={12} /> Domyślne
+              </button>
+            )}
+            {(!importOnly || discStatusMsg) && <button
+              type="button"
+              className="btn-primary btn-xs"
+              onClick={() => {
+                const extra: Record<string, ComponentPropValue> = {
+                  ...(iacImportedProps ?? {}),
+                  active_misconfigs: activeMisconfigs,
+                };
+                if (Object.keys(misconfigDocUrls).length > 0) {
+                  extra.misconfig_doc_urls = misconfigDocUrls;
+                }
+                onSave(
+                  node.id,
+                  stack,
+                  bp,
+                  extra,
+                  draftModelTouched ? draftModel : undefined
+                );
+                onClose();
+              }}
+            >
+              <Save size={13} /> {importOnly ? 'Przenieś do modelu' : 'Zastosuj'}
+            </button>}
+            <button type="button" className="icon-btn" onClick={onClose} title="Zamknij">
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+
+        {/* TAB 1: RUNTIME STACK (UE Components Tree + Context Details) */}
+        {tab === 'stack' && (
+          <div className="bp-stack-layout">
+            <aside className="bp-side-panel">
+              <div className="bp-panel-head">
+                <strong>
+                  <Layers size={13} /> Drzewo stosu (Components)
+                </strong>
+                <span className="unit-tag">{activeStackCount} aktywnych</span>
+              </div>
+              <small className="field-hint">
+                Wbudowane silniki, runtime&apos;y, bazy metadanych i pluginy z własnymi wersjami i podatnościami CVE.
+              </small>
+
+              <div className="bp-tree-list">
+                {stack.map((item) => {
+                  const subCves = nodeVulns.filter(
+                    (v) => v.matched_product_key === (item.cve_product || item.key)
+                  );
+                  const isSel = selectedStackId === item.id;
+                  const roleCol = RUNTIME_ROLE_COLORS[item.role] ?? '#94a3b8';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`bp-tree-item${isSel ? ' is-selected' : ''}${!item.enabled ? ' is-disabled' : ''}`}
+                      onClick={() => setSelectedStackId(item.id)}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={item.enabled}
+                        title={item.enabled ? 'Podkomponent aktywny' : 'Podkomponent wyłączony'}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateStackItem(item.id, { enabled: e.target.checked })}
+                      />
+                      <span className="rel-dot" style={{ background: roleCol }} />
+                      <div className="bp-tree-text">
+                        <strong>{item.name}</strong>
+                        <small>
+                          {RUNTIME_ROLE_LABELS[item.role]} · v{item.version}
+                          {item.port ? ` · :${item.port}` : ''}
+                        </small>
+                      </div>
+                      {subCves.length > 0 && item.enabled && (
+                        <span className="chip chip-crit">{subCves.length} CVE</span>
+                      )}
+                      {item.patch_level === 'eol' && item.enabled && (
+                        <span className="sev-pill sev-critical">EOL</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="bp-add-block">
+                <span className="bp-sec-label">+ Dodaj podkomponent</span>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) addRuntimeFromCatalog(e.target.value);
+                  }}
+                >
+                  <option value="">Wybierz z katalogu silników / pluginów...</option>
+                  {RUNTIME_SUBCOMPONENT_CATALOG.map((tpl) => (
+                    <option key={tpl.key} value={tpl.key}>
+                      {tpl.name} ({RUNTIME_ROLE_LABELS[tpl.role]})
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn-xs" onClick={addCustomRuntimeItem}>
+                  <Plus size={12} /> Dodaj własny podkomponent / bibliotekę
+                </button>
+              </div>
+            </aside>
+
+            <section className="bp-details-main">
+              {!selectedStackItem ? (
+                <div className="empty-card">Wybierz element z drzewa stosu po lewej, aby edytować jego szczegóły.</div>
+              ) : (
+                <div className="bp-details-form">
+                  <div className="bp-details-head">
+                    <div>
+                      <h4>{selectedStackItem.name}</h4>
+                      <small className="muted-text">
+                        Klucz: <code>{selectedStackItem.key}</code> · Rola:{' '}
+                        {RUNTIME_ROLE_LABELS[selectedStackItem.role]}
+                      </small>
+                    </div>
+                    <div className="bp-topbar-actions">
+                      {selectedStackItem.key === 'mnesia' && (
+                        <button
+                          type="button"
+                          className="btn-xs btn-primary"
+                          onClick={() => swapMnesiaToKhepri(selectedStackItem.id)}
+                          title="Przełącz bazę metadanych RabbitMQ z Mnesii na Khepri (Raft)"
+                        >
+                          <Play size={11} /> Migruj Mnesia → Khepri (Raft)
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-xs btn-danger-outline"
+                        onClick={() => {
+                          setStack((prev) => prev.filter((x) => x.id !== selectedStackItem.id));
+                          setSelectedStackId(null);
+                        }}
+                      >
+                        <Trash2 size={12} /> Usuń
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="two-col-grid">
+                    <label className="prop-field">
+                      <span>Nazwa podkomponentu</span>
+                      <input
+                        value={selectedStackItem.name}
+                        onChange={(e) => updateStackItem(selectedStackItem.id, { name: e.target.value })}
+                      />
+                    </label>
+                    <label className="prop-field">
+                      <span>Rola w stosie</span>
+                      <select
+                        value={selectedStackItem.role}
+                        onChange={(e) =>
+                          updateStackItem(selectedStackItem.id, { role: e.target.value as RuntimeSubRole })
+                        }
+                      >
+                        {Object.entries(RUNTIME_ROLE_LABELS).map(([k, lbl]) => (
+                          <option key={k} value={k}>
+                            {lbl}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {(() => {
+                    const tpl = RUNTIME_SUBCOMPONENT_CATALOG.find((t) => t.key === selectedStackItem.key);
+                    return (
+                      <div className="two-col-grid">
+                        <label className="prop-field">
+                          <span>Wersja podkomponentu</span>
+                          {tpl && tpl.knownVersions.length > 0 ? (
+                            <select
+                              value={
+                                tpl.knownVersions.some((kv) => kv.version === selectedStackItem.version)
+                                  ? selectedStackItem.version
+                                  : '__custom__'
+                              }
+                              onChange={(e) => {
+                                const kv = tpl.knownVersions.find((x) => x.version === e.target.value);
+                                if (kv) {
+                                  updateStackItem(selectedStackItem.id, {
+                                    version: kv.version,
+                                    patch_level: kv.patch_level,
+                                  });
+                                }
+                              }}
+                            >
+                              {tpl.knownVersions.map((kv) => (
+                                <option key={kv.version} value={kv.version}>
+                                  {kv.version} ({kv.patch_level}){kv.note ? ` – ${kv.note}` : ''}
+                                </option>
+                              ))}
+                              <option value="__custom__">Własna wersja ({selectedStackItem.version})</option>
+                            </select>
+                          ) : null}
+                          <input
+                            value={selectedStackItem.version}
+                            placeholder="np. 26.2.5"
+                            onChange={(e) => updateStackItem(selectedStackItem.id, { version: e.target.value })}
+                          />
+                        </label>
+                        <label className="prop-field">
+                          <span>Poziom aktualizacji (patch_level)</span>
+                          <select
+                            value={selectedStackItem.patch_level}
+                            onChange={(e) =>
+                              updateStackItem(selectedStackItem.id, {
+                                patch_level: e.target.value as RuntimeStackItem['patch_level'],
+                              })
+                            }
+                          >
+                            <option value="up_to_date">Aktualny (up_to_date)</option>
+                            <option value="minor_lag">Lekkie opóźnienie (minor_lag)</option>
+                            <option value="outdated">Nieaktualny (outdated)</option>
+                            <option value="eol">Koniec wsparcia (EOL)</option>
+                          </select>
+                        </label>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="two-col-grid">
+                    <label className="prop-field">
+                      <span>Klucz produktu CVE (do dopasowania NVD/KEV)</span>
+                      <input
+                        value={selectedStackItem.cve_product ?? ''}
+                        placeholder="np. erlang_otp, openssl, openjdk"
+                        onChange={(e) =>
+                          updateStackItem(selectedStackItem.id, {
+                            cve_product: e.target.value.trim() || undefined,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="prop-field">
+                      <span>Port wewnętrzny / wystawiony</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={selectedStackItem.port ?? ''}
+                        placeholder="Opcjonalnie (np. 15672)"
+                        onChange={(e) =>
+                          updateStackItem(selectedStackItem.id, {
+                            port: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <label className="prop-field">
+                    <span>Wpływ na awarie i ciągłość działania</span>
+                    <input
+                      value={selectedStackItem.failure_note ?? ''}
+                      placeholder="np. split-brain przy partycji sieciowej"
+                      onChange={(e) => updateStackItem(selectedStackItem.id, { failure_note: e.target.value })}
+                    />
+                  </label>
+
+                  {/* Live CVE preview for this subcomponent */}
+                  <div className="bp-cve-preview">
+                    <div className="bp-panel-head">
+                      <strong>
+                        <ShieldAlert size={13} /> Dopasowane CVE dla tego podkomponentu
+                      </strong>
+                      <small className="muted-text">Aktualizowane po kliknięciu „Zastosuj”</small>
+                    </div>
+                    {(() => {
+                      const matched = nodeVulns.filter(
+                        (v) => v.matched_product_key === (selectedStackItem.cve_product || selectedStackItem.key)
+                      );
+                      if (matched.length === 0) {
+                        return (
+                          <p className="muted-text" style={{ margin: 0 }}>
+                            Brak aktywnych dopasowań CVE dla bieżącej zapisanej wersji. Po zmianie wersji (np. na starszy Erlang/OTP lub OpenSSL) kliknij „Zastosuj”, aby przeskanować bazę podatności.
+                          </p>
+                        );
+                      }
+                      return (
+                        <div className="cve-mini-list">
+                          {matched.map((v) => (
+                            <div key={v.cve_id} className="cve-mini-row">
+                              <span className="chip chip-crit">{v.cve_id}</span>
+                              <span>{v.title}</span>
+                              <span className="sev-pill sev-critical">CVSS {v.cvss_score}</span>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: HIERARCHICAL BLUEPRINT WORKSPACE OR LEGACY LOGICAL OBJECTS */}
+        {tab === 'logical' && usesHierarchicalWorkspace && nodeType && (
+          <HierarchicalBlueprintWorkspace
+            key={`${node.id}-${focusChildId ?? ''}`}
+            parentNode={node}
+            initialChildId={focusChildId}
+            initialFieldKey={focusChildField}
+            parentType={nodeType}
+            allTypes={allTypes}
+            relationshipTypes={relationshipTypes}
+            draftModel={draftModel}
+            vulnMatch={vulnMatch}
+            hasLegacyBlueprintToMigrate={hasLegacyBlueprintToMigrate}
+            onMigrateLegacy={handleMigrateLegacyToDraft}
+            onChangeDraftModel={(updater) => {
+              setDraftModel((prev) => updater(prev));
+              setDraftModelTouched(true);
+            }}
+            onJumpToBlueprint={
+              onSwitchBlueprint
+                ? (targetId) => {
+                    if (draftModelTouched) {
+                      const extra: Record<string, ComponentPropValue> = {
+                        ...(iacImportedProps ?? {}),
+                        active_misconfigs: activeMisconfigs,
+                      };
+                      onSave(node.id, stack, bp, extra, draftModel);
+                    }
+                    onSwitchBlueprint(targetId);
+                  }
+                : undefined
+            }
+          />
+        )}
+
+        {tab === 'logical' && !usesHierarchicalWorkspace && (
+          <div className="bp-logical-layout">
+            {/* Left Column: My Blueprint (Groups/Vhosts + Palette + Variables) */}
+            <aside className="bp-side-panel">
+              <div className="bp-sec-label">
+                {bp.preset === 'rabbitmq'
+                  ? 'Vhosty (zakładki grafów)'
+                  : bp.preset === 'database'
+                  ? 'Bazy / Przestrzenie'
+                  : 'Grupy / Przestrzenie (Graphs)'}
+              </div>
+              <div className="bp-group-tabs">
+                {bp.groups.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    className={`bp-group-chip${activeGroup === g ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setActiveGroup(g);
+                      setSelectedBpNodeId(null);
+                      setSelectedWireId(null);
+                    }}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+              <div className="bp-inline-add">
+                <input
+                  value={newGroupName}
+                  placeholder={bp.preset === 'rabbitmq' ? 'np. /analytics' : 'Nowa grupa...'}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddGroup();
+                  }}
+                />
+                <button type="button" className="btn-xs" onClick={handleAddGroup} title="Dodaj grupę / vhost">
+                  <Plus size={12} />
+                </button>
+              </div>
+
+              <div className="bp-sec-label" style={{ marginTop: 8 }}>
+                Paleta obiektów (+ dodaj na graf)
+              </div>
+              <div className="bp-palette-list">
+                {palette.map((def) => (
+                  <button
+                    key={def.kind}
+                    type="button"
+                    className="bp-palette-btn"
+                    onClick={() => addBpNode(def.kind)}
+                  >
+                    <span className="rel-dot" style={{ background: def.color }} />
+                    <span>+ {def.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="bp-sec-label" style={{ marginTop: 10 }}>
+                Zmienne i Polityki (My Blueprint)
+              </div>
+              <div className="bp-vars-list">
+                {bp.variables.map((v) => (
+                  <div key={v.id} className="bp-var-row" title={v.hint}>
+                    <span className="bp-var-name">{v.name}</span>
+                    {typeof v.value === 'boolean' ? (
+                      <input
+                        type="checkbox"
+                        checked={v.value}
+                        onChange={(e) =>
+                          setBp({
+                            ...bp,
+                            variables: bp.variables.map((x) =>
+                              x.id === v.id ? { ...x, value: e.target.checked } : x
+                            ),
+                          })
+                        }
+                      />
+                    ) : typeof v.value === 'number' ? (
+                      <input
+                        type="number"
+                        className="bp-var-input"
+                        value={v.value}
+                        onChange={(e) =>
+                          setBp({
+                            ...bp,
+                            variables: bp.variables.map((x) =>
+                              x.id === v.id ? { ...x, value: Number(e.target.value) || 0 } : x
+                            ),
+                          })
+                        }
+                      />
+                    ) : (
+                      <input
+                        className="bp-var-input"
+                        value={String(v.value)}
+                        onChange={(e) =>
+                          setBp({
+                            ...bp,
+                            variables: bp.variables.map((x) =>
+                              x.id === v.id ? { ...x, value: e.target.value } : x
+                            ),
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </aside>
+
+            {/* Center: Unreal Blueprint Graph Canvas */}
+            <div className="bp-canvas-wrap">
+              <div className="bp-canvas-legend">
+                <span>
+                  Aktywna przestrzeń: <strong>{activeGroup}</strong> · Przeciągnij pin wyjściowy na wejściowy, aby utworzyć binding/regułę
+                </span>
+                <div className="bp-pin-legend">
+                  {(['message', 'dlx', 'policy'] as BlueprintPinType[]).map((pt) => (
+                    <span key={pt}>
+                      <span className="rel-dot" style={{ background: PIN_STYLES[pt].color }} />
+                      {PIN_STYLES[pt].label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="bp-canvas-inner">
+                <ReactFlowProvider>
+                  <ReactFlow
+                    nodes={flowNodes}
+                    edges={flowEdges}
+                    nodeTypes={BP_NODE_TYPES}
+                    onNodesChange={handleBpNodesChange}
+                    onConnect={handleBpConnect}
+                    onNodeClick={(_, n) => {
+                      if (n.type === 'bpNode') {
+                        setSelectedBpNodeId(n.id);
+                        setSelectedWireId(null);
+                      }
+                    }}
+                    onEdgeClick={(_, e) => {
+                      setSelectedWireId(e.id);
+                      setSelectedBpNodeId(null);
+                    }}
+                    onPaneClick={() => {
+                      setSelectedBpNodeId(null);
+                      setSelectedWireId(null);
+                    }}
+                    fitView
+                    minZoom={0.35}
+                    maxZoom={1.6}
+                  >
+                    <Background variant={BackgroundVariant.Lines} gap={24} color="#1b2638" />
+                    <Controls showInteractive={false} />
+                  </ReactFlow>
+                </ReactFlowProvider>
+              </div>
+            </div>
+
+            {/* Right Column: Context Details Panel */}
+            <aside className="bp-side-panel bp-side-right">
+              <div className="bp-panel-head">
+                <strong>Details (Inspektor)</strong>
+              </div>
+
+              {selectedBpNode && selectedBpDef ? (
+                <div className="bp-details-form">
+                  <label className="prop-field">
+                    <span>Nazwa obiektu</span>
+                    <input
+                      value={selectedBpNode.label}
+                      onChange={(e) =>
+                        setBp({
+                          ...bp,
+                          nodes: bp.nodes.map((n) =>
+                            n.id === selectedBpNode.id ? { ...n, label: e.target.value } : n
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label className="prop-field">
+                    <span>Przestrzeń / Vhost</span>
+                    <select
+                      value={selectedBpNode.group}
+                      onChange={(e) =>
+                        setBp({
+                          ...bp,
+                          nodes: bp.nodes.map((n) =>
+                            n.id === selectedBpNode.id ? { ...n, group: e.target.value } : n
+                          ),
+                        })
+                      }
+                    >
+                      {bp.groups.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {selectedBpDef.configFields.map((field) => {
+                    const curVal = selectedBpNode.config[field.key];
+                    const setField = (val: PropValue) =>
+                      setBp({
+                        ...bp,
+                        nodes: bp.nodes.map((n) =>
+                          n.id === selectedBpNode.id
+                            ? { ...n, config: { ...n.config, [field.key]: val } }
+                            : n
+                        ),
+                      });
+                    return (
+                      <label className="prop-field" key={field.key}>
+                        <span>{field.label}</span>
+                        {field.type === 'select' && field.options ? (
+                          <select value={String(curVal ?? '')} onChange={(e) => setField(e.target.value)}>
+                            {field.options.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : field.type === 'boolean' ? (
+                          <select
+                            value={String(Boolean(curVal))}
+                            onChange={(e) => setField(e.target.value === 'true')}
+                          >
+                            <option value="true">Tak</option>
+                            <option value="false">Nie</option>
+                          </select>
+                        ) : field.type === 'number' ? (
+                          <input
+                            type="number"
+                            value={typeof curVal === 'number' ? curVal : 0}
+                            onChange={(e) => setField(Number(e.target.value) || 0)}
+                          />
+                        ) : (
+                          <input
+                            value={String(curVal ?? '')}
+                            onChange={(e) => setField(e.target.value)}
+                          />
+                        )}
+                      </label>
+                    );
+                  })}
+
+                  <div className="bp-sec-label" style={{ marginTop: 6 }}>
+                    Szybkie łączenie (Context Create)
+                  </div>
+                  <div className="bp-palette-list bp-chain-actions">
+                    {palette.map((def) => (
+                      <button
+                        key={`chain-${def.kind}`}
+                        type="button"
+                        className="bp-palette-btn"
+                        onClick={() =>
+                          addBpNode(def.kind, selectedBpNode.id, def.kind === 'dlx' ? 'dlx' : def.pinType)
+                        }
+                      >
+                        <Plus size={11} /> Dodaj i podepnij: {def.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-xs btn-danger-outline"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setBp({
+                        ...bp,
+                        nodes: bp.nodes.filter((n) => n.id !== selectedBpNode.id),
+                        wires: bp.wires.filter(
+                          (w) => w.source !== selectedBpNode.id && w.target !== selectedBpNode.id
+                        ),
+                      });
+                      setSelectedBpNodeId(null);
+                    }}
+                  >
+                    <Trash2 size={12} /> Usuń obiekt
+                  </button>
+                </div>
+              ) : selectedWire ? (
+                <div className="bp-details-form">
+                  <label className="prop-field">
+                    <span>Etykieta / Routing Key / Uprawnienie</span>
+                    <input
+                      value={selectedWire.label ?? ''}
+                      placeholder="np. order.# lub SELECT, INSERT"
+                      onChange={(e) =>
+                        setBp({
+                          ...bp,
+                          wires: bp.wires.map((w) =>
+                            w.id === selectedWire.id ? { ...w, label: e.target.value } : w
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="prop-field">
+                    <span>Typ pinu / połączenia</span>
+                    <select
+                      value={selectedWire.pinType}
+                      onChange={(e) =>
+                        setBp({
+                          ...bp,
+                          wires: bp.wires.map((w) =>
+                            w.id === selectedWire.id
+                              ? { ...w, pinType: e.target.value as BlueprintPinType }
+                              : w
+                          ),
+                        })
+                      }
+                    >
+                      {Object.entries(PIN_STYLES).map(([k, meta]) => (
+                        <option key={k} value={k}>
+                          {meta.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-xs btn-danger-outline"
+                    onClick={() => {
+                      setBp({ ...bp, wires: bp.wires.filter((w) => w.id !== selectedWire.id) });
+                      setSelectedWireId(null);
+                    }}
+                  >
+                    <Trash2 size={12} /> Usuń połączenie
+                  </button>
+                </div>
+              ) : (
+                <p className="muted-text">
+                  Kliknij obiekt lub linię (binding) na grafie Blueprintu, aby edytować jego parametry, albo przeciągnij kabel między pinami.
+                </p>
+              )}
+            </aside>
+          </div>
+        )}
+
+        {/* TAB 2B: DOCUMENTED MISCONFIGURATIONS & HARDENING CHECKLIST */}
+        {tab === 'misconfigs' && (() => {
+          const q = misSearch.trim().toLowerCase();
+          const filtered = misconfigCatalog.filter((item) => {
+            if (misSevFilter !== 'ALL' && item.severity !== misSevFilter) return false;
+            if (!q) return true;
+            return (
+              item.title.toLowerCase().includes(q) ||
+              item.code.toLowerCase().includes(q) ||
+              item.detail.toLowerCase().includes(q) ||
+              item.area.toLowerCase().includes(q) ||
+              item.source_ref.toLowerCase().includes(q)
+            );
+          });
+          const toggleMis = (code: string) => {
+            setActiveMisconfigs((prev) =>
+              prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+            );
+          };
+          const guestVarOn = bp.variables.some(
+            (v) => v.name === 'guest_user_enabled' && v.value === true
+          );
+
+          return (
+            <div className="bp-misconfigs-layout">
+              <div className="disc-summary-strip">
+                <div className="disc-stat-pills">
+                  <span className="sev-pill sev-critical">
+                    Aktywnych błędów: {activeMisconfigs.length} / {misconfigCatalog.length}
+                  </span>
+                  <span className="muted-text" style={{ fontSize: 11.5 }}>
+                    Zaznaczone błędy trafiają do Bazy podatności (Security Posture) oraz Symulatora ataków.
+                  </span>
+                </div>
+                <div className="disc-bulk-actions">
+                  <input
+                    style={{ width: 200, padding: '4px 8px', fontSize: 11.5 }}
+                    placeholder="Szukaj błędu / CIS / hasła..."
+                    value={misSearch}
+                    onChange={(e) => setMisSearch(e.target.value)}
+                  />
+                  <select
+                    style={{ width: 'auto', padding: '4px 8px', fontSize: 11.5 }}
+                    value={misSevFilter}
+                    onChange={(e) =>
+                      setMisSevFilter(e.target.value as 'ALL' | 'CRITICAL' | 'HIGH' | 'MEDIUM')
+                    }
+                  >
+                    <option value="ALL">Wszystkie poziomy</option>
+                    <option value="CRITICAL">Tylko CRITICAL</option>
+                    <option value="HIGH">Tylko HIGH</option>
+                    <option value="MEDIUM">Tylko MEDIUM</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() =>
+                      setActiveMisconfigs(
+                        misconfigCatalog
+                          .filter((m) => m.severity === 'CRITICAL')
+                          .map((m) => m.code)
+                      )
+                    }
+                    title="Zaznacz krytyczne błędy, aby zasymulować podatny scenariusz"
+                  >
+                    Zaznacz krytyczne
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => setActiveMisconfigs([])}
+                    title="Wyczyść wszystkie błędy (utwardzenie / hardening)"
+                  >
+                    Wyczyść (Hardening)
+                  </button>
+                </div>
+              </div>
+
+              <div className="disc-list-scroll">
+                {filtered.length === 0 ? (
+                  <div className="empty-card">
+                    Brak pozycji spełniających kryteria filtra.
+                  </div>
+                ) : (
+                  filtered.map((item) => {
+                    const isActive = activeMisconfigs.includes(item.code);
+                    const isAutoTriggered =
+                      item.auto_hint === 'guest_user_enabled' && guestVarOn;
+                    const sevCls =
+                      item.severity === 'CRITICAL'
+                        ? 'sev-critical'
+                        : item.severity === 'HIGH'
+                        ? 'sev-high'
+                        : 'sev-medium';
+                    return (
+                      <label
+                        key={item.code}
+                        className={`misconfig-card${isActive || isAutoTriggered ? ' misconfig-card-active' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isActive}
+                          onChange={() => toggleMis(item.code)}
+                        />
+                        <div className="misconfig-card-body">
+                          <div className="disc-row-head">
+                            <span className={`sev-pill ${sevCls}`}>{item.severity}</span>
+                            <span className="role-tag">{item.area}</span>
+                            <strong>{item.title}</strong>
+                            <code className="muted-text" style={{ fontSize: 10.5 }}>
+                              {item.code}
+                            </code>
+                            {isAutoTriggered && (
+                              <span className="sev-pill sev-medium">AUTO-WYKRYTO Z BLUEPRINTU</span>
+                            )}
+                          </div>
+                          <p className="misconfig-detail">{item.detail}</p>
+                          <div className="misconfig-remediation">
+                            <strong>Rekomendacja naprawy:</strong> {item.remediation}
+                          </div>
+                          <div className="misconfig-meta-row">
+                            <span className="misconfig-source-tag">
+                              Źródło: {item.source_ref}
+                            </span>
+                            <span className="chip chip-warn">
+                              +{Math.round(item.exploit_bonus * 100)}% ryzyka przełamania
+                            </span>
+                            {item.impact_types.map((imp) => (
+                              <span key={imp} className="role-tag">
+                                {imp}
+                              </span>
+                            ))}
+                          </div>
+                          <ManualLinkControl
+                            compact
+                            targetKind="misconfig"
+                            typeKey={node.type_key}
+                            label={nodeType?.label ?? node.name}
+                            category={nodeType?.category}
+                            version={
+                              typeof node.properties.version === 'string'
+                                ? node.properties.version
+                                : undefined
+                            }
+                            misconfigCode={item.code}
+                            misconfigTitle={item.title}
+                            sourceRef={item.source_ref}
+                            defaultUrl={item.doc_url}
+                            customUrl={misconfigDocUrls[item.code]}
+                            onChangeUrl={(nextUrl) =>
+                              setMisconfigDocUrls((prev) => {
+                                const copy = { ...prev };
+                                if (nextUrl) copy[item.code] = nextUrl;
+                                else delete copy[item.code];
+                                return copy;
+                              })
+                            }
+                          />
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* TAB 3: PER-COMPONENT IaC EXPORT & IMPORT */}
+        {tab === 'iac' && (
+          <div className="bp-iac-layout">
+            <section className="bp-iac-col">
+              <div className="bp-panel-head">
+                <strong>
+                  <Download size={13} /> Eksport IaC dla {node.name}
+                </strong>
+                <div className="bp-topbar-actions">
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={!iacExportRes}
+                    onClick={() => {
+                      if (!iacExportRes) return;
+                      void navigator.clipboard.writeText(iacExportRes.code).then(() => {
+                        setIacCopied(true);
+                        window.setTimeout(() => setIacCopied(false), 1800);
+                      });
+                    }}
+                  >
+                    {iacCopied ? <Check size={12} /> : <Copy size={12} />}{' '}
+                    {iacCopied ? 'Skopiowano' : 'Kopiuj'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs btn-primary"
+                    disabled={!iacExportRes}
+                    onClick={() => {
+                      if (iacExportRes) {
+                        downloadTextFile(iacExportRes.filename, iacExportRes.code, 'text/plain');
+                      }
+                    }}
+                  >
+                    <Download size={12} /> {iacExportRes?.filename ?? 'Pobierz'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="bp-mode-tabs" style={{ alignSelf: 'flex-start' }}>
+                {(
+                  [
+                    ['docker_compose', 'Docker Compose'],
+                    ['kubernetes', 'Kubernetes YAML'],
+                    ['terraform', 'Terraform HCL'],
+                    ['component_config', 'Konfiguracja natywna'],
+                  ] as [IacExportFormat, string][]
+                ).map(([fmt, lbl]) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    className={`bp-mode-btn${iacExportFormat === fmt ? ' bp-mode-active' : ''}`}
+                    onClick={() => setIacExportFormat(fmt)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              {iacExportErr && <div className="inline-error">{iacExportErr}</div>}
+              <pre className="iac-code-preview">{iacExportRes?.code ?? 'Generowanie IaC...'}</pre>
+            </section>
+
+            <section className="bp-iac-col bp-iac-col-import">
+              <div className="bp-panel-head">
+                <strong>
+                  <Upload size={13} /> Importuj ustawienia IaC do tego komponentu
+                </strong>
+                <label className="btn-xs iac-file-btn">
+                  <FileUp size={12} /> Plik...
+                  <input
+                    type="file"
+                    accept=".yml,.yaml,.tf,.json,.txt"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setIacImportText(String(reader.result || ''));
+                      reader.readAsText(f);
+                    }}
+                  />
+                </label>
+              </div>
+              <small className="field-hint">
+                Wklej definicję usługi z <code>docker-compose.yml</code>, manifest Kubernetes, zasób Terraform lub{' '}
+                <code>definitions.json</code> (RabbitMQ), aby wyciągnąć wersję, porty, sieci, stos i obiekty logiczne do{' '}
+                <strong>{node.name}</strong>.
+              </small>
+
+              <label className="prop-field">
+                <span>Format źródłowy</span>
+                <select
+                  value={iacImportFmt}
+                  onChange={(e) => setIacImportFmt(e.target.value as IacImportFormat)}
+                >
+                  <option value="auto">Auto-detekcja</option>
+                  <option value="docker_compose">Docker Compose (.yml)</option>
+                  <option value="kubernetes">Kubernetes YAML</option>
+                  <option value="terraform">Terraform HCL</option>
+                  <option value="rabbitmq_definitions">RabbitMQ definitions.json</option>
+                </select>
+              </label>
+
+              <textarea
+                className="iac-code-area"
+                placeholder="Wklej kod IaC lub RabbitMQ definitions.json..."
+                value={iacImportText}
+                onChange={(e) => setIacImportText(e.target.value)}
+              />
+
+              {iacImportErr && <div className="inline-error">{iacImportErr}</div>}
+              {iacImportMsg && <div className="bp-diag-ok">{iacImportMsg}</div>}
+
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!iacImportText.trim()}
+                onClick={async () => {
+                  setIacImportErr('');
+                  setIacImportMsg('');
+                  try {
+                    const res = await api.importIac({
+                      format: iacImportFmt,
+                      content: iacImportText,
+                      include_networks: false,
+                    });
+                    if (res.format === 'rabbitmq_definitions' && node.type_key === 'rabbitmq') {
+                      setDiscConnector('rabbitmq_api');
+                      setDiscMode('payload');
+                      setDiscPayload(iacImportText);
+                      setDiscResult(null);
+                      setDiscErr('');
+                      setTab('sync');
+                      return;
+                    }
+                    // Pick matching component by type_key or first service in parsed IaC
+                    const matched =
+                      res.model.components.find((c) => c.type_key === node.type_key) ??
+                      res.model.components.find((c) => c.type_key !== 'subnet') ??
+                      res.model.components[0];
+                    if (res.logical_blueprint) {
+                      setBp(res.logical_blueprint);
+                      setActiveGroup(res.logical_blueprint.groups[0] ?? 'default');
+                      setIacImportMsg(
+                        `Zaimportowano ${res.logical_blueprint.nodes.length} obiektów i ${res.logical_blueprint.wires.length} bindingów (kliknij „Zastosuj”).`
+                      );
+                      return;
+                    }
+                    if (!matched) {
+                      setIacImportErr('Nie znaleziono pasującej usługi w przesłanym kodzie IaC.');
+                      return;
+                    }
+                    const nextProps: Record<string, ComponentPropValue> = {};
+                    const allowed = new Set(Object.keys(nodeType?.schema.properties ?? {}));
+                    for (const [k, v] of Object.entries(matched.properties)) {
+                      if (k === 'runtime_stack' && Array.isArray(v)) {
+                        setStack(v as RuntimeStackItem[]);
+                      } else if (k === 'logical_blueprint' && v && typeof v === 'object' && !Array.isArray(v)) {
+                        const lbp = v as LogicalBlueprint;
+                        setBp(lbp);
+                        setActiveGroup(lbp.groups[0] ?? 'default');
+                      } else if (allowed.has(k)) {
+                        nextProps[k] = v;
+                      }
+                    }
+                    setIacImportedProps(nextProps);
+                    setIacImportMsg(
+                      `Wyciągnięto ustawienia z „${matched.name}” (${res.format}: ${Object.keys(nextProps).join(', ') || 'stos/obiekty'}). Kliknij „Zastosuj”, aby zapisać w komponencie.`
+                    );
+                  } catch (e) {
+                    setIacImportErr(e instanceof Error ? e.message : String(e));
+                  }
+                }}
+              >
+                <Upload size={13} /> Wyciągnij ustawienia z IaC
+              </button>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 4: SYSTEM DISCOVERY & NON-DESTRUCTIVE SYNC (Ansible / APIs + Diff Checklist) */}
+        {tab === 'sync' && (() => {
+          const sample = getConnectorSample(discConnector);
+          const nestedInventory = discConnector === 'rabbitmq_api' || discConnector === 'proxmox_api';
+          const missingCredentials = importOnly && (
+            (discAuthType === 'api_key' && !discToken.trim()) ||
+            (discAuthType === 'basic' && (!discUser.trim() || !discPass))
+          );
+          const runDiscovery = async () => {
+            setDiscBusy(true);
+            setDiscErr('');
+            setDiscStatusMsg('');
+            try {
+              const input: DiscoveryInput = {
+                mode: discMode,
+                endpoint_url: discMode === 'live_api' ? discUrl : null,
+                auth_type: discMode === 'live_api' ? discAuthType : 'none',
+                username: discMode === 'live_api' && discAuthType === 'basic' ? discUser : null,
+                password: discMode === 'live_api' && discAuthType === 'basic' ? discPass : null,
+                bearer_token: discMode === 'live_api' && ['bearer', 'api_key'].includes(discAuthType) ? discToken : null,
+                verify_tls: discVerifyTls,
+                payload: discMode === 'payload' ? discPayload : null,
+              };
+              if (observationTwinId) {
+                await api.captureProxmoxObservation(observationTwinId, node.id, input);
+                onObservationSaved?.(node.id);
+                return;
+              }
+              const mergedProps: Record<string, unknown> = {
+                ...node.properties,
+                ...(iacImportedProps ?? {}),
+              };
+              delete mergedProps.runtime_stack;
+              delete mergedProps.logical_blueprint;
+              const subIdSet = new Set([node.id, ...currentDescendants.map((d) => d.id)]);
+              const curChildRels = draftModel.relationships.filter(
+                (r) => subIdSet.has(r.source) && subIdSet.has(r.target)
+              );
+              const res = await api.probeDiscovery({
+                ...input,
+                component_id: node.id,
+                component_layout: node.layout,
+                component_type_key: node.type_key,
+                component_type_version: node.type_version,
+                connector: discConnector,
+                current_properties: mergedProps,
+                current_runtime_stack: stack,
+                current_logical_blueprint: bp,
+                current_children: currentDescendants,
+                current_child_relationships: curChildRels,
+                current_components: discConnector === 'ansible_facts' || nestedInventory
+                  ? draftModel.components : undefined,
+              });
+              setDiscResult(res);
+              setChecklistOpen(true);
+            } catch (e) {
+              setDiscErr(e instanceof Error ? e.message : String(e));
+            } finally {
+              setDiscBusy(false);
+            }
+          };
+
+          const applySelectedChanges = async (selected: DiscoveryChangeItem[], proxmoxLinks: ProxmoxInventoryLink[]) => {
+            const inventoryChanges = selected
+              .filter((change) => change.scope === 'inventory_resource')
+              .map((change) => change.payload as unknown as DiscoveryInventoryChange);
+            const routeChanges = selected
+              .filter((change) => change.scope === 'inventory_relationship')
+              .map((change) => change.payload as unknown as DiscoveryInventoryRelationshipChange);
+            const importedDraft = inventoryChanges.length || routeChanges.length || proxmoxLinks.length
+              ? await api.applyDiscoveryInventory(node.id, importOnly ? model : draftModel, inventoryChanges, routeChanges, proxmoxLinks)
+              : null;
+
+            const nextExtra: Record<string, ComponentPropValue> = { ...(iacImportedProps ?? {}) };
+            let nextStack = [...stack];
+            let nextGroups = [...bp.groups];
+            let nextNodes = [...bp.nodes];
+            let nextWires = [...bp.wires];
+            let nextVars = [...bp.variables];
+
+            for (const ch of selected) {
+              if (ch.scope === 'property') {
+                for (const [k, v] of Object.entries(ch.payload)) {
+                  nextExtra[k] = v as PropValue;
+                }
+              } else if (ch.scope === 'runtime_stack') {
+                const sub = ch.payload as unknown as RuntimeStackItem;
+                const existsIdx = nextStack.findIndex((s) => s.key === sub.key);
+                if (existsIdx >= 0) {
+                  nextStack[existsIdx] = { ...nextStack[existsIdx], ...sub };
+                } else {
+                  nextStack.push({ ...sub, id: sub.id || uid('rt') });
+                }
+              } else if (ch.scope === 'logical_group') {
+                const g = String(ch.payload.group || '');
+                if (g && !nextGroups.includes(g)) nextGroups.push(g);
+              } else if (ch.scope === 'logical_node') {
+                const bn = ch.payload as unknown as BlueprintNode;
+                if (bn.group && !nextGroups.includes(bn.group)) nextGroups.push(bn.group);
+                const existsIdx = nextNodes.findIndex(
+                  (n) => n.kind === bn.kind && n.group === bn.group && n.label === bn.label
+                );
+                if (existsIdx >= 0) {
+                  nextNodes[existsIdx] = { ...nextNodes[existsIdx], config: { ...bn.config } };
+                } else {
+                  nextNodes.push({ ...bn, id: uid(bn.kind.slice(0, 3)) });
+                }
+              } else if (ch.scope === 'logical_variable') {
+                const bv = ch.payload as { id?: string; name: string; category?: 'vhost' | 'channel' | 'policy' | 'user' | 'security'; value: PropValue; hint?: string };
+                const existsIdx = nextVars.findIndex((v) => v.name === bv.name);
+                if (existsIdx >= 0) {
+                  nextVars[existsIdx] = { ...nextVars[existsIdx], value: bv.value };
+                } else {
+                  nextVars.push({
+                    id: bv.id || uid('v'),
+                    name: bv.name,
+                    category: bv.category || 'policy',
+                    value: bv.value,
+                    hint: bv.hint,
+                  });
+                }
+              }
+            }
+
+            if (importOnly) {
+              if (latestModel.current !== model) {
+                throw new Error('Model zmienił się podczas zatwierdzania. Otwórz podgląd ponownie.');
+              }
+              const base = importedDraft ?? model;
+              const updates = {
+                ...nextExtra,
+                ...(selected.some((change) => change.scope === 'runtime_stack') ? { runtime_stack: nextStack } : {}),
+              };
+              onApplyInventory({
+                ...base,
+                components: base.components.map((component) => component.id === node.id
+                  ? { ...component, properties: { ...component.properties, ...updates } }
+                  : component),
+              }, selected.length + proxmoxLinks.length);
+              onClose();
+              return;
+            }
+            if (importedDraft) {
+              setDraftModel(importedDraft);
+              setDraftModelTouched(true);
+            }
+
+            // Apply wires after nodes so we can resolve node IDs by label
+            for (const ch of selected) {
+              if (ch.scope !== 'logical_wire') continue;
+              const srcLbl = String(ch.payload._source_label || '');
+              const tgtLbl = String(ch.payload._target_label || '');
+              const srcNode = nextNodes.find((n) => n.label === srcLbl);
+              const tgtNode = nextNodes.find((n) => n.label === tgtLbl);
+              if (srcNode && tgtNode) {
+                const exists = nextWires.some(
+                  (w) => w.source === srcNode.id && w.target === tgtNode.id
+                );
+                if (!exists) {
+                  nextWires.push({
+                    id: uid('w'),
+                    source: srcNode.id,
+                    target: tgtNode.id,
+                    pinType: (ch.payload.pinType as BlueprintPinType) || 'message',
+                    label: String(ch.payload.label || ''),
+                  });
+                }
+              }
+            }
+
+            // Apply first-class hierarchical child_component & child_relationship changes to draftModel
+            const childChanges = selected.filter((c) => c.scope === 'child_component');
+            const childRelChanges = selected.filter((c) => c.scope === 'child_relationship');
+            if (childChanges.length > 0 || childRelChanges.length > 0) {
+              setDraftModel((prev) => {
+                const comps = [...prev.components];
+                const rels = [...prev.relationships];
+                const idRemap = new Map<string, string>();
+                const existingIds = new Set(comps.map((c) => c.id));
+
+                for (const ch of childChanges) {
+                  const raw = ch.payload as unknown as ComponentNode;
+                  const origId = String(raw.id || uid('ch'));
+                  const targetParent = raw.parent_id ? idRemap.get(raw.parent_id) ?? raw.parent_id : node.id;
+                  const existingIdx = comps.findIndex(
+                    (c) => c.type_key === raw.type_key && c.name === raw.name && c.parent_id === targetParent
+                  );
+                  if (existingIdx >= 0) {
+                    const ex = comps[existingIdx];
+                    idRemap.set(origId, ex.id);
+                    comps[existingIdx] = {
+                      ...ex,
+                      properties: { ...ex.properties, ...(raw.properties ?? {}) },
+                    };
+                  } else {
+                    let finalId = origId;
+                    while (existingIds.has(finalId)) finalId = uid(raw.type_key.slice(0, 12));
+                    existingIds.add(finalId);
+                    idRemap.set(origId, finalId);
+                    comps.push({
+                      id: finalId,
+                      name: raw.name,
+                      type_key: raw.type_key,
+                      type_version: raw.type_version ?? 1,
+                      parent_id: targetParent,
+                      properties: { ...(raw.properties ?? {}) },
+                      layout: raw.layout ?? { x: 260, y: 80 },
+                    });
+                  }
+                }
+
+                for (const ch of childRelChanges) {
+                  const raw = ch.payload as unknown as RelationshipEdge;
+                  const src = idRemap.get(raw.source) ?? raw.source;
+                  const tgt = idRemap.get(raw.target) ?? raw.target;
+                  const hasSrc = comps.some((c) => c.id === src);
+                  const hasTgt = comps.some((c) => c.id === tgt);
+                  if (hasSrc && hasTgt && src !== tgt) {
+                    const exists = rels.some(
+                      (r) => r.source === src && r.target === tgt && r.type_key === raw.type_key
+                    );
+                    if (!exists) {
+                      rels.push({
+                        id: uid('rel-disc'),
+                        source: src,
+                        target: tgt,
+                        type_key: raw.type_key,
+                        properties: { ...(raw.properties ?? {}) },
+                      });
+                    }
+                  }
+                }
+
+                return { ...prev, components: comps, relationships: rels };
+              });
+              setDraftModelTouched(true);
+            }
+
+            setIacImportedProps(nextExtra);
+            setStack(nextStack);
+            setBp({
+              ...bp,
+              groups: nextGroups,
+              nodes: nextNodes,
+              wires: nextWires,
+              variables: nextVars,
+            });
+            setDiscResult(null);
+            setDiscStatusMsg(
+              `Zastosowano ${selected.length + proxmoxLinks.length} zmian w szkicu. Kliknij „Zastosuj” u góry, aby przenieść je do modelu.`
+            );
+          };
+
+          const chooseConnector = (connector: DiscoveryConnector) => {
+            setDiscConnector(connector);
+            setDiscMode('payload');
+            setDiscAuthType(connector === 'proxmox_api' ? 'api_key' : connector === 'rabbitmq_api' ? 'basic' : 'none');
+            setDiscUrl('');
+            setDiscUser('');
+            setDiscPass('');
+            setDiscToken('');
+            setDiscPayload('');
+            setDiscErr('');
+            setDiscResult(null);
+          };
+
+          return (
+            <div className="bp-sync-layout">
+              {!importOnly && <aside className="bp-side-panel">
+                <div className="bp-sec-label">Źródło danych (Konektor)</div>
+                <div className="bp-palette-list">
+                  {(
+                    [
+                      ['ansible_facts', 'Ansible (setup / inventory)'],
+                      ['rabbitmq_api', 'RabbitMQ Management API'],
+                      ['postgresql_metadata', 'PostgreSQL Catalog / Metadata'],
+                      ['kubernetes_api', 'Kubernetes API / kubectl'],
+                      ['artifactory_api', 'JFrog Artifactory API'],
+                      ['proxmox_api', 'Proxmox VE API / pvesh'],
+                      ['docker_api', 'Docker API / docker inspect'],
+                      ['rest_json', 'REST / JSON API (Elastic, Grafana, Vault...)'],
+                    ] as [DiscoveryConnector, string][]
+                  ).map(([key, lbl]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`bp-palette-btn${discConnector === key ? ' bp-conn-active' : ''}`}
+                      onClick={() => chooseConnector(key)}
+                    >
+                      <RefreshCw size={12} />
+                      <span>{lbl}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="bp-cve-preview" style={{ marginTop: 'auto' }}>
+                  <strong style={{ fontSize: 11.5 }}>Zasada nieniszczącego importu</strong>
+                  <small className="muted-text">
+                    Elementy już istniejące w komponencie zostają domyślnie nietknięte. Po odczycie otworzy się okno z checklistą wszystkich wykrytych różnic – sam wybierzesz, które zmiany wprowadzić.
+                  </small>
+                </div>
+              </aside>}
+
+              <section className="bp-details-main">
+                <div className="bp-details-form">
+                  <div className="bp-panel-head">
+                    {!observationTwinId && (inventorySource ? (
+                      <div className="prop-field">
+                        <span>Źródło danych</span>
+                        <strong>{inventorySource.label}</strong>
+                      </div>
+                    ) : <strong>Import do {node.name}</strong>)}
+                    <div className="bp-mode-tabs">
+                      <button
+                        type="button"
+                        className={`bp-mode-btn${discMode === 'payload' ? ' bp-mode-active' : ''}`}
+                        disabled={discBusy}
+                        onClick={() => setDiscMode('payload')}
+                      >
+                        Z pliku
+                      </button>
+                      {discConnector !== 'ansible_facts' && (
+                        <button
+                          type="button"
+                          className={`bp-mode-btn${discMode === 'live_api' ? ' bp-mode-active' : ''}`}
+                          disabled={discBusy}
+                          onClick={() => setDiscMode('live_api')}
+                        >
+                          Z API
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {observationTwinId && <small className="muted-text">Dane trafią do historii odczytów tego klastra.</small>}
+
+                  {discMode === 'live_api' ? (
+                    <>
+                      <div className="two-col-grid">
+                        <label className="prop-field">
+                          <span>{discConnector === 'proxmox_api' ? 'Adres serwera Proxmox VE'
+                            : discConnector === 'rabbitmq_api' ? 'Adres panelu RabbitMQ' : 'Adres API'}</span>
+                          <input
+                            value={discUrl}
+                            placeholder={sample.endpointHint || 'https://host/api/...'}
+                            onChange={(e) => setDiscUrl(e.target.value)}
+                          />
+                        </label>
+                        {!importOnly && <label className="prop-field">
+                          <span>Autoryzacja (nie jest zapisywana w modelu)</span>
+                          <select
+                            value={discAuthType}
+                            onChange={(e) =>
+                              setDiscAuthType(e.target.value as 'none' | 'basic' | 'bearer' | 'api_key')
+                            }
+                          >
+                            <option value="none">Brak</option>
+                            <option value="basic">Basic Auth (login + hasło)</option>
+                            <option value="bearer">Bearer Token</option>
+                            <option value="api_key">API Key / PVEAPIToken</option>
+                          </select>
+                        </label>}
+                      </div>
+
+                      {discAuthType === 'basic' && (
+                        <div className="two-col-grid">
+                          <label className="prop-field">
+                            <span>Użytkownik</span>
+                            <input value={discUser} onChange={(e) => setDiscUser(e.target.value)} />
+                          </label>
+                          <label className="prop-field">
+                            <span>Hasło</span>
+                            <input
+                              type="password"
+                              value={discPass}
+                              onChange={(e) => setDiscPass(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      {(discAuthType === 'bearer' || discAuthType === 'api_key') && (
+                        <label className="prop-field">
+                          <span>{discConnector === 'proxmox_api' ? 'Token API z uprawnieniami odczytu' : 'Token / klucz API'}</span>
+                          <input
+                            type="password"
+                            value={discToken}
+                            placeholder={
+                              discConnector === 'proxmox_api'
+                                ? 'user@pam!tokenid=secret-uuid'
+                                : 'eyJhbGciOi...'
+                            }
+                            onChange={(e) => setDiscToken(e.target.value)}
+                          />
+                        </label>
+                      )}
+
+                      <details>
+                        <summary>Ustawienia połączenia</summary>
+                        <label className="check-box-row">
+                          <input
+                            type="checkbox"
+                            checked={discVerifyTls}
+                            onChange={(e) => setDiscVerifyTls(e.target.checked)}
+                          />
+                          <span>Weryfikuj certyfikat TLS</span>
+                        </label>
+                      </details>
+                    </>
+                  ) : (
+                    <>
+                      <label className="prop-field">
+                        <span>{discConnector === 'ansible_facts' ? 'Plik Ansible (JSON, YAML, INI)'
+                          : discConnector === 'rabbitmq_api' ? 'Plik definicji RabbitMQ (JSON)'
+                          : discConnector === 'proxmox_api' ? 'Plik Proxmox VE (JSON)' : 'Plik z danymi'}</span>
+                        <input
+                          type="file"
+                          accept={nestedInventory ? '.json,.txt' : '.json,.yml,.yaml,.ini,.txt'}
+                          disabled={discBusy}
+                          onChange={async (event) => {
+                            const file = event.target.files?.[0];
+                            setDiscPayload('');
+                            setDiscErr('');
+                            if (!file) return;
+                            if (file.size > 5_000_000) {
+                              setDiscErr('Plik przekracza limit 5 MB. Wybierz mniejszy eksport.');
+                              return;
+                            }
+                            setDiscBusy(true);
+                            try {
+                              setDiscPayload(await file.text());
+                            } catch {
+                              setDiscErr('Nie udało się odczytać pliku. Wybierz go ponownie.');
+                            } finally {
+                              setDiscBusy(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      <details>
+                        <summary>Wklej dane lub sprawdź format pliku</summary>
+                        <div className="disc-cli-hint">
+                          <code>{sample.cliHint}</code>
+                        </div>
+                        {!importOnly && (
+                          <button type="button" className="btn-xs" onClick={() => setDiscPayload(sample.samplePayload)}>
+                            Wczytaj przykładowe dane
+                          </button>
+                        )}
+                        <textarea
+                          className="iac-code-area"
+                          aria-label={observationTwinId ? 'Dane odczytu' : 'Dane do importu'}
+                          placeholder="Wklej dane z pliku lub odpowiedź API"
+                          value={discPayload}
+                          onChange={(e) => setDiscPayload(e.target.value)}
+                        />
+                      </details>
+                    </>
+                  )}
+
+                  {discErr && <div className="inline-error" role="alert">{discErr}</div>}
+                  {discStatusMsg && <div className="bp-diag-ok">{discStatusMsg}</div>}
+
+                  <div className="iac-footer-actions">
+                    {discResult && (
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        onClick={() => setChecklistOpen(true)}
+                      >
+                        Pokaż ostatni podgląd ({discResult.stats.added} nowych / {discResult.stats.conflicts} zmian)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={
+                        discBusy ||
+                        (discMode === 'payload' ? !discPayload.trim() : !discUrl.trim() || missingCredentials)
+                      }
+                      onClick={() => void runDiscovery()}
+                    >
+                      <RefreshCw size={13} />{' '}
+                      {discBusy ? 'Odczytuję dane…' : observationTwinId ? 'Zapisz odczyt' : 'Pokaż podgląd importu'}
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <DiscoveryChecklistModal
+                open={checklistOpen}
+                componentName={node.name}
+                probeResult={discResult}
+                onClose={() => setChecklistOpen(false)}
+                onApplySelected={applySelectedChanges}
+              />
+            </div>
+          );
+        })()}
+
+        {/* Compile Results Drawer */}
+        {showCompileDrawer && (
+          <div className="bp-compile-drawer">
+            <div className="bp-panel-head">
+              <strong>
+                Wyniki kompilacji Blueprintu ({compileReport.diagnostics.length} zgłoszeń)
+              </strong>
+              <button type="button" className="link-btn" onClick={() => setShowCompileDrawer(false)}>
+                Ukryj
+              </button>
+            </div>
+            {compileReport.diagnostics.length === 0 ? (
+              <div className="bp-diag-ok">
+                <CheckCircle2 size={14} /> Kompilacja pomyślna – brak błędów stosu i obiektów logicznych.
+              </div>
+            ) : (
+              <div className="bp-diag-list">
+                {compileReport.diagnostics.map((d, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`bp-diag-row bp-diag-${d.severity}`}
+                    onClick={() => {
+                      setTab(d.targetTab);
+                      if (d.targetTab === 'stack' && d.targetId) setSelectedStackId(d.targetId);
+                      if (d.targetTab === 'logical' && d.targetId) setSelectedBpNodeId(d.targetId);
+                    }}
+                  >
+                    <span className="issue-code">{d.code}</span>
+                    <span>{d.message}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

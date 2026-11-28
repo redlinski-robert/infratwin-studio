@@ -1,0 +1,119 @@
+{
+  "key": "simple-web-app",
+  "name": "Simple 3-Tier Web App",
+  "category": "Starter",
+  "description": "Klasyczna aplikacja trójwarstwowa w chmurze: Nginx, Frontend, Backend, PostgreSQL oraz magazyn kopii zapasowych.",
+  "model": {
+    "schema_version": "0.1",
+    "components": [
+      {
+        "id": "cloud-vm-1",
+        "name": "cloud-vm-1",
+        "type_key": "cloud_instance",
+        "type_version": 1,
+        "properties": {
+          "version": "c6i.2xlarge",
+          "location": "eu-central-1",
+          "cpu_cores": 8,
+          "memory_gb": 16,
+          "storage_gb": 300,
+          "monthly_cost_pln": 480
+        },
+        "layout": { "x": 40, "y": 40 }
+      },
+      {
+        "id": "nginx-gw",
+        "name": "nginx-gw",
+        "type_key": "nginx",
+        "type_version": 1,
+        "properties": {
+          "version": "1.27",
+          "cpu_cores": 1,
+          "memory_gb": 1,
+          "bandwidth_mbps": 500,
+          "tls_enabled": true,
+          "exposed_public": true
+        },
+        "layout": { "x": 340, "y": 40 }
+      },
+      {
+        "id": "web-ui",
+        "name": "web-ui",
+        "type_key": "frontend",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 1,
+          "memory_gb": 1,
+          "replica_count": 1
+        },
+        "layout": { "x": 200, "y": 210 }
+      },
+      {
+        "id": "app-api",
+        "name": "app-api",
+        "type_key": "backend",
+        "type_version": 1,
+        "properties": {
+          "cpu_cores": 2,
+          "memory_gb": 4,
+          "requests_per_second": 120,
+          "replica_count": 1
+        },
+        "layout": { "x": 490, "y": 210 }
+      },
+      {
+        "id": "primary-db",
+        "name": "primary-db",
+        "type_key": "postgresql",
+        "type_version": 1,
+        "properties": {
+          "version": "17",
+          "cpu_cores": 4,
+          "memory_gb": 8,
+          "storage_gb": 200,
+          "data_size_gb": 45,
+          "monthly_growth_gb": 5,
+          "backup_enabled": true,
+          "rpo_minutes": 60,
+          "rto_minutes": 60,
+          "mttr_hours": 4,
+          "tls_enabled": false,
+          "auth_required": true,
+          "encryption_at_rest": false,
+          "patch_level": "outdated",
+          "data_classification": "pii_rodo",
+          "records_count": 42000,
+          "downtime_cost_per_hour_pln": 1200,
+          "incident_response_cost_pln": 30000,
+          "reputational_loss_pln": 80000,
+          "regulatory_regime": "rodo_gdpr",
+          "annual_revenue_pln": 10000000
+        },
+        "layout": { "x": 340, "y": 380 }
+      },
+      {
+        "id": "s3-backups",
+        "name": "s3-backups",
+        "type_key": "backup_storage",
+        "type_version": 1,
+        "properties": {
+          "storage_gb": 500,
+          "retention_days": 30,
+          "monthly_cost_pln": 65
+        },
+        "layout": { "x": 660, "y": 380 }
+      }
+    ],
+    "relationships": [
+      { "id": "r1", "source": "nginx-gw", "target": "cloud-vm-1", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "r2", "source": "web-ui", "target": "cloud-vm-1", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "r3", "source": "app-api", "target": "cloud-vm-1", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "r4", "source": "primary-db", "target": "cloud-vm-1", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "r5", "source": "nginx-gw", "target": "web-ui", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTP", "port": 80 } },
+      { "id": "r6", "source": "nginx-gw", "target": "app-api", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTP", "port": 8000 } },
+      { "id": "r7", "source": "web-ui", "target": "app-api", "type_key": "CALLS_API", "properties": { "protocol": "HTTPS", "port": 443 } },
+      { "id": "r8", "source": "app-api", "target": "primary-db", "type_key": "REQUIRES", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } },
+      { "id": "r9", "source": "primary-db", "target": "s3-backups", "type_key": "BACKED_UP_BY", "properties": { "protocol": "HTTPS" } }
+    ]
+  }
+}

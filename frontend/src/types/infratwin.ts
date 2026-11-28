@@ -1,0 +1,1889 @@
+export type PropValue = string | number | boolean;
+
+export type RuntimeSubRole = 'runtime' | 'metadata_db' | 'crypto' | 'plugin' | 'extension' | 'library';
+
+export interface RuntimeStackItem {
+  id: string;
+  key: string;
+  name: string;
+  role: RuntimeSubRole;
+  version: string;
+  enabled: boolean;
+  patch_level: 'up_to_date' | 'minor_lag' | 'outdated' | 'eol';
+  cve_product?: string;
+  port?: number;
+  failure_note?: string;
+  notes?: string;
+}
+
+export type BlueprintPinType = 'message' | 'dlx' | 'policy' | 'data' | 'route' | 'auth';
+
+export type BlueprintPresetKey =
+  | 'rabbitmq'
+  | 'kafka'
+  | 'cache'
+  | 'database'
+  | 'firewall'
+  | 'web_proxy'
+  | 'iam'
+  | 'observability'
+  | 'devops'
+  | 'storage'
+  | 'ai_analytics'
+  | 'application'
+  | 'platform'
+  | 'generic';
+
+export type BlueprintEditorTab = 'stack' | 'logical' | 'misconfigs' | 'iac' | 'sync';
+
+export interface MisconfigCatalogItem {
+  code: string;
+  product_key?: string;
+  title: string;
+  severity: SeverityLevel;
+  area: string;
+  source_ref: string;
+  detail: string;
+  remediation: string;
+  exploit_bonus: number;
+  impact_types: string[];
+  auto_hint?: string | null;
+  doc_url?: string;
+  default_doc_url?: string;
+  is_custom?: boolean;
+  is_builtin?: boolean;
+  updated_at?: string | null;
+}
+
+export interface MisconfigurationRecord extends MisconfigCatalogItem {
+  product_key: string;
+  doc_url: string;
+  default_doc_url: string;
+  is_custom: boolean;
+  is_builtin: boolean;
+}
+
+export interface MisconfigurationListResponse {
+  stats: {
+    total: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    custom_count: number;
+    products: string[];
+    areas: string[];
+  };
+  items: MisconfigurationRecord[];
+}
+
+export interface MisconfigurationCreatePayload {
+  code: string;
+  product_key: string;
+  title: string;
+  severity: SeverityLevel;
+  area: string;
+  source_ref: string;
+  detail: string;
+  remediation: string;
+  exploit_bonus: number;
+  impact_types: string[];
+  auto_hint?: string | null;
+  doc_url: string;
+}
+
+export type MisconfigurationUpdatePayload = Partial<Omit<MisconfigurationCreatePayload, 'code'>>;
+
+export type DiscoveryConnector =
+  | 'ansible_facts'
+  | 'rabbitmq_api'
+  | 'proxmox_api'
+  | 'kubernetes_api'
+  | 'postgresql_metadata'
+  | 'artifactory_api'
+  | 'docker_api'
+  | 'rest_json';
+
+export interface DiscoveryChangeItem {
+  id: string;
+  scope:
+    | 'property'
+    | 'runtime_stack'
+    | 'logical_group'
+    | 'logical_node'
+    | 'logical_wire'
+    | 'logical_variable'
+    | 'child_component'
+    | 'child_relationship'
+    | 'inventory_resource'
+    | 'inventory_relationship';
+  status: 'add' | 'conflict' | 'unchanged';
+  label: string;
+  field_key: string;
+  current_display: string;
+  discovered_display: string;
+  payload: Record<string, unknown>;
+  default_selected: boolean;
+  impact_note: string;
+}
+
+export interface DiscoveryInput {
+  mode: 'live_api' | 'payload';
+  endpoint_url?: string | null;
+  auth_type?: 'none' | 'basic' | 'bearer' | 'api_key';
+  username?: string | null;
+  password?: string | null;
+  bearer_token?: string | null;
+  verify_tls?: boolean;
+  payload?: string | null;
+}
+
+export interface DiscoveryProbeRequest extends DiscoveryInput {
+  component_id?: string | null;
+  component_layout?: ComponentNode['layout'];
+  component_type_key: string;
+  component_type_version: number;
+  connector: DiscoveryConnector;
+  current_properties: Record<string, unknown>;
+  current_runtime_stack: RuntimeStackItem[];
+  current_logical_blueprint: LogicalBlueprint | null;
+  current_children?: ComponentNode[];
+  current_child_relationships?: RelationshipEdge[];
+  current_components?: ComponentNode[];
+}
+
+export interface DiscoveryProbeResult {
+  connector: DiscoveryConnector;
+  source_summary: string;
+  warnings?: string[];
+  stats: {
+    total: number;
+    added: number;
+    conflicts: number;
+    unchanged: number;
+  };
+  changes: DiscoveryChangeItem[];
+  discovered_children?: ComponentNode[];
+  discovered_relationships?: RelationshipEdge[];
+  proxmox_link_targets?: ProxmoxInventoryLinkTarget[];
+}
+
+export interface DiscoveryInventoryChange {
+  before: ComponentNode | null;
+  after: ComponentNode;
+}
+
+export interface DiscoveryInventoryRelationshipChange {
+  before: RelationshipEdge | null;
+  after: RelationshipEdge;
+}
+
+export interface ProxmoxInventoryLinkTarget {
+  component: ComponentNode;
+  parent_name: string | null;
+  configuration: string;
+}
+
+export interface ProxmoxInventoryLink {
+  before: ComponentNode;
+  external_id: string;
+}
+
+export interface ProxmoxObservation {
+  id: string;
+  captured_at: string;
+  model_revision: number;
+  mode: DiscoveryInput['mode'];
+  source_host: string | null;
+  status: 'ok' | 'partial' | 'failed';
+  resource_count: number;
+  warnings: string[];
+}
+
+export interface ProxmoxComparisonRow {
+  resource: string;
+  component_id: string | null;
+  external_id: string | null;
+  field: 'resource' | 'cpu_cores' | 'memory_gb' | 'storage_gb' | 'version';
+  desired: number | string | null;
+  observed: number | string | null;
+  status: 'same' | 'changed' | 'missing' | 'unplanned' | 'conflict';
+}
+
+export interface ProxmoxComparison {
+  desired_revision: number;
+  selected_id: string | null;
+  history: ProxmoxObservation[];
+  rows: ProxmoxComparisonRow[];
+}
+
+export type IacImportFormat =
+  | 'auto'
+  | 'docker_compose'
+  | 'kubernetes'
+  | 'terraform'
+  | 'rabbitmq_definitions';
+
+export type IacExportFormat = 'docker_compose' | 'kubernetes' | 'terraform' | 'component_config';
+
+export interface IacImportResult {
+  format: string;
+  model: InfraModel;
+  logical_blueprint?: LogicalBlueprint;
+  warnings: string[];
+  summary: Record<string, string | number>;
+}
+
+export interface IacExportResult {
+  format: IacExportFormat;
+  filename: string;
+  language: string;
+  code: string;
+}
+
+export interface BlueprintNode {
+  id: string;
+  kind: string;
+  label: string;
+  group: string;
+  x: number;
+  y: number;
+  config: Record<string, PropValue>;
+}
+
+export interface BlueprintWire {
+  id: string;
+  source: string;
+  target: string;
+  pinType: BlueprintPinType;
+  label?: string;
+}
+
+export interface BlueprintVariable {
+  id: string;
+  name: string;
+  category: 'vhost' | 'channel' | 'policy' | 'user' | 'security';
+  value: PropValue;
+  hint?: string;
+}
+
+export interface LogicalBlueprint {
+  preset: BlueprintPresetKey;
+  groups: string[];
+  nodes: BlueprintNode[];
+  wires: BlueprintWire[];
+  variables: BlueprintVariable[];
+}
+
+export interface CustomPortConfig {
+  id: string;
+  type: 'source' | 'target';
+  position: 'top' | 'bottom' | 'left' | 'right';
+  label: string;
+  color?: string;
+  preferredRelTypes?: string[];
+}
+
+export type ComponentPropValue =
+  | PropValue
+  | RuntimeStackItem[]
+  | LogicalBlueprint
+  | CustomPortConfig[]
+  | string[]
+  | Record<string, string>;
+
+export interface SchemaField {
+  type: 'string' | 'integer' | 'number' | 'boolean' | string;
+  title?: string;
+  description?: string;
+  'x-unit'?: string;
+  'x-profile'?: string;
+  minimum?: number;
+  maximum?: number;
+  enum?: PropValue[];
+  default?: PropValue;
+}
+
+export interface JsonSchema {
+  type?: string;
+  properties: Record<string, SchemaField>;
+  required?: string[];
+  additionalProperties?: boolean;
+}
+
+export interface ComponentVersionSpec {
+  version: string;
+  label: string;
+  lifecycle: 'latest' | 'supported' | 'outdated' | 'eol';
+  patch_level: 'up_to_date' | 'minor_lag' | 'outdated' | 'eol';
+  eol_date: string | null;
+  release_year: number;
+  requirements: Record<string, PropValue>;
+  min_requirements: Record<string, number>;
+  notes: string;
+}
+
+export type PresentationScope = 'main_graph' | 'blueprint_only' | 'both';
+
+export interface HierarchyRules {
+  allowed_parent_types?: string[];
+  allowed_child_types?: string[];
+  default_parent_type?: string;
+  group_field?: string;
+  default_group?: string;
+  propagate_failure_to_parent?: 'none' | 'degraded' | 'failed';
+  propagate_vulns_to_parent?: boolean;
+  propagate_misconfigs_to_parent?: boolean;
+  default_rel_type?: string;
+  pin_type?: BlueprintPinType;
+  color?: string;
+}
+
+export interface ParentRollup {
+  component_id: string;
+  component_name: string;
+  blueprint_domain: string | null;
+  direct_child_count: number;
+  total_descendant_count: number;
+  child_counts_by_type: Record<string, number>;
+  propagated_cve_count: number;
+  propagated_cve_max_severity: SeverityLevel | null;
+  propagated_cve_sources: string[];
+  propagated_misconfig_count: number;
+  propagated_misconfig_sources: string[];
+  propagated_warning_count: number;
+  propagated_error_count: number;
+  propagated_health: 'healthy' | 'degraded' | 'failed';
+  affected_children: string[];
+  cross_blueprint_edge_count: number;
+}
+
+export interface VirtualMainEdge {
+  id: string;
+  source: string;
+  source_name: string;
+  target: string;
+  target_name: string;
+  primary_type_key: string;
+  type_keys: string[];
+  underlying_count: number;
+  underlying_edges: {
+    id: string;
+    source: string;
+    source_name: string;
+    source_type: string;
+    source_internal: boolean;
+    target: string;
+    target_name: string;
+    target_type: string;
+    target_internal: boolean;
+    type_key: string;
+  }[];
+}
+
+export interface ComponentSubtreeResponse {
+  component: ComponentNode;
+  blueprint_domain: string | null;
+  hierarchy_rules: HierarchyRules;
+  children: ComponentNode[];
+  internal_relationships: RelationshipEdge[];
+  external_relationships: (RelationshipEdge & {
+    direction: 'incoming' | 'outgoing';
+    local_component_id: string;
+    local_component_name: string;
+    remote_component_id: string;
+    remote_component_name: string;
+    remote_component_type: string;
+    remote_parent_id: string | null;
+    remote_root_id: string;
+    remote_root_name: string;
+    is_cross_blueprint: boolean;
+  })[];
+  rollup: ParentRollup | null;
+}
+
+export interface ComponentTypeDef {
+  key: string;
+  version: number;
+  label: string;
+  category: string;
+  resource_role: 'provider' | 'consumer' | 'logical';
+  presentation_scope?: PresentationScope;
+  blueprint_domain?: string | null;
+  hierarchy_rules?: HierarchyRules;
+  schema: JsonSchema;
+  versions?: ComponentVersionSpec[];
+  doc_url?: string;
+}
+
+export interface RelationshipTypeDef {
+  key: string;
+  label: string;
+  schema: JsonSchema;
+}
+
+export interface ComponentNode {
+  id: string;
+  name: string;
+  type_key: string;
+  type_version: number;
+  parent_id?: string | null;
+  properties: Record<string, ComponentPropValue>;
+  layout: { x: number; y: number };
+}
+
+export type RelationshipFunctionCategory = 'resilience' | 'security' | 'traffic' | 'data' | 'ops';
+
+export interface RelationshipFunctionItem {
+  id: string;
+  key: string;
+  name: string;
+  category: RelationshipFunctionCategory;
+  enabled: boolean;
+  params: Record<string, PropValue>;
+}
+
+export interface RabbitMQRoute {
+  kind: 'binding' | 'dead_letter';
+  routing_key: string | null;
+}
+
+export type EdgePropValue = PropValue | RelationshipFunctionItem[] | RabbitMQRoute[];
+
+export interface RelationshipEdge {
+  id: string;
+  source: string;
+  target: string;
+  type_key: string;
+  properties: Record<string, EdgePropValue>;
+}
+
+export interface InfraModel {
+  schema_version: '0.1';
+  components: ComponentNode[];
+  relationships: RelationshipEdge[];
+}
+
+export interface NamedEntity {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface TwinEntity extends NamedEntity {
+  environment_id: string;
+  revision: number;
+  graph_revision: number;
+}
+
+export interface SnapshotSummary extends NamedEntity {
+  revision: number;
+  created_at: string;
+}
+
+export interface MetricSum {
+  known_sum: number;
+  unknown_count: number;
+}
+
+export interface ProviderReport {
+  id: string;
+  name: string;
+  type_key: string;
+  capacity: Record<string, number | null>;
+  direct_allocations: Record<string, MetricSum>;
+  utilization_pct: Record<string, number | null>;
+  hosted_count: number;
+  hosted_names: string[];
+  business_process_count?: number;
+  business_process_names?: string[];
+  aggregate_peak_tps?: number;
+}
+
+export interface StorageGrowthItem {
+  id: string;
+  name: string;
+  current_gb: number;
+  storage_gb: number | null;
+  base_monthly_growth_gb?: number;
+  business_monthly_growth_gb?: number;
+  monthly_growth_gb: number;
+  projected_6m_gb: number;
+  projected_12m_gb: number;
+  projected_12m_peak_gb?: number;
+  months_until_full: number | null;
+  deficit_12m_gb?: number;
+  estimated_expansion_cost_12m_pln?: number;
+  driving_processes?: { id: string; name: string; gb_per_month: number }[];
+}
+
+export interface SpofCandidate {
+  id: string;
+  name: string;
+  type_key: string;
+  dependent_count: number;
+  dependents: string[];
+}
+
+export interface CompatibilityIssue {
+  severity: 'error' | 'warning' | 'info';
+  code: string;
+  component_id: string | null;
+  message: string;
+}
+
+export interface CategoryCost {
+  category: string;
+  component_count: number;
+  monthly_cost_pln: number;
+  setup_cost_pln: number;
+}
+
+export interface BusinessProcessReport {
+  id: string;
+  name: string;
+  type_key: string;
+  type_label: string;
+  business_owner: string;
+  criticality: string;
+  regulatory_regime: string;
+  sla_target_pct: number | null;
+  monthly_sla_budget_min: number | null;
+  rto_target_minutes: number | null;
+  rpo_target_minutes: number | null;
+  max_tolerable_downtime_hours: number | null;
+  supporting_it_count: number;
+  supporting_it_names: string[];
+  direct_monthly_cost_pln: number;
+  allocated_it_monthly_cost_pln: number;
+  total_process_monthly_cost_pln: number;
+  effective_downtime_per_hour_pln: number;
+  team_idle_cost_per_hour_pln: number;
+  peak_downtime_per_hour_pln: number;
+  peak_multiplier: number;
+  avg_tps: number;
+  peak_tps: number;
+  estimated_monthly_data_gb: number;
+  gaps_count: number;
+  gaps: string[];
+}
+
+export interface AnalysisReport {
+  root_provider_capacity: Record<string, MetricSum>;
+  unhosted_consumer_demand: Record<string, MetricSum>;
+  monthly_cost_pln: MetricSum;
+  setup_cost_pln: MetricSum;
+  annual_tco_pln: number;
+  cost_by_category: CategoryCost[];
+  providers: ProviderReport[];
+  storage_growth_12m: StorageGrowthItem[];
+  business_processes?: BusinessProcessReport[];
+  business_summary?: {
+    process_count: number;
+    total_downtime_per_hour_pln: number;
+    total_peak_downtime_per_hour_pln: number;
+    total_business_growth_gb_per_month: number;
+    total_storage_deficit_12m_gb: number;
+    estimated_storage_expansion_cost_12m_pln: number;
+  };
+  spof_candidates: SpofCandidate[];
+  graph_metrics: {
+    component_count: number;
+    main_component_count?: number;
+    internal_resource_count?: number;
+    relationship_count: number;
+    virtual_main_edge_count?: number;
+    provider_count: number;
+    consumer_count: number;
+    max_hosting_depth: number;
+  };
+  hierarchy_summary?: {
+    main_component_count: number;
+    internal_resource_count: number;
+    virtual_main_edge_count: number;
+    cross_blueprint_edge_count: number;
+    domains_present: string[];
+  };
+  parent_rollups?: Record<string, ParentRollup>;
+  virtual_main_edges?: VirtualMainEdge[];
+  compatibility_issues: CompatibilityIssue[];
+  warnings: string[];
+  note: string;
+}
+
+export interface DiffChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface DiffResult {
+  summary: {
+    components_added: number;
+    components_removed: number;
+    components_modified: number;
+    relationships_added: number;
+    relationships_removed: number;
+    relationships_modified: number;
+  };
+  deltas: {
+    monthly_cost_pln: number;
+    setup_cost_pln: number;
+    cpu_cores: number;
+    memory_gb: number;
+    storage_gb: number;
+  };
+  components: {
+    added: { id: string; name: string; type_key: string; parent_id?: string | null; parent_name?: string | null; is_internal?: boolean }[];
+    removed: { id: string; name: string; type_key: string; parent_id?: string | null; parent_name?: string | null; is_internal?: boolean }[];
+    modified: { id: string; name: string; type_key: string; parent_id?: string | null; parent_name?: string | null; is_internal?: boolean; changes: DiffChange[] }[];
+  };
+  relationships: {
+    added: {
+      id: string;
+      source: string;
+      source_name?: string;
+      source_parent_name?: string | null;
+      target: string;
+      target_name?: string;
+      target_parent_name?: string | null;
+      is_cross_blueprint?: boolean;
+      type_key: string;
+    }[];
+    removed: {
+      id: string;
+      source: string;
+      source_name?: string;
+      source_parent_name?: string | null;
+      target: string;
+      target_name?: string;
+      target_parent_name?: string | null;
+      is_cross_blueprint?: boolean;
+      type_key: string;
+    }[];
+    modified: {
+      id: string;
+      source: string;
+      source_name?: string;
+      source_parent_name?: string | null;
+      target: string;
+      target_name?: string;
+      target_parent_name?: string | null;
+      is_cross_blueprint?: boolean;
+      type_key: string;
+      changes: DiffChange[];
+    }[];
+  };
+}
+
+export interface HierarchyEnvironmentTree {
+  id: string;
+  name: string;
+  project_id: string;
+  twins: TwinEntity[];
+}
+
+export interface HierarchyProjectTree {
+  id: string;
+  name: string;
+  description: string;
+  environments: HierarchyEnvironmentTree[];
+}
+
+export interface EnvironmentDiffTotals {
+  variants?: number;
+  components: number;
+  relationships: number;
+  monthly_cost_pln: number;
+  setup_cost_pln: number;
+  cpu_cores: number;
+  memory_gb: number;
+  storage_gb: number;
+}
+
+export interface EnvironmentOnlyVariant extends TwinEntity {
+  totals: EnvironmentDiffTotals;
+}
+
+export interface EnvironmentPairedVariantDiff {
+  name: string;
+  base_twin: TwinEntity;
+  target_twin: TwinEntity;
+  paired_by: 'name' | 'single_variant' | string;
+  diff: DiffResult;
+}
+
+export interface EnvironmentDiffResult {
+  base_environment: { id: string; name: string; project_id: string; project_name: string };
+  target_environment: { id: string; name: string; project_id: string; project_name: string };
+  base_totals: EnvironmentDiffTotals;
+  target_totals: EnvironmentDiffTotals;
+  summary: {
+    variants_paired: number;
+    variants_only_in_base: number;
+    variants_only_in_target: number;
+    components_added: number;
+    components_removed: number;
+    components_modified: number;
+    relationships_added: number;
+    relationships_removed: number;
+    relationships_modified: number;
+  };
+  deltas: {
+    monthly_cost_pln: number;
+    setup_cost_pln: number;
+    cpu_cores: number;
+    memory_gb: number;
+    storage_gb: number;
+  };
+  paired_variants: EnvironmentPairedVariantDiff[];
+  only_in_base: EnvironmentOnlyVariant[];
+  only_in_target: EnvironmentOnlyVariant[];
+}
+
+export interface TemplateSummary {
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  component_count: number;
+  relationship_count: number;
+}
+
+export interface TemplateFull extends TemplateSummary {
+  model: InfraModel;
+}
+
+export interface ImpactEntry {
+  id: string;
+  name: string;
+  type_key: string;
+  parent_id?: string | null;
+  parent_name?: string | null;
+  is_internal?: boolean;
+  distance: number;
+  paths: string[][];
+}
+
+export interface ImpactResult {
+  source: 'neo4j' | 'postgresql';
+  component_id: string;
+  affected_components: ImpactEntry[];
+  dependencies: ImpactEntry[];
+}
+
+export interface ProjectedGraph {
+  revision: number;
+  nodes: { id: string; name: string; type_key: string; type_version: number }[];
+  edges: { id: string; source: string; target: string; type_key: string }[];
+}
+
+export type Selection = { kind: 'node' | 'edge'; id: string } | null;
+
+export type WorkspaceTab =
+  | 'editor'
+  | 'inventory'
+  | 'security_center'
+  | 'attack'
+  | 'failure'
+  | 'vulnerabilities'
+  | 'misconfigurations'
+  | 'manuals';
+
+export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+
+export interface VulnerabilityItem {
+  cve_id: string;
+  sources: string[];
+  title: string;
+  description: string;
+  product_key: string;
+  vendor: string;
+  product_name: string;
+  affected_versions: string;
+  cvss_score: number;
+  severity: SeverityLevel;
+  attack_vector: string;
+  exploit_maturity: string;
+  cisa_kev: boolean;
+  ransomware_use: boolean;
+  cwe_id: string | null;
+  impact_types: string[];
+  remediation: string;
+  references: string[];
+  published_at: string | null;
+  updated_at: string | null;
+  match_reason?: string;
+  matched_product_key?: string;
+}
+
+export interface VulnerabilitySyncRun {
+  id: string;
+  started_at: string | null;
+  finished_at: string | null;
+  status: string;
+  sources_requested: string[];
+  source_stats: Record<
+    string,
+    { status: string; fetched: number; upserted: number; error?: string }
+  >;
+  total_upserted: number;
+  errors: string[];
+}
+
+export interface VulnerabilityListResponse {
+  stats: {
+    total: number;
+    cisa_kev: number;
+    critical: number;
+    high: number;
+    supported_products: string[];
+  };
+  items: VulnerabilityItem[];
+  recent_syncs: VulnerabilitySyncRun[];
+}
+
+export interface VulnerabilityCreatePayload {
+  cve_id: string;
+  title: string;
+  description: string;
+  product_key: string;
+  vendor: string;
+  product_name: string;
+  affected_versions: string;
+  cvss_score: number;
+  severity: SeverityLevel;
+  attack_vector: 'NETWORK' | 'ADJACENT' | 'LOCAL' | 'PHYSICAL';
+  exploit_maturity: 'kev_active' | 'poc_public' | 'theoretical';
+  cisa_kev: boolean;
+  ransomware_use: boolean;
+  cwe_id?: string | null;
+  impact_types: string[];
+  remediation: string;
+  references: string[];
+  published_at?: string | null;
+}
+
+export interface VulnerabilitySyncPayload {
+  sources: ('CISA_KEV' | 'NVD' | 'OSV')[];
+  product_keys?: string[];
+  max_per_product?: number;
+}
+
+export interface SecurityMisconfiguration {
+  id: string;
+  component_id: string;
+  component_name: string;
+  parent_id?: string | null;
+  parent_name?: string | null;
+  is_internal?: boolean;
+  code: string;
+  severity: SeverityLevel;
+  title: string;
+  detail: string;
+  exploit_bonus: number;
+  impact_types: string[];
+}
+
+export interface ComponentVulnMatch {
+  component_id: string;
+  component_name: string;
+  type_key: string;
+  parent_id?: string | null;
+  parent_name?: string | null;
+  is_internal?: boolean;
+  version: string | null;
+  patch_level: string | null;
+  exposed_public: boolean;
+  vulnerability_count: number;
+  max_cvss: number;
+  vulnerabilities: VulnerabilityItem[];
+  propagated_from_children?: {
+    child_count: number;
+    cve_count: number;
+    cve_max_severity: SeverityLevel | null;
+    cve_sources: string[];
+    misconfig_count: number;
+    misconfig_sources: string[];
+  };
+}
+
+export interface ModelVulnerabilityMatchResponse {
+  summary: {
+    total_matched_cves: number;
+    critical_cves: number;
+    high_cves: number;
+    cisa_kev_cves: number;
+    misconfiguration_count: number;
+    vulnerable_components: number;
+    security_posture_score: number;
+  };
+  components: ComponentVulnMatch[];
+  misconfigurations: SecurityMisconfiguration[];
+  parent_rollups?: Record<string, ParentRollup>;
+}
+
+export interface DataBreachEntry {
+  component_id: string;
+  component_name: string;
+  data_classification: string;
+  data_classification_label: string;
+  sensitivity: number;
+  total_records: number;
+  exposed_records: number;
+  records_source: string;
+  cost_per_record_pln: number;
+  cost_source: string;
+  encryption_at_rest: boolean;
+  breach_cost_pln: number;
+}
+
+export interface LegalPenaltyRegime {
+  regime: string;
+  name: string;
+  affected_components: string[];
+  expected_penalty_pln: number;
+  max_penalty_pln: number;
+  basis: string;
+  rationale: string;
+  formula?: string;
+  severity_factor?: number;
+  source?: 'declared' | 'calculated' | 'estimated';
+}
+
+export interface CostLedgerEntry {
+  id: string;
+  order: number;
+  category:
+    | 'downtime'
+    | 'sla'
+    | 'data_breach'
+    | 'data_loss'
+    | 'legal'
+    | 'incident_response'
+    | 'replacement'
+    | 'reputation'
+    | 'ransom'
+    | string;
+  category_label: string;
+  component_id: string | null;
+  component_name: string;
+  title: string;
+  formula: string;
+  source: 'declared' | 'calculated' | 'estimated' | string;
+  amount_pln: number;
+  max_amount_pln: number | null;
+  running_total_pln: number;
+}
+
+export interface LegalPenaltiesSummary {
+  total_expected_pln: number;
+  total_max_pln: number;
+  regimes: LegalPenaltyRegime[];
+  obligations: string[];
+}
+
+export type AttackProfile =
+  | 'opportunistic'
+  | 'ransomware'
+  | 'apt_data_exfiltration'
+  | 'supply_chain_insider';
+
+export type AttackerSkill = 'low' | 'medium' | 'high' | 'nation_state';
+
+export type CostModelKey = 'ponemon_ibm' | 'fair_ale' | 'conservative_direct' | 'worst_case_stress';
+
+export interface CostModelMeta {
+  key: CostModelKey;
+  name: string;
+  short_name: string;
+  description: string;
+  formula_summary: string;
+}
+
+export interface AttackSimulationRequest {
+  model: InfraModel;
+  entry_component_ids: string[];
+  selected_cve_ids: string[];
+  include_misconfigurations: boolean;
+  attack_profile: AttackProfile;
+  attacker_skill: AttackerSkill;
+  detection_hours?: number | null;
+  outage_hours?: number | null;
+  max_hops?: number;
+  cost_model?: CostModelKey;
+}
+
+export interface AttackEntryPointReport {
+  component_id: string;
+  component_name: string;
+  type_key: string;
+  selection_mode: string;
+  status: 'breached' | 'blocked';
+  probability: number;
+  threshold: number;
+  via_cves: string[];
+  via_misconfigs: string[];
+  blocked_by: string[];
+  explanation: string;
+}
+
+export interface AttackBlockedAttempt {
+  stage: string;
+  source_id: string | null;
+  source_name: string;
+  target_id: string;
+  target_name: string;
+  edge_id: string | null;
+  edge_type: string;
+  probability: number;
+  threshold: number;
+  blocked_by: string[];
+  explanation: string;
+}
+
+export interface AttackKillChainStep {
+  step: number;
+  outcome: 'breached' | 'blocked';
+  stage: string;
+  source_id: string | null;
+  source_name: string;
+  target_id: string;
+  target_name: string;
+  edge_id: string | null;
+  edge_type: string;
+  technique: string;
+  via_cves: string[];
+  via_misconfigs: string[];
+  blocked_by: string[];
+  success_probability: number;
+  explanation: string;
+}
+
+export interface AttackCompromisedComponent {
+  component_id: string;
+  component_name: string;
+  type_key: string;
+  category: string;
+  is_entry: boolean;
+  hop: number;
+  compromise_probability: number;
+  matched_cves: string[];
+  misconfigurations: string[];
+  exposed_records: number;
+  data_classification: string;
+  direct_loss_pln: number;
+}
+
+export interface AttackSimulationResult {
+  outcome: 'blocked' | 'partial' | 'compromised';
+  outcome_label: string;
+  attack_profile: AttackProfile;
+  attack_profile_label: string;
+  attacker_skill: AttackerSkill;
+  cost_model?: CostModelMeta;
+  summary: {
+    entry_count: number;
+    breached_entry_count: number;
+    blocked_entry_count: number;
+    blocked_attempts_count: number;
+    compromised_count: number;
+    disrupted_business_count: number;
+    total_exposed_records: number;
+    overall_success_probability: number;
+    effective_detection_hours: number;
+    effective_outage_hours: number;
+  };
+  entry_points: AttackEntryPointReport[];
+  blocked_attempts: AttackBlockedAttempt[];
+  financial_impact: {
+    downtime_loss_pln: number;
+    sla_penalty_pln: number;
+    data_breach_cost_pln: number;
+    legal_penalty_expected_pln: number;
+    legal_penalty_max_pln: number;
+    incident_response_cost_pln: number;
+    replacement_cost_pln: number;
+    reputational_loss_pln: number;
+    ransom_risk_pln: number;
+    total_expected_loss_pln: number;
+    total_min_loss_pln: number;
+    total_worst_case_loss_pln: number;
+  };
+  kill_chain: AttackKillChainStep[];
+  compromised_components: AttackCompromisedComponent[];
+  data_breaches: DataBreachEntry[];
+  legal_penalties: LegalPenaltiesSummary;
+  cost_ledger: CostLedgerEntry[];
+  recommendations: {
+    priority: SeverityLevel;
+    component_id: string;
+    component_name: string;
+    title: string;
+    detail: string;
+    estimated_risk_reduction_pln: number;
+  }[];
+  parent_rollups?: Record<string, ParentRollup>;
+  graph_overlay: {
+    entry_ids: string[];
+    breached_entry_ids: string[];
+    blocked_entry_ids: string[];
+    compromised_ids: string[];
+    defended_ids: string[];
+    data_breach_ids: string[];
+    disrupted_ids?: string[];
+    attack_edge_ids: string[];
+    blocked_edge_ids: string[];
+    parent_compromised_children?: Record<string, string[]>;
+  };
+}
+
+export type FailureMode =
+  | 'crash_outage'
+  | 'hardware_destruction'
+  | 'degradation_50pct'
+  | 'network_partition'
+  | 'data_corruption';
+
+export interface FailureSimulationRequest {
+  model: InfraModel;
+  failed_component_ids: string[];
+  failure_mode: FailureMode;
+  duration_hours?: number | null;
+  ha_works?: boolean;
+  failover_works: boolean;
+  replication_works?: boolean;
+  degraded_impact_pct?: number;
+  cost_model?: CostModelKey;
+}
+
+export interface FailureAffectedComponent {
+  component_id: string;
+  component_name: string;
+  type_key: string;
+  category: string;
+  status: 'failed_direct' | 'failed_cascade' | 'degraded' | 'protected_failover' | 'healthy';
+  reason: string;
+  rto_minutes: number | null;
+  rpo_minutes: number | null;
+  mttr_hours: number | null;
+  backup_status: string;
+  lost_records: number;
+  downtime_loss_pln: number;
+  sla_penalty_pln: number;
+  replacement_cost_pln: number;
+  data_loss_cost_pln: number;
+  total_loss_pln: number;
+}
+
+export interface FailureDataLossEvent {
+  component_id: string;
+  component_name: string;
+  backup_status: string;
+  permanent_loss: boolean;
+  lost_records: number;
+  data_loss_cost_pln: number;
+}
+
+export interface FailureTimelinePoint {
+  hours: number;
+  total_loss_pln: number;
+  downtime_and_sla_pln: number;
+  legal_penalty_pln: number;
+}
+
+export interface FailureSimulationResult {
+  failure_mode: FailureMode;
+  failure_mode_label: string;
+  duration_hours: number;
+  cost_model?: CostModelMeta;
+  ha_works?: boolean;
+  failover_works: boolean;
+  replication_works?: boolean;
+  summary: {
+    direct_failed_count: number;
+    cascade_failed_count: number;
+    degraded_count: number;
+    protected_failover_count: number;
+    healthy_count: number;
+    lost_records_total: number;
+    permanent_data_loss: boolean;
+  };
+  financial_impact: {
+    downtime_loss_pln: number;
+    sla_penalty_pln: number;
+    replacement_cost_pln: number;
+    incident_response_cost_pln: number;
+    data_loss_cost_pln: number;
+    reputational_loss_pln: number;
+    legal_penalty_expected_pln: number;
+    legal_penalty_max_pln: number;
+    total_expected_loss_pln: number;
+    total_worst_case_loss_pln: number;
+  };
+  affected_components: FailureAffectedComponent[];
+  data_loss_events: FailureDataLossEvent[];
+  legal_penalties: LegalPenaltiesSummary;
+  cost_ledger: CostLedgerEntry[];
+  timeline: FailureTimelinePoint[];
+  recommendations: {
+    priority: SeverityLevel;
+    component_id: string;
+    component_name: string;
+    title: string;
+    detail: string;
+  }[];
+  parent_rollups?: Record<string, ParentRollup>;
+  graph_overlay: {
+    failed_direct_ids: string[];
+    failed_cascade_ids: string[];
+    degraded_ids: string[];
+    protected_ids: string[];
+    cascade_edge_ids: string[];
+  };
+}
+
+export type AiProvider = 'local' | 'gemini' | 'openai_compatible';
+
+export type AiUiContextKey =
+  | 'editor'
+  | 'inventory'
+  | 'vulnerabilities'
+  | 'misconfigurations'
+  | 'manuals'
+  | 'security_center'
+  | 'attack'
+  | 'failure'
+  | 'templates'
+  | 'iac'
+  | 'analysis'
+  | 'diff'
+  | 'neo4j'
+  | 'group_by_host'
+  | 'bp_stack'
+  | 'bp_logical'
+  | 'bp_misconfigs'
+  | 'bp_iac'
+  | 'bp_sync';
+
+export interface AiActionItem {
+  kind: 'add_component' | 'update_component' | 'delete_component' | 'remove_component' | 'add_relationship' | 'harden' | string;
+  target: string;
+  summary: string;
+}
+
+export interface AiAssistRequest {
+  model: InfraModel;
+  prompt: string;
+  selected_component_id?: string | null;
+  active_context?: string | null;
+  active_group?: string | null;
+  provider: AiProvider;
+  api_key?: string | null;
+  base_url?: string | null;
+  llm_model?: string | null;
+}
+
+export interface AiAssistResult {
+  provider: AiProvider;
+  reply: string;
+  actions: AiActionItem[];
+  model: InfraModel;
+}
+
+export interface AiResolveManualRequest {
+  target_kind: 'component' | 'misconfig';
+  type_key: string;
+  label: string;
+  category?: string | null;
+  version?: string | null;
+  misconfig_code?: string | null;
+  misconfig_title?: string | null;
+  source_ref?: string | null;
+  broken_url?: string | null;
+  provider: AiProvider;
+  api_key?: string | null;
+  base_url?: string | null;
+  llm_model?: string | null;
+}
+
+export interface ManualSupplementarySource {
+  label: string;
+  url: string;
+}
+
+export interface AiResolveManualResult {
+  provider: AiProvider;
+  url: string;
+  title: string;
+  note: string;
+  supplementary_sources?: ManualSupplementarySource[];
+}
+
+// ================= Security & Threat Modeling Types =================
+
+export type StrideCategory = 'S' | 'T' | 'R' | 'I' | 'D' | 'E';
+export type ThreatScopeKind =
+  | 'component'
+  | 'relationship'
+  | 'data_flow'
+  | 'trust_boundary'
+  | 'architecture_fragment';
+export type FindingStatus =
+  | 'potential'
+  | 'needs_verification'
+  | 'confirmed'
+  | 'mitigated'
+  | 'accepted_risk';
+export type ControlStatus =
+  | 'implemented'
+  | 'partial'
+  | 'planned'
+  | 'missing'
+  | 'unknown'
+  | 'not_applicable';
+export type ControlScopeKind = 'component' | 'relationship' | 'trust_boundary' | 'twin';
+export type TrustBoundaryType =
+  | 'internet_dmz'
+  | 'app_internal'
+  | 'data_restricted'
+  | 'management'
+  | 'blueprint_isolation'
+  | 'custom';
+export type RecommendationStatus = 'open' | 'in_progress' | 'verified' | 'dismissed';
+export type EvidenceType =
+  | 'manual_note'
+  | 'config_extract'
+  | 'discovery_output'
+  | 'ticket_ref'
+  | 'audit_artifact';
+export type VerificationTestMethod =
+  | 'config_audit'
+  | 'automated_scan'
+  | 'pentest'
+  | 'architecture_review'
+  | 'gameday';
+export type VerificationTestStatus = 'not_run' | 'passed' | 'failed' | 'blocked';
+export type ReportExportFormat = 'markdown' | 'html' | 'json' | 'csv';
+export type ThreatDiagramView =
+  | 'threat_map'
+  | 'risk_heatmap'
+  | 'dfd'
+  | 'attack_path'
+  | 'controls_map';
+
+export interface SecurityCatalogMeta {
+  version: string;
+  checksum_sha256: string;
+  loaded_at: string | null;
+  threat_count: number;
+  control_count: number;
+  rule_count: number;
+  notes: string;
+}
+
+export interface ThreatDefinitionItem {
+  id: string;
+  version: number;
+  catalog_version: string | null;
+  stride_category: StrideCategory;
+  title: string;
+  description: string;
+  scope_kinds: ThreatScopeKind[];
+  default_likelihood: number;
+  default_impact: number;
+  mappings: Record<string, string[]>;
+  is_custom: boolean;
+}
+
+export interface ControlDefinitionItem {
+  id: string;
+  version: number;
+  catalog_version: string | null;
+  title: string;
+  description: string;
+  control_type: string;
+  layer: string;
+  mitigates_threats: string[];
+  mappings: Record<string, string[]>;
+  verification_criteria: string[];
+  effort_level: 'low' | 'medium' | 'high';
+  estimated_cost_pln: number;
+  risk_reduction_weight: number;
+  is_custom: boolean;
+}
+
+export interface ThreatRuleItem {
+  id: string;
+  version: number;
+  catalog_version: string | null;
+  threat_id: string;
+  scope_kind: ThreatScopeKind;
+  title: string;
+  description: string;
+  enabled: boolean;
+  target_selector: Record<string, unknown>;
+  required_inputs: { field: string; label?: string }[];
+  mitigating_control_ids: string[];
+  likelihood_base: number;
+  impact_base: number;
+  is_custom: boolean;
+}
+
+export interface SecurityCatalogResponse {
+  catalog: SecurityCatalogMeta;
+  stride_labels: Record<StrideCategory, string>;
+  threats: ThreatDefinitionItem[];
+  controls: ControlDefinitionItem[];
+  rules: ThreatRuleItem[];
+}
+
+export interface ThreatAssessmentSummaryMetrics {
+  total_findings: number;
+  active_findings: number;
+  internal_resource_findings: number;
+  by_status: Record<FindingStatus, number>;
+  by_stride: Record<StrideCategory, number>;
+  by_severity: Record<SeverityLevel, number>;
+  by_scope: Record<string, number>;
+  total_inherent_risk: number;
+  total_residual_risk: number;
+  avg_inherent_risk: number;
+  avg_residual_risk: number;
+  risk_reduction_pct: number;
+  trust_boundary_count: number;
+  control_stats: Record<string, number>;
+  control_coverage_pct: number;
+}
+
+export interface ThreatAssessmentHeader {
+  id: string;
+  twin_id: string;
+  model_revision: number;
+  snapshot_id: string | null;
+  catalog_version: string;
+  catalog_checksum: string;
+  engine_version: string;
+  input_hash_sha256: string;
+  scope: Record<string, unknown>;
+  summary: ThreatAssessmentSummaryMetrics;
+  created_at: string | null;
+  created_by: string;
+}
+
+export interface MatchedControlBrief {
+  control_id: string;
+  code: string;
+  title: string;
+  status: ControlStatus;
+  source: string;
+  effectiveness: number;
+  risk_reduction_weight: number;
+  scope_kind: string;
+  target_id: string | null;
+}
+
+export interface ThreatFindingItem {
+  id: string;
+  assessment_id: string;
+  code: string;
+  stable_fingerprint: string;
+  threat_id: string;
+  threat_title: string;
+  mappings: Record<string, string[]>;
+  rule_id: string | null;
+  rule_version: number;
+  catalog_version: string;
+  stride_category: StrideCategory;
+  stride_label: string;
+  scope_kind: ThreatScopeKind;
+  target_component_id: string | null;
+  target_component_code: string | null;
+  target_component_name: string | null;
+  target_relationship_id: string | null;
+  target_boundary_id: string | null;
+  target_boundary_code: string | null;
+  target_boundary_name: string | null;
+  affected_component_ids: string[];
+  affected_component_codes: string[];
+  is_internal_resource: boolean;
+  parent_component_id: string | null;
+  parent_component_code: string | null;
+  parent_component_name: string | null;
+  status: FindingStatus;
+  status_label: string;
+  likelihood: number;
+  impact: number;
+  inherent_risk_score: number;
+  residual_risk_score: number;
+  severity: SeverityLevel;
+  title: string;
+  rationale: string;
+  evaluated_inputs: Record<string, unknown>;
+  missing_inputs: { field: string; label?: string; reason?: string }[];
+  matched_controls: MatchedControlBrief[];
+  data_sources: string[];
+  triage_note: string;
+  triage_updated_by: string | null;
+  triage_updated_at: string | null;
+  manual_override: boolean;
+  ai_interpretation: string | null;
+  evidence_count: number;
+  verification_test_count: number;
+}
+
+export interface SecurityRecommendationItem {
+  id: string;
+  assessment_id: string;
+  code: string;
+  title: string;
+  rationale: string;
+  remediation_steps: string[];
+  related_finding_ids: string[];
+  related_finding_codes: string[];
+  related_threat_ids: string[];
+  recommended_control_id: string | null;
+  recommended_control_title: string | null;
+  target_component_ids: string[];
+  target_component_codes: string[];
+  priority: SeverityLevel;
+  expected_effect: string;
+  risk_reduction_pct: number;
+  effort_level: string;
+  estimated_cost_pln: number;
+  verification_criteria: string[];
+  status: RecommendationStatus;
+  updated_at: string | null;
+}
+
+export interface SecurityControlInstanceItem {
+  id: string;
+  code: string;
+  control_id: string;
+  control_title: string;
+  control_type?: string;
+  layer?: string;
+  effort_level?: string;
+  estimated_cost_pln?: number;
+  risk_reduction_weight?: number;
+  scope_kind: ControlScopeKind;
+  target_id: string | null;
+  target_code?: string | null;
+  target_name?: string | null;
+  status: ControlStatus;
+  source: string;
+  source_detail: string;
+  effectiveness: number;
+  notes: string;
+  updated_at?: string | null;
+}
+
+export interface TrustBoundaryItem {
+  id: string;
+  code: string;
+  name: string;
+  boundary_type: TrustBoundaryType;
+  zone_key: string | null;
+  member_component_ids: string[];
+  member_component_codes?: string[];
+  description: string;
+  auto_derived: boolean;
+  finding_codes?: string[];
+  controls?: SecurityControlInstanceItem[];
+}
+
+export interface SecurityEvidenceItem {
+  id: string;
+  finding_id: string | null;
+  control_instance_id: string | null;
+  component_id: string | null;
+  component_code?: string | null;
+  evidence_type: EvidenceType;
+  title: string;
+  source: string;
+  reference_url: string;
+  content_excerpt: string;
+  collected_by: string;
+  collected_at: string | null;
+}
+
+export interface SecurityVerificationTestItem {
+  id: string;
+  recommendation_id: string | null;
+  finding_id: string | null;
+  control_instance_id: string | null;
+  title: string;
+  test_method: VerificationTestMethod;
+  expected_result: string;
+  status: VerificationTestStatus;
+  result_notes: string;
+  executed_by: string | null;
+  executed_at: string | null;
+  created_at: string | null;
+}
+
+export interface ThreatAssessmentDetail {
+  assessment: ThreatAssessmentHeader;
+  component_codes: Record<string, string>;
+  boundaries: TrustBoundaryItem[];
+  findings: ThreatFindingItem[];
+  recommendations: SecurityRecommendationItem[];
+  controls: SecurityControlInstanceItem[];
+  evidences: SecurityEvidenceItem[];
+  verification_tests: SecurityVerificationTestItem[];
+}
+
+export interface ThreatDiagramNode {
+  id: string;
+  code: string;
+  name: string;
+  type_key: string;
+  type_label: string;
+  category: string;
+  is_internal: boolean;
+  parent_id: string | null;
+  parent_code: string | null;
+  boundary_id: string | null;
+  boundary_code: string | null;
+  boundary_type: string | null;
+  exposed_public: boolean;
+  data_classification: string | null;
+  layout: { x?: number; y?: number };
+  finding_codes: string[];
+  child_finding_codes: string[];
+  active_finding_count: number;
+  confirmed_count: number;
+  needs_verification_count: number;
+  mitigated_count: number;
+  stride_categories: StrideCategory[];
+  inherent_risk_max: number;
+  residual_risk_max: number;
+  inherent_risk_sum: number;
+  residual_risk_sum: number;
+  risk_severity: SeverityLevel;
+  controls: SecurityControlInstanceItem[];
+  implemented_controls_count: number;
+  missing_controls_count: number;
+}
+
+export interface ThreatDiagramEdge {
+  id: string;
+  source: string;
+  target: string;
+  source_code: string;
+  target_code: string;
+  type_key: string;
+  crosses_boundary: boolean;
+  source_boundary_code: string | null;
+  target_boundary_code: string | null;
+  cross_blueprint: boolean;
+  tls_state: 'encrypted' | 'plaintext' | 'unknown';
+  auth_state: 'authenticated' | 'unauthenticated' | 'unknown';
+  data_classification: string;
+  functions: string[];
+  finding_codes: string[];
+  active_finding_count: number;
+  controls: SecurityControlInstanceItem[];
+}
+
+export interface ThreatAttackPath {
+  id: string;
+  entry_component_id: string;
+  entry_code: string;
+  target_component_id: string;
+  target_code: string;
+  target_name: string;
+  node_ids: string[];
+  node_codes: string[];
+  edge_ids: string[];
+  hop_count: number;
+  finding_codes: string[];
+  path_risk_score: number;
+}
+
+export interface ThreatDiagramPayload {
+  assessment_id: string;
+  model_revision: number;
+  catalog_version: string;
+  nodes: ThreatDiagramNode[];
+  edges: ThreatDiagramEdge[];
+  boundaries: TrustBoundaryItem[];
+  attack_paths: ThreatAttackPath[];
+  mermaid: string;
+}
+
+export interface SecurityDiffResponse {
+  base: {
+    id: string;
+    model_revision: number;
+    catalog_version: string;
+    created_at: string | null;
+    summary: ThreatAssessmentSummaryMetrics;
+  };
+  target: {
+    id: string;
+    model_revision: number;
+    catalog_version: string;
+    created_at: string | null;
+    summary: ThreatAssessmentSummaryMetrics;
+  };
+  deltas: {
+    total_findings_delta: number;
+    active_findings_delta: number;
+    residual_risk_delta: number;
+    control_coverage_delta: number;
+  };
+  added_findings: {
+    code: string;
+    title: string;
+    stride_category: StrideCategory;
+    status: FindingStatus;
+    severity: SeverityLevel;
+    residual_risk_score: number;
+    scope_kind: string;
+  }[];
+  removed_findings: {
+    code: string;
+    title: string;
+    stride_category: StrideCategory;
+    previous_status: FindingStatus;
+    previous_severity: SeverityLevel;
+    previous_residual_risk: number;
+    scope_kind: string;
+  }[];
+  changed_findings: {
+    code: string;
+    title: string;
+    stride_category: StrideCategory;
+    before_status: FindingStatus;
+    after_status: FindingStatus;
+    before_severity: SeverityLevel;
+    after_severity: SeverityLevel;
+    before_residual_risk: number;
+    after_residual_risk: number;
+    risk_delta: number;
+  }[];
+  unchanged_count: number;
+}
+
+export interface WhatIfSimulationResponse {
+  assessment_id: string;
+  overrides_applied: {
+    control_id: string;
+    scope_kind: ControlScopeKind;
+    target_id?: string | null;
+    status: ControlStatus;
+    effectiveness: number;
+  }[];
+  before_summary: ThreatAssessmentSummaryMetrics;
+  after_summary: ThreatAssessmentSummaryMetrics;
+  risk_saved_total: number;
+  risk_saved_pct: number;
+  estimated_cost_pln: number;
+  effort_breakdown: Record<string, number>;
+  risk_reduction_per_1000_pln: number;
+  impacted_findings: {
+    code: string;
+    title: string;
+    before_status: FindingStatus;
+    after_status: FindingStatus;
+    before_residual_risk: number;
+    after_residual_risk: number;
+    risk_saved: number;
+  }[];
+}
+
+export interface SecurityReportItem {
+  id: string;
+  twin_id: string;
+  assessment_id: string;
+  title: string;
+  environment_name: string;
+  model_revision: number;
+  export_format: ReportExportFormat;
+  sections: string[];
+  scope: Record<string, unknown>;
+  created_at: string | null;
+  content_length: number;
+  content?: string;
+}
+
+// ================= Documentation Manuals Database =================
+
+export type ManualHealthStatus = 'unchecked' | 'ok' | 'broken' | 'warning' | 'search_fallback';
+
+export interface ManualRecordItem {
+  id: string;
+  target_kind: 'component' | 'misconfig';
+  target_key: string;
+  product_key: string;
+  label: string;
+  category: string;
+  doc_url: string;
+  default_doc_url: string;
+  is_custom: boolean;
+  is_search_fallback: boolean;
+  source: string;
+  health_status: ManualHealthStatus;
+  http_status: number | null;
+  last_checked_at: string | null;
+  notes: string;
+  updated_at: string | null;
+}
+
+export interface ManualListResponse {
+  stats: {
+    total: number;
+    components: number;
+    misconfigs: number;
+    custom: number;
+    ok: number;
+    broken: number;
+    search_fallback: number;
+    unchecked: number;
+    categories: string[];
+  };
+  items: ManualRecordItem[];
+}
+
+export interface ManualHealthCheckResponse {
+  summary: {
+    checked: number;
+    ok: number;
+    broken: number;
+    warning: number;
+    search_fallback: number;
+  };
+  items: ManualRecordItem[];
+}
+
+export interface BulkManualAiResolveResponse {
+  dry_run: boolean;
+  provider: AiProvider;
+  processed: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+  results: {
+    id: string;
+    label: string;
+    before_url: string;
+    after_url: string;
+    changed: boolean;
+    note: string;
+    expected_updated_at?: string;
+    supplementary_sources?: ManualSupplementarySource[];
+    error: string | null;
+  }[];
+}
+
+export interface ApplyManualAiUpdates {
+  provider: AiProvider;
+  changes: {
+    id: string;
+    expected_updated_at: string;
+    before_url: string;
+    after_url: string;
+    note: string;
+  }[];
+}

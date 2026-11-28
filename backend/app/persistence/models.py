@@ -1,0 +1,613 @@
+"""SQLAlchemy ORM models for InfraTwin (PostgreSQL source of truth)."""
+from datetime import datetime, timezone
+from uuid import uuid4
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+from app.persistence.db import Base
+
+JSONType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def uid() -> str:
+    return str(uuid4())
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+
+
+class Environment(Base):
+    __tablename__ = "environments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+
+class Twin(Base):
+    __tablename__ = "digital_twins"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    environment_id: Mapped[str] = mapped_column(
+        ForeignKey("environments.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    graph_revision: Mapped[int] = mapped_column(Integer, default=-1)
+
+    __table_args__ = (UniqueConstraint("environment_id", "name"),)
+
+
+class ProxmoxObservation(Base):
+    __tablename__ = "proxmox_observations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(ForeignKey("digital_twins.id", ondelete="CASCADE"))
+    # Saving a model replaces its component rows. Keep the observation attached to the stable scope ID.
+    scope_id: Mapped[str] = mapped_column(String(80))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    model_revision: Mapped[int] = mapped_column(Integer)
+    mode: Mapped[str] = mapped_column(String(16))
+    source_host: Mapped[str | None] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(16))
+    resource_count: Mapped[int] = mapped_column(Integer)
+    warnings: Mapped[list] = mapped_column(JSONType)
+    payload: Mapped[dict] = mapped_column(JSONType)
+
+    __table_args__ = (Index("ix_proxmox_observations_scope", "twin_id", "scope_id", "captured_at"),)
+
+
+class ComponentType(Base):
+    __tablename__ = "component_types"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label: Mapped[str] = mapped_column(String(120))
+    category: Mapped[str] = mapped_column(String(60))
+    schema: Mapped[dict] = mapped_column(JSONType)
+    resource_role: Mapped[str] = mapped_column(String(20), default="consumer")
+    presentation_scope: Mapped[str] = mapped_column(String(20), default="main_graph")
+    blueprint_domain: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    hierarchy_rules: Mapped[dict] = mapped_column(JSONType, default=dict)
+
+
+class RelationshipType(Base):
+    __tablename__ = "relationship_types"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    label: Mapped[str] = mapped_column(String(120))
+    schema: Mapped[dict] = mapped_column(JSONType)
+
+
+class Component(Base):
+    __tablename__ = "components"
+
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    type_key: Mapped[str] = mapped_column(String(100))
+    type_version: Mapped[int] = mapped_column(Integer)
+    parent_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    properties: Mapped[dict] = mapped_column(JSONType)
+    layout: Mapped[dict] = mapped_column(JSONType)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["type_key", "type_version"],
+            ["component_types.key", "component_types.version"],
+        ),
+        ForeignKeyConstraint(
+            ["twin_id", "parent_id"],
+            ["components.twin_id", "components.id"],
+            ondelete="CASCADE",
+            name="fk_components_parent",
+        ),
+        Index(
+            "uq_components_root_name",
+            "twin_id",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NULL"),
+            sqlite_where=text("parent_id IS NULL"),
+        ),
+        Index(
+            "uq_components_child_name",
+            "twin_id",
+            "parent_id",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NOT NULL"),
+            sqlite_where=text("parent_id IS NOT NULL"),
+        ),
+    )
+
+
+class Relationship(Base):
+    __tablename__ = "relationships"
+
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    source: Mapped[str] = mapped_column(String(80))
+    target: Mapped[str] = mapped_column(String(80))
+    type_key: Mapped[str] = mapped_column(ForeignKey("relationship_types.key"))
+    properties: Mapped[dict] = mapped_column(JSONType)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["twin_id", "source"],
+            ["components.twin_id", "components.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["twin_id", "target"],
+            ["components.twin_id", "components.id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("twin_id", "source", "target", "type_key"),
+    )
+
+
+class Snapshot(Base):
+    __tablename__ = "snapshots"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    revision: Mapped[int] = mapped_column(Integer)
+    model: Mapped[dict] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class Outbox(Base):
+    __tablename__ = "outbox_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    twin_id: Mapped[str] = mapped_column(String(36), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class Vulnerability(Base):
+    __tablename__ = "vulnerabilities"
+
+    cve_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sources: Mapped[list] = mapped_column(JSONType, default=list)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    product_key: Mapped[str] = mapped_column(String(100), index=True)
+    vendor: Mapped[str] = mapped_column(String(120), default="")
+    product_name: Mapped[str] = mapped_column(String(120), default="")
+    affected_versions: Mapped[str] = mapped_column(String(255), default="*")
+    cvss_score: Mapped[float] = mapped_column(Float, default=5.0)
+    severity: Mapped[str] = mapped_column(String(20), index=True, default="MEDIUM")
+    attack_vector: Mapped[str] = mapped_column(String(30), default="NETWORK")
+    exploit_maturity: Mapped[str] = mapped_column(String(30), default="poc_public")
+    cisa_kev: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    ransomware_use: Mapped[bool] = mapped_column(Boolean, default=False)
+    cwe_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    impact_types: Mapped[list] = mapped_column(JSONType, default=list)
+    remediation: Mapped[str] = mapped_column(Text, default="")
+    references: Mapped[list] = mapped_column(JSONType, default=list)
+    published_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class VulnerabilitySyncRun(Base):
+    __tablename__ = "vulnerability_sync_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="completed")
+    sources_requested: Mapped[list] = mapped_column(JSONType, default=list)
+    source_stats: Mapped[dict] = mapped_column(JSONType, default=dict)
+    total_upserted: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[list] = mapped_column(JSONType, default=list)
+
+
+class Misconfiguration(Base):
+    __tablename__ = "misconfigurations"
+
+    code: Mapped[str] = mapped_column(String(80), primary_key=True)
+    product_key: Mapped[str] = mapped_column(String(100), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    severity: Mapped[str] = mapped_column(String(20), index=True, default="HIGH")
+    area: Mapped[str] = mapped_column(String(80), index=True, default="Konfiguracja")
+    source_ref: Mapped[str] = mapped_column(String(200), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    remediation: Mapped[str] = mapped_column(Text, default="")
+    exploit_bonus: Mapped[float] = mapped_column(Float, default=0.25)
+    impact_types: Mapped[list] = mapped_column(JSONType, default=list)
+    auto_hint: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    doc_url: Mapped[str] = mapped_column(String(1000), default="")
+    is_custom: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+# ================= Security & Threat Modeling Entities =================
+
+
+class SecurityCatalogVersion(Base):
+    __tablename__ = "security_catalog_versions"
+
+    version: Mapped[str] = mapped_column(String(40), primary_key=True)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), default="")
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    threat_count: Mapped[int] = mapped_column(Integer, default=0)
+    control_count: Mapped[int] = mapped_column(Integer, default=0)
+    rule_count: Mapped[int] = mapped_column(Integer, default=0)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class ThreatDefinition(Base):
+    __tablename__ = "threat_definitions"
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    catalog_version: Mapped[str | None] = mapped_column(
+        ForeignKey("security_catalog_versions.version", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    stride_category: Mapped[str] = mapped_column(String(20), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    scope_kinds: Mapped[list] = mapped_column(JSONType, default=list)
+    default_likelihood: Mapped[int] = mapped_column(Integer, default=3)
+    default_impact: Mapped[int] = mapped_column(Integer, default=3)
+    mappings: Mapped[dict] = mapped_column(JSONType, default=dict)
+    is_custom: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ControlDefinition(Base):
+    __tablename__ = "control_definitions"
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    catalog_version: Mapped[str | None] = mapped_column(
+        ForeignKey("security_catalog_versions.version", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    control_type: Mapped[str] = mapped_column(String(30), default="preventive")
+    layer: Mapped[str] = mapped_column(String(30), default="application")
+    mitigates_threats: Mapped[list] = mapped_column(JSONType, default=list)
+    mappings: Mapped[dict] = mapped_column(JSONType, default=dict)
+    property_signals: Mapped[dict] = mapped_column(JSONType, default=dict)
+    verification_criteria: Mapped[list] = mapped_column(JSONType, default=list)
+    effort_level: Mapped[str] = mapped_column(String(20), default="medium")
+    estimated_cost_pln: Mapped[float] = mapped_column(Float, default=0.0)
+    risk_reduction_weight: Mapped[float] = mapped_column(Float, default=0.35)
+    is_custom: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ThreatRule(Base):
+    __tablename__ = "threat_rules"
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    catalog_version: Mapped[str | None] = mapped_column(
+        ForeignKey("security_catalog_versions.version", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    threat_id: Mapped[str] = mapped_column(
+        ForeignKey("threat_definitions.id", ondelete="CASCADE"), index=True
+    )
+    scope_kind: Mapped[str] = mapped_column(String(40), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    target_selector: Mapped[dict] = mapped_column(JSONType, default=dict)
+    required_inputs: Mapped[list] = mapped_column(JSONType, default=list)
+    trigger_conditions: Mapped[dict] = mapped_column(JSONType, default=dict)
+    mitigating_control_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    recommendation_template: Mapped[dict] = mapped_column(JSONType, default=dict)
+    likelihood_base: Mapped[int] = mapped_column(Integer, default=3)
+    impact_base: Mapped[int] = mapped_column(Integer, default=3)
+    is_custom: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SecurityDiagramCode(Base):
+    __tablename__ = "security_diagram_codes"
+
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity_kind: Mapped[str] = mapped_column(String(40), primary_key=True)
+    stable_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    seq_num: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("twin_id", "entity_kind", "code", name="uq_sec_diagram_code"),
+    )
+
+
+class TrustBoundary(Base):
+    __tablename__ = "trust_boundaries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    boundary_type: Mapped[str] = mapped_column(String(40), default="custom")
+    zone_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    member_component_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    description: Mapped[str] = mapped_column(Text, default="")
+    auto_derived: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SecurityControlInstance(Base):
+    __tablename__ = "security_control_instances"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    control_id: Mapped[str] = mapped_column(
+        ForeignKey("control_definitions.id", ondelete="CASCADE"), index=True
+    )
+    scope_kind: Mapped[str] = mapped_column(String(40), default="component")
+    target_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="unknown", index=True)
+    source: Mapped[str] = mapped_column(String(40), default="manual")
+    source_detail: Mapped[str] = mapped_column(Text, default="")
+    effectiveness: Mapped[float] = mapped_column(Float, default=0.8)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ThreatAssessment(Base):
+    __tablename__ = "threat_assessments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    model_revision: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("snapshots.id", ondelete="SET NULL"), nullable=True
+    )
+    catalog_version: Mapped[str] = mapped_column(String(40), default="1.0.0")
+    catalog_checksum: Mapped[str] = mapped_column(String(64), default="")
+    engine_version: Mapped[str] = mapped_column(String(32), default="1.0.0")
+    input_hash_sha256: Mapped[str] = mapped_column(String(64), default="")
+    scope_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    summary_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+
+
+class ThreatFinding(Base):
+    __tablename__ = "threat_findings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    assessment_id: Mapped[str] = mapped_column(
+        ForeignKey("threat_assessments.id", ondelete="CASCADE"), index=True
+    )
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    model_revision: Mapped[int] = mapped_column(Integer, default=0)
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    stable_fingerprint: Mapped[str] = mapped_column(String(255), index=True)
+    threat_id: Mapped[str] = mapped_column(
+        ForeignKey("threat_definitions.id", ondelete="CASCADE"), index=True
+    )
+    rule_id: Mapped[str | None] = mapped_column(
+        ForeignKey("threat_rules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    stride_category: Mapped[str] = mapped_column(String(20), index=True)
+    scope_kind: Mapped[str] = mapped_column(String(40), index=True)
+    target_component_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    target_relationship_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    target_boundary_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    affected_component_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    is_internal_resource: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    parent_component_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="potential", index=True)
+    likelihood: Mapped[int] = mapped_column(Integer, default=3)
+    impact: Mapped[int] = mapped_column(Integer, default=3)
+    inherent_risk_score: Mapped[float] = mapped_column(Float, default=9.0)
+    residual_risk_score: Mapped[float] = mapped_column(Float, default=9.0)
+    severity: Mapped[str] = mapped_column(String(20), default="MEDIUM", index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    catalog_version: Mapped[str] = mapped_column(String(40), default="1.0.0")
+    rule_version: Mapped[int] = mapped_column(Integer, default=1)
+    evaluated_inputs: Mapped[dict] = mapped_column(JSONType, default=dict)
+    missing_inputs: Mapped[list] = mapped_column(JSONType, default=list)
+    matched_controls: Mapped[list] = mapped_column(JSONType, default=list)
+    data_sources: Mapped[list] = mapped_column(JSONType, default=list)
+    triage_note: Mapped[str] = mapped_column(Text, default="")
+    triage_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    triage_updated_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    manual_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    ai_interpretation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SecurityRecommendation(Base):
+    __tablename__ = "security_recommendations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    assessment_id: Mapped[str] = mapped_column(
+        ForeignKey("threat_assessments.id", ondelete="CASCADE"), index=True
+    )
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    stable_key: Mapped[str] = mapped_column(String(255), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    remediation_steps: Mapped[list] = mapped_column(JSONType, default=list)
+    related_finding_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    related_finding_codes: Mapped[list] = mapped_column(JSONType, default=list)
+    related_threat_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    recommended_control_id: Mapped[str | None] = mapped_column(
+        ForeignKey("control_definitions.id", ondelete="SET NULL"), nullable=True
+    )
+    target_component_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    priority: Mapped[str] = mapped_column(String(20), default="MEDIUM", index=True)
+    expected_effect: Mapped[str] = mapped_column(Text, default="")
+    risk_reduction_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    effort_level: Mapped[str] = mapped_column(String(20), default="medium")
+    estimated_cost_pln: Mapped[float] = mapped_column(Float, default=0.0)
+    verification_criteria: Mapped[list] = mapped_column(JSONType, default=list)
+    status: Mapped[str] = mapped_column(String(30), default="open", index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SecurityEvidence(Base):
+    __tablename__ = "security_evidences"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    finding_id: Mapped[str | None] = mapped_column(
+        ForeignKey("threat_findings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    control_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("security_control_instances.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    component_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    evidence_type: Mapped[str] = mapped_column(String(40), default="manual_note")
+    title: Mapped[str] = mapped_column(String(240))
+    source: Mapped[str] = mapped_column(String(120), default="manual")
+    reference_url: Mapped[str] = mapped_column(String(1000), default="")
+    content_excerpt: Mapped[str] = mapped_column(Text, default="")
+    collected_by: Mapped[str] = mapped_column(String(80), default="user")
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SecurityVerificationTest(Base):
+    __tablename__ = "security_verification_tests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    recommendation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("security_recommendations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    finding_id: Mapped[str | None] = mapped_column(
+        ForeignKey("threat_findings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    control_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("security_control_instances.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(240))
+    test_method: Mapped[str] = mapped_column(String(40), default="config_audit")
+    expected_result: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="not_run", index=True)
+    result_notes: Mapped[str] = mapped_column(Text, default="")
+    executed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SecurityReport(Base):
+    __tablename__ = "security_reports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    twin_id: Mapped[str] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="CASCADE"), index=True
+    )
+    assessment_id: Mapped[str] = mapped_column(
+        ForeignKey("threat_assessments.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(240))
+    environment_name: Mapped[str] = mapped_column(String(120), default="")
+    model_revision: Mapped[int] = mapped_column(Integer, default=0)
+    export_format: Mapped[str] = mapped_column(String(20), default="markdown")
+    sections: Mapped[list] = mapped_column(JSONType, default=list)
+    scope: Mapped[dict] = mapped_column(JSONType, default=dict)
+    content: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DocumentationManual(Base):
+    __tablename__ = "documentation_manuals"
+
+    id: Mapped[str] = mapped_column(String(140), primary_key=True)
+    target_kind: Mapped[str] = mapped_column(String(20), index=True)
+    target_key: Mapped[str] = mapped_column(String(100), index=True)
+    product_key: Mapped[str] = mapped_column(String(100), index=True, default="")
+    label: Mapped[str] = mapped_column(String(240))
+    category: Mapped[str] = mapped_column(String(80), index=True, default="")
+    doc_url: Mapped[str] = mapped_column(String(1000), default="")
+    default_doc_url: Mapped[str] = mapped_column(String(1000), default="")
+    is_custom: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    source: Mapped[str] = mapped_column(String(40), default="catalog")
+    health_status: Mapped[str] = mapped_column(String(30), default="unchecked", index=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

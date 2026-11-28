@@ -1,0 +1,147 @@
+# External YAML Component Registry definitions (automatically loaded on startup)
+- key: prometheus
+  version: 1
+  label: Prometheus
+  category: Observability
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version:
+        type: string
+        title: Wersja
+        x-profile: identity
+      description:
+        type: string
+        title: Opis
+        x-profile: identity
+      cpu_cores:
+        type: integer
+        title: vCPU
+        minimum: 0
+        x-profile: resource
+      memory_gb:
+        type: number
+        title: RAM
+        minimum: 0
+        x-unit: GB
+        x-profile: resource
+      storage_gb:
+        type: number
+        title: Przestrzeń TSDB
+        minimum: 0
+        x-unit: GB
+        x-profile: resource
+      retention_days:
+        type: integer
+        title: Retencja metryk
+        minimum: 1
+        default: 15
+        x-unit: dni
+        x-profile: configuration
+      monthly_cost_pln:
+        type: number
+        title: Bezpośredni koszt miesięczny
+        minimum: 0
+        x-unit: PLN
+        x-profile: economic
+      setup_cost_pln:
+        type: number
+        title: Koszt jednorazowy (CAPEX)
+        minimum: 0
+        x-unit: PLN
+        x-profile: economic
+
+- key: grafana
+  version: 1
+  label: Grafana
+  category: Observability
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version:
+        type: string
+        title: Wersja
+        x-profile: identity
+      description:
+        type: string
+        title: Opis
+        x-profile: identity
+      cpu_cores:
+        type: integer
+        title: vCPU
+        minimum: 0
+        x-profile: resource
+      memory_gb:
+        type: number
+        title: RAM
+        minimum: 0
+        x-unit: GB
+        x-profile: resource
+      monthly_cost_pln:
+        type: number
+        title: Bezpośredni koszt miesięczny
+        minimum: 0
+        x-unit: PLN
+        x-profile: economic
+      setup_cost_pln:
+        type: number
+        title: Koszt jednorazowy (CAPEX)
+        minimum: 0
+        x-unit: PLN
+        x-profile: economic
+
+- key: zabbix
+  version: 1
+  label: Zabbix
+  category: Observability
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version:
+        type: string
+        title: Wersja
+        x-profile: identity
+      description:
+        type: string
+        title: Opis
+        x-profile: identity
+      cpu_cores:
+        type: integer
+        title: vCPU
+        minimum: 0
+        x-profile: resource
+      memory_gb:
+        type: number
+        title: RAM
+        minimum: 0
+        x-unit: GB
+        x-profile: resource
+      storage_gb:
+        type: number
+        title: Przestrzeń dyskowa
+        minimum: 0
+        x-unit: GB
+        x-profile: resource
+      monitored_hosts:
+        type: integer
+        title: Monitorowane hosty
+        minimum: 0
+        x-profile: workload
+      monthly_cost_pln:
+        type: number
+        title: Bezpośredni koszt miesięczny
+        minimum: 0
+        x-unit: PLN
+        x-profile: economic
+      setup_cost_pln:
+        type: number
+        title: Koszt jednorazowy (CAPEX)
+        minimum: 0
+        x-unit: PLN
+        x-profile: economic

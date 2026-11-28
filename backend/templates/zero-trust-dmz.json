@@ -1,0 +1,94 @@
+{
+  "key": "zero-trust-dmz",
+  "name": "Utwardzona Architektura Zero-Trust / DMZ (WAF + PAN-OS + Keycloak MFA + Vault + Wazuh)",
+  "category": "Security",
+  "description": "Referencyjny utwardzony zestaw obronny (blokuje typowe ataki brzegowe): Cloudflare WAF, Palo Alto PAN-OS 11.2, Keycloak 26 MFA, HashiCorp Vault, załatane API + szyfrowany PostgreSQL 17.4 i Wazuh SIEM.",
+  "model": {
+    "schema_version": "0.1",
+    "components": [
+      {
+        "id": "zt-cf",
+        "name": "cloudflare-edge-waf",
+        "type_key": "cloudflare_waf",
+        "type_version": 1,
+        "properties": { "version": "Enterprise", "bandwidth_mbps": 100000, "tls_enabled": true, "exposed_public": true, "waf_protected": true, "patch_level": "up_to_date", "network_zone": "public_dmz", "monthly_cost_pln": 3500 },
+        "layout": { "x": 340, "y": 30 }
+      },
+      {
+        "id": "zt-fw",
+        "name": "panos-ngfw",
+        "type_key": "paloalto_panos",
+        "type_version": 1,
+        "properties": { "version": "11.2.4", "cpu_cores": 8, "memory_gb": 32, "bandwidth_mbps": 10000, "tls_enabled": true, "waf_protected": true, "mfa_enabled": true, "patch_level": "up_to_date", "network_zone": "public_dmz", "monthly_cost_pln": 2200 },
+        "layout": { "x": 340, "y": 170 }
+      },
+      {
+        "id": "zt-iam",
+        "name": "keycloak-mfa",
+        "type_key": "keycloak",
+        "type_version": 1,
+        "properties": { "version": "26.0.7", "cpu_cores": 4, "memory_gb": 8, "replica_count": 2, "tls_enabled": true, "auth_required": true, "mfa_enabled": true, "patch_level": "up_to_date", "network_zone": "app_internal" },
+        "layout": { "x": 640, "y": 170 }
+      },
+      {
+        "id": "zt-api",
+        "name": "core-api-hardened",
+        "type_key": "fastapi",
+        "type_version": 1,
+        "properties": { "version": "0.115.8", "cpu_cores": 4, "memory_gb": 8, "replica_count": 3, "tls_enabled": true, "auth_required": true, "mfa_enabled": true, "waf_protected": true, "patch_level": "up_to_date", "network_zone": "app_internal" },
+        "layout": { "x": 340, "y": 330 }
+      },
+      {
+        "id": "zt-vault",
+        "name": "hashicorp-vault",
+        "type_key": "hashicorp_vault",
+        "type_version": 1,
+        "properties": { "version": "1.18.3", "cpu_cores": 4, "memory_gb": 8, "replica_count": 3, "tls_enabled": true, "mfa_enabled": true, "encryption_at_rest": true, "patch_level": "up_to_date", "network_zone": "data_restricted" },
+        "layout": { "x": 640, "y": 330 }
+      },
+      {
+        "id": "zt-db",
+        "name": "postgres-encrypted",
+        "type_key": "postgresql",
+        "type_version": 1,
+        "properties": {
+          "version": "17.4",
+          "cpu_cores": 6,
+          "memory_gb": 24,
+          "storage_gb": 500,
+          "backup_enabled": true,
+          "replica_count": 2,
+          "tls_enabled": true,
+          "auth_required": true,
+          "mfa_enabled": true,
+          "encryption_at_rest": true,
+          "patch_level": "up_to_date",
+          "network_zone": "data_restricted",
+          "data_classification": "pii_rodo",
+          "records_count": 200000,
+          "regulatory_regime": "rodo_nis2",
+          "annual_revenue_pln": 50000000
+        },
+        "layout": { "x": 340, "y": 490 }
+      },
+      {
+        "id": "zt-siem",
+        "name": "wazuh-siem-xdr",
+        "type_key": "wazuh",
+        "type_version": 1,
+        "properties": { "version": "4.9.2", "cpu_cores": 8, "memory_gb": 16, "storage_gb": 500, "tls_enabled": true, "patch_level": "up_to_date", "network_zone": "management" },
+        "layout": { "x": 640, "y": 490 }
+      }
+    ],
+    "relationships": [
+      { "id": "zt-1", "source": "zt-fw", "target": "zt-cf", "type_key": "PROTECTED_BY", "properties": {} },
+      { "id": "zt-2", "source": "zt-api", "target": "zt-fw", "type_key": "PROTECTED_BY", "properties": {} },
+      { "id": "zt-3", "source": "zt-fw", "target": "zt-api", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTPS", "port": 443 } },
+      { "id": "zt-4", "source": "zt-api", "target": "zt-iam", "type_key": "REQUIRES", "properties": { "protocol": "HTTPS", "port": 443 } },
+      { "id": "zt-5", "source": "zt-api", "target": "zt-vault", "type_key": "REQUIRES", "properties": { "protocol": "HTTPS", "port": 8200 } },
+      { "id": "zt-6", "source": "zt-api", "target": "zt-db", "type_key": "WRITES_TO", "properties": { "protocol": "TCP", "port": 5432 } },
+      { "id": "zt-7", "source": "zt-api", "target": "zt-siem", "type_key": "MONITORED_BY", "properties": {} },
+      { "id": "zt-8", "source": "zt-db", "target": "zt-siem", "type_key": "MONITORED_BY", "properties": {} }
+    ]
+  }
+}

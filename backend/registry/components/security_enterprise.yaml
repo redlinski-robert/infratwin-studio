@@ -1,0 +1,157 @@
+# Bezpieczeństwo, NGFW, IAM, Secrets Management i XDR/SIEM
+- key: fortigate
+  version: 1
+  label: FortiGate NGFW (Fortinet)
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja FortiOS, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość NGFW, minimum: 0, x-unit: Mbps, x-profile: network }
+      max_tunnels: { type: integer, title: Maks. tuneli VPN, minimum: 0, x-profile: configuration }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: paloalto_panos
+  version: 1
+  label: Palo Alto PAN-OS NGFW
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja PAN-OS, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość Threat Prevention, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: pfsense
+  version: 1
+  label: pfSense / OPNsense Firewall
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: cloudflare_waf
+  version: 1
+  label: Cloudflare WAF / Edge CDN
+  category: Security
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Plan / Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      bandwidth_mbps: { type: number, title: Przepustowość DDoS/Edge, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: wireguard
+  version: 1
+  label: WireGuard VPN
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      max_tunnels: { type: integer, title: Maks. peerów, minimum: 0, x-profile: configuration }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: keycloak
+  version: 1
+  label: Keycloak (IAM / SSO)
+  category: Identity & IAM
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Logowania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba węzłów, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: active_directory
+  version: 1
+  label: Active Directory (DC)
+  category: Identity & IAM
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja AD, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń NTDS, minimum: 0, x-unit: GB, x-profile: resource }
+      replica_count: { type: integer, title: Liczba kontrolerów DC, minimum: 0, default: 2, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: hashicorp_vault
+  version: 1
+  label: HashiCorp Vault (Secrets / KMS)
+  category: Identity & IAM
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Storage Raft, minimum: 0, x-unit: GB, x-profile: resource }
+      replica_count: { type: integer, title: Liczba węzłów klastra, minimum: 0, default: 3, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: wazuh
+  version: 1
+  label: Wazuh (SIEM / XDR)
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Indeks zdarzeń, minimum: 0, x-unit: GB, x-profile: resource }
+      events_per_second: { type: number, title: Zdarzenia/s, minimum: 0, x-unit: EPS, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

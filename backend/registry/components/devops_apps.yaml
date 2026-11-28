@@ -1,0 +1,251 @@
+# DevOps, CI/CD, API Gateway, Hypervisory i popularne stosy aplikacyjne
+- key: gitlab
+  version: 1
+  label: GitLab CE/EE (SCM + CI/CD)
+  category: DevOps & CI/CD
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Repozytoria i artefakty, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: jenkins
+  version: 1
+  label: Jenkins CI/CD
+  category: DevOps & CI/CD
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Workspace / buildy, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: harbor
+  version: 1
+  label: Harbor Container Registry
+  category: DevOps & CI/CD
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Obrazy kontenerów, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: proxmox
+  version: 1
+  label: Proxmox VE Hypervisor
+  category: Compute
+  resource_role: provider
+  blueprint_domain: proxmox
+  hierarchy_rules:
+    allowed_child_types: [physical_server, virtual_machine, proxmox_lxc, proxmox_storage, proxmox_network]
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja PVE, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      location: { type: string, title: Lokalizacja / DC, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Pojemność ZFS/Ceph, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: proxmox_lxc
+  version: 1
+  label: Kontener LXC
+  category: Compute
+  resource_role: provider
+  presentation_scope: both
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Dysk systemowy, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: proxmox_storage
+  version: 1
+  label: Magazyn danych Proxmox
+  category: Storage
+  resource_role: provider
+  presentation_scope: both
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      storage_gb: { type: number, title: Pojemność, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: proxmox_network
+  version: 1
+  label: Sieć SDN Proxmox
+  category: Network
+  resource_role: logical
+  presentation_scope: both
+  schema:
+    type: object
+    additionalProperties: false
+    properties: {}
+
+- key: vmware_esxi
+  version: 1
+  label: VMware ESXi / vSphere
+  category: Compute
+  resource_role: provider
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja ESXi, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      location: { type: string, title: Lokalizacja / DC, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Datastore, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: kong_gateway
+  version: 1
+  label: Kong API Gateway
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: traefik
+  version: 1
+  label: Traefik Proxy / Ingress
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: apache_httpd
+  version: 1
+  label: Apache HTTP Server
+  category: Network
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      bandwidth_mbps: { type: number, title: Przepustowość, minimum: 0, x-unit: Mbps, x-profile: network }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: nextjs
+  version: 1
+  label: Next.js (Full-Stack SSR)
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba instancji, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: spring_boot
+  version: 1
+  label: Java Spring Boot API
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM (JVM), minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba instancji, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: dotnet_api
+  version: 1
+  label: .NET / ASP.NET Core API
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja .NET, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      replica_count: { type: integer, title: Liczba instancji, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: wordpress
+  version: 1
+  label: WordPress CMS
+  category: Application
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Media i wtyczki, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Żądania/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

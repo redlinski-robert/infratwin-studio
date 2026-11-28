@@ -1,0 +1,443 @@
+"""Model integrity validation, custom schema validation, and graph traversal helpers."""
+from collections import defaultdict, deque
+from math import isfinite
+from jsonschema import Draft202012Validator, SchemaError
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.core.security import has_null_byte, validate_safe_http_url
+from app.domain.schemas import DiscoverySource, Model, TypeInput
+from app.persistence.models import ComponentType, RelationshipType
+
+ALLOWED_SCHEMA_ROOT_KEYS = {
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "title",
+    "description",
+}
+ALLOWED_SCHEMA_FIELD_KEYS = {
+    "type",
+    "title",
+    "description",
+    "default",
+    "enum",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "x-unit",
+    "x-profile",
+}
+ALLOWED_SCALAR_TYPES = {"string", "integer", "number", "boolean"}
+NON_NEGATIVE_METRICS = {
+    "cpu_cores",
+    "memory_gb",
+    "storage_gb",
+    "monthly_cost_pln",
+    "setup_cost_pln",
+    "data_size_gb",
+    "monthly_growth_gb",
+}
+
+
+class InvalidModel(ValueError):
+    pass
+
+
+def _all_finite(value) -> bool:
+    if isinstance(value, float) and not isfinite(value):
+        return False
+    if isinstance(value, dict):
+        return all(_all_finite(v) for v in value.values())
+    if isinstance(value, list):
+        return all(_all_finite(v) for v in value)
+    return True
+
+
+def _validate_component_internals(properties: dict, where: str) -> None:
+    """Validate optional Unreal-Blueprint-style `runtime_stack` and `logical_blueprint` payloads."""
+    rs = properties.get("runtime_stack")
+    if rs is not None:
+        if not isinstance(rs, list) or len(rs) > 50:
+            raise InvalidModel(f"{where}: runtime_stack must be a list of at most 50 items")
+        for idx, item in enumerate(rs):
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not isinstance(item.get("key"), str):
+                raise InvalidModel(f"{where}: runtime_stack[{idx}] requires string key and name")
+
+    if "discovery_source" in properties:
+        try:
+            DiscoverySource.model_validate(properties["discovery_source"])
+        except ValidationError as exc:
+            raise InvalidModel(f"{where}: nieprawidłowe źródło discovery") from exc
+
+    bp = properties.get("logical_blueprint")
+    if bp is not None:
+        if not isinstance(bp, dict):
+            raise InvalidModel(f"{where}: logical_blueprint must be an object")
+        for list_key, max_len in (("groups", 50), ("nodes", 200), ("wires", 500), ("variables", 100)):
+            val = bp.get(list_key)
+            if val is not None and (not isinstance(val, list) or len(val) > max_len):
+                raise InvalidModel(f"{where}: logical_blueprint.{list_key} must be a list (max {max_len})")
+
+    am = properties.get("active_misconfigs")
+    if am is not None:
+        if not isinstance(am, list) or len(am) > 100 or not all(isinstance(x, str) for x in am):
+            raise InvalidModel(f"{where}: active_misconfigs must be a list of strings (max 100)")
+
+    fns = properties.get("functions")
+    if fns is not None:
+        if not isinstance(fns, list) or len(fns) > 25:
+            raise InvalidModel(f"{where}: functions must be a list of at most 25 items")
+        for idx, fn in enumerate(fns):
+            if not isinstance(fn, dict) or not isinstance(fn.get("key"), str) or not isinstance(fn.get("name"), str):
+                raise InvalidModel(f"{where}: functions[{idx}] requires string key and name")
+            if "params" in fn and fn["params"] is not None and not isinstance(fn["params"], dict):
+                raise InvalidModel(f"{where}: functions[{idx}].params must be an object")
+
+    man_url = properties.get("manual_url")
+    if man_url is not None:
+        if not isinstance(man_url, str):
+            raise InvalidModel(f"{where}: manual_url must be a string URL")
+        try:
+            validate_safe_http_url(man_url, field_name="manual_url", allow_empty=True, max_length=1000)
+        except ValueError as exc:
+            raise InvalidModel(f"{where}: {exc}") from exc
+
+    mis_urls = properties.get("misconfig_doc_urls")
+    if mis_urls is not None:
+        if not isinstance(mis_urls, dict) or len(mis_urls) > 100:
+            raise InvalidModel(f"{where}: misconfig_doc_urls must be an object (max 100 entries)")
+        for mk, mv in mis_urls.items():
+            if not isinstance(mk, str) or not isinstance(mv, str):
+                raise InvalidModel(f"{where}: misconfig_doc_urls[{mk}] must be a string URL")
+            try:
+                validate_safe_http_url(mv, field_name=f"misconfig_doc_urls[{mk}]", allow_empty=True, max_length=1000)
+            except ValueError as exc:
+                raise InvalidModel(f"{where}: {exc}") from exc
+
+    custom_ports = properties.get("custom_ports")
+    if custom_ports is not None:
+        if not isinstance(custom_ports, list) or len(custom_ports) > 16:
+            raise InvalidModel(f"{where}: custom_ports must be a list of at most 16 ports")
+        for idx, cp in enumerate(custom_ports):
+            if (
+                not isinstance(cp, dict)
+                or not isinstance(cp.get("id"), str)
+                or cp.get("type") not in ("source", "target")
+                or cp.get("position") not in ("top", "bottom", "left", "right")
+                or not isinstance(cp.get("label"), str)
+            ):
+                raise InvalidModel(
+                    f"{where}: custom_ports[{idx}] requires id, type (source|target), position (top|bottom|left|right), label"
+                )
+
+    for handle_key in ("source_handle", "target_handle"):
+        hv = properties.get(handle_key)
+        if hv is not None and (not isinstance(hv, str) or len(hv) > 80):
+            raise InvalidModel(f"{where}: {handle_key} must be a string (max 80 chars)")
+
+
+def validate_properties(schema: dict, properties: dict, where: str) -> None:
+    if not _all_finite(properties):
+        raise InvalidModel(f"{where}: non-finite number")
+    if has_null_byte(properties):
+        raise InvalidModel(f"{where}: NUL byte is not allowed in properties")
+    _validate_component_internals(properties, where)
+    # Validate standard flat schema fields excluding structured internals
+    internal_keys = (
+        "runtime_stack",
+        "discovery_source",
+        "logical_blueprint",
+        "active_misconfigs",
+        "functions",
+        "manual_url",
+        "misconfig_doc_urls",
+        "custom_ports",
+        "source_handle",
+        "target_handle",
+    )
+    if any(k in properties for k in internal_keys):
+        flat_props = {k: v for k, v in properties.items() if k not in internal_keys}
+    else:
+        flat_props = properties
+    errors = sorted(
+        Draft202012Validator(schema).iter_errors(flat_props),
+        key=lambda e: str(e.path),
+    )
+    if errors:
+        raise InvalidModel(f"{where}: {errors[0].message}")
+
+
+def validate_custom_type(body: TypeInput) -> None:
+    """Validate declarative JSON Schema and hierarchy rules for user-registered component types."""
+    s = body.schema_
+    if (
+        s.get("type") != "object"
+        or s.get("additionalProperties") is not False
+        or not isinstance(s.get("properties"), dict)
+        or len(s["properties"]) > 100
+        or set(s) - ALLOWED_SCHEMA_ROOT_KEYS
+    ):
+        raise InvalidModel(
+            "Use a flat object schema, additionalProperties:false, at most 100 fields"
+        )
+
+    for key, field_def in s["properties"].items():
+        if (
+            not isinstance(field_def, dict)
+            or not isinstance(field_def.get("type"), str)
+            or field_def["type"] not in ALLOWED_SCALAR_TYPES
+            or set(field_def) - ALLOWED_SCHEMA_FIELD_KEYS
+        ):
+            raise InvalidModel(f"Unsupported schema field: {key}")
+
+    try:
+        Draft202012Validator.check_schema(s)
+    except SchemaError as exc:
+        raise InvalidModel(exc.message) from exc
+
+    if any(k not in s["properties"] for k in s.get("required", [])):
+        raise InvalidModel("Required field missing from properties")
+
+    for key, field_def in s["properties"].items():
+        if key in NON_NEGATIVE_METRICS and (
+            field_def["type"] not in ("number", "integer")
+            or field_def.get("minimum", -1) < 0
+        ):
+            raise InvalidModel(f"{key} must be non-negative numeric")
+        if "default" in field_def and not Draft202012Validator(field_def).is_valid(
+            field_def["default"]
+        ):
+            raise InvalidModel(f"Invalid default: {key}")
+
+    # Validate optional declarative hierarchy_rules
+    rules = body.hierarchy_rules or {}
+    if not isinstance(rules, dict):
+        raise InvalidModel("hierarchy_rules must be an object")
+    for list_key in ("allowed_parent_types", "allowed_child_types"):
+        if list_key in rules:
+            val = rules[list_key]
+            if not isinstance(val, list) or not all(isinstance(x, str) and x for x in val):
+                raise InvalidModel(f"hierarchy_rules.{list_key} must be a list of type keys")
+    prop_fail = rules.get("propagate_failure_to_parent")
+    if prop_fail is not None and prop_fail not in ("none", "degraded", "failed"):
+        raise InvalidModel("hierarchy_rules.propagate_failure_to_parent must be none, degraded, or failed")
+
+
+def validate_model(db: Session, model: Model) -> dict[tuple[str, int], ComponentType]:
+    nodes = {n.id: n for n in model.components}
+    if len(nodes) != len(model.components):
+        raise InvalidModel("Duplicate component ID")
+    # Name uniqueness is scoped per parent_id (top-level components have unique names;
+    # internal resources have unique names within the same parent component).
+    seen_scoped_names: set[tuple[str | None, str]] = set()
+    for n in model.components:
+        scoped_name = (n.parent_id, n.name)
+        if scoped_name in seen_scoped_names:
+            raise InvalidModel(f"Duplicate component name: {n.name}")
+        seen_scoped_names.add(scoped_name)
+
+    types = {(t.key, t.version): t for t in db.scalars(select(ComponentType))}
+    rel_types = {t.key: t for t in db.scalars(select(RelationshipType))}
+
+    containment: dict[str, set[str]] = defaultdict(set)
+
+    for node in model.components:
+        ctype = types.get((node.type_key, node.type_version))
+        if not ctype:
+            raise InvalidModel(f"Unknown type: {node.type_key}@{node.type_version}")
+        validate_properties(ctype.schema, node.properties, node.name)
+
+        if node.parent_id is not None:
+            if node.parent_id == node.id:
+                raise InvalidModel(f"{node.name}: component cannot be its own parent")
+            parent_node = nodes.get(node.parent_id)
+            if not parent_node:
+                raise InvalidModel(f"{node.name}: parent_id references missing component '{node.parent_id}'")
+            rules = getattr(ctype, "hierarchy_rules", None) or {}
+            allowed_parents = rules.get("allowed_parent_types") or []
+            if allowed_parents and parent_node.type_key not in allowed_parents:
+                raise InvalidModel(
+                    f"{node.name}: type '{node.type_key}' cannot be nested inside '{parent_node.type_key}' "
+                    f"(allowed parents: {', '.join(allowed_parents)})"
+                )
+            containment[node.id].add(node.parent_id)
+
+    seen_triples: set[tuple[str, str, str]] = set()
+    seen_ids: set[str] = set()
+    hosts: dict[str, str] = {}
+
+    for edge in model.relationships:
+        if edge.id in seen_ids:
+            raise InvalidModel("Duplicate relationship ID")
+        seen_ids.add(edge.id)
+
+        triple = (edge.source, edge.target, edge.type_key)
+        if triple in seen_triples:
+            raise InvalidModel("Duplicate relationship")
+        seen_triples.add(triple)
+
+        if edge.source not in nodes or edge.target not in nodes:
+            raise InvalidModel("Relationship references missing component")
+        if edge.source == edge.target:
+            raise InvalidModel("Self relationship not supported")
+        if edge.type_key not in rel_types:
+            raise InvalidModel(f"Unknown relationship type: {edge.type_key}")
+
+        validate_properties(rel_types[edge.type_key].schema, edge.properties, edge.id)
+
+        if edge.type_key == "HOSTED_ON":
+            if edge.source in hosts:
+                raise InvalidModel("Only one direct resource host per component in MVP")
+            target_node = nodes[edge.target]
+            target_type = types[(target_node.type_key, target_node.type_version)]
+            if target_type.resource_role != "provider":
+                raise InvalidModel("HOSTED_ON target must provide resources")
+            hosts[edge.source] = edge.target
+            containment[edge.source].add(edge.target)
+        elif edge.type_key == "PART_OF":
+            containment[edge.source].add(edge.target)
+        elif edge.type_key == "CONTAINS":
+            containment[edge.target].add(edge.source)
+
+    # Iterative DFS cycle detection for structural relationships & parent_id hierarchy
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    for root in nodes:
+        if root in visited:
+            continue
+        stack: list[tuple[str, bool]] = [(root, False)]
+        while stack:
+            current, is_exit = stack.pop()
+            if is_exit:
+                visiting.discard(current)
+                visited.add(current)
+                continue
+            if current in visiting:
+                raise InvalidModel("Structural relationship cycle")
+            if current in visited:
+                continue
+            visiting.add(current)
+            stack.append((current, True))
+            stack.extend((parent, False) for parent in containment.get(current, ()))
+
+    return types
+
+
+def compute_impact_from_model(model: Model, component_id: str, max_depth: int = 6) -> dict:
+    """Compute upstream blast radius & downstream dependencies directly from PostgreSQL model.
+
+    Traverses explicit relationships (including cross-blueprint & main↔internal) as well as
+    hierarchical ownership (`parent_id`):
+    - Parent failure cascades downward to all internal children (CONTAINS) and their dependents.
+    - Child failure propagates upward to its parent (INTERNAL_RESOURCE) and parent's dependents,
+      without falsely cascading downward into unrelated sibling resources.
+    """
+    nodes = {n.id: n for n in model.components}
+    if component_id not in nodes:
+        raise InvalidModel(f"Component not found: {component_id}")
+
+    outgoing: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    incoming_rel: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    children_of: dict[str, list[str]] = defaultdict(list)
+
+    for e in model.relationships:
+        outgoing[e.source].append((e.target, e.type_key))
+        incoming_rel[e.target].append((e.source, e.type_key))
+
+    for n in model.components:
+        if n.parent_id and n.parent_id in nodes:
+            children_of[n.parent_id].append(n.id)
+            # Every child depends on its parent component to operate
+            outgoing[n.id].append((n.parent_id, "PART_OF_PARENT"))
+
+    # Blast radius (affected_components) with sibling-bounce guard
+    aff_best_dist: dict[str, int] = {}
+    aff_paths: dict[str, list[list[str]]] = defaultdict(list)
+    # Queue tuple: (node_id, dist, path, arrived_upward_only)
+    q_aff: deque[tuple[str, int, list[str], bool]] = deque([(component_id, 0, [], False)])
+    seen_aff_state: set[tuple[str, bool]] = {(component_id, False)}
+
+    while q_aff:
+        cur, dist, path, up_only = q_aff.popleft()
+        if dist >= max_depth:
+            continue
+        transitions: list[tuple[str, str, bool]] = []
+        # 1. Explicit incoming dependents (someone depends on `cur`)
+        for nxt, kind in incoming_rel.get(cur, ()):
+            transitions.append((nxt, kind, False))
+        # 2. Downward collapse into children (only if `cur` itself collapsed, not merely degraded by a sibling)
+        if not up_only:
+            for ch_id in children_of.get(cur, ()):
+                transitions.append((ch_id, "CONTAINS", False))
+        # 3. Upward propagation from child to parent
+        cur_parent = nodes[cur].parent_id
+        if cur_parent and cur_parent in nodes:
+            transitions.append((cur_parent, "INTERNAL_RESOURCE", True))
+
+        for nxt, kind, nxt_up_only in transitions:
+            if nxt == component_id:
+                continue
+            new_dist = dist + 1
+            new_path = path + [kind]
+            if nxt not in aff_best_dist or new_dist <= aff_best_dist[nxt]:
+                if nxt not in aff_best_dist:
+                    aff_best_dist[nxt] = new_dist
+                if len(aff_paths[nxt]) < 5 and new_path not in aff_paths[nxt]:
+                    aff_paths[nxt].append(new_path)
+            if (nxt, nxt_up_only) not in seen_aff_state and new_dist <= aff_best_dist.get(nxt, new_dist):
+                seen_aff_state.add((nxt, nxt_up_only))
+                q_aff.append((nxt, new_dist, new_path, nxt_up_only))
+
+    def _item_view(cid: str, dist: int, paths: list[list[str]]) -> dict:
+        n = nodes[cid]
+        parent = nodes.get(n.parent_id) if n.parent_id else None
+        return {
+            "id": cid,
+            "name": n.name,
+            "type_key": n.type_key,
+            "parent_id": n.parent_id,
+            "parent_name": parent.name if parent else None,
+            "is_internal": bool(n.parent_id),
+            "distance": dist,
+            "paths": paths,
+        }
+
+    affected_items = sorted(
+        [_item_view(cid, d, aff_paths[cid]) for cid, d in aff_best_dist.items()],
+        key=lambda item: (item["distance"], item["name"]),
+    )
+
+    # Downstream dependencies BFS
+    dep_best_dist: dict[str, int] = {}
+    dep_paths: dict[str, list[list[str]]] = defaultdict(list)
+    q_dep: deque[tuple[str, int, list[str]]] = deque([(component_id, 0, [])])
+    while q_dep:
+        cur, dist, path = q_dep.popleft()
+        if dist >= max_depth:
+            continue
+        for nxt, kind in outgoing.get(cur, ()):
+            if nxt == component_id:
+                continue
+            new_dist = dist + 1
+            new_path = path + [kind]
+            if nxt not in dep_best_dist or new_dist <= dep_best_dist[nxt]:
+                if nxt not in dep_best_dist:
+                    dep_best_dist[nxt] = new_dist
+                    q_dep.append((nxt, new_dist, new_path))
+                if len(dep_paths[nxt]) < 5 and new_path not in dep_paths[nxt]:
+                    dep_paths[nxt].append(new_path)
+
+    dep_items = sorted(
+        [_item_view(cid, d, dep_paths[cid]) for cid, d in dep_best_dist.items()],
+        key=lambda item: (item["distance"], item["name"]),
+    )
+
+    return {
+        "source": "postgresql",
+        "component_id": component_id,
+        "affected_components": affected_items,
+        "dependencies": dep_items,
+    }

@@ -1,0 +1,475 @@
+catalog_version: "1.0.0"
+notes: "Wersjonowany katalog zabezpieczeń (Security Controls) gotowy pod ocenę pokrycia, symulację wdrożeń what-if i optymalizację cyberodporności."
+controls:
+  - id: CTL-WAF-EDGE
+    version: 1
+    title: "Web Application Firewall (WAF / OWASP CRS w trybie blokowania)"
+    description: "Inspekcja ruchu HTTP/S na brzegu sieci z aktywnymi regułami OWASP Core Rule Set w trybie blokowania."
+    control_type: preventive
+    layer: network
+    mitigates_threats: ["THR-T-002", "THR-D-001", "THR-I-003"]
+    mappings:
+      mitre_d3fend: ["D3-ITF", "D3-NTF"]
+      owasp_asvs: ["V5.1", "V14.5"]
+      cis: ["CIS-16.11"]
+      nist: ["SC-7", "SI-3"]
+    property_signals:
+      component_bool_prop: "waf_protected"
+      relation_functions: ["owasp_waf_filter"]
+      neighbor_rel_types: ["PROTECTED_BY"]
+      neighbor_type_keys: ["waf", "waf_basic", "cloudflare_waf"]
+    verification_criteria:
+      - "WAF działa w trybie Prevention/Blocking (nie DetectionOnly)."
+      - "Ruch bezpośredni do serwera aplikacji z pominięciem WAF jest blokowany przez zaporę."
+      - "Zestaw reguł OWASP CRS jest aktualny i testowany na wzorcach SQLi/XSS."
+    effort_level: medium
+    estimated_cost_pln: 3500.0
+    risk_reduction_weight: 0.45
+
+  - id: CTL-TLS-TRANSIT
+    version: 1
+    title: "Szyfrowanie transportowe TLS 1.2+/1.3"
+    description: "Wymuszenie szyfrowania TLS z bezpiecznymi szyframi i weryfikacją certyfikatów na punktach końcowych i połączeniach."
+    control_type: preventive
+    layer: network
+    mitigates_threats: ["THR-T-001", "THR-I-002", "THR-I-004"]
+    mappings:
+      mitre_d3fend: ["D3-ET"]
+      owasp_asvs: ["V9.1", "V9.2"]
+      cis: ["CIS-3.10"]
+      nist: ["SC-8"]
+    property_signals:
+      component_bool_prop: "tls_enabled"
+      relation_bool_prop: "tls_enabled"
+      relation_functions: ["tls_termination", "mtls_enforcer"]
+    verification_criteria:
+      - "Wszystkie aktywne punkty końcowe akceptują wyłącznie TLS 1.2 lub TLS 1.3."
+      - "Certyfikaty są podpisane przez zaufane CA i automatycznie odnawiane."
+    effort_level: low
+    estimated_cost_pln: 1200.0
+    risk_reduction_weight: 0.45
+
+  - id: CTL-MTLS-INTERNAL
+    version: 1
+    title: "Wzajemne uwierzytelnianie usług (mTLS / Service Mesh)"
+    description: "Weryfikacja tożsamości klienta i serwera przy użyciu certyfikatów X.509 w komunikacji między usługami i blueprintami."
+    control_type: preventive
+    layer: identity
+    mitigates_threats: ["THR-S-003", "THR-T-001", "THR-I-002", "THR-I-004"]
+    mappings:
+      mitre_d3fend: ["D3-ET", "D3-IAM"]
+      owasp_asvs: ["V9.2"]
+      cis: ["CIS-12.2"]
+      nist: ["IA-3", "SC-8"]
+    property_signals:
+      relation_bool_prop: "mtls_enabled"
+      relation_functions: ["mtls_enforcer"]
+    verification_criteria:
+      - "Połączenia bez ważnego certyfikatu klienckiego są odrzucane przez serwer/proxy."
+      - "Rotacja krótkotrwałych certyfikatów mTLS jest zautomatyzowana."
+    effort_level: high
+    estimated_cost_pln: 7500.0
+    risk_reduction_weight: 0.55
+
+  - id: CTL-AUTH-STRONG
+    version: 1
+    title: "Wymuszone silne uwierzytelnianie (OIDC/JWT/RBAC)"
+    description: "Wszystkie operacje wymagają uwierzytelnionego kontekstu użytkownika lub konta serwisowego z walidacją tokenów."
+    control_type: preventive
+    layer: identity
+    mitigates_threats: ["THR-S-001", "THR-S-003", "THR-I-004"]
+    mappings:
+      mitre_d3fend: ["D3-UAP", "D3-IAM"]
+      owasp_asvs: ["V2.1", "V4.1"]
+      cis: ["CIS-5.1", "CIS-6.1"]
+      nist: ["IA-2", "AC-3"]
+    property_signals:
+      component_bool_prop: "auth_required"
+      relation_functions: ["jwt_validator", "oauth_introspection"]
+    verification_criteria:
+      - "Żądania anonimowe do chronionych zasobów zwracają HTTP 401/403 lub odmowę dostępu."
+      - "Tokeny JWT mają weryfikowany podpis, wystawcę (iss), odbiorcę (aud) i czas wygaśnięcia (exp)."
+    effort_level: medium
+    estimated_cost_pln: 4000.0
+    risk_reduction_weight: 0.50
+
+  - id: CTL-MFA-ADMIN
+    version: 1
+    title: "Uwierzytelnianie wieloskładnikowe (MFA / FIDO2)"
+    description: "Wymuszenie drugiego składnika uwierzytelniania dla paneli administracyjnych, dostępu VPN, IAM i kont uprzywilejowanych."
+    control_type: preventive
+    layer: identity
+    mitigates_threats: ["THR-S-002", "THR-S-001"]
+    mappings:
+      mitre_d3fend: ["D3-MFA"]
+      owasp_asvs: ["V2.8"]
+      cis: ["CIS-6.3", "CIS-6.5"]
+      nist: ["IA-2(1)"]
+    property_signals:
+      component_bool_prop: "mfa_enabled"
+    verification_criteria:
+      - "Polityka MFA jest wymuszona dla 100% kont administracyjnych i dostępu zdalnego."
+      - "Brak możliwości obejścia MFA poprzez starsze protokoły (legacy auth)."
+    effort_level: low
+    estimated_cost_pln: 1800.0
+    risk_reduction_weight: 0.55
+
+  - id: CTL-ENC-AT-REST
+    version: 1
+    title: "Szyfrowanie danych w spoczynku (AES-256 + KMS/Vault)"
+    description: "Szyfrowanie wolumenów, tabel bazodanowych, obiektów storage i kopii zapasowych z zarządzaniem kluczami w KMS/Vault."
+    control_type: preventive
+    layer: data
+    mitigates_threats: ["THR-I-001"]
+    mappings:
+      mitre_d3fend: ["D3-DE", "D3-KM"]
+      owasp_asvs: ["V6.1", "V8.3"]
+      cis: ["CIS-3.11"]
+      nist: ["SC-28"]
+    property_signals:
+      component_bool_prop: "encryption_at_rest"
+    verification_criteria:
+      - "Wolumeny i zasoby danych mają aktywne szyfrowanie AES-256 (lub równoważne)."
+      - "Klucze szyfrujące są przechowywane poza serwerem bazy danych (np. KMS/Vault) i okresowo rotowane."
+    effort_level: medium
+    estimated_cost_pln: 3000.0
+    risk_reduction_weight: 0.55
+
+  - id: CTL-NET-SEGMENTATION
+    version: 1
+    title: "Segmentacja sieciowa i Firewall / NetworkPolicy (Zero Trust Egress)"
+    description: "Izolacja stref zaufania przez zaporę sieciową, reguły ingress/egress i Kubernetes NetworkPolicy na zasadzie domyślnej odmowy."
+    control_type: preventive
+    layer: network
+    mitigates_threats: ["THR-I-003", "THR-E-005", "THR-I-002"]
+    mappings:
+      mitre_d3fend: ["D3-NI", "D3-NTF"]
+      owasp_asvs: ["V1.2"]
+      cis: ["CIS-12.2", "CIS-13.4"]
+      nist: ["SC-7"]
+    property_signals:
+      relation_functions: ["network_policy_egress", "firewall_acl"]
+      neighbor_rel_types: ["PROTECTED_BY"]
+      neighbor_type_keys: ["firewall", "firewall_basic", "fortigate", "paloalto_panos", "pfsense", "cisco_asa"]
+    verification_criteria:
+      - "Domyślna polityka między strefami to DENY ALL z jawną listą dozwolonych portów."
+      - "Warstwa danych nie jest bezpośrednio osiągalna ze strefy publicznej DMZ."
+    effort_level: medium
+    estimated_cost_pln: 4800.0
+    risk_reduction_weight: 0.50
+
+  - id: CTL-RATE-LIMIT
+    version: 1
+    title: "Ograniczanie szybkości żądań (Rate Limiting & Anti-DDoS)"
+    description: "Limity żądań na użytkownika/IP, ochrona przed wyczerpaniem połączeń oraz filtrowanie wolumetryczne."
+    control_type: preventive
+    layer: network
+    mitigates_threats: ["THR-D-001"]
+    mappings:
+      mitre_d3fend: ["D3-RL", "D3-NTF"]
+      owasp_asvs: ["V11.1", "V13.2"]
+      cis: ["CIS-13.10"]
+      nist: ["SC-5"]
+    property_signals:
+      relation_functions: ["rate_limiter", "owasp_waf_filter"]
+    verification_criteria:
+      - "Przekroczenie progu żądań zwraca HTTP 429 bez degradacji usług wewnętrznych."
+    effort_level: low
+    estimated_cost_pln: 1500.0
+    risk_reduction_weight: 0.40
+
+  - id: CTL-SIEM-LOGGING
+    version: 1
+    title: "Centralne logowanie audytowe i korelacja w SIEM"
+    description: "Przekazywanie niezmiennych logów bezpieczeństwa i audytu do centralnego SIEM/Observability z regułami detekcji."
+    control_type: detective
+    layer: ops
+    mitigates_threats: ["THR-R-001", "THR-R-002"]
+    mappings:
+      mitre_d3fend: ["D3-SL", "D3-AL"]
+      owasp_asvs: ["V7.1", "V7.2"]
+      cis: ["CIS-8.2", "CIS-8.11"]
+      nist: ["AU-2", "AU-6"]
+    property_signals:
+      neighbor_rel_types: ["MONITORED_BY"]
+      neighbor_type_keys: ["siem", "siem_basic", "wazuh", "splunk", "loki_logging", "elasticsearch", "prometheus", "grafana"]
+    verification_criteria:
+      - "Zdarzenia uwierzytelniania, błędów dostępu i zmian konfiguracji docierają do SIEM w czasie < 5 min."
+      - "Logi mają retencję zgodną z wymaganiami regulacyjnymi i ochronę przed modyfikacją."
+    effort_level: medium
+    estimated_cost_pln: 5200.0
+    risk_reduction_weight: 0.45
+
+  - id: CTL-BACKUP-IMMUTABLE
+    version: 1
+    title: "Niezmienne kopie zapasowe (Immutable Backup 3-2-1) i testy odtwarzania"
+    description: "Regularne, szyfrowane kopie zapasowe z blokadą przed modyfikacją/usunięciem oraz okresową weryfikacją RTO/RPO."
+    control_type: corrective
+    layer: data
+    mitigates_threats: ["THR-D-003"]
+    mappings:
+      mitre_d3fend: ["D3-SBR"]
+      owasp_asvs: ["V1.6"]
+      cis: ["CIS-11.2", "CIS-11.4"]
+      nist: ["CP-9"]
+    property_signals:
+      component_bool_prop: "backup_enabled"
+      neighbor_rel_types: ["BACKED_UP_BY"]
+      neighbor_type_keys: ["veeam_backup", "backup_storage"]
+    verification_criteria:
+      - "Kopie zapasowe są odizolowane (immutable/air-gapped) i szyfrowane."
+      - "W ostatnich 90 dniach przeprowadzono udany test odtworzenia z kopii."
+    effort_level: medium
+    estimated_cost_pln: 3800.0
+    risk_reduction_weight: 0.55
+
+  - id: CTL-HA-REDUNDANCY
+    version: 1
+    title: "Wysoka dostępność i redundancja (HA >= 2 repliki / klaster)"
+    description: "Eliminacja pojedynczego punktu awarii poprzez klasteryzację, replikację wielostrefową i automatyczny failover."
+    control_type: preventive
+    layer: platform
+    mitigates_threats: ["THR-D-002"]
+    mappings:
+      mitre_d3fend: ["D3-SR"]
+      owasp_asvs: ["V1.11"]
+      cis: ["CIS-11.1"]
+      nist: ["CP-10", "SC-5"]
+    property_signals:
+      component_min_prop:
+        field: "replica_count"
+        min_value: 2
+    verification_criteria:
+      - "Komponent działa w co najmniej 2 niezależnych instancjach z automatycznym przełączaniem ruchu."
+    effort_level: high
+    estimated_cost_pln: 8500.0
+    risk_reduction_weight: 0.50
+
+  - id: CTL-PATCH-MGMT
+    version: 1
+    title: "Zarządzanie podatnościami i terminowe łatanie (Patch Management)"
+    description: "Utrzymywanie wspieranych wersji oprogramowania oraz proces szybkiego wdrażania poprawek dla podatności krytycznych i CISA KEV."
+    control_type: corrective
+    layer: ops
+    mitigates_threats: ["THR-E-001", "THR-E-002"]
+    mappings:
+      mitre_d3fend: ["D3-SU"]
+      owasp_asvs: ["V14.2"]
+      cis: ["CIS-7.1", "CIS-7.4"]
+      nist: ["SI-2"]
+    property_signals:
+      component_eq_prop:
+        field: "patch_level"
+        value: "up_to_date"
+    verification_criteria:
+      - "Komponent działa na wspieranej wersji bez otwartych podatności KEV/CRITICAL."
+      - "Proces SLA łata podatności krytyczne w ciągu <= 14 dni."
+    effort_level: medium
+    estimated_cost_pln: 2600.0
+    risk_reduction_weight: 0.55
+
+  - id: CTL-K8S-PSS-RESTRICTED
+    version: 1
+    title: "Kubernetes Pod Security Standards (Restricted) i non-root"
+    description: "Wymuszenie profilu Restricted: zakaz privileged, hostPath, hostNetwork, eskalacji uprawnień i uruchomienia jako root."
+    control_type: preventive
+    layer: platform
+    mitigates_threats: ["THR-E-003"]
+    mappings:
+      mitre_d3fend: ["D3-PL", "D3-CH"]
+      owasp_asvs: ["V14.1"]
+      cis: ["CIS-K8S-5.2.1"]
+      nist: ["AC-6", "CM-7"]
+    property_signals:
+      component_bool_false_prop: "privileged"
+    verification_criteria:
+      - "Namespace posiada etykietę pod-security.kubernetes.io/enforce=restricted."
+      - "Pody działają z allowPrivilegeEscalation: false i readOnlyRootFilesystem: true."
+    effort_level: medium
+    estimated_cost_pln: 3200.0
+    risk_reduction_weight: 0.60
+
+  - id: CTL-PG-LEAST-PRIVILEGE
+    version: 1
+    title: "Zasada najmniejszych uprawnień w PostgreSQL (bez superusera dla aplikacji)"
+    description: "Rozdzielenie ról aplikacyjnych od administracyjnych, wymuszenie scram-sha-256 i Row-Level Security."
+    control_type: preventive
+    layer: data
+    mitigates_threats: ["THR-E-004", "THR-I-004"]
+    mappings:
+      mitre_d3fend: ["D3-LP", "D3-UAP"]
+      owasp_asvs: ["V4.1"]
+      cis: ["CIS-PG-4.2"]
+      nist: ["AC-6"]
+    property_signals:
+      component_bool_false_prop: "superuser"
+    verification_criteria:
+      - "Żadna rola używana przez aplikacje nie ma atrybutu SUPERUSER ani BYPASSRLS."
+      - "pg_hba.conf wymusza hostssl oraz scram-sha-256."
+    effort_level: low
+    estimated_cost_pln: 1600.0
+    risk_reduction_weight: 0.55
+
+  - id: CTL-RMQ-VHOST-HARDENING
+    version: 1
+    title: "Utwardzenie RabbitMQ (usunięcie guest, izolacja vhost, quorum + DLX)"
+    description: "Usunięcie domyślnego użytkownika guest, ścisłe ACL na poziomie vhostów, kolejki quorum oraz konfiguracja Dead-Letter Exchange."
+    control_type: preventive
+    layer: platform
+    mitigates_threats: ["THR-S-004", "THR-D-004"]
+    mappings:
+      mitre_d3fend: ["D3-CRO", "D3-UAP"]
+      owasp_asvs: ["V2.10"]
+      cis: ["CIS-4.7"]
+      nist: ["CM-6", "AC-3"]
+    property_signals:
+      component_bool_prop: "strict_isolation"
+    verification_criteria:
+      - "Konto guest jest usunięte lub ograniczone wyłącznie do loopback."
+      - "Każda usługa posiada osobne konto z uprawnieniami ograniczonymi do dedykowanego vhosta."
+    effort_level: low
+    estimated_cost_pln: 1500.0
+    risk_reduction_weight: 0.50
+
+  - id: CTL-ARTIFACT-SCANNING
+    version: 1
+    title: "Skanowanie SCA/Xray i podpisywanie artefaktów w rejestrze paczek"
+    description: "Automatyczne skanowanie podatności i złośliwych paczek w repozytoriach, wyłączenie dostępu anonimowego oraz wymuszona weryfikacja TLS upstream."
+    control_type: detective
+    layer: platform
+    mitigates_threats: ["THR-T-003", "THR-E-001"]
+    mappings:
+      mitre_d3fend: ["D3-SCA", "D3-SIV"]
+      owasp_asvs: ["V14.2"]
+      cis: ["CIS-2.5", "CIS-16.4"]
+      nist: ["SA-12", "SI-7"]
+    property_signals:
+      component_bool_prop: "xray_scan_enabled"
+    verification_criteria:
+      - "Paczki z krytycznymi CVE są blokowane przed pobraniem do środowisk produkcyjnych."
+      - "Repozytoria zdalne weryfikują certyfikaty TLS źródeł upstream."
+    effort_level: medium
+    estimated_cost_pln: 4200.0
+    risk_reduction_weight: 0.50
+
+  - id: CTL-CONFIG-HARDENING
+    version: 1
+    title: "Baseline utwardzania konfiguracji (CIS Benchmark / IaC Policy-as-Code)"
+    description: "Usunięcie znanych błędów konfiguracyjnych i automatyczna kontrola zgodności konfiguracji w potoku wdrożeniowym."
+    control_type: preventive
+    layer: ops
+    mitigates_threats: ["THR-T-004", "THR-E-003", "THR-S-004"]
+    mappings:
+      mitre_d3fend: ["D3-CH", "D3-FH"]
+      owasp_asvs: ["V14.1"]
+      cis: ["CIS-4.1"]
+      nist: ["CM-2", "CM-6"]
+    property_signals:
+      no_active_misconfigs: true
+    verification_criteria:
+      - "Brak aktywnych błędów konfiguracyjnych o krytyczności HIGH/CRITICAL."
+      - "Baseline CIS jest weryfikowany cyklicznie przez skaner konfiguracji."
+    effort_level: medium
+    estimated_cost_pln: 2800.0
+    risk_reduction_weight: 0.45
+
+  - id: CTL-CENTRAL-IAM
+    version: 1
+    title: "Centralny dostawca tożsamości i SSO (Keycloak / Entra ID / AD)"
+    description: "Jednolity punkt uwierzytelniania, zarządzania cyklem życia kont i politykami dostępu w całej architekturze."
+    control_type: preventive
+    layer: identity
+    mitigates_threats: ["THR-E-006", "THR-S-001", "THR-S-002"]
+    mappings:
+      mitre_d3fend: ["D3-IAM", "D3-UAP"]
+      owasp_asvs: ["V2.1"]
+      cis: ["CIS-5.1", "CIS-6.7"]
+      nist: ["IA-2", "AC-2"]
+    property_signals:
+      architecture_has_category: ["Identity & IAM"]
+    verification_criteria:
+      - "Usługi aplikacyjne delegują uwierzytelnianie do centralnego IdP (OIDC/SAML)."
+      - "Dezaktywacja konta w IdP natychmiast odbiera dostęp do wszystkich podłączonych usług."
+    effort_level: high
+    estimated_cost_pln: 9000.0
+    risk_reduction_weight: 0.50
+
+  - id: CTL-DB-AUDIT
+    version: 1
+    title: "Audyt bazodanowy (pgaudit / logowanie zapytań DDL i DCL)"
+    description: "Rejestrowanie operacji administracyjnych, zmian uprawnień oraz dostępu do tabel z danymi wrażliwymi."
+    control_type: detective
+    layer: data
+    mitigates_threats: ["THR-R-002"]
+    mappings:
+      mitre_d3fend: ["D3-AL"]
+      owasp_asvs: ["V7.2", "V7.4"]
+      cis: ["CIS-8.5", "CIS-PG-3.2"]
+      nist: ["AU-2", "AU-12"]
+    property_signals:
+      component_bool_prop: "audit_logging"
+    verification_criteria:
+      - "Rozszerzenie pgaudit (lub odpowiednik) loguje zdarzenia ROLE, DDL i wybrane odczyty wrażliwych tabel."
+    effort_level: low
+    estimated_cost_pln: 1800.0
+    risk_reduction_weight: 0.45
+
+  - id: CTL-SECRETS-VAULT
+    version: 1
+    title: "Centralne zarządzanie sekretami i rotacja kluczy (Vault / KMS)"
+    description: "Eliminacja zahardkodowanych haseł i kluczy API poprzez dynamiczne sekrety i automatyczną rotację."
+    control_type: preventive
+    layer: identity
+    mitigates_threats: ["THR-S-003", "THR-I-001", "THR-S-004"]
+    mappings:
+      mitre_d3fend: ["D3-KM", "D3-CRO"]
+      owasp_asvs: ["V6.4"]
+      cis: ["CIS-3.11", "CIS-16.2"]
+      nist: ["SC-12"]
+    property_signals:
+      architecture_has_type_keys: ["hashicorp_vault"]
+    verification_criteria:
+      - "Hasła bazodanowe i tokeny API są pobierane dynamicznie z menedżera sekretów."
+    effort_level: high
+    estimated_cost_pln: 6500.0
+    risk_reduction_weight: 0.45
+
+  - id: CTL-EDGE-GATEWAY
+    version: 1
+    title: "Brama brzegowa / Reverse Proxy izolująca warstwę wewnętrzną"
+    description: "Terminacja ruchu publicznego w strefie DMZ z filtracją ścieżek, nagłówków bezpieczeństwa i brakiem bezpośredniego routingu do bazy."
+    control_type: preventive
+    layer: network
+    mitigates_threats: ["THR-I-003", "THR-T-002", "THR-E-005"]
+    mappings:
+      mitre_d3fend: ["D3-NI", "D3-NTF"]
+      owasp_asvs: ["V1.2", "V14.4"]
+      cis: ["CIS-12.1"]
+      nist: ["SC-7"]
+    property_signals:
+      architecture_has_type_keys: ["nginx", "haproxy", "caddy", "load_balancer", "waf", "cloudflare_waf", "api_gateway"]
+    verification_criteria:
+      - "Ruch z Internetu trafia wyłącznie do dedykowanego proxy/gateway w DMZ."
+    effort_level: medium
+    estimated_cost_pln: 3000.0
+    risk_reduction_weight: 0.40
+
+  - id: CTL-SUPPLY-CHAIN-TLS
+    version: 1
+    title: "Weryfikacja certyfikatów TLS i polityka zaufanych źródeł upstream"
+    description: "Wymuszenie walidacji łańcucha certyfikatów TLS oraz listy dozwolonych rejestrów zewnętrznych."
+    control_type: preventive
+    layer: platform
+    mitigates_threats: ["THR-T-003", "THR-T-001"]
+    mappings:
+      mitre_d3fend: ["D3-ET", "D3-SIV"]
+      owasp_asvs: ["V9.2", "V14.2"]
+      cis: ["CIS-2.5"]
+      nist: ["SI-7", "SC-8"]
+    property_signals:
+      component_bool_prop: "verify_tls"
+    verification_criteria:
+      - "verify_tls=true dla wszystkich repozytoriów zdalnych oraz brak obejść insecure-skip-verify."
+    effort_level: low
+    estimated_cost_pln: 800.0
+    risk_reduction_weight: 0.45

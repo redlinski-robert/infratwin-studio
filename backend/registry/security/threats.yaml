@@ -1,0 +1,386 @@
+catalog_version: "1.0.0"
+notes: "Wersjonowany katalog zagrożeń STRIDE dla InfraTwin Studio z mapowaniami CWE, CAPEC, MITRE ATT&CK, MITRE D3FEND, OWASP ASVS i CIS."
+threats:
+  - id: THR-S-001
+    version: 1
+    stride_category: S
+    title: "Podszywanie się pod tożsamość przy braku uwierzytelniania"
+    description: "Nieautoryzowany aktor może podszyć się pod legalnego użytkownika lub usługę, gdy usługa nie wymusza uwierzytelniania."
+    scope_kinds: [component, relationship, data_flow]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-287", "CWE-306"]
+      capec: ["CAPEC-114", "CAPEC-115"]
+      mitre_attack: ["T1078", "T1190"]
+      mitre_d3fend: ["D3-MFA", "D3-UAP"]
+      owasp_asvs: ["V2.1", "V4.1"]
+      cis: ["CIS-5.1", "CIS-6.3"]
+
+  - id: THR-S-002
+    version: 1
+    stride_category: S
+    title: "Przejęcie konta uprzywilejowanego bez MFA"
+    description: "Brak uwierzytelniania wieloskładnikowego (MFA) na warstwie tożsamości, administracji lub dostępu zdalnego umożliwia przejęcie konta za pomocą wykradzionych poświadczeń."
+    scope_kinds: [component, architecture_fragment]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-308", "CWE-287"]
+      capec: ["CAPEC-560", "CAPEC-600"]
+      mitre_attack: ["T1078", "T1110"]
+      mitre_d3fend: ["D3-MFA"]
+      owasp_asvs: ["V2.8"]
+      cis: ["CIS-6.3", "CIS-6.5"]
+
+  - id: THR-S-003
+    version: 1
+    stride_category: S
+    title: "Brak uwierzytelniania usług w komunikacji międzykomponentowej"
+    description: "Komunikacja między usługami lub z komponentu aplikacji do zasobu wewnętrznego (kolejki, bazy danych, API) bez mTLS lub walidacji tokenów pozwala na podszycie się komponentu z tej samej sieci."
+    scope_kinds: [relationship, data_flow]
+    default_likelihood: 3
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-290", "CWE-287"]
+      capec: ["CAPEC-94", "CAPEC-194"]
+      mitre_attack: ["T1557", "T1021"]
+      mitre_d3fend: ["D3-NTA", "D3-IAM"]
+      owasp_asvs: ["V9.2", "V13.1"]
+      cis: ["CIS-12.2"]
+
+  - id: THR-S-004
+    version: 1
+    stride_category: S
+    title: "Podszycie się w brokerze komunikatów przez domyślne konto lub współdzielony vhost"
+    description: "Aktywne domyślne konto (np. guest) lub brak ścisłej izolacji wirtualnego hosta umożliwia publikację i odczyt komunikatów pod cudzą tożsamością."
+    scope_kinds: [component]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-798", "CWE-1188"]
+      capec: ["CAPEC-70"]
+      mitre_attack: ["T1078.001"]
+      mitre_d3fend: ["D3-CRO", "D3-UAP"]
+      owasp_asvs: ["V2.10"]
+      cis: ["CIS-4.7"]
+
+  - id: THR-T-001
+    version: 1
+    stride_category: T
+    title: "Modyfikacja danych w tranzycie przy braku szyfrowania TLS/mTLS"
+    description: "Przesyłanie ruchu aplikacyjnego, bazodanowego lub kolejkowego bez szyfrowania TLS pozwala na atak Man-in-the-Middle i manipulację treścią komunikatów."
+    scope_kinds: [component, relationship, data_flow]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-319", "CWE-300"]
+      capec: ["CAPEC-94", "CAPEC-117"]
+      mitre_attack: ["T1557", "T1565.002"]
+      mitre_d3fend: ["D3-ET", "D3-NTA"]
+      owasp_asvs: ["V9.1", "V9.2"]
+      cis: ["CIS-3.10"]
+
+  - id: THR-T-002
+    version: 1
+    stride_category: T
+    title: "Ataki wstrzyknięć i manipulacji na warstwie brzegowej bez WAF"
+    description: "Publicznie dostępna usługa bez aktywnej inspekcji WAF (OWASP CRS) jest narażona na SQLi, XSS, SSRF i manipulację parametrami żądań."
+    scope_kinds: [component, relationship, trust_boundary]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-89", "CWE-79", "CWE-20"]
+      capec: ["CAPEC-66", "CAPEC-86"]
+      mitre_attack: ["T1190"]
+      mitre_d3fend: ["D3-ITF", "D3-NTF"]
+      owasp_asvs: ["V5.1", "V5.3"]
+      cis: ["CIS-16.11"]
+
+  - id: THR-T-003
+    version: 1
+    stride_category: T
+    title: "Zatrucie artefaktów w łańcuchu dostaw (Supply-Chain Tampering)"
+    description: "Repozytorium artefaktów (Artifactory/Harbor/CI) bez skanowania podatności, weryfikacji podpisów lub weryfikacji TLS upstream umożliwia wstrzyknięcie złośliwych paczek do procesów wdrożeniowych."
+    scope_kinds: [component, data_flow]
+    default_likelihood: 3
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-494", "CWE-345"]
+      capec: ["CAPEC-438", "CAPEC-439"]
+      mitre_attack: ["T1195.001", "T1195.002"]
+      mitre_d3fend: ["D3-SIV", "D3-SCA"]
+      owasp_asvs: ["V14.2"]
+      cis: ["CIS-2.5", "CIS-16.4"]
+
+  - id: THR-T-004
+    version: 1
+    stride_category: T
+    title: "Nieautoryzowana modyfikacja konfiguracji i danych na skutek błędnej konfiguracji"
+    description: "Aktywne błędy konfiguracyjne (misconfigurations) obniżają integralność komponentu i pozwalają na trwałe zmiany w konfiguracji lub danych."
+    scope_kinds: [component]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-16", "CWE-732"]
+      capec: ["CAPEC-122"]
+      mitre_attack: ["T1565.001", "T1098"]
+      mitre_d3fend: ["D3-CH", "D3-FH"]
+      owasp_asvs: ["V14.1"]
+      cis: ["CIS-4.1"]
+
+  - id: THR-R-001
+    version: 1
+    stride_category: R
+    title: "Brak rozliczalności i centralnego logowania zdarzeń bezpieczeństwa"
+    description: "Komponent lub fragment architektury nie przekazuje logów do systemu SIEM/Observability, uniemożliwiając wykrycie incydentu i analizę powłamaniową (niezaprzeczalność)."
+    scope_kinds: [component, architecture_fragment]
+    default_likelihood: 3
+    default_impact: 3
+    mappings:
+      cwe: ["CWE-778", "CWE-223"]
+      capec: ["CAPEC-93"]
+      mitre_attack: ["T1562.008", "T1070"]
+      mitre_d3fend: ["D3-SL", "D3-AL"]
+      owasp_asvs: ["V7.1", "V7.2"]
+      cis: ["CIS-8.2", "CIS-8.11"]
+
+  - id: THR-R-002
+    version: 1
+    stride_category: R
+    title: "Brak śladu audytowego operacji na wrażliwych bazach danych i rolach"
+    description: "Zasoby bazodanowe (schematy, tabele, role) nie posiadają audytu operacji lub dostępu, co uniemożliwia ustalenie sprawcy wycieku lub modyfikacji."
+    scope_kinds: [component, data_flow]
+    default_likelihood: 3
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-778", "CWE-532"]
+      capec: ["CAPEC-268"]
+      mitre_attack: ["T1070.002"]
+      mitre_d3fend: ["D3-AL"]
+      owasp_asvs: ["V7.2", "V7.4"]
+      cis: ["CIS-8.5"]
+
+  - id: THR-I-001
+    version: 1
+    stride_category: I
+    title: "Ujawnienie danych w spoczynku (brak szyfrowania Encryption-at-Rest)"
+    description: "Dane wrażliwe (PII/RODO, finansowe PCI, tajemnice, tabele bazodanowe) przechowywane bez potwierdzonego szyfrowania w spoczynku są narażone na odczyt po przejęciu nośnika lub kopii."
+    scope_kinds: [component]
+    default_likelihood: 3
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-311", "CWE-312"]
+      capec: ["CAPEC-37", "CAPEC-150"]
+      mitre_attack: ["T1005", "T1530"]
+      mitre_d3fend: ["D3-DE", "D3-KM"]
+      owasp_asvs: ["V6.1", "V8.3"]
+      cis: ["CIS-3.11"]
+
+  - id: THR-I-002
+    version: 1
+    stride_category: I
+    title: "Przechwycenie wrażliwego przepływu danych przekraczającego granicę zaufania"
+    description: "Przepływ danych przekraczający granicę strefy zaufania (np. Internet/DMZ -> App lub App -> Data) bez potwierdzonego szyfrowania transportowego naraża poufność danych."
+    scope_kinds: [data_flow, trust_boundary, relationship]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-319", "CWE-200"]
+      capec: ["CAPEC-157", "CAPEC-117"]
+      mitre_attack: ["T1040", "T1041"]
+      mitre_d3fend: ["D3-ET", "D3-NI"]
+      owasp_asvs: ["V9.1", "V9.2"]
+      cis: ["CIS-3.10", "CIS-12.2"]
+
+  - id: THR-I-003
+    version: 1
+    stride_category: I
+    title: "Ekspozycja komponentu wewnętrznego lub bazy danych bezpośrednio do Internetu"
+    description: "Komponent warstwy danych, brokera, pamięci podręcznej lub zarządzania jest wystawiony publicznie albo bezpośrednio osiągalny ze strefy DMZ."
+    scope_kinds: [component, trust_boundary, architecture_fragment]
+    default_likelihood: 5
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-668", "CWE-284"]
+      capec: ["CAPEC-169", "CAPEC-554"]
+      mitre_attack: ["T1190", "T1133"]
+      mitre_d3fend: ["D3-NI", "D3-NTF"]
+      owasp_asvs: ["V1.2", "V14.5"]
+      cis: ["CIS-4.4", "CIS-12.1"]
+
+  - id: THR-I-004
+    version: 1
+    stride_category: I
+    title: "Nieautoryzowany odczyt tabel lub zasobów wewnętrznych między blueprintami"
+    description: "Połączenie między zasobem jednego blueprintu (np. pod K8s) a zasobem danych innego blueprintu (np. tabela PostgreSQL lub kolejka RabbitMQ) bez kontroli dostępu i szyfrowania umożliwia eksfiltrację danych."
+    scope_kinds: [data_flow, relationship]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-284", "CWE-200"]
+      capec: ["CAPEC-122", "CAPEC-137"]
+      mitre_attack: ["T1213", "T1041"]
+      mitre_d3fend: ["D3-NI", "D3-UAP"]
+      owasp_asvs: ["V4.1", "V8.1"]
+      cis: ["CIS-3.3"]
+
+  - id: THR-D-001
+    version: 1
+    stride_category: D
+    title: "Przeciążenie lub atak DoS/DDoS na publicznie dostępny komponent"
+    description: "Usługa dostępna z Internetu bez limitowania zapytań (Rate Limiting) lub warstwy WAF/CDN może zostać unieruchomiona atakiem wolumetrycznym lub aplikacyjnym."
+    scope_kinds: [component, trust_boundary]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-770", "CWE-400"]
+      capec: ["CAPEC-469", "CAPEC-125"]
+      mitre_attack: ["T1498", "T1499"]
+      mitre_d3fend: ["D3-NTF", "D3-RL"]
+      owasp_asvs: ["V11.1", "V13.2"]
+      cis: ["CIS-13.10"]
+
+  - id: THR-D-002
+    version: 1
+    stride_category: D
+    title: "Pojedynczy punkt awarii (SPOF) na krytycznym komponencie"
+    description: "Brak redundancji (pojedyncza replika lub brak klastra HA) dla krytycznego komponentu sieciowego, bazodanowego lub obliczeniowego powoduje pełną niedostępność usług przy awarii lub ataku."
+    scope_kinds: [component, architecture_fragment]
+    default_likelihood: 3
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-657", "CWE-400"]
+      capec: ["CAPEC-125"]
+      mitre_attack: ["T1489", "T1499"]
+      mitre_d3fend: ["D3-SR"]
+      owasp_asvs: ["V1.11"]
+      cis: ["CIS-11.1"]
+
+  - id: THR-D-003
+    version: 1
+    stride_category: D
+    title: "Brak możliwości odtworzenia danych po ataku Ransomware lub uszkodzeniu"
+    description: "Komponent przechowujący trwałe dane nie posiada potwierdzonej kopii zapasowej (backup) lub relacji z systemem kopii zapasowych."
+    scope_kinds: [component, architecture_fragment]
+    default_likelihood: 3
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-693"]
+      capec: ["CAPEC-542"]
+      mitre_attack: ["T1486", "T1490"]
+      mitre_d3fend: ["D3-SBR"]
+      owasp_asvs: ["V1.6"]
+      cis: ["CIS-11.2", "CIS-11.4"]
+
+  - id: THR-D-004
+    version: 1
+    stride_category: D
+    title: "Utrata lub zablokowanie komunikatów w kolejce bez Dead-Letter Exchange"
+    description: "Kolejka klasyczna bez skonfigurowanego Dead-Letter Exchange (DLX) lub replikacji quorum jest podatna na utratę wiadomości i zablokowanie przetwarzania przy błędnych komunikatach (poison pill)."
+    scope_kinds: [component, data_flow]
+    default_likelihood: 3
+    default_impact: 3
+    mappings:
+      cwe: ["CWE-755", "CWE-400"]
+      capec: ["CAPEC-125"]
+      mitre_attack: ["T1499.003"]
+      mitre_d3fend: ["D3-SR"]
+      owasp_asvs: ["V11.1"]
+      cis: ["CIS-11.1"]
+
+  - id: THR-E-001
+    version: 1
+    stride_category: E
+    title: "Zdalne wykonanie kodu lub eskalacja uprawnień przez znane podatności CVE"
+    description: "Komponent (lub jego stos wykonawczy) posiada znane podatności CVE (w tym potencjalnie aktywnie wykorzystywane CISA KEV), umożliwiające przejęcie kontroli nad hostem lub usługą."
+    scope_kinds: [component]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-1104", "CWE-94"]
+      capec: ["CAPEC-242", "CAPEC-310"]
+      mitre_attack: ["T1190", "T1068"]
+      mitre_d3fend: ["D3-SU", "D3-SCA"]
+      owasp_asvs: ["V14.2"]
+      cis: ["CIS-7.1", "CIS-7.4"]
+
+  - id: THR-E-002
+    version: 1
+    stride_category: E
+    title: "Eksploatacja nieaktualnego oprogramowania lub komponentu po zakończeniu wsparcia (EOL)"
+    description: "Wersja oprogramowania oznaczona jako nieaktualna lub EOL nie otrzymuje poprawek bezpieczeństwa, zwiększając prawdopodobieństwo eskalacji uprawnień."
+    scope_kinds: [component]
+    default_likelihood: 4
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-1104"]
+      capec: ["CAPEC-310"]
+      mitre_attack: ["T1190", "T1203"]
+      mitre_d3fend: ["D3-SU"]
+      owasp_asvs: ["V14.2"]
+      cis: ["CIS-2.2", "CIS-7.3"]
+
+  - id: THR-E-003
+    version: 1
+    stride_category: E
+    title: "Ucieczka z kontenera (Container Escape) przez uprzywilejowanego poda Kubernetes"
+    description: "Wewnętrzny zasób Kubernetes (Pod/Deployment) działający z flagą privileged lub montujący hostPath może przejąć węzeł nadrzędny klastra Kubernetes."
+    scope_kinds: [component]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-250", "CWE-269"]
+      capec: ["CAPEC-233"]
+      mitre_attack: ["T1611", "T1610"]
+      mitre_d3fend: ["D3-PL", "D3-CH"]
+      owasp_asvs: ["V14.1"]
+      cis: ["CIS-K8S-5.2.1"]
+
+  - id: THR-E-004
+    version: 1
+    stride_category: E
+    title: "Nadmierne uprawnienia roli bazodanowej (Superuser / brak najmniejszych uprawnień)"
+    description: "Rola wewnętrzna PostgreSQL z uprawnieniami superuser lub nadmiernymi grantami pozwala skompromitowanej aplikacji na pełne przejęcie serwera bazodanowego."
+    scope_kinds: [component]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-250", "CWE-269"]
+      capec: ["CAPEC-233", "CAPEC-122"]
+      mitre_attack: ["T1078", "T1098"]
+      mitre_d3fend: ["D3-LP", "D3-UAP"]
+      owasp_asvs: ["V4.1"]
+      cis: ["CIS-PG-4.2"]
+
+  - id: THR-E-005
+    version: 1
+    stride_category: E
+    title: "Ruch boczny przez granicę zaufania bez segmentacji sieciowej"
+    description: "Brak segmentacji (Firewall / NetworkPolicy / kontrola ruchu egress) między strefami zaufania umożliwia atakującemu bezpośrednią eskalację z warstwy brzegowej lub aplikacyjnej do zasobów krytycznych."
+    scope_kinds: [trust_boundary, relationship, architecture_fragment]
+    default_likelihood: 4
+    default_impact: 5
+    mappings:
+      cwe: ["CWE-284", "CWE-653"]
+      capec: ["CAPEC-180"]
+      mitre_attack: ["T1021", "T1210"]
+      mitre_d3fend: ["D3-NI", "D3-NTF"]
+      owasp_asvs: ["V1.2"]
+      cis: ["CIS-12.2", "CIS-13.4"]
+
+  - id: THR-E-006
+    version: 1
+    stride_category: E
+    title: "Brak centralnego zarządzania tożsamością i dostępem (IAM/SSO)"
+    description: "Architektura wielousługowa pozbawiona centralnego komponentu IAM/SSO sprzyja rozproszeniu kont, słabym hasłom i utrzymywaniu nadmiarowych uprawnień."
+    scope_kinds: [architecture_fragment]
+    default_likelihood: 3
+    default_impact: 4
+    mappings:
+      cwe: ["CWE-287", "CWE-269"]
+      capec: ["CAPEC-560"]
+      mitre_attack: ["T1078"]
+      mitre_d3fend: ["D3-IAM", "D3-UAP"]
+      owasp_asvs: ["V2.1"]
+      cis: ["CIS-5.1", "CIS-6.7"]

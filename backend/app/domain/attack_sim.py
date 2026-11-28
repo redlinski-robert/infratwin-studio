@@ -1,0 +1,1331 @@
+"""Hypothetical cyber-attack simulation engine (CVEs + misconfigurations + defense/blocking + lateral movement + financial/legal impact)."""
+from __future__ import annotations
+
+import heapq
+from collections import defaultdict
+from sqlalchemy.orm import Session
+
+from app.domain.cost_models import cost_model_summary, get_cost_model
+from app.domain.hierarchy import (
+    compute_parent_rollups,
+    get_blueprint_domain,
+    is_internal_node,
+)
+from app.domain.risk_calc import (
+    estimate_component_data_exposure,
+    estimate_legal_penalties,
+    get_num,
+)
+from app.domain.schemas import AttackSimulationRequest
+from app.domain.validation import validate_model
+from app.domain.vulnerabilities import match_model_vulnerabilities
+
+SKILL_MULTIPLIER = {
+    "low": 0.65,
+    "medium": 0.85,
+    "high": 1.0,
+    "nation_state": 1.18,
+}
+
+ENTRY_BREACH_THRESHOLD = {
+    "low": 0.42,
+    "medium": 0.35,
+    "high": 0.28,
+    "nation_state": 0.22,
+}
+
+LATERAL_BREACH_THRESHOLD = {
+    "low": 0.36,
+    "medium": 0.30,
+    "high": 0.22,
+    "nation_state": 0.18,
+}
+
+PROFILE_META = {
+    "opportunistic": {
+        "label": "Opportunistic / Automated Scan",
+        "exfil_ratio": 0.35,
+        "outage_mult": 0.5,
+        "ransom_mult": 0.0,
+        "desc": "Automatyczne skanowanie znanych podatności i słabych konfiguracji na styku z Internetem.",
+    },
+    "ransomware": {
+        "label": "Ransomware + Double Extortion",
+        "exfil_ratio": 0.85,
+        "outage_mult": 2.2,
+        "ransom_mult": 1.0,
+        "desc": "Szyfrowanie serwerów i baz danych połączone z kradzieżą danych i żądaniem okupu.",
+    },
+    "apt_data_exfiltration": {
+        "label": "APT / Celowana eksfiltracja danych",
+        "exfil_ratio": 1.0,
+        "outage_mult": 0.65,
+        "ransom_mult": 0.0,
+        "desc": "Zaawansowany atak ukierunkowany na ruch boczny i ciche wykradzenie wrażliwych baz danych.",
+    },
+    "supply_chain_insider": {
+        "label": "Supply Chain / Zagrożenie wewnętrzne",
+        "exfil_ratio": 0.9,
+        "outage_mult": 0.8,
+        "ransom_mult": 0.0,
+        "desc": "Kompromitacja od wewnątrz (biblioteka, konto pracownika) z pominięciem zewnętrznego WAF.",
+    },
+}
+
+LATERAL_EDGE_TYPES = {
+    "ROUTES_TO",
+    "CALLS_API",
+    "CONNECTS_TO",
+    "REQUIRES",
+    "READS_FROM",
+    "WRITES_TO",
+    "READS_WRITES",
+    "OPTIONAL",
+    "REPLICATES_TO",
+    "FAILOVER_TO",
+    "BACKED_UP_BY",
+}
+
+OUTAGE_PROPAGATION_EDGES = {"REQUIRES", "HOSTED_ON", "ROUTES_TO", "WRITES_TO", "READS_FROM", "READS_WRITES", "CALLS_API"}
+
+
+def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
+    types = validate_model(db, req.model)
+    nodes = {n.id: n for n in req.model.components}
+    if not nodes:
+        return {
+            "outcome": "blocked",
+            "outcome_label": "Brak celów w modelu",
+            "attack_profile": req.attack_profile,
+            "attack_profile_label": PROFILE_META[req.attack_profile]["label"],
+            "attacker_skill": req.attacker_skill,
+            "summary": {
+                "entry_count": 0,
+                "breached_entry_count": 0,
+                "blocked_entry_count": 0,
+                "blocked_attempts_count": 0,
+                "compromised_count": 0,
+                "disrupted_business_count": 0,
+                "total_exposed_records": 0,
+                "overall_success_probability": 0.0,
+                "effective_detection_hours": 0.0,
+                "effective_outage_hours": 0.0,
+            },
+            "entry_points": [],
+            "blocked_attempts": [],
+            "financial_impact": {
+                "downtime_loss_pln": 0.0,
+                "sla_penalty_pln": 0.0,
+                "data_breach_cost_pln": 0.0,
+                "legal_penalty_expected_pln": 0.0,
+                "legal_penalty_max_pln": 0.0,
+                "incident_response_cost_pln": 0.0,
+                "replacement_cost_pln": 0.0,
+                "reputational_loss_pln": 0.0,
+                "ransom_risk_pln": 0.0,
+                "total_expected_loss_pln": 0.0,
+                "total_min_loss_pln": 0.0,
+                "total_worst_case_loss_pln": 0.0,
+            },
+            "kill_chain": [],
+            "compromised_components": [],
+            "data_breaches": [],
+            "legal_penalties": {"total_expected_pln": 0.0, "total_max_pln": 0.0, "regimes": [], "obligations": []},
+            "cost_ledger": [],
+            "recommendations": [],
+            "graph_overlay": {
+                "entry_ids": [],
+                "breached_entry_ids": [],
+                "blocked_entry_ids": [],
+                "compromised_ids": [],
+                "defended_ids": [],
+                "data_breach_ids": [],
+                "disrupted_ids": [],
+                "attack_edge_ids": [],
+                "blocked_edge_ids": [],
+            },
+        }
+
+    scan = match_model_vulnerabilities(db, req.model)
+    selected_cve_set = {c.strip().upper() for c in req.selected_cve_ids} if req.selected_cve_ids else None
+
+    cves_by_node: dict[str, list[dict]] = {}
+    for cm in scan["components"]:
+        matched = cm["vulnerabilities"]
+        if selected_cve_set is not None:
+            matched = [v for v in matched if v["cve_id"] in selected_cve_set]
+        cves_by_node[cm["component_id"]] = matched
+
+    misconfigs_by_node: dict[str, list[dict]] = defaultdict(list)
+    if req.include_misconfigurations:
+        for m in scan["misconfigurations"]:
+            misconfigs_by_node[m["component_id"]].append(m)
+
+    # Relationships lookup
+    protected_by: dict[str, list[str]] = defaultdict(list)
+    monitored_ids: set[str] = set()
+    backed_up_by: dict[str, list[str]] = defaultdict(list)
+    host_of: dict[str, str] = {}
+    hosted_children: dict[str, list[str]] = defaultdict(list)
+    parent_children: dict[str, list[str]] = defaultdict(list)
+    outgoing_edges: dict[str, list] = defaultdict(list)
+    incoming_edges: dict[str, list] = defaultdict(list)
+
+    for n in req.model.components:
+        if n.parent_id and n.parent_id in nodes:
+            parent_children[n.parent_id].append(n.id)
+
+    for e in req.model.relationships:
+        outgoing_edges[e.source].append(e)
+        incoming_edges[e.target].append(e)
+        if e.type_key == "PROTECTED_BY":
+            protected_by[e.source].append(e.target)
+        elif e.type_key == "MONITORED_BY":
+            monitored_ids.add(e.source)
+        elif e.type_key == "BACKED_UP_BY":
+            backed_up_by[e.source].append(e.target)
+        elif e.type_key == "HOSTED_ON":
+            host_of[e.source] = e.target
+            hosted_children[e.target].append(e.source)
+
+    has_siem = any(n.type_key == "siem" for n in nodes.values())
+    skill_mult = SKILL_MULTIPLIER[req.attacker_skill]
+    entry_threshold = ENTRY_BREACH_THRESHOLD[req.attacker_skill]
+    lateral_threshold = LATERAL_BREACH_THRESHOLD[req.attacker_skill]
+    profile_info = PROFILE_META[req.attack_profile]
+
+    # Determine starting / entry points
+    entry_selection_mode = "manual"
+    if req.entry_component_ids:
+        entry_ids = [cid for cid in req.entry_component_ids if cid in nodes]
+    else:
+        entry_selection_mode = "auto_exposed"
+        edge_types = {"caddy", "nginx", "haproxy", "load_balancer", "waf", "firewall", "vpn", "frontend", "react"}
+        entry_ids = [
+            n.id
+            for n in nodes.values()
+            if n.properties.get("exposed_public") is True
+            or n.properties.get("network_zone") == "public_dmz"
+        ]
+        if not entry_ids:
+            entry_selection_mode = "auto_edge"
+            entry_ids = [n.id for n in nodes.values() if n.type_key in edge_types]
+        if not entry_ids:
+            entry_selection_mode = "auto_highest_risk"
+            ranked = sorted(
+                nodes.keys(),
+                key=lambda cid: (
+                    max((v["cvss_score"] for v in cves_by_node.get(cid, ())), default=0.0)
+                    + len(misconfigs_by_node.get(cid, ())) * 1.5
+                ),
+                reverse=True,
+            )
+            entry_ids = ranked[:1]
+
+    def evaluate_node_defense(cid: str, is_entry: bool) -> tuple[float, list[dict], list[dict], list[str], bool]:
+        """Returns (probability, used_cves, used_misconfigs, active_defenses, has_exploit_vector)."""
+        node = nodes[cid]
+        p = node.properties
+        cves = cves_by_node.get(cid, [])
+        mis = misconfigs_by_node.get(cid, [])
+
+        best_cve_prob = 0.0
+        used_cves: list[dict] = []
+        for v in cves[:4]:
+            if is_entry and v["attack_vector"] == "LOCAL" and req.attack_profile != "supply_chain_insider":
+                continue
+            base = (v["cvss_score"] / 10.0) * 0.72
+            if v["cisa_kev"]:
+                base += 0.22
+            if v["attack_vector"] == "NETWORK":
+                base += 0.06
+            if req.attack_profile == "ransomware" and v.get("ransomware_use"):
+                base += 0.10
+            used_cves.append(v)
+            best_cve_prob = max(best_cve_prob, min(0.95, base))
+
+        mis_bonus = 0.0
+        used_mis: list[dict] = []
+        for m in mis:
+            if m["code"] in ("NO_BACKUP", "NO_MONITORING", "NO_ENCRYPTION_AT_REST"):
+                continue
+            used_mis.append(m)
+            mis_bonus += m["exploit_bonus"] * 0.65
+
+        has_exploit_vector = bool(used_cves or used_mis)
+        defenses: list[str] = []
+
+        # Check active security controls
+        prot_targets = [nodes[tid].name for tid in protected_by.get(cid, ()) if tid in nodes]
+        has_waf_or_fw = p.get("waf_protected") is True or bool(prot_targets)
+        is_isolated_internal = (
+            is_entry
+            and req.attack_profile != "supply_chain_insider"
+            and p.get("exposed_public") is False
+            and p.get("network_zone") in ("app_internal", "data_restricted", "management")
+        )
+
+        if not used_cves:
+            defenses.append("Brak dopasowanych podatności CVE dla tego komponentu")
+        if not used_mis:
+            defenses.append("Brak krytycznych luk konfiguracyjnych")
+        if is_isolated_internal:
+            defenses.append(f"Brak ekspozycji publicznej (strefa wewnętrzna: {p.get('network_zone')})")
+        if has_waf_or_fw and req.attack_profile != "supply_chain_insider":
+            if prot_targets:
+                defenses.append(f"Aktywna ochrona WAF / Firewall (PROTECTED_BY: {', '.join(prot_targets)})")
+            else:
+                defenses.append("Aktywna ochrona WAF / IPS (waf_protected=true)")
+        if p.get("mfa_enabled") is True:
+            defenses.append("Włączone uwierzytelnianie MFA")
+        if p.get("auth_required") is True:
+            defenses.append("Wymagane uwierzytelnianie (auth_required=true)")
+        if p.get("tls_enabled") is True:
+            defenses.append("Szyfrowanie transmisji TLS")
+        if p.get("patch_level") == "up_to_date":
+            defenses.append("Aktualne łatki bezpieczeństwa (patch_level=up_to_date)")
+
+        raw_prob = min(0.96, best_cve_prob + mis_bonus)
+
+        # If no CVE and no exploitable misconfiguration was found:
+        if not has_exploit_vector:
+            if is_entry and req.attack_profile == "supply_chain_insider":
+                raw_prob = 0.72
+                has_exploit_vector = True
+            elif is_entry:
+                # Hardened entry point with no CVEs and no misconfigs is very hard to breach
+                raw_prob = 0.10 if req.attacker_skill in ("high", "nation_state") else 0.05
+            else:
+                raw_prob = 0.24 if req.attacker_skill in ("high", "nation_state") else 0.14
+
+        has_critical_mis = any(m.get("severity") == "CRITICAL" for m in used_mis)
+        has_auth_bypass_mis = any("auth_bypass" in (m.get("impact_types") or []) for m in used_mis)
+
+        # Apply defense mitigations (note: software patches don't fix critical misconfigs like guest/guest!)
+        if is_isolated_internal:
+            raw_prob *= 0.35
+        if has_waf_or_fw and req.attack_profile != "supply_chain_insider":
+            raw_prob *= 0.52 if is_entry else 0.65
+        if p.get("mfa_enabled") is True:
+            raw_prob *= 0.72
+        if p.get("auth_required") is True and not used_cves and not has_auth_bypass_mis:
+            raw_prob *= 0.75
+        if p.get("tls_enabled") is True and not used_cves and not has_critical_mis:
+            raw_prob *= 0.85
+        if p.get("patch_level") == "up_to_date" and not used_cves and not has_critical_mis:
+            raw_prob *= 0.55
+
+        final_prob = round(min(0.97, max(0.02, raw_prob * skill_mult)), 3)
+        return final_prob, used_cves, used_mis, defenses, has_exploit_vector
+
+    # Evaluate entry points first: distinguish BREACHED vs BLOCKED
+    best_prob: dict[str, float] = {}
+    hop_depth: dict[str, int] = {}
+    compromise_info: dict[str, dict] = {}
+    entry_points_report: list[dict] = []
+    blocked_attempts: list[dict] = []
+    blocked_edge_ids: set[str] = set()
+    defended_ids: set[str] = set()
+    breached_entry_ids: list[str] = []
+    blocked_entry_ids: list[str] = []
+    pq: list[tuple[float, int, str]] = []
+
+    for eid in entry_ids:
+        prob, used_cves, used_mis, defenses, has_vector = evaluate_node_defense(eid, is_entry=True)
+        breached = prob >= entry_threshold and (has_vector or req.attack_profile == "supply_chain_insider")
+
+        via_cves = [v["cve_id"] for v in used_cves]
+        via_mis = [m["code"] for m in used_mis]
+        via_parts = via_cves[:2] + via_mis[:2]
+
+        if breached:
+            breached_entry_ids.append(eid)
+            best_prob[eid] = prob
+            hop_depth[eid] = 0
+            technique = (
+                "Dostęp wewnętrzny / Supply Chain"
+                if req.attack_profile == "supply_chain_insider"
+                else ("Eksploatacja podatności CVE" if used_cves else "Wykorzystanie niezabezpieczonego fragmentu")
+            )
+            expl = (
+                f"Punkt startowy {nodes[eid].name} został przełamany"
+                + (f" poprzez {', '.join(via_parts)}" if via_parts else " (dostęp wewnętrzny)")
+                + f" (skuteczność {int(round(prob * 100))}% ≥ próg {int(round(entry_threshold * 100))}%)."
+            )
+            compromise_info[eid] = {
+                "stage": "Initial Access",
+                "source_id": None,
+                "edge_id": None,
+                "edge_type": "INTERNET_ENTRY",
+                "technique": technique,
+                "via_cves": via_cves,
+                "via_misconfigs": via_mis,
+                "defenses": defenses,
+                "explanation": expl,
+            }
+            entry_points_report.append(
+                {
+                    "component_id": eid,
+                    "component_name": nodes[eid].name,
+                    "type_key": nodes[eid].type_key,
+                    "selection_mode": entry_selection_mode,
+                    "status": "breached",
+                    "probability": prob,
+                    "threshold": entry_threshold,
+                    "via_cves": via_cves,
+                    "via_misconfigs": via_mis,
+                    "blocked_by": [],
+                    "explanation": expl,
+                }
+            )
+            heapq.heappush(pq, (-prob, 0, eid))
+        else:
+            blocked_entry_ids.append(eid)
+            defended_ids.add(eid)
+            block_reasons = defenses[:4] if defenses else [
+                f"Prawdopodobieństwo przełamania ({int(round(prob * 100))}%) poniżej progu skuteczności ({int(round(entry_threshold * 100))}%)"
+            ]
+            expl = (
+                f"Próba wejścia na punkt startowy {nodes[eid].name} została ZABLOKOWANA "
+                f"(szansa {int(round(prob * 100))}% < próg {int(round(entry_threshold * 100))}%). "
+                f"Zadziałały zabezpieczenia: {'; '.join(block_reasons)}."
+            )
+            entry_points_report.append(
+                {
+                    "component_id": eid,
+                    "component_name": nodes[eid].name,
+                    "type_key": nodes[eid].type_key,
+                    "selection_mode": entry_selection_mode,
+                    "status": "blocked",
+                    "probability": prob,
+                    "threshold": entry_threshold,
+                    "via_cves": via_cves,
+                    "via_misconfigs": via_mis,
+                    "blocked_by": block_reasons,
+                    "explanation": expl,
+                }
+            )
+            blocked_attempts.append(
+                {
+                    "stage": "Initial Access (Zablokowano)",
+                    "source_id": None,
+                    "source_name": "Internet / Atakujący",
+                    "target_id": eid,
+                    "target_name": nodes[eid].name,
+                    "edge_id": None,
+                    "edge_type": "INTERNET_ENTRY",
+                    "probability": prob,
+                    "threshold": entry_threshold,
+                    "blocked_by": block_reasons,
+                    "explanation": expl,
+                }
+            )
+
+    attack_edge_ids: set[str] = set()
+    recorded_blocked_pairs: set[tuple[str, str]] = set()
+
+    # Dijkstra-style propagation from breached entry points
+    while pq:
+        neg_p, depth, cur_id = heapq.heappop(pq)
+        cur_p = -neg_p
+        if cur_p < best_prob.get(cur_id, 0.0) - 1e-9:
+            continue
+        if depth >= req.max_hops:
+            continue
+
+        cur_cves = cves_by_node.get(cur_id, [])
+        cur_has_rce = any(
+            any(imp in ("rce", "privilege_escalation") for imp in v.get("impact_types", []))
+            for v in cur_cves
+        ) or nodes[cur_id].properties.get("patch_level") == "eol"
+
+        candidates: list[tuple[str, str | None, str, float, str, str, list[str]]] = []
+        for e in outgoing_edges.get(cur_id, ()):
+            if e.type_key in LATERAL_EDGE_TYPES:
+                tgt = nodes[e.target]
+                trust_factor = 0.86 if e.type_key in ("WRITES_TO", "READS_FROM", "READS_WRITES", "REQUIRES", "ROUTES_TO", "CALLS_API") else 0.72
+                if tgt.properties.get("auth_required") is False:
+                    trust_factor = 0.96
+                elif tgt.properties.get("tls_enabled") is False:
+                    trust_factor = min(0.94, trust_factor + 0.08)
+
+                edge_defenses: list[str] = []
+                enc = e.properties.get("encryption_in_transit")
+                auth_m = e.properties.get("auth_mechanism")
+                if enc == "mtls" or auth_m == "mtls_cert":
+                    trust_factor *= 0.62
+                    edge_defenses.append("mTLS na połączeniu")
+                elif enc == "none":
+                    trust_factor = min(0.97, trust_factor + 0.08)
+                if auth_m == "none":
+                    trust_factor = min(0.97, trust_factor + 0.08)
+                elif auth_m in ("jwt_oauth2", "kerberos", "iam_role"):
+                    trust_factor *= 0.84
+                    edge_defenses.append(f"Uwierzytelnianie {auth_m} na połączeniu")
+                if e.properties.get("access_scope") == "read_only" and req.attack_profile == "ransomware":
+                    trust_factor *= 0.68
+                    edge_defenses.append("Dostęp read-only ogranicza szyfrowanie danych")
+
+                # Apply active relationship functions (guards, filters, Zero-Trust policies)
+                raw_fns = e.properties.get("functions")
+                if isinstance(raw_fns, list):
+                    for fn in raw_fns:
+                        if not isinstance(fn, dict) or fn.get("enabled") is False:
+                            continue
+                        fkey = str(fn.get("key") or "")
+                        fparams = fn.get("params") if isinstance(fn.get("params"), dict) else {}
+                        if fkey == "mtls_enforcer":
+                            trust_factor *= 0.60
+                            edge_defenses.append("Funkcja połączenia: Wymuszenie mTLS")
+                        elif fkey == "jwt_validator":
+                            trust_factor *= 0.78
+                            edge_defenses.append("Funkcja połączenia: Weryfikacja JWT / OAuth2")
+                        elif fkey == "network_policy_egress":
+                            trust_factor *= 0.68 if fparams.get("default_deny", True) else 0.85
+                            edge_defenses.append("Funkcja połączenia: NetworkPolicy Zero-Trust")
+                        elif fkey == "owasp_waf_filter":
+                            if fparams.get("mode", "block") == "block":
+                                trust_factor *= 0.58
+                                edge_defenses.append("Funkcja połączenia: Filtr OWASP CRS (blokowanie)")
+                        elif fkey == "mfa_step_up":
+                            trust_factor *= 0.66
+                            edge_defenses.append("Funkcja połączenia: Wymuszenie MFA")
+                        elif fkey == "rate_limiter":
+                            trust_factor *= 0.90
+                            edge_defenses.append("Funkcja połączenia: Rate Limiting")
+                        elif fkey == "schema_validator":
+                            trust_factor *= 0.88
+                            edge_defenses.append("Funkcja połączenia: Walidacja schematu / filtr payloadu")
+
+                candidates.append(
+                    (
+                        e.target,
+                        e.id,
+                        e.type_key,
+                        round(max(0.12, min(0.97, trust_factor)), 3),
+                        "Lateral Movement",
+                        f"Ruch boczny z {nodes[cur_id].name} do {tgt.name} po relacji {e.type_key}",
+                        edge_defenses,
+                    )
+                )
+
+        for child_id in hosted_children.get(cur_id, ()):
+            rel = next((e for e in incoming_edges.get(cur_id, ()) if e.source == child_id and e.type_key == "HOSTED_ON"), None)
+            candidates.append(
+                (
+                    child_id,
+                    rel.id if rel else None,
+                    "HOST_TAKEOVER",
+                    0.96,
+                    "Execution / Host Takeover",
+                    f"Przejęcie hosta {nodes[cur_id].name} daje kontrolę nad usługą {nodes[child_id].name}",
+                    [],
+                )
+            )
+
+        # Downward hierarchical takeover: compromising parent gives access to its internal blueprint resources
+        for child_id in parent_children.get(cur_id, ()):
+            candidates.append(
+                (
+                    child_id,
+                    None,
+                    "INTERNAL_CONTAINMENT",
+                    0.94,
+                    "Collection / Internal Resource Access",
+                    f"Przejęcie komponentu nadrzędnego {nodes[cur_id].name} daje dostęp do zasobu wewnętrznego {nodes[child_id].name}",
+                    [],
+                )
+            )
+
+        # Upward breakout / privilege escalation from internal resource to parent component
+        cur_parent = nodes[cur_id].parent_id
+        if cur_parent and cur_parent in nodes:
+            cp = nodes[cur_id].properties
+            has_breakout_vec = (
+                cp.get("privileged") is True
+                or cp.get("host_network") is True
+                or cp.get("superuser") is True
+                or cur_has_rce
+                or req.attacker_skill in ("high", "nation_state")
+            )
+            if has_breakout_vec:
+                up_factor = 0.88 if (cp.get("privileged") is True or cp.get("superuser") is True) else (0.72 if cur_has_rce else 0.45)
+                up_defenses: list[str] = []
+                if cp.get("run_as_non_root") is True:
+                    up_factor *= 0.72
+                    up_defenses.append("Izolacja non-root w zasobie wewnętrznym")
+                if cp.get("read_only_root_fs") is True:
+                    up_factor *= 0.85
+                    up_defenses.append("Read-only root filesystem")
+                if cp.get("strict_isolation") is True or cp.get("network_policy_enabled") is True:
+                    up_factor *= 0.75
+                    up_defenses.append("Ścisła izolacja przestrzeni / NetworkPolicy")
+                candidates.append(
+                    (
+                        cur_parent,
+                        None,
+                        "INTERNAL_ESCALATION",
+                        round(max(0.15, min(0.95, up_factor)), 3),
+                        "Privilege Escalation (Internal → Parent)",
+                        f"Eskalacja z zasobu wewnętrznego {nodes[cur_id].name} na komponent nadrzędny {nodes[cur_parent].name}",
+                        up_defenses,
+                    )
+                )
+
+        # Supply-chain / reverse poisoning from compromised artifact repos or queues to consumers pulling from them
+        cur_domain = get_blueprint_domain(types.get((nodes[cur_id].type_key, nodes[cur_id].type_version)))
+        if cur_domain in ("artifactory", "rabbitmq") or req.attack_profile == "supply_chain_insider":
+            for e in incoming_edges.get(cur_id, ()):
+                if e.type_key in ("REQUIRES", "READS_FROM", "READS_WRITES", "ROUTES_TO"):
+                    consumer = nodes[e.source]
+                    sc_factor = 0.82 if cur_domain == "artifactory" else 0.68
+                    sc_defenses: list[str] = []
+                    if nodes[cur_id].properties.get("xray_scan_enabled") is True:
+                        sc_factor *= 0.65
+                        sc_defenses.append("Skanowanie Xray/SCA ogranicza zatrucie artefaktów")
+                    if nodes[cur_id].properties.get("immutable_releases") is True:
+                        sc_factor *= 0.70
+                        sc_defenses.append("Niezmienność wydań (Immutable releases)")
+                    candidates.append(
+                        (
+                            e.source,
+                            e.id,
+                            f"SUPPLY_CHAIN_{e.type_key}",
+                            round(max(0.15, min(0.92, sc_factor)), 3),
+                            "Supply Chain / Poisoning",
+                            f"Zatrucie zasobu {nodes[cur_id].name} propaguje się do konsumenta {consumer.name} (relacja {e.type_key})",
+                            sc_defenses,
+                        )
+                    )
+
+        parent_host = host_of.get(cur_id)
+        if parent_host and (cur_has_rce or req.attacker_skill in ("high", "nation_state")):
+            rel = next((e for e in outgoing_edges.get(cur_id, ()) if e.target == parent_host and e.type_key == "HOSTED_ON"), None)
+            escape_factor = 0.78 if cur_has_rce else 0.42
+            host_defenses: list[str] = []
+            if rel:
+                if rel.properties.get("non_root_runtime") is True:
+                    escape_factor *= 0.65
+                    host_defenses.append("Uruchamianie bez uprawnień roota na relacji HOSTED_ON")
+                if rel.properties.get("isolation_level") in ("vm_hypervisor", "dedicated_baremetal"):
+                    escape_factor *= 0.62
+                    host_defenses.append(f"Izolacja {rel.properties.get('isolation_level')} na relacji HOSTED_ON")
+                for fn in (rel.properties.get("functions") or []) if isinstance(rel.properties.get("functions"), list) else []:
+                    if isinstance(fn, dict) and fn.get("enabled") is not False and fn.get("key") == "container_isolation":
+                        escape_factor *= 0.65
+                        host_defenses.append("Funkcja połączenia: Izolacja zasobów / cgroups")
+            candidates.append(
+                (
+                    parent_host,
+                    rel.id if rel else None,
+                    "HOST_ESCAPE",
+                    round(max(0.10, escape_factor), 3),
+                    "Privilege Escalation / Breakout",
+                    f"Eskalacja uprawnień / ucieczka z {nodes[cur_id].name} na host {nodes[parent_host].name}",
+                    host_defenses,
+                )
+            )
+
+        for nxt_id, edge_id, edge_type, link_factor, stage, base_expl, edge_defenses in candidates:
+            if nxt_id not in nodes:
+                continue
+            nxt_type = types[(nodes[nxt_id].type_key, nodes[nxt_id].type_version)]
+            if nxt_type.category == "Business":
+                continue
+
+            is_direct_takeover = edge_type in ("HOST_TAKEOVER", "INTERNAL_CONTAINMENT") or (
+                edge_type == "INTERNAL_ESCALATION"
+                and (
+                    nodes[cur_id].properties.get("privileged") is True
+                    or nodes[cur_id].properties.get("superuser") is True
+                )
+            )
+            if is_direct_takeover:
+                nxt_prob = round(cur_p * link_factor, 3)
+                used_cves, used_mis, defenses = [], [], [*edge_defenses]
+            else:
+                local_p, used_cves, used_mis, defenses, _ = evaluate_node_defense(nxt_id, is_entry=False)
+                # Passive internal data resources (tables, schemas, queues, repos) accessed over an already
+                # authorized data-flow edge inherit the caller's access unless defended by RLS / column encryption
+                if (
+                    getattr(nxt_type, "presentation_scope", "main_graph") == "blueprint_only"
+                    and nxt_type.resource_role == "logical"
+                    and edge_type in ("READS_WRITES", "READS_FROM", "WRITES_TO", "ROUTES_TO", "REQUIRES")
+                ):
+                    np = nodes[nxt_id].properties
+                    data_access_p = 0.96
+                    if np.get("row_level_security") is True:
+                        data_access_p *= 0.62
+                        defenses = [*defenses, "Row-Level Security (RLS) ogranicza zakres odczytu danych"]
+                    if np.get("encrypted_columns") is True:
+                        data_access_p *= 0.72
+                        defenses = [*defenses, "Szyfrowanie kolumn wrażliwych"]
+                    local_p = max(local_p, data_access_p)
+                defenses = [*edge_defenses, *defenses]
+                step_factor = min(0.95, link_factor * (0.40 + 0.60 * local_p))
+                nxt_prob = round(cur_p * step_factor, 3)
+
+            if nxt_prob >= lateral_threshold and nxt_prob > best_prob.get(nxt_id, 0.0) + 0.01:
+                best_prob[nxt_id] = nxt_prob
+                hop_depth[nxt_id] = depth + 1
+                defended_ids.discard(nxt_id)
+                if edge_id:
+                    attack_edge_ids.add(edge_id)
+                    blocked_edge_ids.discard(edge_id)
+                via_parts = [v["cve_id"] for v in used_cves[:2]] + [m["code"] for m in used_mis[:2]]
+                compromise_info[nxt_id] = {
+                    "stage": stage,
+                    "source_id": cur_id,
+                    "edge_id": edge_id,
+                    "edge_type": edge_type,
+                    "technique": edge_type.replace("_", " ").title(),
+                    "via_cves": [v["cve_id"] for v in used_cves],
+                    "via_misconfigs": [m["code"] for m in used_mis],
+                    "defenses": defenses,
+                    "explanation": base_expl + (f" (wykorzystano: {', '.join(via_parts)})" if via_parts else ""),
+                }
+                heapq.heappush(pq, (-nxt_prob, depth + 1, nxt_id))
+            elif nxt_id not in best_prob and (cur_id, nxt_id) not in recorded_blocked_pairs:
+                recorded_blocked_pairs.add((cur_id, nxt_id))
+                defended_ids.add(nxt_id)
+                if edge_id:
+                    blocked_edge_ids.add(edge_id)
+                block_reasons = defenses[:3] if defenses else ["Niska podatność celu na ruch boczny"]
+                blocked_attempts.append(
+                    {
+                        "stage": f"{stage} (Zablokowano)",
+                        "source_id": cur_id,
+                        "source_name": nodes[cur_id].name,
+                        "target_id": nxt_id,
+                        "target_name": nodes[nxt_id].name,
+                        "edge_id": edge_id,
+                        "edge_type": edge_type,
+                        "probability": nxt_prob,
+                        "threshold": lateral_threshold,
+                        "blocked_by": block_reasons,
+                        "explanation": (
+                            f"Próba przejścia z {nodes[cur_id].name} do {nodes[nxt_id].name} ({edge_type}) "
+                            f"została ZABLOKOWANA ({int(round(nxt_prob * 100))}% < {int(round(lateral_threshold * 100))}%). "
+                            f"Obrona: {'; '.join(block_reasons)}."
+                        ),
+                    }
+                )
+
+    compromised_ids = sorted(best_prob.keys(), key=lambda cid: (hop_depth[cid], -best_prob[cid], nodes[cid].name))
+
+    # Build ordered Kill Chain (including both breached steps and blocked attempts!)
+    kill_chain: list[dict] = []
+    step_no = 1
+    # First list blocked entry points so user sees every starting point immediately
+    for ba in blocked_attempts:
+        if ba["source_id"] is None:
+            kill_chain.append(
+                {
+                    "step": step_no,
+                    "outcome": "blocked",
+                    "stage": ba["stage"],
+                    "source_id": None,
+                    "source_name": ba["source_name"],
+                    "target_id": ba["target_id"],
+                    "target_name": ba["target_name"],
+                    "edge_id": None,
+                    "edge_type": ba["edge_type"],
+                    "technique": "Zablokowana próba wejścia",
+                    "via_cves": [],
+                    "via_misconfigs": [],
+                    "blocked_by": ba["blocked_by"],
+                    "success_probability": ba["probability"],
+                    "explanation": ba["explanation"],
+                }
+            )
+            step_no += 1
+
+    for cid in compromised_ids:
+        info = compromise_info[cid]
+        src_id = info["source_id"]
+        kill_chain.append(
+            {
+                "step": step_no,
+                "outcome": "breached",
+                "stage": info["stage"],
+                "source_id": src_id,
+                "source_name": nodes[src_id].name if src_id else "Internet / Atakujący",
+                "target_id": cid,
+                "target_name": nodes[cid].name,
+                "edge_id": info["edge_id"],
+                "edge_type": info["edge_type"],
+                "technique": info["technique"],
+                "via_cves": info["via_cves"],
+                "via_misconfigs": info["via_misconfigs"],
+                "blocked_by": [],
+                "success_probability": best_prob[cid],
+                "explanation": info["explanation"],
+            }
+        )
+        step_no += 1
+
+    for ba in blocked_attempts:
+        if ba["source_id"] is not None:
+            kill_chain.append(
+                {
+                    "step": step_no,
+                    "outcome": "blocked",
+                    "stage": ba["stage"],
+                    "source_id": ba["source_id"],
+                    "source_name": ba["source_name"],
+                    "target_id": ba["target_id"],
+                    "target_name": ba["target_name"],
+                    "edge_id": ba["edge_id"],
+                    "edge_type": ba["edge_type"],
+                    "technique": "Powstrzymany ruch boczny",
+                    "via_cves": [],
+                    "via_misconfigs": [],
+                    "blocked_by": ba["blocked_by"],
+                    "success_probability": ba["probability"],
+                    "explanation": ba["explanation"],
+                }
+            )
+            step_no += 1
+
+    # Determine disrupted business services / upstream services affected by compromised components
+    disrupted_ids: set[str] = set(compromised_ids)
+    if compromised_ids:
+        changed = True
+        while changed:
+            changed = False
+            for e in req.model.relationships:
+                if e.type_key in OUTAGE_PROPAGATION_EDGES and e.target in disrupted_ids and e.source not in disrupted_ids:
+                    if e.properties.get("failure_impact") != "none":
+                        disrupted_ids.add(e.source)
+                        changed = True
+
+    disrupted_business = [
+        nodes[cid]
+        for cid in disrupted_ids
+        if types[(nodes[cid].type_key, nodes[cid].type_version)].category == "Business"
+    ]
+
+    # Dwell / detection time & outage duration
+    if not compromised_ids:
+        detection_hours = 0.0
+        outage_hours = 0.0
+    else:
+        monitored_compromised = sum(1 for cid in compromised_ids if cid in monitored_ids)
+        if req.detection_hours is not None:
+            detection_hours = float(req.detection_hours)
+        else:
+            base_dwell = 18.0 if has_siem else 72.0
+            if monitored_compromised > 0:
+                base_dwell *= 0.65
+            if req.attack_profile == "ransomware":
+                base_dwell = min(base_dwell, 12.0)
+            elif req.attack_profile == "apt_data_exfiltration":
+                base_dwell *= 1.5
+            detection_hours = round(base_dwell, 1)
+
+        if req.outage_hours is not None:
+            outage_hours = float(req.outage_hours)
+        else:
+            mttrs = [
+                get_num(nodes[cid].properties, "mttr_hours", 0.0)
+                or (get_num(nodes[cid].properties, "rto_minutes", 0.0) / 60.0)
+                for cid in compromised_ids
+            ]
+            max_mttr = max((m for m in mttrs if m > 0), default=6.0)
+            outage_hours = round(max_mttr * profile_info["outage_mult"], 1)
+
+    # Financial, Data Breach & Legal Impact calculation + itemized bank-statement ledger
+    data_breaches: list[dict] = []
+    compromised_details: list[dict] = []
+    ledger_raw: list[dict] = []
+    total_exposed_records = 0
+    total_data_breach_cost = 0.0
+    total_downtime_loss = 0.0
+    total_sla_penalty = 0.0
+    total_ir_cost = 0.0
+    total_replacement_cost = 0.0
+    total_reputational_loss = 0.0
+    total_ransom_risk = 0.0
+    unencrypted_breach = False
+    data_breach_ids: list[str] = []
+
+    def add_ledger(
+        category: str,
+        category_label: str,
+        component_id: str | None,
+        component_name: str,
+        title: str,
+        formula: str,
+        source: str,
+        amount_pln: float,
+        max_amount_pln: float | None = None,
+    ):
+        amt = round(float(amount_pln), 2)
+        if amt <= 0:
+            return
+        ledger_raw.append(
+            {
+                "category": category,
+                "category_label": category_label,
+                "component_id": component_id,
+                "component_name": component_name,
+                "title": title,
+                "formula": formula,
+                "source": source,
+                "amount_pln": amt,
+                "max_amount_pln": round(float(max_amount_pln), 2) if max_amount_pln is not None else None,
+            }
+        )
+
+    # Dwell time (time until detection) scales exfiltration completeness & forensic complexity:
+    # - Fast detection (<4h): partial containment reduces exfiltration (55%..100%)
+    # - Standard detection (4h..72h): baseline 1.0x
+    # - Extended undetected dwell (>72h, days/weeks/months): higher exfiltration & DFIR cost
+    if detection_hours <= 0:
+        dwell_exfil_mult = 1.0
+        dwell_dfir_mult = 1.0
+    elif detection_hours < 4.0:
+        dwell_exfil_mult = round(0.55 + 0.45 * (detection_hours / 4.0), 3)
+        dwell_dfir_mult = 0.90
+    elif detection_hours <= 72.0:
+        dwell_exfil_mult = 1.0
+        dwell_dfir_mult = 1.0
+    else:
+        long_frac = min(1.0, (detection_hours - 72.0) / 648.0)
+        dwell_exfil_mult = round(1.0 + 0.25 * long_frac, 3)
+        dwell_dfir_mult = round(1.0 + 0.40 * long_frac, 3)
+
+    cm = get_cost_model(req.cost_model)
+    cm_tag = f" [model: {cm['short_name']}]" if cm["key"] != "ponemon_ibm" else ""
+
+    for cid in compromised_ids:
+        node = nodes[cid]
+        ctype = types[(node.type_key, node.type_version)]
+        p = node.properties
+        prob = best_prob[cid]
+        prob_w = prob if cm["weight_by_probability"] else 1.0
+        prob_note = f" × {prob:.2f} (P FAIR)" if cm["weight_by_probability"] else ""
+
+        exfil_eff_ratio = min(1.0, profile_info["exfil_ratio"] * (0.7 + 0.3 * prob) * dwell_exfil_mult)
+        exposure = estimate_component_data_exposure(
+            node,
+            ctype.category,
+            exposure_ratio=exfil_eff_ratio,
+            encryption_mitigates=False,
+        )
+        comp_breach_cost = round(exposure["breach_cost_pln"] * cm["data_mult"] * prob_w, 2)
+        if exposure["exposed_records"] > 0:
+            exposure_entry = {**exposure, "breach_cost_pln": comp_breach_cost}
+            data_breaches.append(exposure_entry)
+            data_breach_ids.append(cid)
+            total_exposed_records += exposure["exposed_records"]
+            total_data_breach_cost += comp_breach_cost
+            if not exposure["encryption_at_rest"] and exposure["sensitivity"] >= 0.6:
+                unencrypted_breach = True
+            rec_src_label = "zadeklarowane" if exposure["records_source"] == "declared" else "oszacowane z GB"
+            cost_src_label = "zadeklarowana stawka" if exposure["cost_source"] == "declared" else "stawka wg klasyfikacji"
+            dwell_note = f", dwell ×{dwell_exfil_mult:.2f}" if abs(dwell_exfil_mult - 1.0) > 1e-3 else ""
+            data_mult_note = f" × {cm['data_mult']:.2f}" if abs(cm["data_mult"] - 1.0) > 1e-3 else ""
+            add_ledger(
+                "data_breach",
+                "Wyciek danych",
+                cid,
+                node.name,
+                f"Wyciek {exposure['exposed_records']:,} rek. ({exposure['data_classification_label']})".replace(",", " "),
+                (
+                    f"{exposure['total_records']:,} rek. ({rec_src_label}) × {int(round(min(1.0, exfil_eff_ratio) * 100))}% "
+                    f"(profil {req.attack_profile} / szansa {int(round(prob * 100))}%{dwell_note}) = {exposure['exposed_records']:,} rek. "
+                    f"× {exposure['cost_per_record_pln']:,.2f} PLN/rek. ({cost_src_label}){data_mult_note}{prob_note}{cm_tag}"
+                ).replace(",", " "),
+                "declared" if (exposure["records_source"] == "declared" and exposure["cost_source"] == "declared") else "estimated",
+                comp_breach_cost,
+            )
+
+        dt_rate = get_num(p, "downtime_cost_per_hour_pln", 0.0)
+        sla_rate = get_num(p, "sla_penalty_per_hour_pln", 0.0)
+        comp_downtime = round(dt_rate * outage_hours * cm["downtime_mult"] * prob_w, 2)
+        comp_sla = round(sla_rate * outage_hours * cm["sla_mult"] * prob_w, 2)
+        total_downtime_loss += comp_downtime
+        total_sla_penalty += comp_sla
+        if comp_downtime > 0:
+            dt_m_note = f" × {cm['downtime_mult']:.2f}" if abs(cm["downtime_mult"] - 1.0) > 1e-3 else ""
+            add_ledger(
+                "downtime",
+                "Przestój operacyjny",
+                cid,
+                node.name,
+                f"Niedostępność komponentu {node.name} ({outage_hours}h)",
+                f"{dt_rate:,.0f} PLN/h (downtime_cost_per_hour_pln) × {outage_hours} h{dt_m_note}{prob_note}{cm_tag}".replace(",", " "),
+                "declared",
+                comp_downtime,
+            )
+        if comp_sla > 0:
+            sla_m_note = f" × {cm['sla_mult']:.2f}" if abs(cm["sla_mult"] - 1.0) > 1e-3 else ""
+            add_ledger(
+                "sla",
+                "Kary umowne SLA",
+                cid,
+                node.name,
+                f"Kary umowne SLA na {node.name} ({outage_hours}h)",
+                f"{sla_rate:,.0f} PLN/h (sla_penalty_per_hour_pln) × {outage_hours} h{sla_m_note}{prob_note}{cm_tag}".replace(",", " "),
+                "declared",
+                comp_sla,
+            )
+
+        ir_declared = get_num(p, "incident_response_cost_pln", 0.0)
+        comp_ir_base = ir_declared if ir_declared > 0 else (12_000.0 if ctype.category in ("Database", "Compute") else 5_000.0)
+        comp_ir = round(comp_ir_base * dwell_dfir_mult * cm["ir_mult"] * prob_w, 2)
+        total_ir_cost += comp_ir
+        dfir_dwell_note = f" × {dwell_dfir_mult:.2f} (dwell {detection_hours}h)" if abs(dwell_dfir_mult - 1.0) > 1e-3 else ""
+        ir_m_note = f" × {cm['ir_mult']:.2f}" if abs(cm["ir_mult"] - 1.0) > 1e-3 else ""
+        add_ledger(
+            "incident_response",
+            "Reakcja na incydent (DFIR)",
+            cid,
+            node.name,
+            f"Analiza powłamaniowa, izolacja i odtworzenie {node.name}",
+            (
+                f"{comp_ir_base:,.0f} PLN (zadeklarowane incident_response_cost_pln){dfir_dwell_note}{ir_m_note}{prob_note}{cm_tag}"
+                if ir_declared > 0
+                else f"{comp_ir_base:,.0f} PLN (stawka domyślna DFIR dla warstwy {ctype.category}){dfir_dwell_note}{ir_m_note}{prob_note}{cm_tag}"
+            ).replace(",", " "),
+            "declared" if ir_declared > 0 else "estimated",
+            comp_ir,
+        )
+
+        has_safe_backup = (
+            p.get("backup_enabled") is True
+            and not any(b in best_prob for b in backed_up_by.get(cid, ()))
+        ) or any(b not in best_prob for b in backed_up_by.get(cid, ()))
+        comp_replace = 0.0
+        if req.attack_profile == "ransomware":
+            rep_base = get_num(p, "replacement_cost_pln", 0.0) or get_num(p, "setup_cost_pln", 0.0)
+            rep_pct = 0.25 if has_safe_backup else 0.85
+            comp_replace = round(rep_base * rep_pct * cm["replacement_mult"] * prob_w, 2)
+            total_replacement_cost += comp_replace
+            if comp_replace > 0:
+                add_ledger(
+                    "replacement",
+                    "Odtworzenie / Odbudowa",
+                    cid,
+                    node.name,
+                    f"Odbudowa środowiska po szyfrowaniu ransomware ({node.name})",
+                    (
+                        f"{rep_base:,.0f} PLN (replacement/CAPEX) × {int(rep_pct * 100)}% "
+                        f"({'bezpieczny backup dostępny' if has_safe_backup else 'brak izolowanego backupu'}){prob_note}{cm_tag}"
+                    ).replace(",", " "),
+                    "declared" if get_num(p, "replacement_cost_pln", 0.0) > 0 else "calculated",
+                    comp_replace,
+                )
+            if not has_safe_backup and (ctype.category == "Database" or exposure["exposed_records"] > 0) and cm["ransom_mult"] > 0:
+                comp_ransom = round(max(40_000.0, exposure["breach_cost_pln"] * 0.25) * cm["ransom_mult"] * prob_w, 2)
+                total_ransom_risk += comp_ransom
+                add_ledger(
+                    "ransom",
+                    "Ryzyko okupu (Ransomware)",
+                    cid,
+                    node.name,
+                    f"Potencjalne żądanie okupu / wymuszenie za {node.name}",
+                    f"max(40 000 PLN, 25% wartości wyciekłych danych {exposure['breach_cost_pln']:,.0f} PLN) × {cm['ransom_mult']:.2f}{prob_note}{cm_tag}".replace(",", " "),
+                    "estimated",
+                    comp_ransom,
+                )
+
+        rep_loss_raw = get_num(p, "reputational_loss_pln", 0.0)
+        rep_loss = round(rep_loss_raw * cm["reputation_mult"] * prob_w, 2)
+        if rep_loss > 0:
+            total_reputational_loss += rep_loss
+            rep_m_note = f" × {cm['reputation_mult']:.2f}" if abs(cm["reputation_mult"] - 1.0) > 1e-3 else ""
+            add_ledger(
+                "reputation",
+                "Straty wizerunkowe",
+                cid,
+                node.name,
+                f"Utrata zaufania i odpływ klientów powiązany z {node.name}",
+                f"{rep_loss_raw:,.0f} PLN (zadeklarowane reputational_loss_pln){rep_m_note}{prob_note}{cm_tag}".replace(",", " "),
+                "declared",
+                rep_loss,
+            )
+
+        par_node = nodes.get(node.parent_id) if node.parent_id else None
+        compromised_details.append(
+            {
+                "component_id": cid,
+                "component_name": node.name,
+                "type_key": node.type_key,
+                "category": ctype.category,
+                "parent_id": node.parent_id,
+                "parent_name": par_node.name if par_node else None,
+                "is_internal": is_internal_node(node, types),
+                "is_entry": cid in entry_ids,
+                "hop": hop_depth[cid],
+                "compromise_probability": prob,
+                "matched_cves": [v["cve_id"] for v in cves_by_node.get(cid, ())],
+                "misconfigurations": [m["code"] for m in misconfigs_by_node.get(cid, ())],
+                "exposed_records": exposure["exposed_records"],
+                "data_classification": exposure["data_classification"],
+                "direct_loss_pln": round(
+                    comp_breach_cost + comp_downtime + comp_sla + comp_ir + comp_replace + rep_loss,
+                    2,
+                ),
+            }
+        )
+
+    for bnode in disrupted_business:
+        bp = bnode.properties
+        dt_decl = get_num(bp, "downtime_cost_per_hour_pln", 0.0)
+        rev_rate = get_num(bp, "revenue_per_hour_pln", 0.0)
+        dt_rate = dt_decl if dt_decl > 0 else rev_rate
+        sla_rate = get_num(bp, "sla_penalty_per_hour_pln", 0.0)
+        team_sz = int(get_num(bp, "team_size_dependent", 0.0))
+        emp_rate = get_num(bp, "avg_employee_hourly_cost_pln", 120.0 if team_sz > 0 else 0.0)
+        team_idle_rate = team_sz * emp_rate
+
+        b_prob_w = max((best_prob[cid] for cid in compromised_ids), default=1.0) if cm["weight_by_probability"] else 1.0
+        b_dt = round(dt_rate * outage_hours * cm["downtime_mult"] * b_prob_w, 2)
+        b_team = round(team_idle_rate * outage_hours * cm["downtime_mult"] * b_prob_w, 2)
+        b_sla = round(sla_rate * outage_hours * cm["sla_mult"] * b_prob_w, 2)
+        total_downtime_loss += b_dt + b_team
+        total_sla_penalty += b_sla
+        if b_dt > 0:
+            rate_lbl = "downtime_cost_per_hour_pln" if dt_decl > 0 else "revenue_per_hour_pln (utracony przychód)"
+            add_ledger(
+                "downtime",
+                "Przestój operacyjny",
+                bnode.id,
+                bnode.name,
+                f"Zatrzymanie procesu biznesowego {bnode.name} ({outage_hours}h)",
+                f"{dt_rate:,.0f} PLN/h ({rate_lbl}) × {outage_hours} h{cm_tag}".replace(",", " "),
+                "declared",
+                b_dt,
+            )
+        if b_team > 0:
+            add_ledger(
+                "downtime",
+                "Przestój zespołu (proces biznesowy)",
+                bnode.id,
+                bnode.name,
+                f"Bezczynność zespołu procesu {bnode.name} ({team_sz} os. × {outage_hours}h)",
+                f"{team_sz} os. × {emp_rate:,.0f} PLN/h × {outage_hours} h{cm_tag}".replace(",", " "),
+                "calculated",
+                b_team,
+            )
+        if b_sla > 0:
+            add_ledger(
+                "sla",
+                "Kary umowne SLA",
+                bnode.id,
+                bnode.name,
+                f"Kary umowne SLA procesu {bnode.name} ({outage_hours}h)",
+                f"{sla_rate:,.0f} PLN/h (sla_penalty_per_hour_pln) × {outage_hours} h{cm_tag}".replace(",", " "),
+                "declared",
+                b_sla,
+            )
+        b_rep_raw = get_num(bp, "reputational_loss_pln", 0.0)
+        mtd_h = get_num(bp, "max_tolerable_downtime_hours", 0.0)
+        if b_rep_raw > 0 and cm["reputation_mult"] > 0:
+            mtd_exceeded = mtd_h > 0 and outage_hours > mtd_h
+            b_rep_factor = 1.0 if mtd_exceeded else min(1.0, outage_hours / max(mtd_h, 24.0))
+            b_rep = round(b_rep_raw * b_rep_factor * cm["reputation_mult"] * b_prob_w, 2)
+            if b_rep > 0:
+                total_reputational_loss += b_rep
+                mtd_note = f"przekroczono MTD ({mtd_h}h)" if mtd_exceeded else f"udział {int(round(b_rep_factor * 100))}%"
+                add_ledger(
+                    "reputation",
+                    "Straty wizerunkowe",
+                    bnode.id,
+                    bnode.name,
+                    f"Utrata reputacji procesu {bnode.name} ({mtd_note})",
+                    f"{b_rep_raw:,.0f} PLN × {mtd_note}{cm_tag}".replace(",", " "),
+                    "declared",
+                    b_rep,
+                )
+
+    if compromised_ids:
+        regulated_nodes = [
+            (nodes[cid], types[(nodes[cid].type_key, nodes[cid].type_version)].category)
+            for cid in (set(compromised_ids) | {b.id for b in disrupted_business})
+        ]
+        incident_kind = "ransomware_double_extortion" if req.attack_profile == "ransomware" else "data_breach"
+        legal = estimate_legal_penalties(
+            affected_nodes=regulated_nodes,
+            incident_kind=incident_kind,
+            total_exposed_records=total_exposed_records,
+            outage_hours=outage_hours,
+            unencrypted_breach=unencrypted_breach,
+        )
+        avg_prob_w = (
+            sum(best_prob[cid] for cid in compromised_ids) / len(compromised_ids)
+            if cm["weight_by_probability"]
+            else 1.0
+        )
+        adj_legal_expected = 0.0
+        for reg in legal["regimes"]:
+            if cm["use_max_legal"]:
+                reg_amt = round(reg["max_penalty_pln"], 2)
+                reg["formula"] = f"{reg['formula']} → Użyto górnego limitu ustawowego{cm_tag}"
+            else:
+                reg_amt = round(reg["expected_penalty_pln"] * cm["legal_mult"] * avg_prob_w, 2)
+                if cm["key"] != "ponemon_ibm":
+                    reg["formula"] = f"{reg['formula']} × {cm['legal_mult']:.2f}" + (f" × {avg_prob_w:.2f} (P FAIR)" if cm["weight_by_probability"] else "") + cm_tag
+            reg["expected_penalty_pln"] = reg_amt
+            adj_legal_expected = round(adj_legal_expected + reg_amt, 2)
+            add_ledger(
+                "legal",
+                "Kara prawna / regulacyjna",
+                None,
+                ", ".join(reg["affected_components"]),
+                f"Kara regulacyjna: {reg['name']}",
+                reg["formula"],
+                reg["source"],
+                reg_amt,
+                max_amount_pln=reg["max_penalty_pln"],
+            )
+        legal["total_expected_pln"] = adj_legal_expected
+    else:
+        legal = {"total_expected_pln": 0.0, "total_max_pln": 0.0, "regimes": [], "obligations": []}
+
+    # Build numbered bank-statement ledger with running balance
+    cost_ledger: list[dict] = []
+    running = 0.0
+    for idx, entry in enumerate(ledger_raw, start=1):
+        running = round(running + entry["amount_pln"], 2)
+        cost_ledger.append(
+            {
+                "id": f"ATK-{idx:03d}",
+                "order": idx,
+                **entry,
+                "running_total_pln": running,
+            }
+        )
+
+    total_expected = round(
+        total_downtime_loss
+        + total_sla_penalty
+        + total_data_breach_cost
+        + legal["total_expected_pln"]
+        + total_ir_cost
+        + total_replacement_cost
+        + total_reputational_loss
+        + total_ransom_risk,
+        2,
+    )
+    total_worst_case = round(
+        total_expected - legal["total_expected_pln"] + legal["total_max_pln"] + total_reputational_loss * 0.5,
+        2,
+    )
+    total_min = round(total_expected * 0.45, 2)
+
+    # Prioritized remediation recommendations
+    recommendations: list[dict] = []
+    seen_rec: set[str] = set()
+    for cid in compromised_ids:
+        for v in cves_by_node.get(cid, ())[:2]:
+            key = f"cve:{v['cve_id']}:{cid}"
+            if key not in seen_rec:
+                seen_rec.add(key)
+                recommendations.append(
+                    {
+                        "priority": "CRITICAL" if v["cisa_kev"] or v["cvss_score"] >= 9.0 else "HIGH",
+                        "component_id": cid,
+                        "component_name": nodes[cid].name,
+                        "title": f"Załataj {v['cve_id']} (CVSS {v['cvss_score']}{' · CISA KEV' if v['cisa_kev'] else ''})",
+                        "detail": v["remediation"] or v["title"],
+                        "estimated_risk_reduction_pln": round(total_expected * (0.32 if cid in entry_ids else 0.18), 2),
+                    }
+                )
+        for m in misconfigs_by_node.get(cid, ())[:2]:
+            key = f"mis:{m['code']}:{cid}"
+            if key not in seen_rec:
+                seen_rec.add(key)
+                recommendations.append(
+                    {
+                        "priority": m["severity"],
+                        "component_id": cid,
+                        "component_name": nodes[cid].name,
+                        "title": f"Usuń lukę: {m['title']}",
+                        "detail": m["detail"],
+                        "estimated_risk_reduction_pln": round(total_expected * (0.25 if m["severity"] == "CRITICAL" else 0.14), 2),
+                    }
+                )
+    prio_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    recommendations.sort(key=lambda r: (prio_rank.get(r["priority"], 9), -r["estimated_risk_reduction_pln"]))
+
+    # Determine overall outcome verdict
+    if not compromised_ids:
+        outcome = "blocked"
+        outcome_label = "Atak zablokowany – zabezpieczenia odparły próbę włamania"
+    elif blocked_attempts:
+        outcome = "partial"
+        outcome_label = "Atak częściowo powstrzymany – przełamano punkt wejścia, lecz część ścieżek zablokowano"
+    else:
+        outcome = "compromised"
+        outcome_label = "Atak udany – przełamanie zabezpieczeń i propagacja w infrastrukturze"
+
+    overall_prob = max(best_prob.values(), default=max((ep["probability"] for ep in entry_points_report), default=0.0))
+
+    parent_compromised_children: dict[str, list[str]] = defaultdict(list)
+    for cid in compromised_ids:
+        cur_p = nodes[cid].parent_id
+        while cur_p and cur_p in nodes:
+            parent_compromised_children[cur_p].append(nodes[cid].name)
+            cur_p = nodes[cur_p].parent_id
+
+    attack_failure_states = {cid: "failed_direct" for cid in compromised_ids}
+    parent_rollups = compute_parent_rollups(req.model, types, vuln_scan=scan, failure_states=attack_failure_states)
+
+    return {
+        "outcome": outcome,
+        "outcome_label": outcome_label,
+        "attack_profile": req.attack_profile,
+        "attack_profile_label": profile_info["label"],
+        "attacker_skill": req.attacker_skill,
+        "cost_model": cost_model_summary(cm),
+        "summary": {
+            "entry_count": len(entry_ids),
+            "breached_entry_count": len(breached_entry_ids),
+            "blocked_entry_count": len(blocked_entry_ids),
+            "blocked_attempts_count": len(blocked_attempts),
+            "compromised_count": len(compromised_ids),
+            "disrupted_business_count": len(disrupted_business),
+            "total_exposed_records": total_exposed_records,
+            "overall_success_probability": round(overall_prob, 3),
+            "effective_detection_hours": detection_hours,
+            "effective_outage_hours": outage_hours,
+        },
+        "entry_points": entry_points_report,
+        "blocked_attempts": blocked_attempts,
+        "financial_impact": {
+            "downtime_loss_pln": round(total_downtime_loss, 2),
+            "sla_penalty_pln": round(total_sla_penalty, 2),
+            "data_breach_cost_pln": round(total_data_breach_cost, 2),
+            "legal_penalty_expected_pln": legal["total_expected_pln"],
+            "legal_penalty_max_pln": legal["total_max_pln"],
+            "incident_response_cost_pln": round(total_ir_cost, 2),
+            "replacement_cost_pln": round(total_replacement_cost, 2),
+            "reputational_loss_pln": round(total_reputational_loss, 2),
+            "ransom_risk_pln": round(total_ransom_risk, 2),
+            "total_expected_loss_pln": total_expected,
+            "total_min_loss_pln": total_min,
+            "total_worst_case_loss_pln": total_worst_case,
+        },
+        "kill_chain": kill_chain,
+        "compromised_components": compromised_details,
+        "data_breaches": data_breaches,
+        "legal_penalties": legal,
+        "cost_ledger": cost_ledger,
+        "recommendations": recommendations[:12],
+        "parent_rollups": parent_rollups,
+        "graph_overlay": {
+            "entry_ids": entry_ids,
+            "breached_entry_ids": breached_entry_ids,
+            "blocked_entry_ids": blocked_entry_ids,
+            "compromised_ids": compromised_ids,
+            "defended_ids": sorted(defended_ids),
+            "data_breach_ids": data_breach_ids,
+            "disrupted_ids": sorted(disrupted_ids - set(compromised_ids)),
+            "attack_edge_ids": sorted(attack_edge_ids),
+            "blocked_edge_ids": sorted(blocked_edge_ids),
+            "parent_compromised_children": dict(parent_compromised_children),
+        },
+    }

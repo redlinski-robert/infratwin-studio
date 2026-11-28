@@ -1,0 +1,13 @@
+__pycache__
+.pytest_cache
+*.db
+.venv
+tests
+.git
+**/.env
+**/.env.*
+secrets/
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12
