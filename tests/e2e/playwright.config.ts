@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const baseURL = process.env.INFRATWIN_BASE_URL || 'http://127.0.0.1:18080';
+const baseURL = process.env.INFRATWIN_BASE_URL || 'http://127.0.0.1:18081';
 const htmlReportDir = process.env.PW_HTML_REPORT || 'playwright-report';
 const junitOutputFile = process.env.PW_JUNIT_REPORT || 'test-results/junit.xml';
 const outputDir = process.env.PW_RESULTS_DIR || 'test-results';

@@ -1,7 +1,7 @@
 name: infratwin-test
 
 # Isolated TEST environment for automated and manual QA.
-# Separate Compose project, networks, volumes, credentials, and loopback port (127.0.0.1:18080).
+# Separate Compose project, networks, volumes, credentials, and loopback port (127.0.0.1:18081).
 # Does NOT share any data or volumes with the DEV stack.
 
 x-backend-test: &backend-test
@@ -17,7 +17,7 @@ x-backend-test: &backend-test
     AUTO_CREATE_SCHEMA: '0'
     INFRATWIN_AUTH_MODE: ${INFRATWIN_TEST_AUTH_MODE:-single_user}
     INFRATWIN_SECRETS_KEY: ${INFRATWIN_TEST_SECRETS_KEY:-TestSecretsMasterKey2026LocalSafe}
-    CORS_ORIGINS: http://127.0.0.1:${INFRATWIN_TEST_PORT:-18080},http://localhost:${INFRATWIN_TEST_PORT:-18080}
+    CORS_ORIGINS: http://127.0.0.1:${INFRATWIN_TEST_PORT:-18081},http://localhost:${INFRATWIN_TEST_PORT:-18081}
   networks:
     - test-net
 
@@ -94,7 +94,7 @@ services:
     labels:
       com.infratwin.env: test
     ports:
-      - '127.0.0.1:${INFRATWIN_TEST_PORT:-18080}:80'
+      - '127.0.0.1:${INFRATWIN_TEST_PORT:-18081}:80'
     networks:
       - test-net
     depends_on:
