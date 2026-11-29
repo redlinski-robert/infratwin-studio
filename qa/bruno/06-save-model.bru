@@ -1,0 +1,54 @@
+meta {
+  name: 06 Save Model
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/api/v1/twins/{{twinId}}/model
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "schema_version": "0.1",
+    "expected_revision": 0,
+    "components": [
+      {
+        "id": "vm-01",
+        "name": "vm-01",
+        "type_key": "virtual_machine",
+        "type_version": 1,
+        "properties": { "cpu_cores": 8, "memory_gb": 32, "storage_gb": 500, "monthly_cost_pln": 400 },
+        "layout": { "x": 60, "y": 60 }
+      },
+      {
+        "id": "api-01",
+        "name": "api-01",
+        "type_key": "fastapi",
+        "type_version": 1,
+        "properties": { "cpu_cores": 2, "memory_gb": 4 },
+        "layout": { "x": 340, "y": 60 }
+      },
+      {
+        "id": "db-01",
+        "name": "db-01",
+        "type_key": "postgresql",
+        "type_version": 1,
+        "properties": { "cpu_cores": 4, "memory_gb": 16, "storage_gb": 200, "data_size_gb": 60, "backup_enabled": true },
+        "layout": { "x": 340, "y": 240 }
+      }
+    ],
+    "relationships": [
+      { "id": "r1", "source": "api-01", "target": "vm-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "r2", "source": "db-01", "target": "vm-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "r3", "source": "api-01", "target": "db-01", "type_key": "REQUIRES", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } }
+    ]
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.revision: eq 1
+}

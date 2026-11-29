@@ -57,6 +57,7 @@ import {
   stampModuleIntoModel,
   type InfraModuleDef,
 } from './utils/modules';
+import { generateUuid } from './utils/uuid';
 
 const emptyModel = (): InfraModel => ({
   schema_version: '0.1',
@@ -573,7 +574,7 @@ export function App() {
 
   const addComponent = (t: ComponentTypeDef, pos?: { x: number; y: number }) => {
     if (!tid || busy) return;
-    const id = crypto.randomUUID();
+    const id = generateUuid();
     let idx = 1;
     while (model.components.some((n) => n.name === `${t.key}-${idx}`)) idx++;
     const defaults = Object.fromEntries(
@@ -626,7 +627,7 @@ export function App() {
     ) {
       return;
     }
-    const id = crypto.randomUUID();
+    const id = generateUuid();
     const edgeProps: Record<string, string> = {};
     if (c.sourceHandle) edgeProps.source_handle = c.sourceHandle;
     if (c.targetHandle) edgeProps.target_handle = c.targetHandle;

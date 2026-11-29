@@ -1,0 +1,15 @@
+meta {
+  name: 09 Delete Smoke Project
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/projects/{{projectId}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 204
+}

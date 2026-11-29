@@ -30,6 +30,8 @@ coverage/
 .vite/
 *.tsbuildinfo
 npm-debug.log*
+playwright-report/
+test-results/
 
 # Databases and persistent data
 *.db

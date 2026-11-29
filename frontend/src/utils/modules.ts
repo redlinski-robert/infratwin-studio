@@ -7,6 +7,7 @@ import type {
   PropValue,
   RelationshipEdge,
 } from '../types/infratwin';
+import { generateUuid } from './uuid';
 
 export interface InfraModuleComponentSpec {
   ref: string;
@@ -189,7 +190,7 @@ export function modelToCustomModule(name: string, model: InfraModel): InfraModul
   const minX = model.components.length ? Math.min(...model.components.map((c) => c.layout.x)) : 0;
   const minY = model.components.length ? Math.min(...model.components.map((c) => c.layout.y)) : 0;
   return {
-    id: `custom-${crypto.randomUUID().slice(0, 8)}`,
+    id: `custom-${generateUuid().slice(0, 8)}`,
     name: name.trim(),
     description: `Własny moduł (${model.components.length} komp., ${model.relationships.length} rel.)`,
     badge: `${model.components.length} elem.`,
@@ -233,7 +234,7 @@ export function stampModuleIntoModel(
   for (const spec of mod.components) {
     const t = typeByKey.get(spec.type_key);
     if (!t) continue;
-    const id = crypto.randomUUID();
+    const id = generateUuid();
     refToId.set(spec.ref, id);
 
     let idx = 1;
@@ -284,7 +285,7 @@ export function stampModuleIntoModel(
     const tgt = refToId.get(edgeSpec.targetRef);
     if (!src || !tgt || src === tgt) continue;
     newEdges.push({
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       source: src,
       target: tgt,
       type_key: edgeSpec.type_key,
