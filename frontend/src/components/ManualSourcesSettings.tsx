@@ -49,7 +49,7 @@ export function ManualSourcesSettings({ onClose }: { onClose: () => void }) {
     <section id="manual-source-settings" className="sec-panel-card manual-source-settings" aria-labelledby="manual-source-title">
       <h3 id="manual-source-title">Preferencje źródeł</h3>
       <p className="sec-muted">
-        Gdy brakuje bezpośredniego adresu, aplikacja proponuje pierwszy link ze źródeł uzupełniających.
+        Zbiorcze AI proponuje źródła wyższej pozycji. Przy pojedynczej zmianie możesz wybrać źródło uzupełniające.
       </p>
       <div className="manual-source-primary">
         <BookOpen size={16} aria-hidden="true" />

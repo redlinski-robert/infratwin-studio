@@ -1,16 +1,16 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   Background,
   BackgroundVariant,
   BaseEdge,
   Controls,
   EdgeLabelRenderer,
-  getBezierPath,
   Handle,
   MarkerType,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
   type Edge as FlowEdge,
   type EdgeProps,
   type Node as FlowNode,
@@ -20,9 +20,17 @@ import { Globe } from 'lucide-react';
 import type { ComponentTypeDef, InfraModel } from '../types/infratwin';
 import { CATEGORY_COLORS } from '../utils/format';
 import { getDescendants, getMainGraphComponents, getMainGraphRepresentativeId } from '../utils/hierarchy';
+import { autoLayoutModel } from '../utils/layout';
 import { CategoryIcon } from './CategoryIcon';
 
 export const ATTACKER_NODE_ID = '__attacker_origin__';
+const HANDLE_DIRECTIONS: Record<Position, [number, number]> = {
+  [Position.Top]: [0, -1],
+  [Position.Bottom]: [0, 1],
+  [Position.Left]: [-1, 0],
+  [Position.Right]: [1, 0],
+};
+const SIDES = Object.values(Position);
 
 export interface SimNodeOverlay {
   tone: 'entry' | 'crit' | 'warn' | 'breach' | 'ok' | 'info' | 'dim';
@@ -60,8 +68,7 @@ function SimNode({ data }: NodeProps) {
       className={`sim-node${toneClass}${pulseClass}`}
       style={{ '--node-accent': accent } as React.CSSProperties}
     >
-      <Handle type="target" position={Position.Top} className="studio-handle" />
-      <Handle type="target" position={Position.Left} id="left-t" className="studio-handle" />
+      {SIDES.map((side) => <Handle key={side} type="target" position={side} id={`${side}-t`} className="studio-handle" />)}
       {d.overlay?.exploitTag && (
         <div
           className={`sim-exploit-float${
@@ -85,8 +92,7 @@ function SimNode({ data }: NodeProps) {
           <span className={`sim-badge sim-badge-${d.overlay.tone}`}>{d.overlay.badge}</span>
         )}
       </div>
-      <Handle type="source" position={Position.Bottom} className="studio-handle" />
-      <Handle type="source" position={Position.Right} id="right-s" className="studio-handle" />
+      {SIDES.map((side) => <Handle key={side} type="source" position={side} id={`${side}-s`} className="studio-handle" />)}
     </div>
   );
 }
@@ -100,17 +106,18 @@ function AttackerOriginNode({ data }: NodeProps) {
         <strong>{d.label || 'Internet / Atakujący'}</strong>
         <small>Źródło zagrożenia</small>
       </div>
-      <Handle type="source" position={Position.Bottom} className="studio-handle" />
-      <Handle type="source" position={Position.Right} id="right-s" className="studio-handle" />
+      {SIDES.map((side) => <Handle key={side} type="source" position={side} id={`${side}-s`} className="studio-handle" />)}
     </div>
   );
 }
 
 interface PacketEdgeData {
   [key: string]: unknown;
-  outcome: 'breached' | 'blocked';
-  active: boolean;
+  outcome?: 'breached' | 'blocked';
+  active?: boolean;
   label?: string;
+  weight: number;
+  lane: number;
 }
 
 function AttackPacketEdge({
@@ -123,18 +130,25 @@ function AttackPacketEdge({
   targetPosition,
   data,
   markerEnd,
-}: EdgeProps) {
-  const d = (data ?? { outcome: 'breached', active: false }) as PacketEdgeData;
-  const [edgePath, labelX, labelY] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-  });
+  style,
+}: EdgeProps<FlowEdge<PacketEdgeData>>) {
+  if (!data) return null;
+  const d = data;
+  const dx = targetX - sourceX;
+  const dy = targetY - sourceY;
+  const distance = Math.max(1, Math.hypot(dx, dy));
+  const arm = Math.min(180, Math.max(28, distance * 0.32));
+  const [sx, sy] = HANDLE_DIRECTIONS[sourcePosition];
+  const [tx, ty] = HANDLE_DIRECTIONS[targetPosition];
+  const laneX = -dy / distance * d.lane;
+  const laneY = dx / distance * d.lane;
+  const a = { x: sourceX + sx * arm + laneX, y: sourceY + sy * arm + laneY };
+  const b = { x: targetX + tx * arm + laneX, y: targetY + ty * arm + laneY };
+  const edgePath = `M ${sourceX} ${sourceY} C ${a.x} ${a.y}, ${b.x} ${b.y}, ${targetX} ${targetY}`;
+  const labelX = (sourceX + 3 * (a.x + b.x) + targetX) / 8;
+  const labelY = (sourceY + 3 * (a.y + b.y) + targetY) / 8;
 
-  const isBlocked = d.outcome === 'blocked';
+  const isBlocked = d.outcome === 'blocked' || d.weight === 1;
   const strokeColor = isBlocked ? '#10b981' : d.active ? '#ff2d55' : '#f43f5e';
   const packetColor = isBlocked ? '#34d399' : '#fde047';
 
@@ -144,12 +158,12 @@ function AttackPacketEdge({
         id={id}
         path={edgePath}
         markerEnd={markerEnd}
-        style={{
+        style={d.outcome ? {
           stroke: strokeColor,
           strokeWidth: d.active ? 3.4 : 2.3,
           strokeDasharray: isBlocked ? '6 4' : d.active ? '8 4' : undefined,
           filter: d.active ? `drop-shadow(0 0 6px ${strokeColor})` : undefined,
-        }}
+        } : style}
       />
       {d.active && (
         <>
@@ -222,6 +236,9 @@ function SimulationGraphInner({
   toolbarSlot,
   onNodeClick,
 }: SimulationGraphPreviewProps) {
+  const flow = useReactFlow();
+  const [useSavedLayout, setUseSavedLayout] = useState(false);
+  const [focusOnly, setFocusOnly] = useState(false);
   const typeMap = useMemo(
     () => new Map(types.map((t) => [`${t.key}@${t.version}`, t])),
     [types]
@@ -236,6 +253,13 @@ function SimulationGraphInner({
     () => getMainGraphComponents(model, typeMap),
     [model, typeMap]
   );
+  const displayComponents = useMemo(() => {
+    if (useSavedLayout) return mainComponents;
+    return autoLayoutModel({ ...model, components: mainComponents }, types).components.map((node) => ({
+      ...node,
+      layout: { x: node.layout.x * 1.25, y: node.layout.y * 1.18 },
+    }));
+  }, [mainComponents, model, types, useSavedLayout]);
 
   const effectiveOverlays = useMemo(() => {
     const toneRank: Record<SimNodeOverlay['tone'], number> = {
@@ -255,7 +279,7 @@ function SimulationGraphInner({
       let impactedChildCount = 0;
       for (const ch of desc) {
         const ov = overlays[ch.id];
-        if (ov && ov.tone !== 'dim' && ov.tone !== 'ok' && getMainGraphRepresentativeId(ch.id, nodesById, typeMap) === root.id) {
+        if (ov && ov.tone !== 'dim' && getMainGraphRepresentativeId(ch.id, nodesById, typeMap) === root.id) {
           impactedChildCount += 1;
           if (!worst || toneRank[ov.tone] > toneRank[worst.tone]) {
             worst = {
@@ -274,7 +298,7 @@ function SimulationGraphInner({
   }, [mainComponents, model.components, nodesById, typeMap, overlays]);
 
   const flowNodes: FlowNode[] = useMemo(() => {
-    const baseNodes: FlowNode[] = mainComponents.map((c) => {
+    const baseNodes: FlowNode[] = displayComponents.map((c) => {
       const t = typeMap.get(`${c.type_key}@${c.type_version}`);
       const data: SimNodeData = {
         name: c.name,
@@ -290,15 +314,15 @@ function SimulationGraphInner({
       };
     });
 
-    if (showAttackerOrigin && mainComponents.length > 0) {
+    if (showAttackerOrigin && displayComponents.length > 0) {
       // Place attacker origin cleanly above the topmost entry / component
-      const entryNodes = mainComponents.filter((c) => {
+      const entryNodes = displayComponents.filter((c) => {
         const tone = effectiveOverlays[c.id]?.tone;
         return tone === 'entry' || effectiveOverlays[c.id]?.badge?.startsWith('START');
       });
-      const refNodes = entryNodes.length > 0 ? entryNodes : mainComponents;
+      const refNodes = entryNodes.length > 0 ? entryNodes : displayComponents;
       const avgX = Math.round(refNodes.reduce((s, n) => s + n.layout.x, 0) / refNodes.length);
-      const minY = Math.min(...mainComponents.map((n) => n.layout.y));
+      const minY = Math.min(...displayComponents.map((n) => n.layout.y));
       baseNodes.unshift({
         id: ATTACKER_NODE_ID,
         type: 'attackerOrigin',
@@ -311,37 +335,40 @@ function SimulationGraphInner({
     }
 
     return baseNodes;
-  }, [mainComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel]);
+  }, [displayComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel]);
 
-  const flowEdges: FlowEdge[] = useMemo(() => {
+  const flowEdges = useMemo(() => {
     const toRoot = (id: string) => getMainGraphRepresentativeId(id, nodesById, typeMap);
+    const positions = new Map(flowNodes.map((node) => [node.id, node.position]));
     const projectedFlows = (animatedFlows ?? [])
       .map((f) => ({ ...f, source: toRoot(f.source), target: toRoot(f.target) }))
-      .filter((f) => f.source !== f.target);
+      .filter((f) => f.source !== f.target && positions.has(f.source) && positions.has(f.target));
 
     const animatedPairSet = new Set(projectedFlows.map((f) => `${f.source}::${f.target}`));
     const animatedReverseSet = new Set(projectedFlows.map((f) => `${f.target}::${f.source}`));
 
-    const seenPair = new Set<string>();
-    const baseEdges: FlowEdge[] = [];
+    const baseEdges = new Map<string, FlowEdge<PacketEdgeData>>();
     for (const e of model.relationships) {
       const src = toRoot(e.source);
       const tgt = toRoot(e.target);
-      if (src === tgt) continue;
+      if (src === tgt || !positions.has(src) || !positions.has(tgt)) continue;
       const pairKey = `${src}::${tgt}::${e.type_key}`;
-      if (seenPair.has(pairKey)) continue;
-      seenPair.add(pairKey);
 
       const coveredByAnim =
         animatedPairSet.has(`${src}::${tgt}`) || animatedReverseSet.has(`${src}::${tgt}`);
-      const isHit = !coveredByAnim && highlightEdgeIds.has(e.id);
-      const isBlocked = !coveredByAnim && !isHit && !!blockedEdgeIds?.has(e.id);
-      const color = isHit ? highlightEdgeColor : isBlocked ? '#10b981' : '#2c3d54';
-      baseEdges.push({
+      if (coveredByAnim) continue;
+      const isHit = highlightEdgeIds.has(e.id);
+      const isBlocked = !isHit && !!blockedEdgeIds?.has(e.id);
+      const weight = isHit ? 2 : isBlocked ? 1 : 0;
+      if ((baseEdges.get(pairKey)?.data?.weight ?? -1) >= weight) continue;
+      const color = isHit ? highlightEdgeColor : isBlocked ? '#10b981' : '#3b4e68';
+      baseEdges.set(pairKey, {
         id: e.id,
         source: src,
         target: tgt,
-        label: coveredByAnim ? undefined : isBlocked ? `${e.type_key} (ZABLOKOWANO)` : e.type_key,
+        type: 'attackPacket',
+        data: { weight, lane: 0, label: weight ? e.type_key : undefined },
+        zIndex: weight,
         animated: isHit,
         markerEnd: {
           type: MarkerType.ArrowClosed,
@@ -351,12 +378,12 @@ function SimulationGraphInner({
           stroke: color,
           strokeWidth: isHit ? 2.6 : isBlocked ? 2.1 : 1.1,
           strokeDasharray: isBlocked ? '6 4' : undefined,
-          opacity: coveredByAnim ? 0.18 : isHit || isBlocked ? 1 : 0.4,
+          opacity: weight ? 1 : 0.5,
         },
       });
     }
 
-    const animEdges: FlowEdge[] = projectedFlows.map((f) => ({
+    const animEdges: FlowEdge<PacketEdgeData>[] = projectedFlows.map((f) => ({
       id: `anim-${f.id}`,
       source: f.source,
       target: f.target,
@@ -370,16 +397,59 @@ function SimulationGraphInner({
         outcome: f.outcome,
         active: f.active,
         label: f.label,
+        weight: 3,
+        lane: 0,
       } satisfies PacketEdgeData,
     }));
 
-    return [...baseEdges, ...animEdges];
-  }, [model.relationships, nodesById, typeMap, highlightEdgeIds, blockedEdgeIds, animatedFlows, highlightEdgeColor]);
+    const corridors = new Map<string, FlowEdge<PacketEdgeData>[]>();
+    for (const edge of [...baseEdges.values(), ...animEdges]) {
+      const key = JSON.stringify([edge.source, edge.target].sort());
+      const group = corridors.get(key) ?? [];
+      group.push(edge);
+      corridors.set(key, group);
+    }
+    return Array.from(corridors.values()).flatMap((group) => group.map((edge, index) => {
+      const source = positions.get(edge.source)!;
+      const target = positions.get(edge.target)!;
+      const dx = target.x - source.x;
+      const dy = target.y - source.y;
+      const sourceSide = Math.abs(dx) > Math.abs(dy)
+        ? (dx > 0 ? Position.Right : Position.Left)
+        : (dy > 0 ? Position.Bottom : Position.Top);
+      const opposite = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+      const lane = (index - (group.length - 1) / 2) * 28 * (edge.source < edge.target ? 1 : -1);
+      return {
+        ...edge,
+        sourceHandle: `${sourceSide}-s`,
+        targetHandle: `${opposite[sourceSide]}-t`,
+        data: { ...edge.data!, lane },
+      };
+    }));
+  }, [model.relationships, nodesById, typeMap, flowNodes, highlightEdgeIds, blockedEdgeIds, animatedFlows, highlightEdgeColor]);
+
+  const focusedEdges = flowEdges.filter((edge) => edge.data.weight > 0);
+  const focusedIds = new Set(focusedEdges.flatMap((edge) => [edge.source, edge.target]));
+  const rebuildViewport = () => setTimeout(() => void flow.fitView({ padding: 0.18 }), 100);
 
   return (
     <div className="sim-graph-box">
       {toolbarSlot}
       <div className="sim-graph-legend">
+        <label className="sec-toggle">
+          <input type="checkbox" checked={useSavedLayout} onChange={(event) => {
+            setUseSavedLayout(event.target.checked);
+            rebuildViewport();
+          }} />
+          Układ z architektury
+        </label>
+        <label className="sec-toggle">
+          <input type="checkbox" checked={focusOnly} onChange={(event) => {
+            setFocusOnly(event.target.checked);
+            rebuildViewport();
+          }} />
+          Tylko przebieg
+        </label>
         {legend.map((item) => (
           <span key={item.label} className="sim-legend-item">
             <span className={`sim-dot sim-dot-${item.tone}`} />
@@ -392,8 +462,11 @@ function SimulationGraphInner({
       </div>
       <div className="sim-graph-canvas">
         <ReactFlow
-          nodes={flowNodes}
-          edges={flowEdges}
+          nodes={focusOnly ? flowNodes.filter((node) =>
+            focusedIds.has(node.id) || node.id === ATTACKER_NODE_ID ||
+            (effectiveOverlays[node.id] && effectiveOverlays[node.id].tone !== 'dim')
+          ) : flowNodes}
+          edges={focusOnly ? focusedEdges : flowEdges}
           nodeTypes={SIM_NODE_TYPES}
           edgeTypes={SIM_EDGE_TYPES}
           onNodeClick={(_, n) => {
@@ -403,7 +476,7 @@ function SimulationGraphInner({
           nodesConnectable={false}
           elementsSelectable={false}
           fitView
-          minZoom={0.2}
+          minZoom={0.08}
           maxZoom={1.8}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#243144" />

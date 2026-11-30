@@ -598,6 +598,7 @@ textarea:focus {
 
 .studio-node-stripe {
   position: absolute;
+  pointer-events: none;
   top: 0;
   left: 0;
   right: 0;
@@ -7103,6 +7104,10 @@ textarea:focus {
   position: relative;
   min-height: 460px;
   background: #090e15;
+}
+
+.sec-diagram-canvas .react-flow__minimap {
+  bottom: auto !important;
 }
 
 .sec-diagram-side {

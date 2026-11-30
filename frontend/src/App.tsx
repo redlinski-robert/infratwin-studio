@@ -72,6 +72,7 @@ export function App() {
   const [pid, setPid] = useState('');
   const [eid, setEid] = useState('');
   const [tid, setTid] = useState('');
+  const [previousLayout, setPreviousLayout] = useState<Map<string, InfraModel['components'][number]['layout']> | null>(null);
 
   const [types, setTypes] = useState<ComponentTypeDef[]>([]);
   const [rtypes, setRtypes] = useState<RelationshipTypeDef[]>([]);
@@ -237,6 +238,7 @@ export function App() {
 
   const clearTwinState = useCallback(() => {
     setTid('');
+    setPreviousLayout(null);
     setModel(emptyModel());
     setRevision(0);
     setDirty(false);
@@ -945,8 +947,20 @@ export function App() {
           templates={templates}
           currentProjectName={projects.find((p) => p.id === pid)?.name}
           onRelKindChange={setRelKind}
-          onAutoLayout={() => {
-            mutateModel((m) => autoLayoutModel(m, types));
+          autoLayoutActive={previousLayout !== null}
+          onToggleAutoLayout={() => {
+            const arranged = previousLayout ? {
+              ...model,
+              components: model.components.map((node) => {
+                const layout = previousLayout.get(node.id);
+                return layout ? { ...node, layout } : node;
+              }),
+            } : autoLayoutModel(model, types);
+            setPreviousLayout(previousLayout ? null : new Map(model.components.map((node) => [node.id, node.layout])));
+            const moved = model.components.some(({ layout }, i) =>
+              layout.x !== arranged.components[i].layout.x || layout.y !== arranged.components[i].layout.y
+            );
+            if (moved) mutateModel(() => arranged);
             setTimeout(() => flow.fitView({ padding: 0.18 }), 100);
           }}
           onToggleGroupByHost={() => {
@@ -1171,7 +1185,10 @@ export function App() {
           modelMatch={modelVulnMatch}
           preselectedCve={attackPreset?.cveId}
           preselectedEntry={attackPreset?.entryId}
-          onFocusComponent={focusComponentInEditor}
+          onFocusComponent={(componentId) => {
+            setActiveTab('editor');
+            inspectModelResource(componentId);
+          }}
         />
       )}
 

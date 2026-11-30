@@ -18,14 +18,30 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import validate_outbound_url, validate_safe_http_url
-from app.domain.ai_assistant import _is_search_engine_url, resolve_manual_with_ai
-from app.domain.schemas import AiResolveManualRequest, ApplyManualAiUpdates
+from app.domain.ai_assistant import (
+    ManualSourceUnavailable,
+    _is_search_engine_url,
+    manual_source_key,
+    resolve_manual_with_ai,
+)
+from app.domain.schemas import (
+    DEFAULT_MANUAL_SOURCE_ORDER,
+    MAX_MANUAL_SOURCE_COUNT,
+    AiResolveManualRequest,
+    ApplyManualAiUpdates,
+)
 from app.persistence.models import ComponentType, DocumentationManual, Misconfiguration, utcnow
 from app.registry.manuals import get_component_manual_url, get_misconfig_manual_url
 
 
 def _manual_id(target_kind: str, target_key: str) -> str:
     return f"{target_kind}::{target_key}"
+
+
+def _clear_manual_health(row: DocumentationManual) -> None:
+    row.health_status = "search_fallback" if _is_search_engine_url(row.doc_url) else "unchecked"
+    row.http_status = None
+    row.last_checked_at = None
 
 
 def seed_manuals(db: Session) -> dict[str, int]:
@@ -68,6 +84,7 @@ def seed_manuals(db: Session) -> dict[str, int]:
                 row.default_doc_url = default_url
                 if not row.is_custom:
                     row.doc_url = default_url
+                    _clear_manual_health(row)
                 updated_defaults += 1
 
     for mis in db.scalars(select(Misconfiguration)):
@@ -108,6 +125,7 @@ def seed_manuals(db: Session) -> dict[str, int]:
                 row.default_doc_url = default_url
                 if not row.is_custom:
                     row.doc_url = default_url
+                    _clear_manual_health(row)
                 updated_defaults += 1
 
     if inserted or updated_defaults:
@@ -126,8 +144,12 @@ def get_component_manual_overrides(db: Session) -> dict[str, str]:
     return {r.target_key: r.doc_url for r in rows if (r.doc_url or "").strip()}
 
 
+def _effective_manual_url(row: DocumentationManual) -> str:
+    return (row.doc_url or "").strip() or row.default_doc_url
+
+
 def manual_view(row: DocumentationManual) -> dict[str, Any]:
-    url = (row.doc_url or "").strip() or row.default_doc_url
+    url = _effective_manual_url(row)
     is_search = _is_search_engine_url(url)
     return {
         "id": row.id,
@@ -229,9 +251,7 @@ def _set_manual_url(db: Session, row: DocumentationManual, url: str, source: str
     row.doc_url = url
     row.is_custom = url.rstrip("/") != (row.default_doc_url or "").rstrip("/")
     row.source = source
-    row.health_status = "search_fallback" if _is_search_engine_url(url) else "unchecked"
-    row.http_status = None
-    row.last_checked_at = None
+    _clear_manual_health(row)
     if notes is not None:
         row.notes = notes.strip()[:2000]
     row.updated_at = now
@@ -262,8 +282,7 @@ def reset_manual_entry(db: Session, manual_id: str) -> dict[str, Any]:
     row.doc_url = row.default_doc_url
     row.is_custom = False
     row.source = "catalog"
-    row.health_status = "search_fallback" if _is_search_engine_url(row.default_doc_url) else "unchecked"
-    row.http_status = None
+    _clear_manual_health(row)
     row.updated_at = utcnow()
 
     if row.target_kind == "misconfig":
@@ -293,9 +312,18 @@ def _probe_single_url(url: str) -> tuple[str, int | None]:
             headers={"User-Agent": "InfraTwin-Studio/0.2 (+https://infratwin.local)"},
         ) as client:
             resp = client.head(safe)
-            if resp.status_code in (405, 501):
-                resp = client.get(safe)
             code = int(resp.status_code)
+            if resp.status_code in (405, 501):
+                with client.stream("GET", safe) as response:
+                    code = int(response.status_code)
+            elif code in (404, 410):
+                # Some sites serve the page but return a different status for HEAD.
+                try:
+                    final_url = validate_outbound_url(str(resp.url), field_name="doc_url", allow_private=False, block_internal_stack=True)
+                except ValueError:
+                    return "warning", None
+                with client.stream("GET", final_url, follow_redirects=False) as response:
+                    code = int(response.status_code)
             if 200 <= code < 400 or code == 403:
                 return "ok", code
             if code in (404, 410):
@@ -330,7 +358,7 @@ def check_manuals_health(
     summary = {"checked": 0, "ok": 0, "broken": 0, "warning": 0, "search_fallback": 0}
     updated_items = []
     for row in rows:
-        status, code = _probe_single_url(row.doc_url or row.default_doc_url)
+        status, code = _probe_single_url(_effective_manual_url(row))
         row.health_status = status
         row.http_status = code
         row.last_checked_at = now
@@ -342,11 +370,21 @@ def check_manuals_health(
     return {"summary": summary, "items": updated_items}
 
 
+def _upgrade_source_order(source_order: list[str] | None) -> list[str]:
+    return list(dict.fromkeys(("product_docs", *(source_order or DEFAULT_MANUAL_SOURCE_ORDER))))[:MAX_MANUAL_SOURCE_COUNT]
+
+
+def _source_rank(url: str, source_order: list[str]) -> int:
+    source = manual_source_key(url, source_order)
+    return source_order.index(source) if source in source_order else len(source_order)
+
+
 def bulk_resolve_manuals(
     db: Session,
     *,
     manual_ids: list[str] | None = None,
     only_broken_or_search: bool = False,
+    higher_priority_only: bool = False,
     source_order: list[str] | None = None,
     provider: str = "local",
     api_key: str | None = None,
@@ -356,10 +394,14 @@ def bulk_resolve_manuals(
     limit: int = 25,
 ) -> dict[str, Any]:
     """Mass-update documentation URLs via AI / official-docs resolver (with optional dry-run preview)."""
+    if higher_priority_only:
+        source_order = _upgrade_source_order(source_order)
+        dry_run = True
     if manual_ids:
         rows = list(
             db.scalars(
                 select(DocumentationManual).where(DocumentationManual.id.in_(manual_ids[:50]))
+                .order_by(DocumentationManual.target_kind, DocumentationManual.label)
             )
         )
     else:
@@ -368,13 +410,16 @@ def bulk_resolve_manuals(
                 select(DocumentationManual).order_by(DocumentationManual.target_kind, DocumentationManual.label)
             )
         )
-        if only_broken_or_search:
+        if only_broken_or_search and not higher_priority_only:
             rows = [
                 r
                 for r in rows
                 if r.health_status in ("broken", "search_fallback", "warning")
                 or _is_search_engine_url(r.doc_url or "")
             ]
+    if higher_priority_only and source_order is not None:
+        rows = [row for row in rows if _source_rank(_effective_manual_url(row), source_order) > 0]
+    if higher_priority_only or not manual_ids:
         rows = rows[: max(1, min(limit, 50))]
 
     now = utcnow()
@@ -384,14 +429,17 @@ def bulk_resolve_manuals(
     failed_count = 0
 
     for row in rows:
-        old_url = (row.doc_url or "").strip()
+        old_url = _effective_manual_url(row)
+        preferred_sources = source_order
+        if higher_priority_only and source_order is not None:
+            preferred_sources = source_order[:_source_rank(old_url, source_order)]
         is_broken_or_search = (
             row.health_status in ("broken", "search_fallback")
             or _is_search_engine_url(old_url)
             or not old_url
         )
         req = AiResolveManualRequest(
-            **({"source_order": source_order} if source_order is not None else {}),
+            **({"source_order": preferred_sources} if preferred_sources is not None else {}),
             target_kind="misconfig" if row.target_kind == "misconfig" else "component",
             type_key=row.product_key or row.target_key,
             label=row.label[:160],
@@ -406,13 +454,24 @@ def bulk_resolve_manuals(
             llm_model=llm_model,
         )
         try:
-            res = resolve_manual_with_ai(req)
-            new_url = validate_safe_http_url(res["url"], field_name="doc_url", max_length=1000)
+            try:
+                res = resolve_manual_with_ai(req)
+            except ManualSourceUnavailable:
+                if not higher_priority_only:
+                    raise
+                res = None
+            new_url = validate_safe_http_url(res["url"], field_name="doc_url", max_length=1000) if res else old_url
+            if (
+                higher_priority_only and source_order is not None
+                and _source_rank(new_url, source_order) >= _source_rank(old_url, source_order)
+            ):
+                new_url, res = old_url, None
+            note = res.get("note", "")[:2000] if res else "Brak źródła o wyższym priorytecie."
             changed = new_url.rstrip("/") != old_url.rstrip("/")
             if changed:
                 updated_count += 1
                 if not dry_run:
-                    _set_manual_url(db, row, new_url, f"ai_{provider}", res.get("note", ""), now)
+                    _set_manual_url(db, row, new_url, f"ai_{provider}", note, now)
                     row.health_status = "search_fallback" if _is_search_engine_url(new_url) else "ok"
             else:
                 unchanged_count += 1
@@ -423,9 +482,9 @@ def bulk_resolve_manuals(
                     "before_url": old_url,
                     "after_url": new_url,
                     "changed": changed,
-                    "note": res.get("note", "")[:2000],
+                    "note": note,
                     "expected_updated_at": row.updated_at,
-                    "supplementary_sources": res["supplementary_sources"],
+                    "supplementary_sources": res["supplementary_sources"] if res else [],
                     "error": None,
                 }
             )
@@ -449,6 +508,8 @@ def bulk_resolve_manuals(
 
     return {
         "dry_run": dry_run,
+        "higher_priority_only": higher_priority_only,
+        "source_order": source_order,
         "provider": provider,
         "processed": len(rows),
         "updated": updated_count,
@@ -467,9 +528,14 @@ def apply_manual_ai_updates(db: Session, body: ApplyManualAiUpdates) -> dict[str
     )}
     for change in body.changes:
         row = rows.get(change.id)
-        if not row or row.updated_at != change.expected_updated_at or (row.doc_url or "").strip() != change.before_url:
+        if not row or row.updated_at != change.expected_updated_at or _effective_manual_url(row) != change.before_url:
             raise HTTPException(status_code=409, detail="Katalog zmienił się od podglądu. Przygotuj propozycje ponownie.")
     urls = {change.id: _manual_url(change.after_url) for change in body.changes}
+    if body.higher_priority_only:
+        source_order = _upgrade_source_order(body.source_order)
+        for change in body.changes:
+            if _source_rank(urls[change.id], source_order) >= _source_rank(change.before_url, source_order):
+                raise HTTPException(status_code=409, detail="Wybierz źródło o wyższym priorytecie. Przygotuj propozycje ponownie.")
     now = utcnow()
     results = []
     for change in body.changes:

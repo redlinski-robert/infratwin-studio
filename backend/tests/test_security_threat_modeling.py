@@ -596,6 +596,95 @@ def test_manual_preview_applies_exact_selection_and_rejects_stale_batch(client, 
     assert stale.status_code == 409 and stored_links() == current
 
 
+@pytest.mark.integration
+@pytest.mark.regression
+def test_bulk_manual_ai_only_proposes_higher_priority_sources(client, monkeypatch):
+    from app.persistence.db import SessionLocal
+    from app.persistence.models import DocumentationManual
+
+    base = "/api/v1/manuals"
+    urls = {
+        "nginx": "https://nginx.org/en/docs/",
+        "fastapi": "https://wiki.example.org/manual/fastapi",
+        "kubernetes": "https://cloud.google.com/kubernetes-engine/docs",
+        "caddy": "https://caddyserver.com/docs/",
+        "redis": "https://www.google.pl/search?q=Redis",
+        "rabbitmq": "https://duckduckgo.com/?q=RabbitMQ",
+        "postgresql": "https://www.google.com/search?q=PostgreSQL+site%3Aowasp.org",
+    }
+    ids = [f"component::{product}" for product in urls]
+    for product, url in urls.items():
+        result = client.put(f"{base}/component::{product}", json={"doc_url": url})
+        assert result.status_code == 200, result.text
+    with SessionLocal.begin() as db:
+        db.get(DocumentationManual, "component::caddy").doc_url = ""
+    monkeypatch.setattr("app.domain.manuals_db._probe_single_url", lambda _: ("broken", 404))
+    assert client.post(f"{base}/check-health", json={"manual_ids": ids}).status_code == 200
+
+    attempted = {}
+
+    def resolve_direct(req):
+        attempted[req.type_key] = req.source_order
+        if req.type_key == "redis":
+            return {"url": "https://redis.io/docs/latest/", "note": "Dokumentacja produktu"}
+        return None
+
+    monkeypatch.setattr("app.domain.ai_assistant._resolve_direct_manual", resolve_direct)
+    order = ["product_docs", "owasp", "duckduckgo", "google"]
+    body = {"manual_ids": ids, "higher_priority_only": True, "source_order": order, "dry_run": False}
+    proposal = client.post(f"{base}/bulk-ai-resolve", json=body)
+    assert proposal.status_code == 200, proposal.text
+    payload = proposal.json()
+    assert payload["higher_priority_only"] is True
+    assert payload["dry_run"] is True
+    assert payload["source_order"] == order
+    assert attempted == {"redis": order[:3], "rabbitmq": order[:2], "postgresql": order[:1]}
+    assert payload["updated"] == 2 and payload["unchanged"] == 1 and payload["failed"] == 0
+    rows = {row["id"]: row for row in payload["results"]}
+    assert rows["component::redis"]["after_url"] == "https://redis.io/docs/latest/"
+    assert "site%3Aowasp.org" in rows["component::rabbitmq"]["after_url"]
+    postgres = rows["component::postgresql"]
+    assert postgres["after_url"] == urls["postgresql"] and postgres["changed"] is False
+
+    def stored():
+        return {row["target_key"]: row["doc_url"] for row in client.get(base).json()["items"] if row["id"] in ids}
+
+    assert stored() == urls
+    changes = [{key: rows[manual_id][key] for key in ("id", "expected_updated_at", "before_url", "after_url", "note")}
+               for manual_id in ("component::redis", "component::rabbitmq")]
+    approval = {"provider": "local", "higher_priority_only": True, "source_order": order}
+    downgrade = {**changes[1], "after_url": "https://www.google.com/search?q=RabbitMQ"}
+    refused = client.post(f"{base}/apply-ai-updates", json={**approval, "changes": [changes[0], downgrade]})
+    assert refused.status_code == 409 and stored() == urls
+    applied = client.post(f"{base}/apply-ai-updates", json={**approval, "changes": [changes[0]]})
+    assert applied.status_code == 200, applied.text
+    assert stored() == {**urls, "redis": changes[0]["after_url"]}
+
+
+@pytest.mark.contract
+@pytest.mark.regression
+def test_manual_health_does_not_treat_head_only_404_as_broken(monkeypatch):
+    import httpx
+
+    from app.domain import manuals_db
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(manuals_db, "validate_outbound_url", lambda url, **kwargs: url)
+    client_factory = httpx.Client
+    requests = []
+
+    def handle(request):
+        requests.append(request.method)
+        return httpx.Response(404 if request.method == "HEAD" else 200)
+
+    monkeypatch.setattr(
+        manuals_db.httpx, "Client",
+        lambda **kwargs: client_factory(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    assert manuals_db._probe_single_url("https://example.org/manual") == ("ok", 200)
+    assert requests == ["HEAD", "GET"]
+
+
 @pytest.mark.contract
 @pytest.mark.regression
 def test_manual_docs_prioritize_official_docs_over_duckduckgo(client):

@@ -1223,6 +1223,7 @@ export function AttackSimulatorTab({
             {result.recommendations.length > 0 && (
               <div className="panel-card">
                 <h3>Priorytetowe działania naprawcze (redukcja strat)</h3>
+                <p className="muted-text">Otwórz komponent w zakładce Architektura, wprowadź zmianę ręcznie i ponów symulację.</p>
                 <div className="issues-list">
                   {result.recommendations.map((rec, i) => (
                     <div
@@ -1239,7 +1240,7 @@ export function AttackSimulatorTab({
                         <p>{rec.detail}</p>
                       </div>
                       <button className="btn-xs" onClick={() => onFocusComponent(rec.component_id)}>
-                        Napraw w modelu
+                        Otwórz komponent
                       </button>
                     </div>
                   ))}

@@ -83,7 +83,8 @@ interface GraphCanvasProps {
   templates: TemplateSummary[];
   currentProjectName?: string;
   onRelKindChange: (kind: string) => void;
-  onAutoLayout: () => void;
+  autoLayoutActive: boolean;
+  onToggleAutoLayout: () => void;
   onToggleGroupByHost: () => void;
   onToggleHideHostEdges: () => void;
   onSelect: (sel: Selection) => void;
@@ -117,7 +118,8 @@ export function GraphCanvas({
   templates,
   currentProjectName,
   onRelKindChange,
-  onAutoLayout,
+  autoLayoutActive,
+  onToggleAutoLayout,
   onToggleGroupByHost,
   onToggleHideHostEdges,
   onSelect,
@@ -690,12 +692,14 @@ export function GraphCanvas({
         </label>
 
         <button
-          className="btn-xs"
+          type="button"
+          className={`btn-xs${autoLayoutActive ? ' btn-active' : ''}`}
           disabled={!tid || busy}
-          onClick={onAutoLayout}
-          title="Automatycznie rozmieść warstwy architektury na płótnie"
+          aria-pressed={autoLayoutActive}
+          onClick={onToggleAutoLayout}
+          title={autoLayoutActive ? 'Przywróć poprzednie rozmieszczenie' : 'Automatycznie rozmieść warstwy architektury'}
         >
-          <LayoutGrid size={12} /> Auto-layout
+          <LayoutGrid size={12} /> {autoLayoutActive ? 'Auto-layout: Wł' : 'Auto-layout'}
         </button>
 
         <button

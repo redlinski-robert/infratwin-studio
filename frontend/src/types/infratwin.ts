@@ -1859,6 +1859,8 @@ export interface ManualHealthCheckResponse {
 
 export interface BulkManualAiResolveResponse {
   dry_run: boolean;
+  higher_priority_only?: boolean;
+  source_order?: string[] | null;
   provider: AiProvider;
   processed: number;
   updated: number;
@@ -1879,6 +1881,8 @@ export interface BulkManualAiResolveResponse {
 
 export interface ApplyManualAiUpdates {
   provider: AiProvider;
+  higher_priority_only?: boolean;
+  source_order?: string[] | null;
   changes: {
     id: string;
     expected_updated_at: string;

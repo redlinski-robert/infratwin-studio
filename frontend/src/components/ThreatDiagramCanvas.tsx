@@ -1,19 +1,21 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Background,
   BaseEdge,
+  ControlButton,
   Controls,
   EdgeLabelRenderer,
-  getSmoothStepPath,
   Handle,
   MarkerType,
   MiniMap,
-  Position,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
+  useUpdateNodeInternals,
   type Edge,
   type EdgeProps,
   type Node,
+  type NodeChange,
   type NodeProps,
 } from '@xyflow/react';
 import {
@@ -25,6 +27,7 @@ import {
   GitBranch,
   Layers,
   Map as MapIcon,
+  Maximize,
   Route,
   Shield,
   ShieldCheck,
@@ -40,6 +43,14 @@ import type {
   TrustBoundaryItem,
 } from '../types/infratwin';
 import { downloadTextFile } from '../utils/format';
+import {
+  THREAT_BYPASS_GAP,
+  layoutThreatRoutes,
+  threatEdgeRoute,
+  threatPortAnchor,
+  type ThreatEdgeGeometry,
+  type ThreatPort,
+} from '../utils/threatRoutes';
 
 interface ThreatDiagramCanvasProps {
   diagram: ThreatDiagramPayload;
@@ -60,6 +71,7 @@ interface BoundaryCardData extends Record<string, unknown> {
 
 interface ThreatNodeCardData extends Record<string, unknown> {
   dnode: ThreatDiagramNode;
+  ports: ThreatPort[];
   view: ThreatDiagramView;
   riskMode: 'residual' | 'inherent';
   showThreats: boolean;
@@ -78,10 +90,7 @@ interface SmartEdgeData extends Record<string, unknown> {
   stroke: string;
   dimmed: boolean;
   emphasized: boolean;
-  offset: number;
-  labelShiftX: number;
-  labelShiftY: number;
-  bypassY?: number | null;
+  geometry: ThreatEdgeGeometry;
   dashed: boolean;
   animated: boolean;
 }
@@ -162,9 +171,10 @@ const BoundaryGroupCard = memo(function BoundaryGroupCard({ data }: NodeProps<No
   );
 });
 
-const ThreatNodeCard = memo(function ThreatNodeCard({ data }: NodeProps<Node<ThreatNodeCardData>>) {
+const ThreatNodeCard = memo(function ThreatNodeCard({ id, data }: NodeProps<Node<ThreatNodeCardData>>) {
   const {
     dnode,
+    ports,
     view,
     riskMode,
     showThreats,
@@ -175,6 +185,10 @@ const ThreatNodeCard = memo(function ThreatNodeCard({ data }: NodeProps<Node<Thr
     findingLookup,
     onSelectFinding,
   } = data;
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, ports, updateNodeInternals]);
   const riskScore = riskMode === 'residual' ? dnode.residual_risk_max : dnode.inherent_risk_max;
   const heat = heatColor(riskScore);
 
@@ -211,15 +225,17 @@ const ThreatNodeCard = memo(function ThreatNodeCard({ data }: NodeProps<Node<Thr
       className={`sec-diagram-node${dimmed ? ' is-dimmed' : ''}${highlighted ? ' is-highlighted' : ''}${isSelected ? ' is-selected-node' : ''}`}
       style={{ borderColor, background: bg }}
     >
-      {/* 4-sided directional handles for clean orthogonal / bypass routing */}
-      <Handle id="l-in" type="target" position={Position.Left} className="sec-handle" />
-      <Handle id="l-out" type="source" position={Position.Left} className="sec-handle" />
-      <Handle id="r-in" type="target" position={Position.Right} className="sec-handle" />
-      <Handle id="r-out" type="source" position={Position.Right} className="sec-handle" />
-      <Handle id="t-in" type="target" position={Position.Top} className="sec-handle" />
-      <Handle id="t-out" type="source" position={Position.Top} className="sec-handle" />
-      <Handle id="b-in" type="target" position={Position.Bottom} className="sec-handle" />
-      <Handle id="b-out" type="source" position={Position.Bottom} className="sec-handle" />
+      {ports.map((port) => (
+        <Handle
+          key={port.id}
+          id={port.id}
+          type={port.type}
+          position={port.side}
+          style={{ top: `${port.fraction * 100}%` }}
+          className="sec-handle"
+          isConnectable={false}
+        />
+      ))}
 
       <div className="sec-node-top">
         <span className={`sec-code-pill${dnode.is_internal ? ' is-internal' : ''}`}>
@@ -324,69 +340,46 @@ const SmartThreatEdge = memo(function SmartThreatEdge({
   sourceY,
   targetX,
   targetY,
-  sourcePosition,
-  targetPosition,
   markerEnd,
   data,
 }: EdgeProps<Edge<SmartEdgeData>>) {
   const ed = data;
   if (!ed) return null;
 
-  let edgePath = '';
-  let labelX = (sourceX + targetX) / 2;
-  let labelY = (sourceY + targetY) / 2;
-
-  if (typeof ed.bypassY === 'number') {
-    // Clean overhead / underpass corridor for edges jumping over intermediate trust boundaries
-    const r = 14;
-    const by = ed.bypassY;
-    const dirX = targetX >= sourceX ? 1 : -1;
-    const goUp = by < sourceY;
-    const vDir1 = goUp ? -1 : 1;
-    const vDir2 = targetY > by ? 1 : -1;
-    const safeR1 = Math.min(r, Math.abs(by - sourceY) / 2, Math.abs(targetX - sourceX) / 3);
-    const safeR2 = Math.min(r, Math.abs(targetY - by) / 2, Math.abs(targetX - sourceX) / 3);
-    edgePath = [
-      `M ${sourceX} ${sourceY}`,
-      `L ${sourceX} ${by - vDir1 * safeR1}`,
-      `Q ${sourceX} ${by} ${sourceX + dirX * safeR1} ${by}`,
-      `L ${targetX - dirX * safeR2} ${by}`,
-      `Q ${targetX} ${by} ${targetX} ${by + vDir2 * safeR2}`,
-      `L ${targetX} ${targetY}`,
-    ].join(' ');
-    labelX = (sourceX + targetX) / 2 + ed.labelShiftX;
-    labelY = by + ed.labelShiftY;
-  } else {
-    const [path, lx, ly] = getSmoothStepPath({
-      sourceX,
-      sourceY,
-      sourcePosition,
-      targetX,
-      targetY,
-      targetPosition,
-      borderRadius: 12,
-      offset: ed.offset,
-    });
-    edgePath = path;
-    labelX = lx + ed.labelShiftX;
-    labelY = ly + ed.labelShiftY;
-  }
+  const { path, waypoints, labelX, labelY } = threatEdgeRoute(
+    { x: sourceX, y: sourceY }, { x: targetX, y: targetY }, ed.geometry
+  );
 
   return (
     <>
       <BaseEdge
         id={id}
-        path={edgePath}
+        path={path}
         markerEnd={markerEnd}
         interactionWidth={18}
         style={{
           stroke: ed.stroke,
           strokeWidth: ed.emphasized ? 3.2 : 1.9,
+          strokeLinejoin: 'round',
           strokeDasharray: ed.dashed ? '6 4' : undefined,
           opacity: ed.dimmed ? 0.14 : 0.94,
           transition: 'opacity 0.16s, stroke-width 0.16s',
         }}
       />
+      {waypoints.map(({ x, y, end }) => (
+        <circle
+          key={end}
+          className="sec-route-waypoint"
+          cx={x}
+          cy={y}
+          r={4.5}
+          fill="#0b1017"
+          stroke={ed.stroke}
+          strokeWidth={2}
+          opacity={ed.dimmed ? 0.14 : 0.94}
+          pointerEvents="none"
+        />
+      ))}
       {ed.showLabel && ed.label && (
         <EdgeLabelRenderer>
           <div
@@ -414,20 +407,74 @@ const edgeTypes = {
   smartThreat: SmartThreatEdge,
 };
 
+const THREAT_NODE_WIDTH = 274;
+const NO_PORTS: ThreatPort[] = [];
+
+type ThreatNodePosition = { x: number; y: number; h: number };
+
+function routeFromPositions(source: ThreatNodePosition, target: ThreatNodePosition, geometry: ThreatEdgeGeometry) {
+  return threatEdgeRoute(
+    threatPortAnchor({ ...source, width: THREAT_NODE_WIDTH, height: source.h }, geometry.sourcePort),
+    threatPortAnchor({ ...target, width: THREAT_NODE_WIDTH, height: target.h }, geometry.targetPort),
+    geometry,
+  );
+}
+
 function buildStandaloneSvg(
   diagram: ThreatDiagramPayload,
   view: ThreatDiagramView,
   riskMode: 'residual' | 'inherent',
-  positions: Map<string, { x: number; y: number; h: number }>,
-  boundaryRects: { b: TrustBoundaryItem; x: number; y: number; w: number; h: number }[]
+  positions: Map<string, ThreatNodePosition>,
+  boundaryRects: { b: TrustBoundaryItem; x: number; y: number; w: number; h: number }[],
+  edges: Edge<SmartEdgeData>[]
 ): string {
   const esc = (s: string) =>
     String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const maxX = Math.max(1060, ...boundaryRects.map((r) => r.x + r.w + 50), ...Array.from(positions.values()).map((p) => p.x + 300));
-  const maxY = Math.max(600, ...boundaryRects.map((r) => r.y + r.h + 80), ...Array.from(positions.values()).map((p) => p.y + p.h + 80));
+  const markers = new Map<string, string>();
+  const routes = edges.flatMap((edge) => {
+    const source = positions.get(edge.source);
+    const target = positions.get(edge.target);
+    if (!source || !target || !edge.data) return [];
+    const data = edge.data;
+    if (!markers.has(data.stroke)) markers.set(data.stroke, `arrow-${markers.size}`);
+    return [{
+      ...routeFromPositions(source, target, data.geometry),
+      data,
+      labelWidth: data.showLabel && data.label ? data.label.length * 6.6 + 16 : 0,
+    }];
+  });
+  const bounds = [
+    ...boundaryRects.flatMap((r) => [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y + r.h }]),
+    ...Array.from(positions.values()).flatMap((p) => [
+      { x: p.x, y: p.y }, { x: p.x + THREAT_NODE_WIDTH, y: p.y + p.h },
+    ]),
+    ...routes.flatMap((r) => [
+      ...r.points,
+      { x: r.labelX - r.labelWidth / 2, y: r.labelY - 10 },
+      { x: r.labelX + r.labelWidth / 2, y: r.labelY + 10 },
+    ]),
+  ];
+  let left = 0;
+  let top = 0;
+  let right = 1060;
+  let bottom = 600;
+  for (const { x, y } of bounds) {
+    left = Math.min(left, x - 24);
+    top = Math.min(top, y - 54);
+    right = Math.max(right, x + 24);
+    bottom = Math.max(bottom, y + 24);
+  }
+  const width = right - left;
+  const height = bottom - top;
   const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}" style="background:#0b1017;font-family:Inter,system-ui,sans-serif">`,
-    `<text x="20" y="28" fill="#e2eaf4" font-size="15" font-weight="700">InfraTwin Security Diagram (${esc(view)}) — rew. ${diagram.model_revision} | katalog ${esc(diagram.catalog_version)}</text>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${left} ${top} ${width} ${height}" font-family="Inter,system-ui,sans-serif">`,
+    '<defs>',
+    ...Array.from(markers, ([color, id]) =>
+      `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="${color}"/></marker>`
+    ),
+    '</defs>',
+    `<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#0b1017"/>`,
+    `<text x="${left + 20}" y="${top + 28}" fill="#e2eaf4" font-size="15" font-weight="700">InfraTwin Security Diagram (${esc(view)}) — rew. ${diagram.model_revision} | katalog ${esc(diagram.catalog_version)}</text>`,
   ];
   for (const r of boundaryRects) {
     const st = boundaryStyle(r.b.boundary_type);
@@ -436,19 +483,11 @@ function buildStandaloneSvg(
       `<text x="${r.x + 12}" y="${r.y + 22}" fill="${st.badge}" font-size="12" font-weight="700">${esc(r.b.code)}: ${esc(r.b.name)}</text>`
     );
   }
-  for (const e of diagram.edges) {
-    const p1 = positions.get(e.source);
-    const p2 = positions.get(e.target);
-    if (!p1 || !p2) continue;
-    const x1 = p1.x + 274;
-    const y1 = p1.y + p1.h / 2;
-    const x2 = p2.x;
-    const y2 = p2.y + p2.h / 2;
-    const color = e.tls_state === 'plaintext' ? '#ef4444' : e.crosses_boundary ? '#fbbf24' : '#64748b';
-    parts.push(
-      `<path d="M ${x1} ${y1} L ${(x1 + x2) / 2} ${y1} L ${(x1 + x2) / 2} ${y2} L ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="2" />`,
-      `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 5}" fill="#cbd5e1" font-size="10" text-anchor="middle">${esc(e.type_key)}${e.finding_codes.length ? ' [' + esc(e.finding_codes.slice(0, 2).join(',')) + ']' : ''}</text>`
-    );
+  for (const { path, waypoints, data } of routes) {
+    parts.push(`<path d="${path}" fill="none" stroke="${data.stroke}" stroke-linejoin="round" stroke-width="${data.emphasized ? 3.2 : 1.9}" opacity="${data.dimmed ? 0.14 : 0.94}" marker-end="url(#${markers.get(data.stroke)})"${data.dashed ? ' stroke-dasharray="6 4"' : ''}><title>${esc(data.label || data.dedge.type_key)}</title></path>`);
+    for (const { x, y } of waypoints) {
+      parts.push(`<circle class="sec-route-waypoint" cx="${x}" cy="${y}" r="4.5" fill="#0b1017" stroke="${data.stroke}" stroke-width="2" opacity="${data.dimmed ? 0.14 : 0.94}"/>`);
+    }
   }
   for (const n of diagram.nodes) {
     const p = positions.get(n.id);
@@ -457,11 +496,18 @@ function buildStandaloneSvg(
     const h = heatColor(score);
     const stroke = view === 'risk_heatmap' ? h.border : n.is_internal ? '#a78bfa' : '#38bdf8';
     parts.push(
-      `<rect x="${p.x}" y="${p.y}" width="274" height="${p.h}" rx="8" fill="#131c2b" stroke="${stroke}" stroke-width="2" />`,
+      `<rect x="${p.x}" y="${p.y}" width="${THREAT_NODE_WIDTH}" height="${p.h}" rx="8" fill="#131c2b" stroke="${stroke}" stroke-width="2" />`,
       `<text x="${p.x + 10}" y="${p.y + 22}" fill="#38bdf8" font-size="11" font-weight="700">${esc(n.code)} ${esc(n.name.slice(0, 26))}</text>`,
       `<text x="${p.x + 10}" y="${p.y + 40}" fill="#94a3b8" font-size="10">${esc(n.type_label)}</text>`,
       `<text x="${p.x + 10}" y="${p.y + 62}" fill="#fca5a5" font-size="10">Zagrożenia: ${esc(n.finding_codes.slice(0, 5).join(', ') || 'brak')}</text>`,
       `<text x="${p.x + 10}" y="${p.y + 82}" fill="#86efac" font-size="10">Ryzyko: ${score.toFixed(1)} | Zab.: ${n.implemented_controls_count}</text>`
+    );
+  }
+  for (const { labelX: x, labelY: y, labelWidth: w, data } of routes) {
+    if (w === 0) continue;
+    parts.push(
+      `<rect x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="7" fill="#111926" stroke="${data.stroke}"/>`,
+      `<text x="${x}" y="${y + 4}" fill="#e2eaf4" font-size="11" text-anchor="middle">${esc(data.label)}</text>`
     );
   }
   parts.push('</svg>');
@@ -476,19 +522,38 @@ function ThreatDiagramInner({
   onSelectFinding,
   onFocusComponentInEditor,
 }: ThreatDiagramCanvasProps) {
+  const flow = useReactFlow();
   const [view, setView] = useState<ThreatDiagramView>('threat_map');
   const [riskMode, setRiskMode] = useState<'residual' | 'inherent'>('residual');
   const [showBoundaries, setShowBoundaries] = useState(true);
   const [showThreats, setShowThreats] = useState(true);
   const [showDataFlows, setShowDataFlows] = useState(true);
   const [showControls, setShowControls] = useState(true);
-  const [showMiniMap, setShowMiniMap] = useState(false);
+  const [showMiniMap, setShowMiniMap] = useState(true);
   const [edgeLabelMode, setEdgeLabelMode] = useState<EdgeLabelMode>('compact');
   const [selectedPathId, setSelectedPathId] = useState<string>('');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>('');
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string>('');
   const [copiedNotice, setCopiedNotice] = useState('');
+  const [measuredSizes, setMeasuredSizes] = useState(new Map<string, { width: number; height: number }>());
+
+  const handleNodeMeasurements = useCallback((changes: NodeChange[]) => {
+    const dimensions = changes.filter((change) => change.type === 'dimensions');
+    if (dimensions.length === 0) return;
+    setMeasuredSizes((previous) => {
+      const next = new Map(previous);
+      let changed = false;
+      for (const { id, dimensions: size } of dimensions) {
+        if (!size || size.width <= 0 || size.height <= 0) continue;
+        const current = next.get(id);
+        if (current?.width === size.width && current.height === size.height) continue;
+        next.set(id, size);
+        changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, []);
 
   const findingByCode = useMemo(() => {
     const map: Record<string, ThreatFindingItem> = {};
@@ -503,7 +568,7 @@ function ThreatDiagramInner({
     return diagram.attack_paths.find((p) => p.id === selectedPathId) ?? diagram.attack_paths[0];
   }, [view, diagram.attack_paths, selectedPathId]);
 
-  const { flowNodes, flowEdges, nodePositions, boundaryRects } = useMemo(() => {
+  const layout = useMemo(() => {
     const boundaryOrder = ['internet_dmz', 'app_internal', 'data_restricted', 'management', 'blueprint_isolation', 'custom'];
     const sortedBoundaries = [...diagram.boundaries].sort((a, b) => {
       const ia = boundaryOrder.indexOf(a.boundary_type);
@@ -511,56 +576,96 @@ function ThreatDiagramInner({
       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.code.localeCompare(b.code);
     });
 
-    const nodeById = new Map(diagram.nodes.map((n) => [n.id, n]));
-    const assigned = new Set<string>();
-    const positions = new Map<string, { x: number; y: number; h: number }>();
+    const groups = new Map(sortedBoundaries.map((boundary) => [boundary.id, [] as ThreatDiagramNode[]]));
+    const unassigned: ThreatDiagramNode[] = [];
+    for (const node of diagram.nodes) {
+      (groups.get(node.boundary_id ?? '') ?? unassigned).push(node);
+    }
+    const columns: { boundary: TrustBoundaryItem | null; nodes: ThreatDiagramNode[] }[] = sortedBoundaries.flatMap((boundary) => {
+      const nodes = groups.get(boundary.id) ?? [];
+      return nodes.length > 0 ? [{ boundary, nodes }] : [];
+    });
+    if (unassigned.length > 0) columns.push({ boundary: null, nodes: unassigned });
+
+    const positions = new Map<string, ThreatNodePosition>();
     const gridPos = new Map<string, { col: number; row: number }>();
-    const bRects: { b: TrustBoundaryItem; x: number; y: number; w: number; h: number; col: number }[] = [];
+    const heights = new Map<string, number>();
+    const rowHeights: number[] = [];
+    columns.forEach(({ nodes }, col) => {
+      nodes.sort((a, b) => a.code.localeCompare(b.code)).forEach((node, row) => {
+        const height = measuredSizes.get(node.id)?.height ?? estimateNodeHeight(node, view, showThreats, showControls);
+        gridPos.set(node.id, { col, row });
+        heights.set(node.id, height);
+        rowHeights[row] = Math.max(rowHeights[row] ?? 0, height);
+      });
+    });
 
-    const nodeWidth = 274;
+    const { routes, portsByNode, columnGap } = layoutThreatRoutes(diagram.edges, gridPos);
+    const topStart = 96;
     const padX = 28;
-    const colWidth = nodeWidth + padX * 2;
-    const colGap = 165; // Generous gutter between trust boundaries so edge labels never collide!
-    const topStart = 96; // Clear overhead corridor for cross-zone bypass flows
-    const padTop = 58;
-    const rowGap = 36;
-    let cursorX = 36;
-    let colIdx = 0;
+    const colWidth = THREAT_NODE_WIDTH + padX * 2;
+    let nextRowY = topStart + 58;
+    const rowY = rowHeights.map((height) => {
+      const y = nextRowY;
+      nextRowY += height + 36;
+      return y;
+    });
 
-    for (const b of sortedBoundaries) {
-      const members = b.member_component_ids.filter((cid) => nodeById.has(cid));
-      if (members.length === 0) continue;
-      members.sort((a, bb) => {
-        const na = nodeById.get(a)!;
-        const nb = nodeById.get(bb)!;
-        return na.code.localeCompare(nb.code);
+    const bRects = columns.flatMap(({ boundary, nodes }, col) => {
+      const x = 36 + col * (colWidth + columnGap);
+      nodes.forEach((node, row) => {
+        const h = heights.get(node.id)!;
+        positions.set(node.id, { x: x + padX, y: rowY[row] + (rowHeights[row] - h) / 2, h });
       });
-      let curY = topStart + padTop;
-      members.forEach((cid, rowIdx) => {
-        assigned.add(cid);
-        const h = estimateNodeHeight(nodeById.get(cid)!, view, showThreats, showControls);
-        positions.set(cid, { x: cursorX + padX, y: curY, h });
-        gridPos.set(cid, { col: colIdx, row: rowIdx });
-        curY += h + rowGap;
-      });
-      const bH = Math.max(220, curY - topStart + 10);
-      bRects.push({ b, x: cursorX, y: topStart, w: colWidth, h: bH, col: colIdx });
-      cursorX += colWidth + colGap;
-      colIdx += 1;
+      const lastRow = nodes.length - 1;
+      const h = Math.max(220, rowY[lastRow] + rowHeights[lastRow] - topStart + 40);
+      return boundary ? [{ b: boundary, x, y: topStart, w: colWidth, h }] : [];
+    });
+
+    const maxBoxBottom = Math.max(
+      nextRowY, ...bRects.map((r) => r.y + r.h)
+    );
+    const routedEdges = routes.map(({ bypass, geometry, ...item }) => ({
+      ...item,
+      geometry: bypass ? {
+        ...geometry,
+        bypassY: bypass.side === 'top'
+          ? topStart - 32 - bypass.index * THREAT_BYPASS_GAP
+          : maxBoxBottom + 28 + bypass.index * THREAT_BYPASS_GAP,
+      } : geometry,
+    }));
+
+    let left = 36;
+    let right = 36 + colWidth;
+    let top = topStart;
+    let bottom = maxBoxBottom;
+    for (const { x } of positions.values()) {
+      right = Math.max(right, x + THREAT_NODE_WIDTH + padX);
     }
-
-    const unassigned = diagram.nodes.filter((n) => !assigned.has(n.id));
-    if (unassigned.length > 0) {
-      let curY = topStart + padTop;
-      unassigned.forEach((n, rowIdx) => {
-        const h = estimateNodeHeight(n, view, showThreats, showControls);
-        positions.set(n.id, { x: cursorX + padX, y: curY, h });
-        gridPos.set(n.id, { col: colIdx, row: rowIdx });
-        curY += h + rowGap;
-      });
+    for (const { edge, geometry } of routedEdges) {
+      const route = routeFromPositions(positions.get(edge.source)!, positions.get(edge.target)!, geometry);
+      for (const { x, y } of route.points) {
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
     }
+    return {
+      nodePositions: positions,
+      boundaryRects: bRects,
+      portsByNode,
+      routedEdges,
+      bounds: positions.size > 0 ? { x: left, y: top, width: right - left, height: bottom - top } : null,
+    };
+  }, [diagram, view, showThreats, showControls, measuredSizes]);
 
-    const maxBoxBottom = Math.max(520, ...bRects.map((r) => r.y + r.h));
+  const { nodePositions, boundaryRects, bounds } = layout;
+  const fitDiagram = useCallback(() => {
+    if (bounds) void flow.fitBounds(bounds, { padding: 0.16 });
+  }, [bounds, flow]);
+
+  const { flowNodes, flowEdges } = useMemo(() => {
 
     const pathNodeSet = new Set(activeAttackPath?.node_ids ?? []);
     const pathEdgeSet = new Set(activeAttackPath?.edge_ids ?? []);
@@ -589,12 +694,14 @@ function ThreatDiagramInner({
 
     const nodesOut: Node[] = [];
     if (showBoundaries) {
-      for (const r of bRects) {
+      for (const r of boundaryRects) {
         nodesOut.push({
           id: `tb-${r.b.id}`,
           type: 'threatBoundary',
           position: { x: r.x, y: r.y },
-          style: { width: r.w, height: r.h, zIndex: 0 },
+          width: r.w,
+          height: r.h,
+          style: { zIndex: 0 },
           draggable: false,
           selectable: false,
           data: {
@@ -607,7 +714,7 @@ function ThreatDiagramInner({
     }
 
     for (const dnode of diagram.nodes) {
-      const pos = positions.get(dnode.id) ?? { x: 40, y: 120, h: 120 };
+      const pos = nodePositions.get(dnode.id)!;
       const inPath = pathNodeSet.has(dnode.id);
       const dimmedByFocus = hasFocusFilter && !connectedNodeIds.has(dnode.id);
       const dimmedByPath = view === 'attack_path' && !!activeAttackPath && !inPath;
@@ -615,9 +722,13 @@ function ThreatDiagramInner({
         id: dnode.id,
         type: 'threatNode',
         position: { x: pos.x, y: pos.y },
-        style: { width: nodeWidth, zIndex: 2 },
+        width: THREAT_NODE_WIDTH,
+        initialHeight: pos.h,
+        measured: measuredSizes.get(dnode.id),
+        style: { zIndex: 2 },
         data: {
           dnode,
+          ports: showDataFlows ? layout.portsByNode.get(dnode.id) ?? NO_PORTS : NO_PORTS,
           view,
           riskMode,
           showThreats,
@@ -631,35 +742,9 @@ function ThreatDiagramInner({
       });
     }
 
-    const edgesOut: Edge[] = [];
+    const edgesOut: Edge<SmartEdgeData>[] = [];
     if (showDataFlows) {
-      // Group edges by routing corridor so we can stagger offsets & label positions cleanly!
-      const corridorCounts = new Map<string, number>();
-      const corridorIndex = new Map<string, number>();
-      let topBypassIdx = 0;
-      let bottomBypassIdx = 0;
-
-      const edgeMeta = diagram.edges.map((e) => {
-        const gs = gridPos.get(e.source) ?? { col: 0, row: 0 };
-        const gt = gridPos.get(e.target) ?? { col: 1, row: 0 };
-        const colDiff = gt.col - gs.col;
-        let corridorKey = '';
-        if (colDiff === 0) {
-          corridorKey = `same-${gs.col}-${Math.abs(gt.row - gs.row) === 1 ? 'adj' : 'skip'}`;
-        } else if (Math.abs(colDiff) >= 2) {
-          corridorKey = gs.row === 0 && gt.row === 0 ? 'bypass-top' : 'bypass-bottom';
-        } else {
-          corridorKey = `gap-${Math.min(gs.col, gt.col)}-${Math.max(gs.col, gt.col)}`;
-        }
-        const idx = corridorCounts.get(corridorKey) ?? 0;
-        corridorCounts.set(corridorKey, idx + 1);
-        corridorIndex.set(e.id, idx);
-        return { e, gs, gt, colDiff, corridorKey, idx };
-      });
-
-      for (const item of edgeMeta) {
-        const { e, gs, gt, colDiff, corridorKey, idx } = item;
-        const totalInCorridor = corridorCounts.get(corridorKey) ?? 1;
+      for (const { edge: e, geometry, compactLabel: showCompactLabel } of layout.routedEdges) {
         const isPathEdge = pathEdgeSet.has(e.id);
         const isEmphasized =
           selectedEdgeId === e.id ||
@@ -670,63 +755,6 @@ function ThreatDiagramInner({
         const dimmed =
           (hasFocusFilter && !connectedEdgeIds.has(e.id) && hoveredEdgeId !== e.id) ||
           (view === 'attack_path' && !!activeAttackPath && !isPathEdge);
-
-        // Pick clean directional handles + corridor geometry
-        let sourceHandle = 'r-out';
-        let targetHandle = 'l-in';
-        let bypassY: number | null = null;
-        let offset = 26;
-        let labelShiftX = 0;
-        let labelShiftY = 0;
-
-        if (colDiff === 0) {
-          // Same trust boundary column
-          if (gt.row === gs.row + 1) {
-            sourceHandle = 'b-out';
-            targetHandle = 't-in';
-            offset = 10;
-          } else if (gt.row === gs.row - 1) {
-            sourceHandle = 'l-out';
-            targetHandle = 'l-in';
-            offset = 24 + idx * 14;
-            labelShiftX = -16;
-          } else {
-            // Skip intermediate node in same column -> clean side detour
-            sourceHandle = 'l-out';
-            targetHandle = 'l-in';
-            offset = 32 + idx * 16;
-            labelShiftX = -22;
-          }
-        } else if (Math.abs(colDiff) >= 2) {
-          // Jump over middle trust boundary -> dedicated clear overhead or underpass corridor!
-          if (corridorKey === 'bypass-top') {
-            sourceHandle = 't-out';
-            targetHandle = 't-in';
-            bypassY = Math.max(16, topStart - 26 - topBypassIdx * 24);
-            labelShiftX = (topBypassIdx % 2 === 0 ? -1 : 1) * Math.min(80, topBypassIdx * 32);
-            topBypassIdx += 1;
-          } else {
-            sourceHandle = 'b-out';
-            targetHandle = 'b-in';
-            bypassY = maxBoxBottom + 28 + bottomBypassIdx * 26;
-            labelShiftX = (bottomBypassIdx % 2 === 0 ? -1 : 1) * Math.min(85, bottomBypassIdx * 36);
-            bottomBypassIdx += 1;
-          }
-        } else {
-          // Adjacent columns
-          if (colDiff > 0) {
-            sourceHandle = 'r-out';
-            targetHandle = 'l-in';
-          } else {
-            sourceHandle = 'l-out';
-            targetHandle = 'r-in';
-          }
-          // Spread parallel edges cleanly across the 165px gutter so neither lines nor labels overlap!
-          const spread = totalInCorridor > 1 ? idx - (totalInCorridor - 1) / 2 : 0;
-          offset = Math.max(24, 58 + spread * 18);
-          labelShiftY = spread * 22;
-          labelShiftX = (idx % 2 === 0 ? -1 : 1) * (totalInCorridor > 2 ? 18 : 0);
-        }
 
         let stroke = '#64748b';
         let compactLabel = e.type_key;
@@ -753,20 +781,18 @@ function ThreatDiagramInner({
           fullLabel = `${e.type_key}${fTag}${e.crosses_boundary ? ` (${e.source_boundary_code}→${e.target_boundary_code})` : ''}`;
         }
 
-        const showLabel =
-          edgeLabelMode === 'focus_only'
-            ? isEmphasized
-            : edgeLabelMode === 'full'
-              ? !dimmed
-              : !dimmed;
+        const showLabel = isEmphasized || (!dimmed && (
+          edgeLabelMode === 'full' ||
+          (edgeLabelMode === 'compact' && showCompactLabel)
+        ));
 
         edgesOut.push({
           id: e.id,
           type: 'smartThreat',
           source: e.source,
           target: e.target,
-          sourceHandle,
-          targetHandle,
+          sourceHandle: geometry.sourcePort.id,
+          targetHandle: geometry.targetPort.id,
           zIndex: isEmphasized ? 1000 : 1,
           markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 },
           data: {
@@ -776,10 +802,7 @@ function ThreatDiagramInner({
             stroke,
             dimmed,
             emphasized: isEmphasized,
-            offset,
-            labelShiftX,
-            labelShiftY,
-            bypassY,
+            geometry,
             dashed: e.cross_blueprint || e.tls_state === 'plaintext',
             animated: view === 'attack_path' ? isPathEdge : e.crosses_boundary && view === 'dfd',
           } satisfies SmartEdgeData,
@@ -787,9 +810,13 @@ function ThreatDiagramInner({
       }
     }
 
-    return { flowNodes: nodesOut, flowEdges: edgesOut, nodePositions: positions, boundaryRects: bRects };
+    return { flowNodes: nodesOut, flowEdges: edgesOut };
   }, [
     diagram,
+    layout,
+    nodePositions,
+    boundaryRects,
+    measuredSizes,
     view,
     riskMode,
     showBoundaries,
@@ -843,7 +870,14 @@ function ThreatDiagramInner({
   };
 
   const handleExportSvg = () => {
-    const svg = buildStandaloneSvg(diagram, view, riskMode, nodePositions, boundaryRects);
+    const positions = new Map(nodePositions);
+    for (const [id, fallback] of positions) {
+      const node = flow.getInternalNode(id);
+      if (node) {
+        positions.set(id, { ...node.internals.positionAbsolute, h: Math.max(94, node.measured.height ?? fallback.h) });
+      }
+    }
+    const svg = buildStandaloneSvg(diagram, view, riskMode, positions, showBoundaries ? boundaryRects : [], flowEdges);
     downloadTextFile(`infratwin-${view}-rev${diagram.model_revision}.svg`, svg, 'image/svg+xml');
   };
 
@@ -916,7 +950,7 @@ function ThreatDiagramInner({
         </label>
         <label className="sec-toggle">
           <input type="checkbox" checked={showMiniMap} onChange={(e) => setShowMiniMap(e.target.checked)} />
-          MiniMapa
+          Minimapa
         </label>
 
         <div className="sec-risk-switch">
@@ -925,7 +959,7 @@ function ThreatDiagramInner({
             type="button"
             className={`btn-xs${edgeLabelMode === 'compact' ? ' btn-active' : ''}`}
             onClick={() => setEdgeLabelMode('compact')}
-            title="Zwięzłe etykiety na wszystkich połączeniach"
+            title="Ogranicz etykiety w zatłoczonych korytarzach. Najedź na linię, aby zobaczyć jej etykietę."
           >
             Kompaktowe
           </button>
@@ -996,9 +1030,9 @@ function ThreatDiagramInner({
             edges={flowEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
-            fitView
-            fitViewOptions={{ padding: 0.14 }}
-            minZoom={0.2}
+            onNodesChange={handleNodeMeasurements}
+            onInit={fitDiagram}
+            minZoom={0.08}
             maxZoom={1.8}
             onNodeClick={(_e, n) => {
               if (n.type === 'threatNode') {
@@ -1019,11 +1053,27 @@ function ThreatDiagramInner({
             proOptions={{ hideAttribution: true }}
           >
             <Background color="#1e293b" gap={20} />
-            <Controls />
+            <Controls showFitView={false}>
+              <ControlButton onClick={fitDiagram} title="Dopasuj diagram" aria-label="Dopasuj diagram">
+                <Maximize size={14} />
+              </ControlButton>
+            </Controls>
             {showMiniMap && (
               <MiniMap
-                nodeColor={(n) => (n.type === 'threatBoundary' ? 'rgba(56,189,248,0.18)' : '#38bdf8')}
-                maskColor="rgba(11, 16, 23, 0.75)"
+                position="top-right"
+                style={{ width: 176, height: 108 }}
+                nodeClassName={(n) => n.type === 'threatNode' ? 'sec-minimap-component' : 'sec-minimap-boundary'}
+                nodeColor={(n) => n.type === 'threatBoundary' ? 'rgba(56, 189, 248, 0.12)' : '#7dd3fc'}
+                nodeStrokeColor={(n) => n.type === 'threatNode' ? '#e0f2fe' : 'transparent'}
+                nodeStrokeWidth={3}
+                maskColor="rgba(11, 16, 23, 0.38)"
+                maskStrokeColor="#7dd3fc"
+                maskStrokeWidth={2}
+                bgColor="#0d1522"
+                pannable
+                zoomable
+                onClick={(_, point) => void flow.setCenter(point.x, point.y, { zoom: flow.getZoom(), duration: 150 })}
+                ariaLabel="Minimapa diagramu zagrożeń"
               />
             )}
           </ReactFlow>

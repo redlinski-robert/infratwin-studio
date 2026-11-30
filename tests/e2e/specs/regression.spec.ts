@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 const discoveryImports = [
   {
@@ -81,6 +82,105 @@ async function selectContext(page: Page, projectId: string, envId: string, twinI
 }
 
 test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
+  test('toggles Auto-layout and restores component positions when switched off', async ({ page, request }) => {
+    const { project, env, twins } = await createHierarchy(request, 'PW-UndoLayout');
+    const modelUrl = `/api/v1/twins/${twins[0].id}/model`;
+    const layout = { x: 149, y: 352 };
+    try {
+      const seed = await request.put(modelUrl, {
+        data: {
+          schema_version: '0.1',
+          expected_revision: 0,
+          components: [{ id: 'layout-db', name: 'Layout DB', type_key: 'postgresql', type_version: 1, layout, properties: { cpu_cores: 4 } }],
+          relationships: [],
+        },
+      });
+      await expect(seed).toBeOK();
+      await selectContext(page, project.id, env.id, twins[0].id);
+      const node = page.locator('.react-flow__node[data-id="layout-db"]');
+      await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
+      const autoLayout = page.getByRole('button', { name: /^Auto-layout/ });
+      await expect(autoLayout).toHaveAttribute('aria-pressed', 'false');
+      await autoLayout.click();
+      await expect(node).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
+      await expect(autoLayout).toHaveText('Auto-layout: Wł');
+      await expect(autoLayout).toHaveClass(/btn-active/);
+      await expect(autoLayout).toHaveAttribute('aria-pressed', 'true');
+      await autoLayout.click();
+      await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
+      await expect(autoLayout).toHaveText('Auto-layout');
+      await expect(autoLayout).toHaveAttribute('aria-pressed', 'false');
+      await page.getByRole('button', { name: 'Zapisz', exact: true }).click();
+      await expect.poll(async () => (await (await request.get(modelUrl)).json()).revision).toBe(2);
+      const saved = await (await request.get(modelUrl)).json();
+      expect(saved.model.components[0]).toMatchObject({ layout, properties: { cpu_cores: 4 } });
+    } finally {
+      await request.delete(`/api/v1/projects/${project.id}`);
+    }
+  });
+
+  test('requires approval and reserves supplementary link selection for single manual changes', async ({ page }) => {
+    const official = 'https://www.postgresql.org/docs/current/';
+    const supplementary = 'https://duckduckgo.com/?q=postgresql+documentation';
+    const sourceOrder = ['product_docs', 'duckduckgo', 'google'];
+    const proposal = {
+      id: 'component::postgresql',
+      label: 'PostgreSQL',
+      expected_updated_at: '2026-11-30T11:00:00Z',
+      after_url: official,
+      note: 'Dokumentacja produktu',
+      error: null,
+      supplementary_sources: [{ label: 'DuckDuckGo', url: supplementary }],
+    };
+    const approvals: object[] = [];
+    await page.route('**/api/v1/manuals/bulk-ai-resolve', async (route) => {
+      const body = route.request().postDataJSON();
+      const bulk = body.higher_priority_only;
+      expect(body.dry_run).toBe(true);
+      expect(body.manual_ids).toEqual(bulk ? null : [proposal.id]);
+      await route.fulfill({ json: {
+        provider: 'local',
+        dry_run: true,
+        higher_priority_only: bulk,
+        source_order: sourceOrder,
+        processed: 1,
+        updated: bulk ? 1 : 0,
+        unchanged: bulk ? 0 : 1,
+        failed: 0,
+        results: [{ ...proposal, before_url: bulk ? supplementary : official, changed: bulk }],
+      } });
+    });
+    await page.route('**/api/v1/manuals/apply-ai-updates', async (route) => {
+      approvals.push(route.request().postDataJSON());
+      await route.fulfill({ json: {
+        provider: 'local', dry_run: false, processed: 1, updated: 1, unchanged: 0, failed: 0,
+        results: [{ ...proposal, before_url: official, after_url: supplementary, changed: true }],
+      } });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Baza manuali' }).click();
+    await page.getByRole('button', { name: 'Zmień masowo przez AI' }).click();
+    const approve = page.getByRole('button', { name: /Zatwierdź wybrane/ });
+    const choice = page.getByLabel('Źródło do zapisania');
+    await expect(approve).toBeDisabled();
+    await expect(choice).toHaveCount(0);
+    await page.getByRole('button', { name: 'Anuluj', exact: true }).click();
+
+    const row = page.getByRole('row').filter({ has: page.getByText('postgresql', { exact: true }) });
+    await row.getByRole('button', { name: 'AI', exact: true }).click();
+    await choice.selectOption(supplementary);
+    await expect(approve).toBeDisabled();
+    expect(approvals).toHaveLength(0);
+    await page.getByRole('checkbox', { name: 'Wybierz zmianę dla PostgreSQL' }).check();
+    await approve.click();
+    await expect(page.getByText('Zapisano adresy dokumentacji · 1.')).toBeVisible();
+    expect(approvals).toEqual([expect.objectContaining({
+      higher_priority_only: false,
+      changes: [expect.objectContaining({ id: proposal.id, before_url: official, after_url: supplementary })],
+    })]);
+  });
+
   test('draws HOSTED_ON relationship between PostgreSQL and VM in UI and persists to API', async ({
     page,
     request,
@@ -104,7 +204,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
               type_key: 'postgresql',
               type_version: 1,
               properties: { cpu_cores: 2, memory_gb: 8, storage_gb: 100 },
-              layout: { x: 180, y: 60 },
+              layout: { x: 90, y: 45 },
             },
             {
               id: 'vm-01',
@@ -112,7 +212,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
               type_key: 'virtual_machine',
               type_version: 1,
               properties: { cpu_cores: 8, memory_gb: 32, storage_gb: 400 },
-              layout: { x: 180, y: 320 },
+              layout: { x: 370, y: 410 },
             },
           ],
           relationships: [],
@@ -137,6 +237,8 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
         .first();
       await expect(srcHandle).toBeVisible();
       await expect(tgtHandle).toBeVisible();
+      await tgtHandle.hover();
+      await srcHandle.hover();
 
       const srcBox = await srcHandle.boundingBox();
       const tgtBox = await tgtHandle.boundingBox();
@@ -149,6 +251,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
         steps: 12,
       });
       await page.mouse.up();
+      await expect(page.locator('.react-flow__edge')).toHaveCount(1);
 
       // Save model and confirm HOSTED_ON relationship persisted in backend
       const saveBtn = page.getByRole('button', { name: /Zapisz/i }).first();
@@ -286,10 +389,10 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     }
   });
 
-  test('runs a STRIDE assessment and displays findings in Security Center', async ({
+  test('displays STRIDE findings, dense routes, component minimap and SVG in Security Center', async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -297,7 +400,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     const twinId = twins[0].id;
 
     try {
-      await request.put(`/api/v1/twins/${twinId}/model`, {
+      const seeded = await request.put(`/api/v1/twins/${twinId}/model`, {
         data: {
           schema_version: '0.1',
           expected_revision: 0,
@@ -325,17 +428,17 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
               layout: { x: 340, y: 80 },
             },
           ],
-          relationships: [
-            {
-              id: 'r1',
+          relationships: ['REQUIRES', 'CONNECTS_TO', 'CALLS_API', 'READS_FROM', 'WRITES_TO', 'READS_WRITES']
+            .map((typeKey, index) => ({
+              id: `r${index + 1}`,
               source: 'gw-01',
               target: 'db-01',
-              type_key: 'REQUIRES',
-              properties: { protocol: 'TCP', port: 5432 },
-            },
-          ],
+              type_key: typeKey,
+              properties: index === 0 ? { protocol: 'TCP', port: 5432 } : {},
+            })),
         },
       });
+      await expect(seeded).toBeOK();
 
       await selectContext(page, project.id, env.id, twinId);
 
@@ -345,7 +448,93 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await runBtn.click();
       await expect(page.locator('.sec-workspace')).toContainText(/T001/);
 
+      await page.getByRole('button', { name: /Diagramy Threat Modeling/ }).click();
+      const canvas = page.locator('.sec-diagram-canvas');
+      const viewport = canvas.locator('.react-flow__viewport');
+      const map = canvas.getByRole('img', { name: 'Minimapa diagramu zagrożeń' });
+      await expect(map).toBeVisible();
+      const minimapComponents = map.locator('rect.sec-minimap-component');
+      await expect(minimapComponents).toHaveCount(2);
+      await expect(minimapComponents.first()).toBeVisible();
+      const edges = canvas.locator('path.react-flow__edge-path');
+      await expect(edges).toHaveCount(6);
+      const paths = await edges.evaluateAll((elements) => elements.map((element) => element.getAttribute('d')));
+      expect(new Set(paths).size).toBe(6);
+      const waypoints = canvas.locator('circle.sec-route-waypoint');
+      await expect(waypoints).toHaveCount(12);
+      await testInfo.attach('Gesty diagram i minimapa', { body: await canvas.screenshot(), contentType: 'image/png' });
+      await map.scrollIntoViewIfNeeded();
+      const bounds = await map.boundingBox();
+      expect(bounds).not.toBeNull();
+      const originalViewport = await viewport.getAttribute('style');
+      await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds!.x + bounds!.width * 0.72, bounds!.y + bounds!.height * 0.6, { steps: 7 });
+      await page.mouse.up();
+      await expect(viewport).not.toHaveAttribute('style', originalViewport!);
+
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('button', { name: 'SVG', exact: true }).click(),
+      ]);
+      const svg = await readFile((await download.path())!, 'utf8');
+      expect(svg).toContain('marker-end="url(#arrow-');
+      expect(svg).toContain('public-nginx');
+      expect(svg.match(/class="sec-route-waypoint"/g)).toHaveLength(12);
+      await testInfo.attach('Eksport gestego diagramu', { body: svg, contentType: 'image/svg+xml' });
+      await page.getByRole('checkbox', { name: 'Przepływy' }).uncheck();
+      await expect(waypoints).toHaveCount(0);
+      await expect(minimapComponents).toHaveCount(2);
+      const [withoutEdges] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('button', { name: 'SVG', exact: true }).click(),
+      ]);
+      const hiddenSvg = await readFile((await withoutEdges.path())!, 'utf8');
+      expect(hiddenSvg).not.toContain('marker-end=');
+      expect(hiddenSvg).not.toContain('sec-route-waypoint');
+
       expect(pageErrors).toEqual([]);
+    } finally {
+      await request.delete(`/api/v1/projects/${project.id}`);
+    }
+  });
+
+  test('shows a focused failure graph and switches the attack graph to saved positions', async ({ page, request }) => {
+    const { project, env, twins } = await createHierarchy(request, 'PW-SimGraphs');
+    const twinId = twins[0].id;
+    try {
+      const seed = await request.put(`/api/v1/twins/${twinId}/model`, {
+        data: {
+          schema_version: '0.1',
+          expected_revision: 0,
+          components: [
+            { id: 'gateway', name: 'Public gateway', type_key: 'nginx', type_version: 1,
+              properties: { exposed_public: true }, layout: { x: 80, y: 80 } },
+            { id: 'database', name: 'Core database', type_key: 'postgresql', type_version: 1,
+              properties: {}, layout: { x: 370, y: 110 } },
+            { id: 'unrelated', name: 'Unrelated cache', type_key: 'redis', type_version: 1,
+              properties: {}, layout: { x: 900, y: 700 } },
+          ],
+          relationships: [{ id: 'flow', source: 'gateway', target: 'database', type_key: 'REQUIRES', properties: {} }],
+        },
+      });
+      await expect(seed).toBeOK();
+      await selectContext(page, project.id, env.id, twinId);
+      await page.getByRole('button', { name: 'Symulacja uszkodzeń' }).click();
+      await page.getByRole('checkbox', { name: /Core database/ }).check();
+      await page.getByRole('button', { name: 'Symuluj uszkodzenie' }).click();
+      const graph = page.locator('.sim-graph-box');
+      await expect(graph.getByText('Unrelated cache')).toBeVisible();
+      await graph.getByRole('checkbox', { name: 'Tylko przebieg' }).check();
+      await expect(graph.getByText('Core database')).toBeVisible();
+      await expect(graph.getByText('Unrelated cache')).toHaveCount(0);
+
+      await page.getByRole('button', { name: 'Symulacja ataków' }).click();
+      await page.getByRole('button', { name: 'Uruchom symulację ataku' }).click();
+      const gateway = graph.locator('.react-flow__node[data-id="gateway"]');
+      await expect(gateway).toBeVisible();
+      await graph.getByRole('checkbox', { name: 'Układ z architektury' }).check();
+      await expect(gateway).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 80, 80)');
     } finally {
       await request.delete(`/api/v1/projects/${project.id}`);
     }

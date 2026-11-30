@@ -1,7 +1,7 @@
 """Pydantic v2 request/response contracts for InfraTwin."""
 from datetime import datetime
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints
 
 Name = Annotated[
     str,
@@ -234,11 +234,13 @@ ManualSourceKey = Annotated[str, Field(
     max_length=258,
     pattern=r"^(product_docs|google|duckduckgo|bing|owasp|nist|cis|wikipedia|site:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62})$",
 )]
-ManualSourceOrder = Annotated[list[ManualSourceKey], Field(min_length=1, max_length=21)]
+MAX_MANUAL_SOURCE_COUNT = 21
+ManualSourceOrder = Annotated[list[ManualSourceKey], Field(min_length=1, max_length=MAX_MANUAL_SOURCE_COUNT)]
+DEFAULT_MANUAL_SOURCE_ORDER = ("product_docs", "duckduckgo", "google")
 
 
 class AiResolveManualRequest(Strict):
-    source_order: ManualSourceOrder = Field(default_factory=lambda: ["product_docs", "duckduckgo", "google"])
+    source_order: ManualSourceOrder = Field(default_factory=lambda: list(DEFAULT_MANUAL_SOURCE_ORDER))
     target_kind: Literal["component", "misconfig"] = "component"
     type_key: str = Field(min_length=1, max_length=100)
     label: str = Field(min_length=1, max_length=160)
@@ -266,6 +268,8 @@ class ManualAiUpdate(Strict):
 
 class ApplyManualAiUpdates(Strict):
     provider: Literal["local", "gemini", "openai_compatible"]
+    higher_priority_only: bool = Field(False, validation_alias=AliasChoices("higher_priority_only", "confirmed_broken_only"))
+    source_order: ManualSourceOrder | None = None
     changes: list[ManualAiUpdate] = Field(min_length=1, max_length=50)
 
 

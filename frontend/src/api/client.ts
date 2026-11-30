@@ -447,7 +447,7 @@ export const api = {
     request<ManualHealthCheckResponse>('/manuals/check-health', 'POST', payload),
   bulkResolveManualsWithAi: (payload: {
     manual_ids?: string[] | null;
-    only_broken_or_search?: boolean;
+    higher_priority_only?: boolean;
     provider: string;
     api_key?: string | null;
     base_url?: string | null;

@@ -11,6 +11,7 @@ import json
 import re
 import uuid
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from sqlalchemy import select
@@ -1521,26 +1522,30 @@ def run_ai_assistant(db: Session, req: AiAssistRequest) -> dict:
     }
 
 
-_SEARCH_ENGINE_HOSTS = (
-    "duckduckgo.com",
-    "www.duckduckgo.com",
-    "google.com",
-    "www.google.com",
-    "bing.com",
-    "www.bing.com",
-    "search.yahoo.com",
-    "search.brave.com",
-)
+_SEARCH_ENGINE_HOSTS = {
+    "duckduckgo.com": "duckduckgo",
+    "html.duckduckgo.com": "duckduckgo",
+    "lite.duckduckgo.com": "duckduckgo",
+    "bing.com": "bing",
+    "search.yahoo.com": "yahoo",
+    "search.brave.com": "brave",
+}
+
+
+def _manual_search_engine(url: str) -> str | None:
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").removeprefix("www.").rstrip(".")
+    except ValueError:
+        return None
+    path = parsed.path.rstrip("/")
+    if re.fullmatch(r"google\.(?:com|[a-z]{2}|(?:co|com)\.[a-z]{2})", host):
+        return "google" if path in ("", "/search", "/webhp") else None
+    return _SEARCH_ENGINE_HOSTS.get(host) if path in ("", "/search", "/html", "/lite") else None
 
 
 def _is_search_engine_url(url: str) -> bool:
-    from urllib.parse import urlparse
-
-    try:
-        host = (urlparse(url).hostname or "").lower()
-    except ValueError:
-        return False
-    return host in _SEARCH_ENGINE_HOSTS or any(host.endswith(f".{h}") for h in _SEARCH_ENGINE_HOSTS)
+    return _manual_search_engine(url) is not None
 
 
 def _probe_doc_url_status(url: str) -> bool | None:
@@ -1716,6 +1721,28 @@ _MANUAL_SEARCH_DOMAINS = {
 }
 
 
+def manual_source_key(url: str, source_order: list[str]) -> str:
+    """Classify saved URLs using the same source keys as the manual resolver."""
+    if not url:
+        return ""
+    engine = _manual_search_engine(url)
+    if engine is None:
+        return "product_docs"
+
+    term = parse_qs(urlparse(url).query).get("q", [""])[0]
+    site = re.search(r"(?:^|\s)site:([a-z0-9.-]+)\s*$", term, re.IGNORECASE)
+    if site is None:
+        return engine
+    domain = site[1].lower().removeprefix("www.").rstrip(".")
+    for source in source_order:
+        if source not in _MANUAL_SEARCH_DOMAINS and not source.startswith("site:"):
+            continue
+        _, source_domain = _MANUAL_SEARCH_DOMAINS.get(source, ("", source.removeprefix("site:")))
+        if source_domain.removeprefix("www.") == domain:
+            return source
+    return f"site:{domain}"
+
+
 def _manual_search_links(req: AiResolveManualRequest, sources: list[str]) -> dict[str, dict[str, str]]:
     from urllib.parse import quote_plus
 
@@ -1741,6 +1768,10 @@ def _manual_search_links(req: AiResolveManualRequest, sources: list[str]) -> dic
     return links
 
 
+class ManualSourceUnavailable(InvalidModel):
+    """The selected sources yielded no documentation URL."""
+
+
 def resolve_manual_with_ai(req: AiResolveManualRequest) -> dict:
     sources = list(dict.fromkeys(req.source_order))
     supplementary = _manual_search_links(req, sources)
@@ -1760,4 +1791,4 @@ def resolve_manual_with_ai(req: AiResolveManualRequest) -> dict:
             "supplementary_sources": list(supplementary.values()),
         }
 
-    raise InvalidModel("Nie znaleziono dokumentacji w wybranych źródłach.")
+    raise ManualSourceUnavailable("Nie znaleziono dokumentacji w wybranych źródłach.")

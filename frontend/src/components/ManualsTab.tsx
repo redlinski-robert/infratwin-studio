@@ -78,6 +78,7 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
   // Bulk AI result preview / summary
   const [bulkResult, setBulkResult] = useState<BulkManualAiResolveResponse | null>(null);
   const [approvedIds, setApprovedIds] = useState<Set<string>>(new Set());
+  const [singleSourceUrl, setSingleSourceUrl] = useState('');
 
   const loadManuals = useCallback(async () => {
     setBusy(true);
@@ -108,8 +109,23 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
   const items = useMemo(() => data?.items ?? [], [data]);
   const stats = data?.stats;
   const aiCfg = loadAiConfig();
+  const singleResult = bulkResult?.dry_run && !bulkResult.higher_priority_only && bulkResult.results.length === 1
+    ? bulkResult.results[0]
+    : undefined;
+  const singleChoices = [...new Map(
+    (singleResult?.supplementary_sources ?? [])
+      .filter(({ url }) => url !== singleResult?.after_url && sanitizeHttpUrl(url))
+      .map((source) => [source.url, source])
+  ).values()];
+  const singleChoice = singleChoices.find(({ url }) => url === singleSourceUrl);
+  const previewRows = bulkResult?.results.map((item) => singleChoice && item.id === singleResult?.id ? {
+    ...item,
+    after_url: singleChoice.url,
+    changed: singleChoice.url.replace(/\/$/, '') !== item.before_url.replace(/\/$/, ''),
+    note: `Źródło uzupełniające · ${singleChoice.label}.`,
+  } : item) ?? [];
   const proposedChanges = bulkResult?.dry_run
-    ? bulkResult.results.flatMap((item) => item.changed && !item.error && item.expected_updated_at ? [{
+    ? previewRows.flatMap((item) => item.changed && !item.error && item.expected_updated_at ? [{
         id: item.id,
         expected_updated_at: item.expected_updated_at,
         before_url: item.before_url,
@@ -190,16 +206,16 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
     }
   };
 
-  const prepareManualUpdates = async (onlyBroken = false, singleIds?: string[]) => {
+  const prepareManualUpdates = async (manualId?: string) => {
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const cfg = loadAiConfig();
-      const ids = singleIds ?? (selectedIds.length > 0 ? selectedIds : onlyBroken ? null : items.slice(0, 20).map((i) => i.id));
+      const ids = manualId ? [manualId] : selectedIds.length > 0 ? selectedIds : null;
       const res = await api.bulkResolveManualsWithAi({
         manual_ids: ids,
-        only_broken_or_search: onlyBroken,
+        higher_priority_only: !manualId,
         provider: cfg.provider,
         api_key: cfg.provider === 'local' ? null : cfg.apiKey.trim() || null,
         base_url: cfg.provider === 'openai_compatible' ? cfg.baseUrl.trim() || null : null,
@@ -208,7 +224,11 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
         limit: 25,
       });
       setApprovedIds(new Set());
-      setBulkResult(res);
+      setSingleSourceUrl('');
+      setBulkResult(res.processed > 0 ? res : null);
+      if (!manualId && res.updated === 0 && res.failed === 0) {
+        setNotice('W tym zakresie nie znaleziono źródeł o wyższym priorytecie.');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -222,7 +242,12 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
     setError('');
     setNotice('');
     try {
-      const result = await api.applyManualAiUpdates({ provider: bulkResult.provider, changes: approvedChanges });
+      const result = await api.applyManualAiUpdates({
+        provider: bulkResult.provider,
+        higher_priority_only: bulkResult.higher_priority_only,
+        source_order: bulkResult.source_order,
+        changes: approvedChanges,
+      });
       setBulkResult(result);
       setApprovedIds(new Set());
       await loadManuals();
@@ -289,7 +314,7 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
             className="btn-xs"
             disabled={busy || items.length === 0}
             onClick={() => void handleCheckHealth()}
-            title="Sprawdź dostępność HTTP (wykrywa 404 i linki przekierowujące do wyszukiwarek)"
+            title="Sprawdź dostępność adresów i potwierdź błędy HTTP 404 lub 410"
           >
             <Activity size={12} /> Sprawdź HTTP {selectedIds.length > 0 ? `(${selectedIds.length})` : '(partia 30)'}
           </button>
@@ -298,9 +323,9 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
             className="btn-primary btn-xs"
             disabled={busy || items.length === 0}
             onClick={() => void prepareManualUpdates()}
-            title="Przygotuj propozycje aktualizacji adresów dokumentacji"
+            title="Znajdź źródła o wyższym priorytecie i pokaż propozycje do zatwierdzenia"
           >
-            <Bot size={12} /> Aktualizuj przez AI ({selectedIds.length || Math.min(items.length, 20)})
+            <Bot size={12} /> Zmień masowo przez AI{selectedIds.length > 0 ? ` (${selectedIds.length} zazn.)` : ''}
           </button>
         </div>
       </div>
@@ -321,7 +346,7 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
           <div className="sec-kpi"><span>Błędy konfig.</span><strong>{stats.misconfigs}</strong></div>
           <div className="sec-kpi sec-kpi-info"><span>Własne / AI</span><strong>{stats.custom}</strong></div>
           <div className="sec-kpi sec-kpi-ok"><span>Dostępne HTTP OK</span><strong>{stats.ok}</strong></div>
-          <div className="sec-kpi sec-kpi-crit"><span>Błędne (404)</span><strong>{stats.broken}</strong></div>
+          <div className="sec-kpi sec-kpi-crit"><span>Błędne adresy</span><strong>{stats.broken}</strong></div>
           <div className="sec-kpi sec-kpi-warn" title="Wpisy odsyłające do wyników wyszukiwania"><span>Źródła uzupełniające</span><strong>{stats.search_fallback}</strong></div>
         </div>
       )}
@@ -360,7 +385,7 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
           <select value={healthFilter} onChange={(e) => setHealthFilter(e.target.value)}>
             <option value="all">Status: Wszystkie</option>
             <option value="ok">OK (HTTP 200)</option>
-            <option value="broken">Błędne (404)</option>
+            <option value="broken">Błędne adresy</option>
             <option value="warning">Uwaga / Timeout</option>
             <option value="search_fallback">Źródła uzupełniające</option>
             <option value="unchecked">Niesprawdzone</option>
@@ -378,16 +403,6 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
             {selectedIds.length > 0 && (
               <button type="button" className="btn-xs" onClick={() => setSelectedIds([])}>
                 Odznacz ({selectedIds.length})
-              </button>
-            )}
-            {(stats?.broken || 0) + (stats?.search_fallback || 0) > 0 && (
-              <button
-                type="button"
-                className="btn-xs btn-ai-accent"
-                disabled={busy}
-                onClick={() => void prepareManualUpdates(true)}
-              >
-                <Bot size={11} /> Popraw błędne i uzupełniające linki
               </button>
             )}
           </div>
@@ -416,7 +431,7 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
               </div>
             </div>
             <div className="manuals-bulk-list">
-              {bulkResult.results.map((r) => (
+              {previewRows.map((r) => (
                 <div key={r.id} className="manuals-bulk-row">
                   {bulkResult.dry_run && r.changed && !r.error && r.expected_updated_at && (
                     <input className="manuals-approve-change" type="checkbox" aria-label={`Wybierz zmianę dla ${r.label}`}
@@ -446,6 +461,20 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
                       <small className="sec-muted">Bez zmian ({r.after_url})</small>
                     )}
                     {r.note && <small className="sec-muted" style={{ display: 'block' }}>{r.note}</small>}
+                    {singleResult?.id === r.id && singleChoices.length > 0 && (
+                      <label className="sec-toggle">
+                        Źródło do zapisania
+                        <select value={singleSourceUrl} disabled={busy} onChange={(event) => {
+                          setSingleSourceUrl(event.target.value);
+                          setApprovedIds(new Set());
+                        }}>
+                          <option value="">
+                            {singleResult.changed ? 'Propozycja AI' : 'Obecny adres'} · {shortDomain(singleResult.after_url)}
+                          </option>
+                          {singleChoices.map(({ label, url }) => <option key={url} value={url}>{label}</option>)}
+                        </select>
+                      </label>
+                    )}
                     {r.supplementary_sources?.some((source) => source.url !== r.after_url) && (
                       <details className="manual-supplementary-links">
                         <summary>Źródła uzupełniające</summary>
@@ -604,7 +633,7 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
                             type="button"
                             className="btn-xs btn-ai-accent"
                             disabled={busy}
-                            onClick={() => void prepareManualUpdates(false, [item.id])}
+                            onClick={() => void prepareManualUpdates(item.id)}
                             title="Wyszukaj oficjalną dokumentację przez AI dla tej pozycji"
                           >
                             <Bot size={11} /> AI

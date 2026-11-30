@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.domain.manuals_db import (
@@ -36,6 +36,7 @@ class BulkAiResolveManualsPayload(BaseModel):
     source_order: ManualSourceOrder | None = None
     manual_ids: list[str] | None = None
     only_broken_or_search: bool = False
+    higher_priority_only: bool = Field(False, validation_alias=AliasChoices("higher_priority_only", "confirmed_broken_only"))
     provider: Literal["local", "gemini", "openai_compatible"] = "local"
     api_key: str | None = Field(default=None, max_length=512)
     base_url: str | None = Field(default=None, max_length=500)
@@ -80,6 +81,7 @@ def post_bulk_ai_resolve(body: BulkAiResolveManualsPayload, db: Session = Depend
         manual_ids=body.manual_ids,
         source_order=body.source_order,
         only_broken_or_search=body.only_broken_or_search,
+        higher_priority_only=body.higher_priority_only,
         provider=body.provider,
         api_key=body.api_key,
         base_url=body.base_url,
