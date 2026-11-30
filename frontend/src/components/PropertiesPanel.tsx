@@ -1137,7 +1137,7 @@ export function PropertiesPanel({
                         </option>
                         {compatibleFns.map((f) => (
                           <option key={f.key} value={f.key}>
-                            [{REL_FUNC_CATEGORY_META[f.category].label}] {f.name} – {f.impactTag}
+                            [{REL_FUNC_CATEGORY_META[f.category].label}] {f.name} — {f.impactTag}
                           </option>
                         ))}
                       </select>

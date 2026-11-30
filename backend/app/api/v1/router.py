@@ -1,6 +1,7 @@
 """Aggregated v1 API router."""
 from fastapi import APIRouter
 from app.api.v1 import (
+    access,
     ai,
     analysis,
     discovery,
@@ -20,6 +21,7 @@ from app.api.v1 import (
 
 api_router = APIRouter()
 api_router.include_router(health.router)
+api_router.include_router(access.router)
 api_router.include_router(hierarchy.router)
 api_router.include_router(registry.router)
 api_router.include_router(models.router)

@@ -78,7 +78,7 @@ export const ENUM_LABELS: Record<string, string> = {
   none: 'Brak szczególnych regulacji',
   rodo_gdpr: 'RODO / GDPR (do 4% obrotu)',
   nis2: 'Dyrektywa NIS2 (do 2% obrotu)',
-  dora: 'DORA – sektor finansowy (KNF)',
+  dora: 'DORA — sektor finansowy (KNF)',
   pci_dss: 'PCI-DSS (kary kartowe + PFI)',
   ksc_pl: 'Ustawa o KSC (Polska)',
   rodo_nis2: 'RODO + NIS2 (kumulacja)',
@@ -323,8 +323,8 @@ export function getDurationConfidence(
           'Długie ukrycie atakującego (>72 h) zwiększa kompletność wycieku danych (do ×1,25) oraz koszt informatyki śledczej DFIR (do ×1,40).',
         ],
         accuracyFactors: [
-          'Model opiera się na uśrednionych benchmarkach branżowych (MTTD) – rzeczywisty czas wykrycia zależy od procedur SOC i jakości alertowania.',
-          'Jeśli znasz historyczny MTTD organizacji, wpisz go ręcznie – zwiększy to wiarygodność wyceny.',
+          'Model opiera się na uśrednionych benchmarkach branżowych (MTTD) — rzeczywisty czas wykrycia zależy od procedur SOC i jakości alertowania.',
+          'Jeśli znasz historyczny MTTD organizacji, wpisz go ręcznie — zwiększy to wiarygodność wyceny.',
         ],
       };
     }
@@ -354,7 +354,7 @@ export function getDurationConfidence(
         summary:
           'Wykrycie poniżej 1 godziny zakłada niemal natychmiastową izolację SOAR/EDR. Model obniża wyciek danych (55–66%) i koszt DFIR (×0,90).',
         modelMechanics: [
-          'Przy tak szybkim wykryciu automatyczne skrypty eksfiltracji mogły jednak już pobrać bazę w kilka minut – model zakłada płynną redukcję od 55%.',
+          'Przy tak szybkim wykryciu automatyczne skrypty eksfiltracji mogły jednak już pobrać bazę w kilka minut — model zakłada płynną redukcję od 55%.',
         ],
         accuracyFactors: [
           'Ryzyko niedoszacowania przy w pełni zautomatyzowanym wycieku (np. SQLi / kradzież dumpu w 3 minuty).',
@@ -370,7 +370,7 @@ export function getDurationConfidence(
         summary:
           'Horyzont godzinowy/kilkudniowy (1 h – 7 dni) to najlepiej skalibrowany zakres modelu dla oceny wycieku danych i kosztów DFIR.',
         modelMechanics: [
-          'Od 4 do 72 godzin obowiązuje bazowa stopa eksfiltracji z wybranego profilu. Po 72 godzinach rośnie koszt DFIR i odsetek danych objętych wyciekiem.',
+          'Między 4 h a 72 h model stosuje bazową stopę eksfiltracji profilu ataku; powyżej 72 h stopniowo zwiększa koszt DFIR i kompletność wycieku.',
         ],
         accuracyFactors: [
           'Prawdopodobieństwo poprawnej estymacji jest najwyższe, gdy uzupełniono liczbę rekordów i klasyfikację danych (RODO / PCI).',
@@ -382,7 +382,7 @@ export function getDurationConfidence(
       scoreRange: '~40–60%',
       badgeText: 'Wielotygodniowy dwell · trafność ~40–60%',
       summary:
-        'Długotrwała obecność atakującego (tygodnie/miesiące – typowe dla APT) wiąże się z dużym rozrzutem konsekwencji trudnych do ujęcia jednym mnożnikiem.',
+        'Długotrwała obecność atakującego (tygodnie/miesiące — typowe dla APT) wiąże się z dużym rozrzutem konsekwencji trudnych do ujęcia jednym mnożnikiem.',
       modelMechanics: [
         'Model zwiększa wskaźnik wycieku maksymalnie o +25% (do 100% rekordów) oraz koszt analizy DFIR o +40%.',
       ],
@@ -418,10 +418,10 @@ export function getDurationConfidence(
       scoreRange: '~78–90%',
       badgeText: 'Optymalny zakres · trafność ~78–90%',
       summary:
-        'Skala godzinowa (1 h – 72 h) jest głównym zakresem kalibracji modelu – stawki godzinowe, kary SLA, progi regulacyjne (4 h / 24 h) i krzywa wizerunkowa (do 48 h) odwzorowują tu rzeczywistość najwierniej.',
+        'Skala godzinowa (1 h – 72 h) jest głównym zakresem kalibracji modelu — stawki godzinowe, kary SLA, progi regulacyjne (4 h / 24 h) i krzywa wizerunkowa (do 48 h) odwzorowują tu rzeczywistość najwierniej.',
       modelMechanics: [
         'Przestój i SLA rosną liniowo z każdą godziną dla komponentów niedostępnych (100%) oraz częściowo dla zdegradowanych.',
-        'Model nalicza straty wizerunkowe od 4 godzin przestoju. Po 48 godzinach osiągają pełną wartość. Przyjęte progi kar NIS2, DORA i RODO rosną po 4 i 24 godzinach.',
+        'Straty wizerunkowe uruchamiają się od 4 h przestoju i osiągają 100% przy 48 h; progi kar NIS2/DORA/RODO rosną skokowo po 4 h i 24 h.',
       ],
       accuracyFactors: [
         'Najwyższa wiarygodność estymacji, szczególnie jeśli w komponentach podano realne wartości downtime_cost_per_hour_pln i sla_penalty_per_hour_pln.',
@@ -452,7 +452,7 @@ export function getDurationConfidence(
     scoreRange: '~25–45%',
     badgeText: 'Ekstrapolacja miesięczna · trafność ~25–45%',
     summary:
-      'Przestój trwający ponad miesiąc (>720 h) wykracza poza operacyjny model godzinowy – to już scenariusz katastrofy strategicznej / utraty ciągłości biznesu.',
+      'Przestój trwający ponad miesiąc (>720 h) wykracza poza operacyjny model godzinowy — to już scenariusz katastrofy strategicznej / utraty ciągłości biznesu.',
     modelMechanics: [
       'Silnik nadal mnoży stawkę godzinową przez setki/tysiące godzin (np. 3 mies. = 2 160 h), co daje liniową ekstrapolację bez limitu kar umownych (cap SLA).',
     ],

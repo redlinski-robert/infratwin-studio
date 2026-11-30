@@ -47,7 +47,7 @@ const FAILURE_MODES: { value: FailureMode; label: string; desc: string }[] = [
   {
     value: 'hardware_destruction',
     label: 'Fizyczne zniszczenie sprzętu / pożar DC',
-    desc: 'Utrata sprzętu i lokalnych dysków – wymaga wymiany CAPEX i odtworzenia z backupu.',
+    desc: 'Utrata sprzętu i lokalnych dysków — wymaga wymiany CAPEX i odtworzenia z backupu.',
   },
   {
     value: 'data_corruption',
@@ -281,7 +281,7 @@ export function FailureSimulatorTab({
             <span className="label-with-help">
               <span>Rodzaj uszkodzenia</span>
               <ModelHelpPopover
-                title="Rodzaj uszkodzenia – wpływ na estymację"
+                title="Rodzaj uszkodzenia — wpływ na estymację"
                 confidence={{ level: 'high', badgeText: 'Kalibracja deterministyczna · ~75–85%' }}
                 summary="Tryb uszkodzenia decyduje o tym, czy awaria generuje wyłącznie koszt przestoju/SLA, czy również CAPEX wymiany sprzętu i ryzyko utraty danych (RPO)."
                 modelMechanics={[
@@ -327,7 +327,7 @@ export function FailureSimulatorTab({
                 summary="Wskazane komponenty stają się źródłem awarii, z którego model propaguje niedostępność w górę po relacjach HOSTED_ON oraz zależnościach krytycznych (REQUIRES, READS_WRITES, ROUTES_TO)."
                 modelMechanics={[
                   'Awaria hosta automatycznie unieruchamia wszystkie hostowane usługi (HOSTED_ON).',
-                  'Każdy niedziałający komponent dolicza własną stawkę przestoju i kar SLA – uważaj na podwójne zliczanie stawek między usługą a procesem biznesowym.',
+                  'Każdy niedziałający komponent dolicza własną stawkę przestoju i kar SLA — uważaj na podwójne zliczanie stawek między usługą a procesem biznesowym.',
                 ]}
                 accuracyFactors={[
                   'Dla 1–2 komponentów propagacja kaskadowa jest wysoce przewidywalna.',
@@ -460,7 +460,7 @@ export function FailureSimulatorTab({
                 checked={haWorks}
                 onChange={(e) => setHaWorks(e.target.checked)}
               />
-              <span>Wysoka dostępność – HA (klastry Active-Active, repliki aplikacji)</span>
+              <span>Wysoka dostępność — HA (klastry Active-Active, repliki aplikacji)</span>
             </label>
             <ModelHelpPopover
               title="Wysoka dostępność (HA / Active-Active)"
@@ -473,10 +473,10 @@ export function FailureSimulatorTab({
               summary="Dotyczy komponentów uruchomionych w wielu instancjach (replica_count ≥ 2) na sprawnym hoście podczas awarii programowej (Crash) lub degradacji."
               modelMechanics={[
                 'Gdy włączone: usługi zależne od komponentu z replica_count ≥ 2 nie ulegają awarii kaskadowej, naliczając jedynie 2% straty przestoju na rebalans ruchu.',
-                'HA nie chroni, jeśli padł sam host fizyczny/VM (HOSTED_ON) – do tego potrzebny jest węzeł zapasowy (Failover) na innym hoście.',
+                'HA nie chroni, jeśli padł sam host fizyczny/VM (HOSTED_ON) — do tego potrzebny jest węzeł zapasowy (Failover) na innym hoście.',
               ]}
               accuracyFactors={[
-                'Wysoka trafność dla bezstanowych aplikacji (API, proxy) – dla usług stanowych realny rebalans sesji może być dłuższy niż 2%.',
+                'Wysoka trafność dla bezstanowych aplikacji (API, proxy) — dla usług stanowych realny rebalans sesji może być dłuższy niż 2%.',
               ]}
             />
           </div>
@@ -488,7 +488,7 @@ export function FailureSimulatorTab({
                 checked={failoverWorks}
                 onChange={(e) => setFailoverWorks(e.target.checked)}
               />
-              <span>Przełączanie awaryjne – Failover (węzły zapasowe FAILOVER_TO)</span>
+              <span>Przełączanie awaryjne — Failover (węzły zapasowe FAILOVER_TO)</span>
             </label>
             <ModelHelpPopover
               title="Failover (relacje FAILOVER_TO)"
@@ -504,7 +504,7 @@ export function FailureSimulatorTab({
                 'Uratowane usługi naliczają 5% stawki przestoju (krótka przerwa na przełączenie VIP / DNS / BGP).',
               ]}
               accuracyFactors={[
-                '~20–30% niećwiczonych procedur failover zawodzi w realnej awarii (błędy DNS, TTL, brak uprawnień) – odznacz tę opcję, aby wycenić scenariusz pesymistyczny.',
+                '~20–30% niećwiczonych procedur failover zawodzi w realnej awarii (błędy DNS, TTL, brak uprawnień) — odznacz tę opcję, aby wycenić scenariusz pesymistyczny.',
               ]}
             />
           </div>
@@ -516,7 +516,7 @@ export function FailureSimulatorTab({
                 checked={replicationWorks}
                 onChange={(e) => setReplicationWorks(e.target.checked)}
               />
-              <span>Replikacja danych – promocja replik (REPLICATES_TO)</span>
+              <span>Replikacja danych — promocja replik (REPLICATES_TO)</span>
             </label>
             <ModelHelpPopover
               title="Replikacja i promocja replik (REPLICATES_TO)"
@@ -529,10 +529,10 @@ export function FailureSimulatorTab({
               summary="Decyduje, czy w razie awarii bazy danych lub storage'u uda się wypromować zdrową replikę (relacja REPLICATES_TO) do roli Primary."
               modelMechanics={[
                 'Przy awarii Crash / zniszczeniu sprzętu / partycji sieciowej zdrowa replika przejmuje obsługę (narzut 8% na promocję i przepięcie połączeń) oraz chroni przed trwałą utratą danych (lag ≤5 min).',
-                'Uwaga: przy Korupcji danych replikacja może przenieść uszkodzenie na replikę – model wymaga wtedy odtworzenia z niezależnego backupu (BACKED_UP_BY).',
+                'Uwaga: przy Korupcji danych replikacja może przenieść uszkodzenie na replikę — model wymaga wtedy odtworzenia z niezależnego backupu (BACKED_UP_BY).',
               ]}
               accuracyFactors={[
-                'Promocja replik bazodanowych w stresie często ujawnia opóźnienia replikacji (replication lag) lub split-brain – wyłączenie tej opcji pozwala sprawdzić odporność samego backupu.',
+                'Promocja replik bazodanowych w stresie często ujawnia opóźnienia replikacji (replication lag) lub split-brain — wyłączenie tej opcji pozwala sprawdzić odporność samego backupu.',
               ]}
             />
           </div>
@@ -582,7 +582,7 @@ export function FailureSimulatorTab({
                   setLedgerModal({
                     open: true,
                     filter: 'all',
-                    title: 'Wyciąg strat finansowych – symulacja uszkodzenia',
+                    title: 'Wyciąg strat finansowych — symulacja uszkodzenia',
                   })
                 }
                 title="Kliknij, aby zobaczyć pełny wyciąg pozycji kosztowych"

@@ -1,11 +1,2 @@
 node_modules
 dist
-.git
-**/.env
-**/.env.*
-**/.npmrc
-secrets/
-**/*.key
-**/*.pem
-**/*.pfx
-**/*.p12

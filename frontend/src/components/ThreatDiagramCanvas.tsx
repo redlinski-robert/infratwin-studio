@@ -427,7 +427,7 @@ function buildStandaloneSvg(
   const maxY = Math.max(600, ...boundaryRects.map((r) => r.y + r.h + 80), ...Array.from(positions.values()).map((p) => p.y + p.h + 80));
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}" style="background:#0b1017;font-family:Inter,system-ui,sans-serif">`,
-    `<text x="20" y="28" fill="#e2eaf4" font-size="15" font-weight="700">InfraTwin Security Diagram (${esc(view)}) – rew. ${diagram.model_revision} | katalog ${esc(diagram.catalog_version)}</text>`,
+    `<text x="20" y="28" fill="#e2eaf4" font-size="15" font-weight="700">InfraTwin Security Diagram (${esc(view)}) — rew. ${diagram.model_revision} | katalog ${esc(diagram.catalog_version)}</text>`,
   ];
   for (const r of boundaryRects) {
     const st = boundaryStyle(r.b.boundary_type);
@@ -1146,7 +1146,7 @@ function ThreatDiagramInner({
               ) : (
                 <div className="sec-node-inspector">
                   <div className="sec-kv"><span>Typ</span><b>{selectedNode.type_label}</b></div>
-                  <div className="sec-kv"><span>Granica</span><b>{selectedNode.boundary_code || '–'}</b></div>
+                  <div className="sec-kv"><span>Granica</span><b>{selectedNode.boundary_code || '—'}</b></div>
                   <div className="sec-kv"><span>Poziom</span><b>{selectedNode.is_internal ? `Blueprint (${selectedNode.parent_code})` : 'Komponent główny'}</b></div>
                   <div className="sec-kv"><span>Ryzyko (W → R)</span><b>{selectedNode.inherent_risk_max} → {selectedNode.residual_risk_max}</b></div>
                   {onFocusComponentInEditor && (

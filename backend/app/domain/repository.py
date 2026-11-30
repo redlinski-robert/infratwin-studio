@@ -77,6 +77,5 @@ def write_model(db: Session, twin: Twin, model: Model) -> None:
     db.flush()
     db.add_all([Relationship(twin_id=twin.id, **e.model_dump()) for e in model.relationships])
     db.flush()
-    # The caller commits the model and its projection event in the same transaction.
     twin.revision += 1
     db.add(Outbox(twin_id=twin.id, revision=twin.revision))

@@ -50,7 +50,9 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    if request.url.path.startswith(("/api/v1/ai/", "/api/v1/discovery/")):
+    if request.url.path.startswith(
+        ("/api/v1/ai/", "/api/v1/discovery/", "/api/v1/auth/", "/api/v1/secrets", "/api/v1/access/", "/api/v1/audit-logs")
+    ):
         response.headers["Cache-Control"] = "no-store"
     return response
 

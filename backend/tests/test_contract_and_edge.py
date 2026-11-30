@@ -1,4 +1,4 @@
-"""Contract & Edge-Case Tests – kontrakty OpenAPI/JSON Schema, limity, bledy 404/409/422."""
+"""Contract & Edge-Case Tests — kontrakty OpenAPI/JSON Schema, limity, bledy 404/409/422."""
 import pytest
 from conftest import create_twin
 

@@ -1,7 +1,7 @@
 """Deterministic STRIDE Threat Modeling Engine, Stable Code Registry, Diagram Builder, Diff & What-If Simulator.
 
 Key architectural invariants:
-- The engine evaluates InfraTwin models stored in PostgreSQL, including internal resources and relationships.
+- PostgreSQL is the sole source of truth; operates directly on existing InfraTwin `Model` (components, blueprints, relationships, revisions).
 - 100% deterministic without LLM.
 - Strict honesty / missing-information rule: missing security property NEVER means confirmed absence of a control -> yields `needs_verification` with explicit `missing_inputs`.
 - Zero fabrication: never fabricates vulnerabilities, evidences, or verification test results.
@@ -1029,7 +1029,7 @@ def evaluate_model_threats(
                                     "field": field,
                                     "label": next((ri.get("label", field) for ri in (rule.required_inputs or []) if ri.get("field") == field), field),
                                     "component_id": comp.id,
-                                    "reason": f"Brak zadeklarowanej wartości `{field}` w konfiguracji komponentu – nie zakłada się automatycznie braku zabezpieczenia.",
+                                    "reason": f"Brak zadeklarowanej wartości `{field}` w konfiguracji komponentu — nie zakłada się automatycznie braku zabezpieczenia.",
                                 }
                             ]
                             emit_finding(
@@ -1066,7 +1066,7 @@ def evaluate_model_threats(
                                 "field": field,
                                 "label": next((ri.get("label", field) for ri in (rule.required_inputs or []) if ri.get("field") == field), field),
                                 "component_id": comp.id,
-                                "reason": f"Nie zadeklarowano wartości `{field}` – wymaga potwierdzenia w konfiguracji.",
+                                "reason": f"Nie zadeklarowano wartości `{field}` — wymaga potwierdzenia w konfiguracji.",
                             }
                         ]
                         emit_finding(
@@ -1097,7 +1097,7 @@ def evaluate_model_threats(
                                 "field": field,
                                 "label": next((ri.get("label", field) for ri in (rule.required_inputs or []) if ri.get("field") == field), field),
                                 "component_id": comp.id,
-                                "reason": f"Brak informacji o `{field}` – nie zakłada się automatycznie przestarzałej wersji.",
+                                "reason": f"Brak informacji o `{field}` — nie zakłada się automatycznie przestarzałej wersji.",
                             }
                         ]
                         emit_finding(
@@ -1141,7 +1141,7 @@ def evaluate_model_threats(
                         emit_finding(
                             rule, threat, "component", comp.id, cond.get("missing_status", "needs_verification"), like, imp,
                             f"[Weryfikacja] {rule.title}: {comp.name}",
-                            f"Brak zadeklarowanej wartości `{field}` dla {comp.name} – zweryfikuj architekturę wysokiej dostępności.",
+                            f"Brak zadeklarowanej wartości `{field}` dla {comp.name} — zweryfikuj architekturę wysokiej dostępności.",
                             eval_in, missing, matched_ctrls, sources,
                             target_component_id=comp.id, is_internal_resource=internal, parent_component_id=comp.parent_id,
                         )
@@ -1225,7 +1225,7 @@ def evaluate_model_threats(
                     emit_finding(
                         rule, threat, "component", comp.id, st, like, imp,
                         f"{rule.title}: {comp.name}",
-                        f"Komponent {comp.name} jest dostępny z Internetu – narażony strukturalnie na przeciążenie ruchem i DoS/DDoS."
+                        f"Komponent {comp.name} jest dostępny z Internetu — narażony strukturalnie na przeciążenie ruchem i DoS/DDoS."
                         + (" Ograniczone aktywnymi zabezpieczeniami krawędzi." if has_impl_ctrl else ""),
                         {"component_id": comp.id, "exposed_public": True},
                         [], matched_ctrls, sources,
@@ -1250,7 +1250,7 @@ def evaluate_model_threats(
                                 "field": "MONITORED_BY",
                                 "label": "Relacja MONITORED_BY do systemu SIEM/Observability",
                                 "component_id": comp.id,
-                                "reason": "Brak relacji MONITORED_BY w modelu – zweryfikuj, czy logi są zbierane poza modelem.",
+                                "reason": "Brak relacji MONITORED_BY w modelu — zweryfikuj, czy logi są zbierane poza modelem.",
                             }
                         ]
                         emit_finding(
@@ -1328,7 +1328,7 @@ def evaluate_model_threats(
                                 "field": "encryption_in_transit",
                                 "label": "Szyfrowanie połączenia (encryption_in_transit / target.tls_enabled)",
                                 "relationship_id": rel.id,
-                                "reason": "Brak jawnej informacji o szyfrowaniu na relacji ani celu – wymaga weryfikacji.",
+                                "reason": "Brak jawnej informacji o szyfrowaniu na relacji ani celu — wymaga weryfikacji.",
                             }
                         ]
                         emit_finding(
@@ -1686,7 +1686,7 @@ def evaluate_model_threats(
                         {
                             "field": ",".join(sorted(req_cats)) or "architecture_component",
                             "label": f"Komponent kategorii {', '.join(sorted(req_cats))}",
-                            "reason": "Brak komponentu w modelu architektury – zweryfikuj, czy usługa działa zewnętrznie poza modelem.",
+                            "reason": "Brak komponentu w modelu architektury — zweryfikuj, czy usługa działa zewnętrznie poza modelem.",
                         }
                     ]
                     emit_finding(
@@ -1735,7 +1735,7 @@ def evaluate_model_threats(
                             {
                                 "field": "BACKED_UP_BY",
                                 "label": "Komponent kopii zapasowych lub flaga backup_enabled",
-                                "reason": "Brak zamodelowanego systemu backupu – potwierdź istnienie kopii zapasowych.",
+                                "reason": "Brak zamodelowanego systemu backupu — potwierdź istnienie kopii zapasowych.",
                             }
                         ]
                     )

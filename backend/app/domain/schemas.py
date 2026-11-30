@@ -165,6 +165,7 @@ class DiscoveryInput(Strict):
     username: str | None = Field(default=None, max_length=200)
     password: str | None = Field(default=None, max_length=500)
     bearer_token: str | None = Field(default=None, max_length=2000)
+    secret_id: str | None = Field(default=None, max_length=36)
     verify_tls: bool = True
     payload: str | None = Field(default=None, max_length=5_000_000)
 
@@ -223,6 +224,8 @@ class AiAssistRequest(Strict):
     active_group: str | None = Field(default=None, max_length=120)
     provider: Literal["local", "gemini", "openai_compatible"] = "local"
     api_key: str | None = Field(default=None, max_length=500)
+    secret_id: str | None = Field(default=None, max_length=36)
+    project_id: str | None = Field(default=None, max_length=36)
     base_url: str | None = Field(default=None, max_length=500)
     llm_model: str | None = Field(default=None, max_length=120)
 
@@ -247,6 +250,8 @@ class AiResolveManualRequest(Strict):
     broken_url: str | None = Field(default=None, max_length=1000)
     provider: Literal["local", "gemini", "openai_compatible"] = "local"
     api_key: str | None = Field(default=None, max_length=500)
+    secret_id: str | None = Field(default=None, max_length=36)
+    project_id: str | None = Field(default=None, max_length=36)
     base_url: str | None = Field(default=None, max_length=500)
     llm_model: str | None = Field(default=None, max_length=120)
 

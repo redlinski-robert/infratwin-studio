@@ -449,7 +449,7 @@ export function AiAssistantPanel({
               </>
             ) : (
               <>
-                Napisz co dodać lub zmienić na grafie – albo klikaj dowolne zakładki i opcje w
+                Napisz co dodać lub zmienić na grafie — albo klikaj dowolne zakładki i opcje w
                 aplikacji, a ja automatycznie wyjaśnię ich działanie.
               </>
             )}

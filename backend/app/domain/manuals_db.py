@@ -462,7 +462,6 @@ def apply_manual_ai_updates(db: Session, body: ApplyManualAiUpdates) -> dict[str
     changes = {change.id: change for change in body.changes}
     if len(changes) != len(body.changes):
         raise HTTPException(status_code=422, detail="Wybierz każdą pozycję tylko raz.")
-    # Overlapping approvals lock rows in the same order. Check every preview before changing any row.
     rows = {row.id: row for row in db.scalars(
         select(DocumentationManual).where(DocumentationManual.id.in_(changes)).order_by(DocumentationManual.id).with_for_update()
     )}

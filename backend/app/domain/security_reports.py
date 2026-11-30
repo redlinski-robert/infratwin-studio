@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 
+from app.core.secrets import redact_text_secrets
 from app.core.security import reject_control_chars, validate_llm_model_name, validate_outbound_url
 from app.domain.security_schemas import AiExplainFindingRequest, GenerateReportRequest
 from app.domain.threat_engine import (
@@ -39,7 +40,7 @@ def _call_optional_llm_text(
     system_prompt: str,
     user_prompt: str,
 ) -> str | None:
-    """Ask an external LLM for an interpretation when a provider is configured and available."""
+    """Call optional external LLM for advisory interpretation; returns None cleanly if unavailable/local."""
     if provider == "local":
         return None
     try:
@@ -112,7 +113,7 @@ def explain_finding_with_optional_ai(
         fields = ", ".join(m.get("field", "") for m in fview["missing_inputs"])
         missing_txt = (
             f"\n\n**Wymagana weryfikacja danych wejściowych**: brak jednoznacznych informacji dla pól `{fields}`. "
-            "Brakuje danych do oceny zabezpieczenia. Sprawdź konfigurację i dołącz dowód."
+            "Zgodnie z zasadą audytową brak danych nie oznacza automatycznie braku zabezpieczenia — należy zweryfikować konfigurację i dodać dowód."
         )
 
     local_text = (
@@ -138,7 +139,7 @@ def explain_finding_with_optional_ai(
         sys_prompt = (
             "Jesteś starszym architektem bezpieczeństwa aplikacji i infrastruktury. "
             "Wyjaśnij zwięźle po polsku znaczenie podanego ustalenia Threat Modeling, ryzyko biznesowe oraz kolejne kroki weryfikacji. "
-            "NIE wymyślaj żadnych nowych podatności, CVE ani fałszywych dowodów – bazuj wyłącznie na przekazanych faktach."
+            "NIE wymyślaj żadnych nowych podatności, CVE ani fałszywych dowodów — bazuj wyłącznie na przekazanych faktach."
         )
         user_prompt = json.dumps(
             {
@@ -251,7 +252,7 @@ def generate_security_report(
     tests = detail["verification_tests"]
     summary = detail["assessment"]["summary"]
     sections = list(dict.fromkeys(req.sections or []))
-    report_title = req.title or f"Raport Threat Modeling – {proj_name} / {env_name} / {twin.name} (rew. {assessment.model_revision})"
+    report_title = req.title or f"Raport Threat Modeling — {proj_name} / {env_name} / {twin.name} (rew. {assessment.model_revision})"
 
     # Optional AI executive summary (strictly additive & advisory)
     ai_exec_note = ""
@@ -378,6 +379,8 @@ def generate_security_report(
         content = _render_markdown_report(
             report_title, proj_name, env_name, twin, assessment, sections, summary, ai_exec_note, diagram, findings, recs, controls, evidences, tests
         )
+
+    content = redact_text_secrets(content)
 
     row = SecurityReport(
         twin_id=twin.id,
@@ -523,7 +526,7 @@ def _render_markdown_report(
         else:
             for f in nv:
                 miss = ", ".join(m.get("label") or m.get("field", "") for m in (f.get("missing_inputs") or []))
-                lines.append(f"- **`{f['code']}` – {f['title']}**: brakujące dane: _{miss or 'wymaga potwierdzenia konfiguracji'}_")
+                lines.append(f"- **`{f['code']}` — {f['title']}**: brakujące dane: _{miss or 'wymaga potwierdzenia konfiguracji'}_")
             lines.append("")
 
     if "recommendations" in sections:

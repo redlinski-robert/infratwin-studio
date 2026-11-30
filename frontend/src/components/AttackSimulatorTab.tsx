@@ -58,7 +58,7 @@ interface AttackSimulatorTabProps {
 const PROFILES: { value: AttackProfile; label: string; desc: string }[] = [
   {
     value: 'apt_data_exfiltration',
-    label: 'APT – Celowana eksfiltracja danych',
+    label: 'APT — Celowana eksfiltracja danych',
     desc: 'Ruch boczny do baz danych i ciche wykradzenie rekordów RODO/PCI.',
   },
   {
@@ -68,7 +68,7 @@ const PROFILES: { value: AttackProfile; label: string; desc: string }[] = [
   },
   {
     value: 'opportunistic',
-    label: 'Opportunistic – Skanowanie z Internetu',
+    label: 'Opportunistic — Skanowanie z Internetu',
     desc: 'Wykorzystanie publicznych podatności i brakujących zabezpieczeń brzegowych.',
   },
   {
@@ -403,16 +403,16 @@ export function AttackSimulatorTab({
             <span className="label-with-help">
               <span>Scenariusz / Profil ataku</span>
               <ModelHelpPopover
-                title="Profil ataku – wpływ na estymację"
+                title="Profil ataku — wpływ na estymację"
                 confidence={{ level: 'high', badgeText: 'Założenie scenariuszowe · ~70–85%' }}
                 summary="Profil określa cel napastnika: skalę kradzieży rekordów (exfil_ratio), długość przestoju po ataku (outage_mult) oraz to, czy dochodzi do szyfrowania i żądania okupu."
                 modelMechanics={[
                   'APT: 100% współczynnik eksfiltracji, 0,65× MTTR przestoju, brak okupu.',
                   'Ransomware: 85% eksfiltracji, 2,2× MTTR przestoju, +odbudowa środowiska (25–85% CAPEX) i ryzyko okupu przy braku izolowanego backupu.',
-                  'Profil Opportunistic przyjmuje 35% eksfiltracji i przestój równy 0,5× MTTR. Profil Supply Chain / Insider zaczyna symulację za zewnętrznym WAF.',
+                  'Opportunistic: 35% eksfiltracji, 0,5× MTTR przestoju; Supply Chain / Insider omija zewnętrzny WAF.',
                 ]}
                 accuracyFactors={[
-                  'Rzeczywiste koszty incydentów różnią się o rząd wielkości między profilami – wybór właściwego profilu ma największy wpływ na trafność wyceny.',
+                  'Rzeczywiste koszty incydentów różnią się o rząd wielkości między profilami — wybór właściwego profilu ma największy wpływ na trafność wyceny.',
                 ]}
               />
             </span>
@@ -434,7 +434,7 @@ export function AttackSimulatorTab({
             <span className="label-with-help">
               <span>Zaawansowanie atakującego</span>
               <ModelHelpPopover
-                title="Zaawansowanie atakującego – wpływ na prawdopodobieństwo"
+                title="Zaawansowanie atakującego — wpływ na prawdopodobieństwo"
                 confidence={{
                   level: skill === 'nation_state' ? 'medium' : 'high',
                   badgeText:
@@ -449,7 +449,7 @@ export function AttackSimulatorTab({
                   'Nation-State: 1,18×, próg 22% / 18% oraz zdolność ucieczki z kontenera/VM na host (HOST_ESCAPE) nawet bez jawnego RCE.',
                 ]}
                 accuracyFactors={[
-                  'Model bazuje na znanych CVE i konfiguracjach – dla APT/Nation-State istnieje ryzyko nieznanych podatności 0-day, co obniża przewidywalność estymacji.',
+                  'Model bazuje na znanych CVE i konfiguracjach — dla APT/Nation-State istnieje ryzyko nieznanych podatności 0-day, co obniża przewidywalność estymacji.',
                 ]}
               />
             </span>
@@ -474,7 +474,7 @@ export function AttackSimulatorTab({
             </span>
           </label>
           <ModelHelpPopover
-            title="Niezabezpieczone konfiguracje – wpływ na estymację"
+            title="Niezabezpieczone konfiguracje — wpływ na estymację"
             confidence={{ level: 'high', badgeText: 'Kluczowe dla realizmu · +15% trafności' }}
             summary="Uwzględnia błędy konfiguracyjne i brak zabezpieczeń warstwowych jako wektor ataku obok bazy podatności CVE."
             modelMechanics={[
@@ -503,7 +503,7 @@ export function AttackSimulatorTab({
                 summary="Definiuje węzły, od których atakujący rozpoczyna próbę włamania (Initial Access)."
                 modelMechanics={[
                   'Przy pustym wyborze silnik automatycznie wybiera węzły z exposed_public=true lub strefy public_dmz, a w ich braku komponenty brzegowe (WAF, Nginx, LB, Frontend).',
-                  'Każdy punkt startowy jest najpierw testowany przeciwko jego zabezpieczeniom – jeśli szansa < próg, atak jest ZABLOKOWANY.',
+                  'Każdy punkt startowy jest najpierw testowany przeciwko jego zabezpieczeniom — jeśli szansa < próg, atak jest ZABLOKOWANY.',
                 ]}
                 accuracyFactors={[
                   'Ręczne wskazanie punktu wejścia zwiększa precyzję scenariusza „co jeśli przełamano komponent X”.',
@@ -553,7 +553,7 @@ export function AttackSimulatorTab({
             )}
           </div>
           {availableCves.length === 0 ? (
-            <p className="muted-text">Brak dopasowanych CVE – atak oprze się o konfigurację/dostęp.</p>
+            <p className="muted-text">Brak dopasowanych CVE — atak oprze się o konfigurację/dostęp.</p>
           ) : (
             <div className="sim-checklist">
               {availableCves.map((v) => (
@@ -592,7 +592,7 @@ export function AttackSimulatorTab({
                       'Przejście przez host (HOST_TAKEOVER) przenosi 96% prawdopodobieństwa na hostowane usługi, natomiast ucieczka na host (HOST_ESCAPE) wymaga RCE lub wysokich umiejętności.',
                     ]}
                     accuracyFactors={[
-                      'Dla 1–4 skoków estymacja jest najbardziej wiarygodna – błędy założeń nie zdążą się skumulować.',
+                      'Dla 1–4 skoków estymacja jest najbardziej wiarygodna — błędy założeń nie zdążą się skumulować.',
                       'Powyżej 8 skoków błąd multiplikatywny narasta, a realna segmentacja sieci/VLAN/AD może zatrzymać atak wcześniej lub otworzyć skróty nieobecne w grafie.',
                     ]}
                   />
@@ -777,7 +777,7 @@ export function AttackSimulatorTab({
                   setLedgerModal({
                     open: true,
                     filter: 'all',
-                    title: 'Wyciąg strat całkowitych – historia naliczeń (atak)',
+                    title: 'Wyciąg strat całkowitych — historia naliczeń (atak)',
                   })
                 }
                 title="Kliknij, aby zobaczyć pełny wyciąg pozycji kosztowych"
@@ -790,7 +790,7 @@ export function AttackSimulatorTab({
                 </strong>
                 <small>
                   {result.outcome === 'blocked'
-                    ? 'Brak strat – kliknij, aby sprawdzić podsumowanie'
+                    ? 'Brak strat — kliknij, aby sprawdzić podsumowanie'
                     : `Kliknij po wyciąg (${result.cost_ledger.length} poz.) · Zakres: ${formatPln(
                         result.financial_impact.total_min_loss_pln
                       )} – ${formatPln(result.financial_impact.total_worst_case_loss_pln)}`}

@@ -27,7 +27,7 @@ type DiffMode = 'variant' | 'environment';
 const formatDelta = (n: number, suffix: string) => `${n > 0 ? '+' : ''}${n} ${suffix}`;
 
 const formatPropVal = (v: unknown): string => {
-  if (v === undefined || v === null) return '–';
+  if (v === undefined || v === null) return '—';
   if (typeof v === 'object') {
     const s = JSON.stringify(v);
     return s.length > 90 ? `${s.slice(0, 87)}…` : s;
@@ -137,7 +137,7 @@ function DiffResultDetails({ result }: { result: DiffResult }) {
           {result.relationships.added.map((r) => (
             <div key={r.id} className="diff-line diff-add">
               + {r.source_parent_name ? `[${r.source_parent_name}] ` : ''}
-              {r.source_name ?? r.source} –[{r.type_key}]→{' '}
+              {r.source_name ?? r.source} —[{r.type_key}]→{' '}
               {r.target_parent_name ? `[${r.target_parent_name}] ` : ''}
               {r.target_name ?? r.target}
               {r.is_cross_blueprint ? <small className="muted-text"> (cross-blueprint)</small> : null}
@@ -152,7 +152,7 @@ function DiffResultDetails({ result }: { result: DiffResult }) {
           {result.relationships.removed.map((r) => (
             <div key={r.id} className="diff-line diff-rem">
               - {r.source_parent_name ? `[${r.source_parent_name}] ` : ''}
-              {r.source_name ?? r.source} –[{r.type_key}]→{' '}
+              {r.source_name ?? r.source} —[{r.type_key}]→{' '}
               {r.target_parent_name ? `[${r.target_parent_name}] ` : ''}
               {r.target_name ?? r.target}
               {r.is_cross_blueprint ? <small className="muted-text"> (cross-blueprint)</small> : null}
@@ -167,7 +167,7 @@ function DiffResultDetails({ result }: { result: DiffResult }) {
           {result.relationships.modified.map((r) => (
             <div key={r.id} className="diff-mod-card">
               <strong>
-                {r.source_name ?? r.source} –[{r.type_key}]→ {r.target_name ?? r.target}
+                {r.source_name ?? r.source} —[{r.type_key}]→ {r.target_name ?? r.target}
               </strong>
               {r.changes.map((ch, idx) => (
                 <div key={idx} className="diff-change-row">
@@ -434,7 +434,7 @@ export function DiffModal({
             <>
               <div className="diff-picker">
                 <label>
-                  <span>Baza (A – stan przed):</span>
+                  <span>Baza (A — stan przed):</span>
                   <select
                     value={baseRef}
                     disabled={treeLoading}
@@ -459,7 +459,7 @@ export function DiffModal({
                 </button>
 
                 <label>
-                  <span>Cel (B – stan po):</span>
+                  <span>Cel (B — stan po):</span>
                   <select
                     value={targetRef}
                     disabled={treeLoading}
@@ -486,7 +486,7 @@ export function DiffModal({
             <>
               <div className="diff-picker">
                 <label>
-                  <span>Środowisko bazowe (A – np. DEV):</span>
+                  <span>Środowisko bazowe (A — np. DEV):</span>
                   <select
                     value={baseEnvId}
                     disabled={treeLoading}
@@ -511,7 +511,7 @@ export function DiffModal({
                 </button>
 
                 <label>
-                  <span>Środowisko docelowe (B – np. PROD):</span>
+                  <span>Środowisko docelowe (B — np. PROD):</span>
                   <select
                     value={targetEnvId}
                     disabled={treeLoading}

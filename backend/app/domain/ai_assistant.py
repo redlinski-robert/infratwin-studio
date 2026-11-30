@@ -1680,11 +1680,11 @@ def _resolve_direct_manual(req: AiResolveManualRequest) -> dict | None:
                     "title": str(parsed.get("title") or f"Dokumentacja {req.label}"),
                     "note": str(parsed.get("note") or f"Dobrano bezpośrednią oficjalną dokumentację przez {req.provider}."),
                 }
-            llm_error_note = "Zewnętrzny LLM nie zwrócił aktywnego bezpośredniego linku dokumentacji – dobrano adres z katalogu oficjalnych manuali. "
+            llm_error_note = "Zewnętrzny LLM nie zwrócił aktywnego bezpośredniego linku dokumentacji — dobrano adres z katalogu oficjalnych manuali. "
         except InvalidModel:
             raise
         except Exception:
-            llm_error_note = "Zewnętrzny LLM był chwilowo niedostępny – dobrano adres z katalogu oficjalnych manuali. "
+            llm_error_note = "Zewnętrzny LLM był chwilowo niedostępny — dobrano adres z katalogu oficjalnych manuali. "
 
     # Step 2: Direct curated official documentation candidates (skip broken_url unless broken_url was DuckDuckGo!)
     for cand_url, cand_desc in candidates:

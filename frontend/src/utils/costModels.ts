@@ -16,7 +16,7 @@ export interface CostModelDescriptor {
 export const COST_MODEL_CATALOG: CostModelDescriptor[] = [
   {
     key: 'ponemon_ibm',
-    title: 'Benchmark Ponemon / IBM (SLE – pełny koszt incydentu)',
+    title: 'Benchmark Ponemon / IBM (SLE — pełny koszt incydentu)',
     shortName: 'Ponemon / IBM (SLE)',
     badge: 'Standard branżowy',
     audience: 'CISO, architekci, raporty zarządcze, porównanie przed/po utwardzeniu',
@@ -36,7 +36,7 @@ export const COST_MODEL_CATALOG: CostModelDescriptor[] = [
   },
   {
     key: 'fair_ale',
-    title: 'FAIR – Wartość oczekiwana ryzyka (Primary + Secondary × P)',
+    title: 'FAIR — Wartość oczekiwana ryzyka (Primary + Secondary × P)',
     shortName: 'FAIR (Expected Loss)',
     badge: 'Open FAIR / ISO 27005',
     audience: 'Analiza ROI inwestycji w cyberbezpieczeństwo, zarządzanie ryzykiem portfelowym',
@@ -52,7 +52,7 @@ export const COST_MODEL_CATALOG: CostModelDescriptor[] = [
     whenToUse:
       'Gdy liczysz zwrot z inwestycji (ROI) dla konkretnego zabezpieczenia i chcesz uniknąć zawyżania strat ze ścieżek o niskim prawdopodobieństwie (np. 30–40%).',
     limitations:
-      'Zaniża koszt w scenariuszu „co jeśli incydent już na pewno się wydarzy” – do testu płynności finansowej lepszy jest Ponemon lub Stress-Test.',
+      'Zaniża koszt w scenariuszu „co jeśli incydent już na pewno się wydarzy” — do testu płynności finansowej lepszy jest Ponemon lub Stress-Test.',
   },
   {
     key: 'conservative_direct',
@@ -92,7 +92,7 @@ export const COST_MODEL_CATALOG: CostModelDescriptor[] = [
     whenToUse:
       'Gdy sprawdzasz, czy organizacja przetrwa najczarniejszy realistyczny scenariusz, planujesz górny limit polisy cyber lub raportujesz stress-testy DORA/NIS2.',
     limitations:
-      'Niskie prawdopodobieństwo jednoczesnego wystąpienia wszystkich maksimów – nie używaj tej kwoty jako typowego kosztu średniego incydentu.',
+      'Niskie prawdopodobieństwo jednoczesnego wystąpienia wszystkich maksimów — nie używaj tej kwoty jako typowego kosztu średniego incydentu.',
   },
 ];
 

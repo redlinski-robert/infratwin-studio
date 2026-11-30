@@ -151,7 +151,7 @@ export function DiscoveryChecklistModal({
             <CheckSquare size={16} className="text-info" />
             <div>
               <h3>
-                Lista zmian do zastosowania – {componentName}{' '}
+                Lista zmian do zastosowania — {componentName}{' '}
                 <small className="muted-text">({probeResult.source_summary})</small>
               </h3>
             </div>

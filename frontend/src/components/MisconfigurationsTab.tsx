@@ -368,11 +368,11 @@ export function MisconfigurationsTab({
           </div>
         )}
 
-        {/* KPI Bar – aligned 4-card layout matching Baza podatności */}
+        {/* KPI Bar — aligned 4-card layout matching Baza podatności */}
         <div className="kpi-grid">
           <div className="kpi-card">
             <span>Błędy w bazie</span>
-            <strong>{data?.stats.total ?? '–'}</strong>
+            <strong>{data?.stats.total ?? '—'}</strong>
             <small>
               Krytyczne: {data?.stats.critical ?? 0} · Wysokie: {data?.stats.high ?? 0} · Pozostałe:{' '}
               {(data?.stats.medium ?? 0) + (data?.stats.low ?? 0)}
@@ -649,7 +649,7 @@ export function MisconfigurationsTab({
                         </td>
                         <td>
                           <div style={{ fontWeight: 600, fontSize: 12 }}>{item.area}</div>
-                          <small className="muted-text">{item.source_ref || '–'}</small>
+                          <small className="muted-text">{item.source_ref || '—'}</small>
                         </td>
                         <td>
                           <div style={{ fontWeight: 600, marginBottom: 2 }}>{item.title}</div>
@@ -783,7 +783,7 @@ export function MisconfigurationsTab({
                     {allProductOptions.map((pk) => (
                       <option key={pk} value={pk}>
                         {pk === '*'
-                          ? '* (Uniwersalny – wszystkie komponenty)'
+                          ? '* (Uniwersalny — wszystkie komponenty)'
                           : `${typeLabelMap.get(pk) ?? pk} (${pk})`}
                       </option>
                     ))}

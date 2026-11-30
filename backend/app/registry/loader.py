@@ -796,7 +796,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             "Charakter zależności",
             ["hard", "soft", "async_buffered"],
             profile="availability",
-            description="Tryb hard powoduje pełną awarię kaskadową. Tryby soft i async_buffered pozwalają na degradację lub buforowanie, gdy cel jest niedostępny.",
+            description="hard = pełna awaria kaskadowa; soft/async_buffered = degradacja lub buforowanie przy awarii celu",
         ),
         "failure_impact": _enum("Skutek awarii celu", ["none", "degraded", "unavailable", "unknown"], profile="availability"),
     }

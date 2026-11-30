@@ -18,6 +18,7 @@ import { InventoryTab } from './components/InventoryTab';
 import { IacModal } from './components/IacModal';
 import { ManualsTab } from './components/ManualsTab';
 import { MisconfigurationsTab } from './components/MisconfigurationsTab';
+import { PlatformSecurityModal } from './components/PlatformSecurityModal';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { SecurityCenterTab } from './components/SecurityCenterTab';
 import { TemplatesModal } from './components/TemplatesModal';
@@ -92,6 +93,7 @@ export function App() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [iacOpen, setIacOpen] = useState(false);
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiSyncVersion, setAiSyncVersion] = useState(0);
   const [activeBpTab, setActiveBpTab] = useState<BlueprintEditorTab>('stack');
@@ -293,7 +295,7 @@ export function App() {
             setGraphState(describeGraphStatus(g.revision, updated.revision));
           }
         } catch {
-          // The worker may still be projecting this revision when the editor loads.
+          // worker might still be processing; user can click refresh anytime
         }
       }, 2200);
     });
@@ -727,7 +729,6 @@ export function App() {
     const versionLabel = dirty ? `Szkic na podstawie rewizji ${revision}` : `Rewizja ${revision}`;
     void run(async () => {
       const report = await api.analyzeModel(model);
-      // Keep the input snapshot with the report so edits cannot silently change its scope.
       setAnalysisResult({ report, model, scopeLabel: `${currentModelScope} · ${versionLabel}` });
       setAnalysisOpen(true);
     });
@@ -777,16 +778,21 @@ export function App() {
         onToggleAi={() => setAiOpen((v) => !v)}
         onOpenTemplates={() => setTemplatesOpen(true)}
         onTriggerImport={() => fileInputRef.current?.click()}
-        onExportJson={() =>
-          downloadTextFile(
-            `${twins.find((t) => t.id === tid)?.name ?? 'model'}.json`,
-            JSON.stringify(model, null, 2),
-            'application/json'
-          )
-        }
+        onExportJson={() => {
+          const filename = `${twins.find((t) => t.id === tid)?.name ?? 'model'}.json`;
+          if (tid && !dirty) {
+            void run(async () => {
+              const sanitized = await api.exportModelJson(tid);
+              downloadTextFile(filename, JSON.stringify(sanitized, null, 2), 'application/json');
+            });
+          } else {
+            downloadTextFile(filename, JSON.stringify(model, null, 2), 'application/json');
+          }
+        }}
         onExportYaml={handleExportYaml}
         onOpenDiff={() => setDiffOpen(true)}
         onOpenIac={() => setIacOpen(true)}
+        onOpenAccessModal={() => setAccessModalOpen(true)}
       />
 
       <input
@@ -1440,6 +1446,16 @@ export function App() {
           />
         );
       })()}
+
+      <PlatformSecurityModal
+        open={accessModalOpen}
+        projects={projects}
+        activeProjectId={pid}
+        onClose={() => setAccessModalOpen(false)}
+        onAuthChanged={() => {
+          void api.listProjects().then(setProjects).catch(fail);
+        }}
+      />
 
       <DialogModal dialog={dialog} onClose={() => setDialog(null)} />
     </div>

@@ -25,15 +25,15 @@ erDiagram
 | snapshots | id UUID string | Niezmienny zapis modelu i rewizji |
 | outbox_events | id integer | Zadanie projekcji grafu (także po usunięciu modelu) |
 
-Klucze obce relacji złożone z `twin_id` i ID komponentu ograniczają końce relacji do jednego wariantu. Model ma maksymalnie 2000 komponentów i 10000 relacji. Nazwa komponentu jest unikalna wśród zasobów o tym samym `parent_id`. Trójka `(source, target, type_key)` jest unikalna w wariancie. To samo ID komponentu może występować w kilku wariantach, na przykład po sklonowaniu modelu.
+Klucze obce relacji złożone z `twin_id` oraz ID komponentu zapobiegają łączeniu różnych modeli. Model ma maksymalnie 2000 komponentów i 10000 relacji. W każdym modelu nazwa komponentu i trójka (source,target,type_key) są unikalne. Nie ma globalnej unikalności ID instancji między wariantami, co umożliwia łatwe klonowanie.
 
-Neo4j odwzorowuje relacje jako `(:Component)-[:RELATES_TO]->(:Component)`. Pole `kind` wskazuje typ relacji, a `properties_json` przechowuje właściwości jako tekst JSON.
+Neo4j: `(:Component {twin_id,component_id,name,type_key,type_version,properties_json})-[:RELATES_TO {id,kind,properties_json}]->(:Component)`. `kind` zawiera semantyczny typ relacji. JSON przechowywany jako tekst; Neo4j nie przechowuje map jako wartości właściwości. To projekcja, nie pełny magazyn analityczny.
 
 ## Konwencje parametrów
 
 - `cpu_cores`: vCPU lub logiczne rdzenie, `memory_gb`, `storage_gb`, `data_size_gb`: GB dziesiętne.
 - `monthly_cost_pln`, `setup_cost_pln`: koszty bezpośrednie, deklarowane dla całego węzła, nie jednej repliki. Nie wpisuj tej samej pozycji kosztowej na hoście i usłudze.
-- W `replica_count` deklarujesz liczbę replik. Wpisz łączne zasoby i koszty węzła. Gdy instancje mają osobne zasoby, dodaj je jako oddzielne węzły.
+- `replica_count` jest deklaracją; silnik nie mnoży zasobów ani kosztów automatycznie. Instancje z osobnymi zasobami modeluj jako oddzielne węzły.
 - Brak pola: wartość nieznana. 0: jawne zero. Nieznane wartości są liczone osobno w analizie.
 - `HOSTED_ON`: zasób korzystający → bezpośredni dostawca zasobów. `CONTAINS`: rodzic → dziecko. `PART_OF`: dziecko → rodzic. `REQUIRES`: zależny → wymagany.
 - `failure_impact` i parametry ruchu są na razie wyłącznie deklaracjami, nie symulacją.
@@ -81,4 +81,4 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | POST /api/v1/analysis | walidacja i analiza deklarowanego modelu |
 | GET /api/v1/twins/{id}/graph | graf Neo4j po synchronizacji |
 
-Plik modelu przenosi instancje i relacje. Przed wczytaniem zarejestruj typy własne i ich wersje użyte w modelu. [Przykładowy plik JSON](../examples/modular-web-app.json).
+Wymiana modeli: zobacz `examples/modular-web-app.json`. Plik przenosi instancje i relacje, nie własne definicje typów; przed importem trzeba zarejestrować wymagane typy i wersje. Przenoszenie całego workspace i katalogu jest osobnym przyszłym formatem archiwum.

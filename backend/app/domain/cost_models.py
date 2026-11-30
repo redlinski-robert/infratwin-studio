@@ -8,7 +8,7 @@ CostModelKey = Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_
 COST_MODELS: dict[str, dict] = {
     "ponemon_ibm": {
         "key": "ponemon_ibm",
-        "name": "Benchmark Ponemon / IBM (SLE – pełny koszt incydentu)",
+        "name": "Benchmark Ponemon / IBM (SLE — pełny koszt incydentu)",
         "short_name": "Ponemon / IBM (SLE)",
         "description": (
             "Standardowy model branżowy wyceny pojedynczego incydentu (Single Loss Expectancy): "
@@ -29,7 +29,7 @@ COST_MODELS: dict[str, dict] = {
     },
     "fair_ale": {
         "key": "fair_ale",
-        "name": "FAIR – Wartość oczekiwana ryzyka (Primary + Secondary × P)",
+        "name": "FAIR — Wartość oczekiwana ryzyka (Primary + Secondary × P)",
         "short_name": "FAIR (Expected Loss)",
         "description": (
             "Metodyka Open FAIR (Factor Analysis of Information Risk): rozdziela straty pierwotne "

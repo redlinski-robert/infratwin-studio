@@ -1,4 +1,4 @@
-"""Security & Regression Tests – spojnosc symulacji, higieny szablonow i ochrony przed regresjami."""
+"""Security & Regression Tests — spojnosc symulacji, higieny szablonow i ochrony przed regresjami."""
 import pytest
 
 P = "/api/v1"
@@ -15,7 +15,7 @@ def test_regression_no_private_project_leaks_in_templates_or_registry(client):
 
 @pytest.mark.security
 def test_security_ai_api_key_never_persisted_in_model_output(client):
-    secret_key = "synthetic-credential-for-test"
+    secret_key = "sk-test-super-secret-do-not-leak-12345"
     res = client.post(
         f"{P}/ai/assist",
         json={

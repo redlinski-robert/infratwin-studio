@@ -71,7 +71,7 @@ router = APIRouter(prefix="/api/v1", tags=["security"])
 
 
 def _try_project_security_to_neo4j(db: Session, twin_id: str, assessment_id: str) -> None:
-    """Sync the security view after the PostgreSQL write. Log projection errors separately."""
+    """Best-effort read-projection sync into Neo4j; never fails PostgreSQL transactions."""
     try:
         boundaries = list(db.scalars(select(TrustBoundary).where(TrustBoundary.twin_id == twin_id)))
         findings = list(db.scalars(select(ThreatFinding).where(ThreatFinding.assessment_id == assessment_id)))
@@ -851,7 +851,7 @@ def create_verification_test(
     req: VerificationTestCreate,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Always initializes verification tests as `not_run` – never fabricates execution results."""
+    """Always initializes verification tests as `not_run` — never fabricates execution results."""
     found(db, Twin, twin_id)
     row = SecurityVerificationTest(
         twin_id=twin_id,

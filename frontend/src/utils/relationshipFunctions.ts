@@ -284,7 +284,7 @@ export const RELATIONSHIP_FUNCTION_CATALOG: RelFuncTemplate[] = [
     name: 'Niezmienność WORM / Object Lock',
     category: 'security',
     description:
-      'Blokuje możliwość modyfikacji lub usunięcia zapisanych kopii zapasowych przez zadany okres – kluczowa obrona przed ransomware.',
+      'Blokuje możliwość modyfikacji lub usunięcia zapisanych kopii zapasowych przez zadany okres — kluczowa obrona przed ransomware.',
     impactTag: 'Ochrona backupu przed ransomware',
     relTypes: ['BACKED_UP_BY'],
     defaultParams: { immutable_days: 30, air_gapped: true, verify_restore_weekly: true },

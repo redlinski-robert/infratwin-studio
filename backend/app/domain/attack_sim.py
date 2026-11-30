@@ -1254,13 +1254,13 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
     # Determine overall outcome verdict
     if not compromised_ids:
         outcome = "blocked"
-        outcome_label = "Atak zablokowany – zabezpieczenia odparły próbę włamania"
+        outcome_label = "Atak zablokowany — zabezpieczenia odparły próbę włamania"
     elif blocked_attempts:
         outcome = "partial"
-        outcome_label = "Atak częściowo powstrzymany – przełamano punkt wejścia, lecz część ścieżek zablokowano"
+        outcome_label = "Atak częściowo powstrzymany — przełamano punkt wejścia, lecz część ścieżek zablokowano"
     else:
         outcome = "compromised"
-        outcome_label = "Atak udany – przełamanie zabezpieczeń i propagacja w infrastrukturze"
+        outcome_label = "Atak udany — przełamanie zabezpieczeń i propagacja w infrastrukturze"
 
     overall_prob = max(best_prob.values(), default=max((ep["probability"] for ep in entry_points_report), default=0.0))
 

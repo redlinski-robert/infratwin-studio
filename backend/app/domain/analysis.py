@@ -390,7 +390,7 @@ def analyze(db: Session, model: Model) -> dict:
             add_issue(
                 "warning",
                 "VERSION_EOL",
-                f"{node.name}: wersja {spec['version']} jest po zakończeniu wsparcia (EOL {spec.get('eol_date') or ''}) – zalecana aktualizacja",
+                f"{node.name}: wersja {spec['version']} jest po zakończeniu wsparcia (EOL {spec.get('eol_date') or ''}) — zalecana aktualizacja",
                 node.id,
             )
             deficits.append("EOL")
@@ -438,7 +438,7 @@ def analyze(db: Session, model: Model) -> dict:
                     add_issue(
                         "info",
                         "MNESIA_SPLIT_BRAIN_RISK",
-                        f"{node.name}: klaster Mnesia ({int(replicas)} węzły) może ulec split-brain przy podziale sieci. Rozważ migrację na Khepri (Raft).",
+                        f"{node.name}: klaster używa Mnesia ({int(replicas)} węzły) — podatność na split-brain przy partycji sieci; rozważ migrację na Khepri (Raft)",
                         node.id,
                     )
         bp = node.properties.get("logical_blueprint")
@@ -462,7 +462,7 @@ def analyze(db: Session, model: Model) -> dict:
                     add_issue(
                         "info",
                         "BP_CLASSIC_QUEUE_NO_DLX",
-                        f"{node.name}: kolejka „{bn.get('label')}” jest typu classic bez DLX – ryzyko utraty wiadomości w locie",
+                        f"{node.name}: kolejka „{bn.get('label')}” jest typu classic bez DLX — ryzyko utraty wiadomości w locie",
                         node.id,
                     )
 
@@ -646,7 +646,7 @@ def analyze(db: Session, model: Model) -> dict:
             add_issue(
                 "info",
                 "BP_CLASSIC_QUEUE_NO_DLX",
-                f"{node.name}: kolejka typu classic bez DLX – ryzyko utraty wiadomości w locie",
+                f"{node.name}: kolejka typu classic bez DLX — ryzyko utraty wiadomości w locie",
                 node.id,
             )
         elif node.type_key == "pg_database" and p.get("backup_enabled") is False and node.id not in backed_up_ids:
@@ -733,7 +733,7 @@ def analyze(db: Session, model: Model) -> dict:
         "compatibility_issues": issues,
         "warnings": warnings,
         "note": (
-            "Costs add up the declared direct amounts. Resource values per node are totals, "
+            "Declared direct additive costs only; resource values per node are totals, "
             "not multiplied by replica count. Unknown values are not zero. "
             "Shared/overcommitted resources require later modelling."
         ),

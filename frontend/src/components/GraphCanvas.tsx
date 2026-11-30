@@ -558,7 +558,7 @@ export function GraphCanvas({
       const dir = port.type === 'target' ? 'WE' : 'WY';
       const expect = port.type === 'target' ? 'wyjściowe (WY)' : 'wejściowe (WE)';
       setLiveDragBanner(
-        `Łączysz: „${srcNode.name}” · gniazdo „${port.label}” (${dir}) · relacja ${relKind} – upuść na gniazdo ${expect} innego komponentu`
+        `Łączysz: „${srcNode.name}” · gniazdo „${port.label}” (${dir}) · relacja ${relKind} — upuść na gniazdo ${expect} innego komponentu`
       );
     }
   };
@@ -936,7 +936,7 @@ export function GraphCanvas({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3, width: '100%', fontSize: 11.5 }}>
                 {activeVirtualEdge.underlying_edges.slice(0, 5).map((ue) => (
                   <div key={ue.id}>
-                    <code>{ue.source_name}</code> –[{ue.type_key}]→ <code>{ue.target_name}</code>
+                    <code>{ue.source_name}</code> —[{ue.type_key}]→ <code>{ue.target_name}</code>
                   </div>
                 ))}
               </div>

@@ -170,7 +170,7 @@ def get_misconfigs_for_component_db(
         db.scalars(select(Misconfiguration).where(Misconfiguration.product_key == "*"))
     )
 
-    # Sort exact types ahead of aliases and generic rules, then sort each group by severity.
+    # Order: exact type_key first, then alias, then universal; within group by severity desc
     def _rank(r: Misconfiguration) -> tuple[int, int, str]:
         group = 0 if r.product_key == type_key else 1 if r.product_key != "*" else 2
         return (group, _SEV_ORDER.get(r.severity, 9), r.code)

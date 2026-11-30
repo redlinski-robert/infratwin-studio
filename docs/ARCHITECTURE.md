@@ -1,12 +1,10 @@
-# Architektura InfraTwin Studio
+# Architektura MVP
 
-## ADR-001. Modularny monolit
+## ADR-001: modularny monolit
+FastAPI obsługuje domeny projektów, katalogu, modeli i snapshotów. Osobny proces synchronizuje graf. Oba procesy korzystają z tego samego kodu domenowego. React i Caddy są w jednym kontenerze wdrożeniowym; Caddy serwuje statyczny build i przekazuje żądania API. Migracje są jednorazowym kontenerem. Bazy nie mają opublikowanych portów.
 
-FastAPI obsługuje projekty, katalog, modele i migawki. Osobny proces synchronizuje graf i korzysta z tego samego kodu domenowego. Caddy podaje pliki zbudowane przez Vite i przekazuje żądania API. Migracje wykonuje jednorazowy kontener. PostgreSQL i Neo4j komunikują się z pozostałymi usługami przez sieć Compose.
-
-## ADR-002. PostgreSQL jako źródło modelu
-
-PostgreSQL przechowuje modele, rewizje, typy i współrzędne. Parametry poszczególnych typów są w polach JSONB. Neo4j przechowuje projekcję grafu. Edytor odczytuje model z PostgreSQL. Zapis jest atomowy, a konflikt `expected_revision` zwraca HTTP 409.
+## ADR-002: nadrzędność PostgreSQL
+Cały model, jego rewizje, definicje i współrzędne są zapisywane w PostgreSQL. JSONB przechowuje specyficzne parametry, a klucze relacyjne zapewniają integralność. Neo4j zawiera tylko aktualną projekcję. Edytor czyta PostgreSQL, więc nie jest blokowany opóźnieniami Neo4j. Zapis całego modelu jest operacją atomową z kontrolą `expected_revision`; klient może otrzymać 409 przy konflikcie.
 
 ```mermaid
 sequenceDiagram
@@ -28,16 +26,13 @@ sequenceDiagram
   N-->>U: Nodes and edges via API
 ```
 
-Worker ponawia synchronizację po błędzie. W każdym przebiegu odczytuje najnowszy zapis i podmienia całą projekcję wariantu. Dzięki temu ponowienie zdarzenia daje ten sam graf. Compose uruchamia jedną instancję workera. Worker trzyma blokadę wariantu do zakończenia zapisu projekcji. Gdy graf jest niedostępny, analizę wpływu można obliczyć z modelu w PostgreSQL.
+W razie awarii zapis do PostgreSQL nie jest cofany z powodu Neo4j. Worker ponawia synchronizację; powtórne odtworzenie projekcji jest idempotentne. Jedna instancja workera jest założeniem MVP. Na potrzeby przyszłego skalowania: advisory locks/partycjonowanie zadań, backoff z limitem, dead-letter queue i metryki. Obecna projekcja odbudowuje cały graf danego modelu, nie aktualizuje przyrostowo pojedynczych relacji. Blokada modelu pozostaje aktywna podczas zapisu grafu; to świadomy kompromis pierwszej wersji.
 
-## ADR-003. Model deklaratywny i rozszerzalne typy
+## ADR-003: model deklaratywny i rozszerzalne typy
+Typy komponentów są niezmienne po rejestracji; nowa definicja wymaga kolejnego numeru wersji. JSON Schema zawiera płaskie pola skalarne, zakresy, enum i opcjonalne wartości domyślne. Brak dowolnych zewnętrznych `$ref` i kodu wykonywalnego. Frontend generuje formularze dynamicznie. Wersja modelu `0.1` jest oddzielna od wersji każdego typu.
 
-Zmiana zarejestrowanego typu komponentu wymaga nowej wersji. Frontend buduje formularze z JSON Schema z polami skalarnymi, zakresami, listami wartości i wartościami domyślnymi. Wersja schematu modelu `0.1` jest niezależna od wersji typów komponentów.
+## ADR-004: relacje kierunkowe
+Węzły posiadają ID lokalne dla modelu. Relacje są oddzielnymi encjami, a nie polami typu `depends_on` w konfiguracji. Dozwolone są cykle zależności funkcjonalnych, ale nie cykle strukturalne. `HOSTED_ON` wskazuje bezpośredniego dostawcę zasobów; zagnieżdżenie jest relacją semantyczną, nie wizualnym kontenerem. Zasoby wielu hostów, quorum i klastry będą modelowane w późniejszych wersjach.
 
-## ADR-004. Relacje kierunkowe
-
-Węzły mają identyfikatory lokalne dla modelu. Relacje mają własne identyfikatory i parametry. Cykle zależności funkcjonalnych są dozwolone. Walidacja wykrywa cykle w hierarchii. `HOSTED_ON` wskazuje bezpośredniego dostawcę zasobów, a `parent_id` przypisuje zasób wewnętrzny do nadrzędnego komponentu.
-
-## ADR-005. Bezpieczeństwo środowiska testowego
-
-Instancja testowa nasłuchuje na `127.0.0.1`. API działa bez logowania, więc każdy użytkownik z dostępem do instancji może edytować modele. API waliduje importowane dane przed zapisem.
+## ADR-005: bezpieczeństwo
+Wyłącznie lokalny development. Brak autoryzacji i izolacji tenantów. Wersja produkcyjna wymaga OIDC/RBAC, TLS, kontroli rozmiaru żądań na proxy, audytu, kopii zapasowych, ochrony sekretów oraz ograniczenia dostępu do typów własnych. Nie importujemy wykonywalnego kodu; import JSON jest walidowany przez API.

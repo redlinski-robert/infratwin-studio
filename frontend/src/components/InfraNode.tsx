@@ -80,7 +80,7 @@ export function InfraNode({ id, data, selected }: NodeProps) {
             position={port.position}
             className={`studio-handle studio-handle-${port.type}${port.isCustom ? ' studio-handle-custom' : ''}`}
             style={{ background: port.color, ...posStyle }}
-            title={`${port.label} (${dirTag}) – ${port.hint}`}
+            title={`${port.label} (${dirTag}) — ${port.hint}`}
           />
         );
       })}

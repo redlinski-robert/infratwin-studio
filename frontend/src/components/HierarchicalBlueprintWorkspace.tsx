@@ -680,7 +680,7 @@ export function HierarchicalBlueprintWorkspace({
 
         <small className="field-hint">
           Pełnoprawne zasoby wewnętrzne domeny{' '}
-          <strong>{parentType.blueprint_domain ?? parentType.key}</strong> – widoczne w analizach,
+          <strong>{parentType.blueprint_domain ?? parentType.key}</strong> — widoczne w analizach,
           symulacjach, analizie zależności i porównywaniu modeli.
         </small>
 

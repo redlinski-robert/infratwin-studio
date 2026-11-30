@@ -87,7 +87,7 @@ export const RUNTIME_SUBCOMPONENT_CATALOG: RuntimeCatalogTemplate[] = [
       { version: '3.12.4', patch_level: 'outdated', note: 'Podatny na CVE-2021-32719 (Management UI)' },
     ],
     port: 15672,
-    failure_note: 'Dodatkowa powierzchnia ataku HTTP/UI – nie wystawiać bezpośrednio do Internetu.',
+    failure_note: 'Dodatkowa powierzchnia ataku HTTP/UI — nie wystawiać bezpośrednio do Internetu.',
   },
   {
     key: 'openssl',
@@ -223,7 +223,7 @@ export const RUNTIME_SUBCOMPONENT_CATALOG: RuntimeCatalogTemplate[] = [
       { version: '7.0', patch_level: 'outdated', note: 'Częsty wektor ataków ransomware (CISA KEV)' },
     ],
     port: 443,
-    failure_note: 'Główna powierzchnia ataku na firewallach brzegowych – wymagane MFA i szybkie łatanie.',
+    failure_note: 'Główna powierzchnia ataku na firewallach brzegowych — wymagane MFA i szybkie łatanie.',
   },
   {
     key: 'kerberos_ldap',
@@ -873,7 +873,7 @@ export function buildDefaultRuntimeStack(
         enabled: true,
         patch_level: 'up_to_date',
         failure_note: isV4
-          ? 'Konsensus Raft – odporny na split-brain przy zachowaniu kworum.'
+          ? 'Konsensus Raft — odporny na split-brain przy zachowaniu kworum.'
           : 'Podatna na split-brain przy partycji sieciowej w klastrze ≥2 węzłów.',
       },
       {
@@ -896,7 +896,7 @@ export function buildDefaultRuntimeStack(
         patch_level: isOld ? 'outdated' : 'up_to_date',
         cve_product: 'rabbitmq_management',
         port: 15672,
-        failure_note: 'Panel administracyjny HTTP – dodatkowa powierzchnia ataku jeśli wystawiony bez WAF.',
+        failure_note: 'Panel administracyjny HTTP — dodatkowa powierzchnia ataku jeśli wystawiony bez WAF.',
       },
     ];
   }
@@ -1334,7 +1334,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'error',
         code: 'STACK_EOL',
-        message: `${item.name} (${item.version}) ma status EOL – krytyczne ryzyko niezałatanych podatności.`,
+        message: `${item.name} (${item.version}) ma status EOL — krytyczne ryzyko niezałatanych podatności.`,
         targetTab: 'stack',
         targetId: item.id,
       });
@@ -1342,7 +1342,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'warning',
         code: 'STACK_OUTDATED',
-        message: `${item.name} (${item.version}) ma nieaktualne poprawki – sprawdź dopasowane CVE w zakładce Podatności.`,
+        message: `${item.name} (${item.version}) ma nieaktualne poprawki — sprawdź dopasowane CVE w zakładce Podatności.`,
         targetTab: 'stack',
         targetId: item.id,
       });
@@ -1351,7 +1351,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'warning',
         code: 'MNESIA_SPLIT_BRAIN',
-        message: `Klaster (${replicas} węzły) używa Mnesii – rozważ przełączenie na Khepri (Raft), aby uniknąć split-brain.`,
+        message: `Klaster (${replicas} węzły) używa Mnesii — rozważ przełączenie na Khepri (Raft), aby uniknąć split-brain.`,
         targetTab: 'stack',
         targetId: item.id,
       });
@@ -1393,7 +1393,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'warning',
         code: 'UNROUTABLE_EXCHANGE',
-        message: `Exchange „${bn.label}” (${bn.group}) nie ma żadnego bindingu wyjściowego – wiadomości przepadną.`,
+        message: `Exchange „${bn.label}” (${bn.group}) nie ma żadnego bindingu wyjściowego — wiadomości przepadną.`,
         targetTab: 'logical',
         targetId: bn.id,
       });
@@ -1402,7 +1402,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'warning',
         code: 'CLASSIC_QUEUE_NO_DLX',
-        message: `Kolejka „${bn.label}” jest typu classic bez podpiętego DLX – zalecana kolejka quorum + Dead-Letter.`,
+        message: `Kolejka „${bn.label}” jest typu classic bez podpiętego DLX — zalecana kolejka quorum + Dead-Letter.`,
         targetTab: 'logical',
         targetId: bn.id,
       });
@@ -1411,7 +1411,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'error',
         code: 'SUPERUSER_APP_ROLE',
-        message: `Rola „${bn.label}” posiada uprawnienia Superuser/Admin – naruszenie zasady najmniejszych uprawnień.`,
+        message: `Rola „${bn.label}” posiada uprawnienia Superuser/Admin — naruszenie zasady najmniejszych uprawnień.`,
         targetTab: 'logical',
         targetId: bn.id,
       });
@@ -1420,7 +1420,7 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'error',
         code: 'PUBLIC_BUCKET',
-        message: `Bucket „${bn.label}” ma włączony publiczny odczyt – ryzyko wycieku danych.`,
+        message: `Bucket „${bn.label}” ma włączony publiczny odczyt — ryzyko wycieku danych.`,
         targetTab: 'logical',
         targetId: bn.id,
       });
@@ -1432,7 +1432,7 @@ export function compileComponentBlueprint(
     diagnostics.push({
       severity: 'error',
       code: 'GUEST_ENABLED',
-      message: 'Domyślne konto guest/guest jest włączone (guest_user_enabled=true) – krytyczna luka bezpieczeństwa!',
+      message: 'Domyślne konto guest/guest jest włączone (guest_user_enabled=true) — krytyczna luka bezpieczeństwa!',
       targetTab: 'logical',
     });
   }
@@ -1440,7 +1440,7 @@ export function compileComponentBlueprint(
     diagnostics.push({
       severity: 'warning',
       code: 'WEAK_ISOLATION',
-      message: 'Wyłączona ścisła izolacja vhostów/przestrzeni – łatwiejszy ruch boczny w symulacji ataku.',
+      message: 'Wyłączona ścisła izolacja vhostów/przestrzeni — łatwiejszy ruch boczny w symulacji ataku.',
       targetTab: 'logical',
     });
   }

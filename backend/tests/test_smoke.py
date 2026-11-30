@@ -1,4 +1,4 @@
-"""Smoke Tests – szybka weryfikacja gotowosci systemu, seedowania i krytycznych sciezek."""
+"""Smoke Tests — szybka weryfikacja gotowosci systemu, seedowania i krytycznych sciezek."""
 import pytest
 
 P = "/api/v1"

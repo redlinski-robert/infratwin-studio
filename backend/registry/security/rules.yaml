@@ -584,7 +584,7 @@ rules:
     impact_base: 5
     recommendation_template:
       title: "Włącz skanowanie SCA/Xray oraz walidację TLS upstream w repozytoriach Artifactory"
-      rationale: "Repozytoria artefaktów dystrybuują kod i obrazy do wszystkich środowisk – ich zatrucie kompromituje cały łańcuch CI/CD."
+      rationale: "Repozytoria artefaktów dystrybuują kod i obrazy do wszystkich środowisk — ich zatrucie kompromituje cały łańcuch CI/CD."
       remediation_steps:
         - "Aktywuj skanowanie podatności (xray_scan_enabled=true) i politykę blokowania krytycznych CVE."
         - "Dla repozytoriów zdalnych wymuś verify_tls=true i blokadę dostępu anonimowego."

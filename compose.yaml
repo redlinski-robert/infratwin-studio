@@ -7,6 +7,8 @@ x-backend: &backend
     NEO4J_USER: neo4j
     NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
     AUTO_CREATE_SCHEMA: '0'
+    INFRATWIN_AUTH_MODE: ${INFRATWIN_AUTH_MODE:-single_user}
+    INFRATWIN_SECRETS_KEY: ${INFRATWIN_SECRETS_KEY:-}
 services:
   postgres:
     image: postgres:17-alpine
@@ -58,7 +60,6 @@ services:
     restart: unless-stopped
   frontend:
     build: ./frontend
-    # The API is unauthenticated. Bind the test instance to the host loopback interface.
     ports: ['127.0.0.1:${INFRATWIN_PORT:-8080}:80']
     depends_on:
       api: {condition: service_healthy}

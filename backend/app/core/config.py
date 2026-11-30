@@ -19,6 +19,11 @@ TEMPLATES_DIR = Path(os.getenv("TEMPLATES_DIR", str(BACKEND_ROOT / "templates"))
 NVD_API_KEY = os.getenv("NVD_API_KEY", "").strip()
 VULN_FETCH_TIMEOUT_SEC = float(os.getenv("VULN_FETCH_TIMEOUT_SEC", "20"))
 
+# SEC-01: Auth mode ("single_user" = frictionless local admin default; "rbac" = multi-user project isolation)
+AUTH_MODE = os.getenv("INFRATWIN_AUTH_MODE", "single_user").strip().lower()
+SESSION_TTL_HOURS = int(os.getenv("INFRATWIN_SESSION_TTL_HOURS", "24"))
+SECRETS_MASTER_KEY = os.getenv("INFRATWIN_SECRETS_KEY", "").strip()
+
 CORS_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
@@ -27,3 +32,9 @@ CORS_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+
+def get_auth_mode() -> str:
+    """Read current auth mode dynamically (allows env overrides in tests without reloading modules)."""
+    mode = os.getenv("INFRATWIN_AUTH_MODE", AUTH_MODE).strip().lower()
+    return mode if mode in ("single_user", "rbac") else "single_user"

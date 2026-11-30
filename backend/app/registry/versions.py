@@ -35,7 +35,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "postgresql": [
         _v(
             "12.18",
-            "12.18 (EOL – koniec wsparcia)",
+            "12.18 (EOL — koniec wsparcia)",
             "eol",
             "eol",
             eol_date="2024-11",
@@ -46,7 +46,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         ),
         _v(
             "14.12",
-            "14.12 (Starsza – nieaktualne łatki)",
+            "14.12 (Starsza — nieaktualne łatki)",
             "outdated",
             "outdated",
             eol_date="2026-11",
@@ -57,25 +57,25 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         ),
         _v(
             "16.4",
-            "16.4 (Wspierana – wymaga łatki)",
+            "16.4 (Wspierana — wymaga łatki)",
             "outdated",
             "minor_lag",
             eol_date="2028-11",
             release_year=2023,
             requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 300, "max_connections": 200},
             min_requirements={"cpu_cores": 2, "memory_gb": 4, "storage_gb": 50},
-            notes="Usprawnienia zapytań równoległych i replikacji logicznej. Zalecana aktualizacja do 16.7+ lub 17.4.",
+            notes="Lepsze równoległe zapytania i replikacja logiczna; zalecana aktualizacja do 16.7+ / 17.4.",
         ),
         _v(
             "17.2",
-            "17.2 (Nowsza – podatna na CVE-2025-1094)",
+            "17.2 (Nowsza — podatna na CVE-2025-1094)",
             "supported",
             "minor_lag",
             eol_date="2029-11",
             release_year=2024,
             requirements={"cpu_cores": 6, "memory_gb": 24, "storage_gb": 500, "max_connections": 250},
             min_requirements={"cpu_cores": 2, "memory_gb": 8, "storage_gb": 80},
-            notes="Nowy silnik vacuum i streaming I/O. CVE-2025-1094 (CISA KEV) wymaga aktualizacji do wersji 17.3 lub nowszej.",
+            notes="Nowy silnik vacuum i streaming I/O; wymaga łatki do >= 17.3 ze względu na CVE-2025-1094 (CISA KEV).",
         ),
         _v(
             "17.4",
@@ -99,7 +99,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             release_year=2015,
             requirements={"cpu_cores": 2, "memory_gb": 4, "storage_gb": 100, "max_connections": 150},
             min_requirements={"cpu_cores": 1, "memory_gb": 2, "storage_gb": 20},
-            notes="MySQL 5.7 jest po EOL – brak łatek bezpieczeństwa.",
+            notes="MySQL 5.7 jest po EOL — brak łatek bezpieczeństwa.",
         ),
         _v(
             "8.0.35",
@@ -180,7 +180,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             release_year=2024,
             requirements={"cpu_cores": 12, "memory_gb": 48, "storage_gb": 800},
             min_requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 150},
-            notes="Najnowsza wersja z natywnym wyszukiwaniem wektorowym AI – wyższe wymagania RAM.",
+            notes="Najnowsza wersja z natywnym wyszukiwaniem wektorowym AI — wyższe wymagania RAM.",
         ),
     ],
     "neo4j": [
@@ -257,14 +257,14 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "redis": [
         _v(
             "6.2.14",
-            "6.2.14 (Starsza – krytyczne CVE)",
+            "6.2.14 (Starsza — krytyczne CVE)",
             "eol",
             "eol",
             eol_date="2024-12",
             release_year=2021,
             requirements={"cpu_cores": 1, "memory_gb": 2, "max_memory_gb": 1.5},
             min_requirements={"cpu_cores": 1, "memory_gb": 1},
-            notes="Stara gałąź 6.x – podatna m.in. na CVE-2022-0543 (CVSS 10.0) i CVE-2024-31449.",
+            notes="Stara gałąź 6.x — podatna m.in. na CVE-2022-0543 (CVSS 10.0) i CVE-2024-31449.",
         ),
         _v(
             "7.4",
@@ -456,18 +456,18 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "nginx": [
         _v(
             "1.20.2",
-            "1.20.2 (EOL – podatna na HTTP/2 Rapid Reset)",
+            "1.20.2 (EOL — podatna na HTTP/2 Rapid Reset)",
             "eol",
             "eol",
             eol_date="2022-04",
             release_year=2021,
             requirements={"cpu_cores": 1, "memory_gb": 1, "bandwidth_mbps": 500},
             min_requirements={"cpu_cores": 1, "memory_gb": 0.5},
-            notes="Wersja EOL – podatna na CVE-2023-44487 (CISA KEV) i CVE-2024-7347.",
+            notes="Wersja EOL — podatna na CVE-2023-44487 (CISA KEV) i CVE-2024-7347.",
         ),
         _v(
             "1.25.2",
-            "1.25.2 (Nieaktualna – HTTP/2 KEV)",
+            "1.25.2 (Nieaktualna — HTTP/2 KEV)",
             "outdated",
             "outdated",
             release_year=2023,
@@ -505,7 +505,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             release_year=2023,
             requirements={"cpu_cores": 1, "memory_gb": 1, "bandwidth_mbps": 500},
             min_requirements={"cpu_cores": 1, "memory_gb": 0.5},
-            notes="Starsze wydanie Caddy – zalecana aktualizacja.",
+            notes="Starsze wydanie Caddy — zalecana aktualizacja.",
         ),
         _v(
             "2.9",
@@ -515,7 +515,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             release_year=2024,
             requirements={"cpu_cores": 1, "memory_gb": 1, "bandwidth_mbps": 1000},
             min_requirements={"cpu_cores": 1, "memory_gb": 1},
-            notes="Automatyczny TLS. Wersje przed 2.9.1 mają błąd w obsłudze nagłówków reverse proxy.",
+            notes="Automatyczny TLS; podatna na błąd obsługi nagłówków reverse proxy przed 2.9.1.",
         ),
         _v(
             "2.9.1",
@@ -531,7 +531,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "haproxy": [
         _v(
             "2.6.10",
-            "2.6.10 (Nieaktualna – Request Smuggling)",
+            "2.6.10 (Nieaktualna — Request Smuggling)",
             "outdated",
             "outdated",
             release_year=2023,
@@ -587,7 +587,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "firewall": [
         _v(
             "10.2-outdated",
-            "NGFW 10.2 (Nieaktualne – krytyczne CVE)",
+            "NGFW 10.2 (Nieaktualne — krytyczne CVE)",
             "outdated",
             "outdated",
             release_year=2023,
@@ -609,7 +609,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "vpn": [
         _v(
             "7.0-outdated",
-            "SSL-VPN 7.0 (Nieaktualne – CISA KEV)",
+            "SSL-VPN 7.0 (Nieaktualne — CISA KEV)",
             "outdated",
             "outdated",
             release_year=2023,
@@ -637,7 +637,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             "eol",
             eol_date="2023-05",
             release_year=2018,
-            notes="Zakończone standardowe wsparcie (EOL) – brak aktualizacji jądra i OpenSSH.",
+            notes="Zakończone standardowe wsparcie (EOL) — brak aktualizacji jądra i OpenSSH.",
         ),
         _v(
             "20.04",
@@ -646,7 +646,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             "outdated",
             eol_date="2025-05",
             release_year=2020,
-            notes="Kończące się wsparcie standardowe LTS – zalecana migracja na 24.04.",
+            notes="Kończące się wsparcie standardowe LTS — zalecana migracja na 24.04.",
         ),
         _v(
             "22.04",
@@ -655,7 +655,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             "minor_lag",
             eol_date="2027-04",
             release_year=2022,
-            notes="Wydanie LTS. Sprawdź, czy pakiet openssh-server zawiera poprawkę CVE-2024-6387.",
+            notes="Stabilne LTS; upewnij się, że openssh-server ma poprawkę CVE-2024-6387.",
         ),
         _v(
             "24.04.2",
@@ -677,7 +677,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("9.5", "AlmaLinux 9.5 (Najnowsza)", "latest", "up_to_date", eol_date="2032-05", release_year=2025, notes="Aktualna linia RHEL 9."),
     ],
     "windows_server": [
-        _v("2012 R2", "Windows Server 2012 R2 (EOL)", "eol", "eol", eol_date="2023-10", release_year=2013, notes="Po zakończeniu wsparcia – krytyczne ryzyko."),
+        _v("2012 R2", "Windows Server 2012 R2 (EOL)", "eol", "eol", eol_date="2023-10", release_year=2013, notes="Po zakończeniu wsparcia — krytyczne ryzyko."),
         _v("2019", "Windows Server 2019 (Nieaktualne łatki)", "outdated", "outdated", eol_date="2029-01", release_year=2019, notes="Wymaga aktualizacji TCP/IP (CVE-2024-38063)."),
         _v("2022", "Windows Server 2022", "supported", "minor_lag", eol_date="2031-10", release_year=2022, notes="Wspierane wydanie produkcyjne."),
         _v("2025", "Windows Server 2025 (Najnowsza · Załatana)", "latest", "up_to_date", eol_date="2034-10", release_year=2025, notes="Najnowsza generacja Windows Server z pełnymi poprawkami."),
@@ -688,21 +688,21 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("27.3.1", "Docker 27.3.1 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"node_count": 1}, notes="Załatany runc i aktualny Docker Engine."),
     ],
     "kubernetes": [
-        _v("1.27", "Kubernetes 1.27 (EOL)", "eol", "eol", eol_date="2024-06", release_year=2023, requirements={"node_count": 3}, notes="Wersja po EOL – brak łatek bezpieczeństwa."),
-        _v("1.30", "Kubernetes 1.30 (Wspierana)", "supported", "minor_lag", eol_date="2025-06", release_year=2024, requirements={"node_count": 3}, notes="Sprawdź, czy wersja ingress-nginx zawiera poprawkę CVE-2025-1974."),
+        _v("1.27", "Kubernetes 1.27 (EOL)", "eol", "eol", eol_date="2024-06", release_year=2023, requirements={"node_count": 3}, notes="Wersja po EOL — brak łatek bezpieczeństwa."),
+        _v("1.30", "Kubernetes 1.30 (Wspierana)", "supported", "minor_lag", eol_date="2025-06", release_year=2024, requirements={"node_count": 3}, notes="Wspierana linia; zweryfikuj wersję ingress-nginx (CVE-2025-1974)."),
         _v("1.32", "Kubernetes 1.32 (Najnowsza · Załatana)", "latest", "up_to_date", eol_date="2026-02", release_year=2025, requirements={"node_count": 3}, notes="Najnowsze wydanie klastra Kubernetes z załatanym ingress-nginx."),
     ],
     "rabbitmq": [
         _v(
             "3.11.28",
-            "3.11.28 (EOL – podatna)",
+            "3.11.28 (EOL — podatna)",
             "eol",
             "eol",
             eol_date="2024-07",
             release_year=2022,
             requirements={"cpu_cores": 2, "memory_gb": 4, "messages_per_second": 1000},
             min_requirements={"cpu_cores": 1, "memory_gb": 2},
-            notes="Po zakończeniu wsparcia. Wersje przed 3.12.8 są podatne na CVE-2023-46118.",
+            notes="Po EOL; podatna na CVE-2023-46118 (<3.12.8).",
         ),
         _v(
             "3.13.7",
@@ -730,7 +730,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "kafka": [
         _v(
             "3.3.2",
-            "3.3.2 (Starsza – podatna na JNDI RCE)",
+            "3.3.2 (Starsza — podatna na JNDI RCE)",
             "outdated",
             "outdated",
             release_year=2022,
@@ -875,7 +875,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
             "eol",
             release_year=2018,
             requirements={"cpu_cores": 8, "memory_gb": 16, "storage_gb": 300, "monthly_cost_pln": 320, "cve_product": "ubuntu"},
-            notes="Przestarzały system gościa (Ubuntu 18.04 EOL) – wysokie ryzyko CVE.",
+            notes="Przestarzały system gościa (Ubuntu 18.04 EOL) — wysokie ryzyko CVE.",
         ),
         _v(
             "KVM / Ubuntu 22.04",
@@ -947,7 +947,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "firewall_basic": [
         _v(
             "Basic-Clean",
-            "Bazowy (czysty – bez podatności CVE)",
+            "Bazowy (czysty — bez podatności CVE)",
             "latest",
             "up_to_date",
             release_year=2025,
@@ -967,7 +967,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "waf_basic": [
         _v(
             "Basic-Clean",
-            "Bazowy (czysty – bez podatności CVE)",
+            "Bazowy (czysty — bez podatności CVE)",
             "latest",
             "up_to_date",
             release_year=2025,
@@ -987,7 +987,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "vpn_basic": [
         _v(
             "Basic-Clean",
-            "Bazowy (czysty – bez podatności CVE)",
+            "Bazowy (czysty — bez podatności CVE)",
             "latest",
             "up_to_date",
             release_year=2025,
@@ -1007,7 +1007,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "proxy_basic": [
         _v(
             "Basic-Clean",
-            "Bazowy (czysty – bez podatności CVE)",
+            "Bazowy (czysty — bez podatności CVE)",
             "latest",
             "up_to_date",
             release_year=2025,
@@ -1027,7 +1027,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "database_basic": [
         _v(
             "Basic-Clean",
-            "Bazowy (czysty – bez podatności CVE)",
+            "Bazowy (czysty — bez podatności CVE)",
             "latest",
             "up_to_date",
             release_year=2025,
@@ -1067,7 +1067,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     "app_basic": [
         _v(
             "Basic-Clean",
-            "Aplikacja bazowa (czysta – bez CVE)",
+            "Aplikacja bazowa (czysta — bez CVE)",
             "latest",
             "up_to_date",
             release_year=2025,
@@ -1104,19 +1104,19 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("Enterprise", "Cloudflare Enterprise (Bot Mgmt + L7)", "latest", "up_to_date", release_year=2025, requirements={"bandwidth_mbps": 100000, "monthly_cost_pln": 3500}, notes="Pełna ochrona Enterprise DDoS, Bot Management i Zero Trust."),
     ],
     "wireguard": [
-        _v("1.0", "WireGuard 1.0 (Utwardzony · Kernel)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 2000, "max_tunnels": 500}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Minimalna powierzchnia ataku – nowoczesna kryptografia w jądrze Linux."),
+        _v("1.0", "WireGuard 1.0 (Utwardzony · Kernel)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 2000, "max_tunnels": 500}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Minimalna powierzchnia ataku — nowoczesna kryptografia w jądrze Linux."),
     ],
     "keycloak": [
-        _v("22.0.5", "Keycloak 22.0.5 (Starsza)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 150}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Starsze wydanie – podatne na luki sesyjne/redirect (CVE-2024-8883)."),
+        _v("22.0.5", "Keycloak 22.0.5 (Starsza)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 150}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Starsze wydanie — podatne na luki sesyjne/redirect (CVE-2024-8883)."),
         _v("24.0.4", "Keycloak 24.0.4 (Wymaga łatki)", "supported", "minor_lag", release_year=2024, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 300}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Zalecana aktualizacja do 26.x."),
         _v("26.0.7", "Keycloak 26.0.7 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 500}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Aktualny serwer IAM/OIDC/SAML ze wsparciem Passkeys/WebAuthn."),
     ],
     "active_directory": [
-        _v("2016", "Active Directory 2016 (Starsza)", "outdated", "outdated", eol_date="2027-01", release_year=2016, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 100}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Starszy poziom funkcjonalności domeny – wyższe ryzyko ataków Kerberos/ADCS."),
+        _v("2016", "Active Directory 2016 (Starsza)", "outdated", "outdated", eol_date="2027-01", release_year=2016, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 100}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Starszy poziom funkcjonalności domeny — wyższe ryzyko ataków Kerberos/ADCS."),
         _v("2022", "Active Directory 2022 (Najnowsza)", "latest", "up_to_date", eol_date="2031-10", release_year=2024, requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 150}, min_requirements={"cpu_cores": 2, "memory_gb": 8}, notes="Współczesny kontroler domeny z utwardzonym Kerberos AES i LDAPS."),
     ],
     "hashicorp_vault": [
-        _v("1.14.8", "Vault 1.14.8 (Starsza)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 4, "storage_gb": 50}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Starsza gałąź Vault – podatna na luki autoryzacji przed 1.17+."),
+        _v("1.14.8", "Vault 1.14.8 (Starsza)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 4, "storage_gb": 50}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Starsza gałąź Vault — podatna na luki autoryzacji przed 1.17+."),
         _v("1.18.3", "Vault 1.18.3 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 100}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Aktualny klaster zarządzania sekretami i kluczami KMS."),
     ],
     "wazuh": [
@@ -1142,7 +1142,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("1.12.5", "Qdrant 1.12.5 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 8, "memory_gb": 32, "storage_gb": 400}, min_requirements={"cpu_cores": 2, "memory_gb": 8}, notes="Najnowsza baza wektorowa z kwantyzacją binarną i RBAC."),
     ],
     "vllm_inference": [
-        _v("Ollama 0.3.0", "Ollama 0.3.0 (Podatna – brak auth)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 8, "memory_gb": 32, "storage_gb": 150, "requests_per_second": 10}, min_requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 50}, notes="Starszy serwer LLM podatny na RCE/path traversal (CVE-2024-37032 Probllama)."),
+        _v("Ollama 0.3.0", "Ollama 0.3.0 (Podatna — brak auth)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 8, "memory_gb": 32, "storage_gb": 150, "requests_per_second": 10}, min_requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 50}, notes="Starszy serwer LLM podatny na RCE/path traversal (CVE-2024-37032 Probllama)."),
         _v("vLLM 0.6.4", "vLLM 0.6.4 (Najnowsza · Produkcyjna)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 16, "memory_gb": 64, "storage_gb": 300, "requests_per_second": 40}, min_requirements={"cpu_cores": 8, "memory_gb": 32, "storage_gb": 100}, notes="Wysokowydajny silnik inferencji LLM (PagedAttention) z kluczami API."),
     ],
     "airflow": [
@@ -1151,11 +1151,11 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     ],
     # ===================== DEVOPS, HYPERVISORS & APPS =====================
     "gitlab": [
-        _v("16.7.0", "GitLab 16.7.0 (Krytyczne Account Takeover KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 8, "memory_gb": 16, "storage_gb": 500}, min_requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 100}, notes="Podatny na krytyczne CVE-2023-7028 (CVSS 10.0, CISA KEV – przejęcie konta przez reset hasła)."),
+        _v("16.7.0", "GitLab 16.7.0 (Krytyczne Account Takeover KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 8, "memory_gb": 16, "storage_gb": 500}, min_requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 100}, notes="Podatny na krytyczne CVE-2023-7028 (CVSS 10.0, CISA KEV — przejęcie konta przez reset hasła)."),
         _v("17.7.0", "GitLab 17.7.0 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 8, "memory_gb": 32, "storage_gb": 1000}, min_requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 200}, notes="Aktualna platforma DevSecOps (wymaga min. 16 GB RAM dla pełnego stosu)."),
     ],
     "jenkins": [
-        _v("2.441", "Jenkins 2.441 (Krytyczne RCE CISA KEV)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 200}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Podatny na CVE-2024-23897 (CVSS 9.8, CISA KEV – odczyt dowolnych plików i RCE przez CLI)."),
+        _v("2.441", "Jenkins 2.441 (Krytyczne RCE CISA KEV)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 200}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Podatny na CVE-2024-23897 (CVSS 9.8, CISA KEV — odczyt dowolnych plików i RCE przez CLI)."),
         _v("2.479", "Jenkins 2.479 LTS (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 250}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Załatane wydanie LTS Jenkins."),
     ],
     "harbor": [
@@ -1167,7 +1167,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("8.3", "Proxmox VE 8.3 (Najnowsza · Załatana)", "latest", "up_to_date", eol_date="2028-06", release_year=2025, requirements={"cpu_cores": 64, "memory_gb": 256, "storage_gb": 8000, "monthly_cost_pln": 1200}, notes="Aktualny hypervisor KVM/LXC oparty o Debian 12."),
     ],
     "vmware_esxi": [
-        _v("7.0", "VMware ESXi 7.0 U3 (Ransomware AD Auth Bypass)", "outdated", "outdated", eol_date="2025-10", release_year=2021, requirements={"cpu_cores": 64, "memory_gb": 256, "storage_gb": 6000, "monthly_cost_pln": 2400}, notes="Podatny na CVE-2024-37085 (CISA KEV – masowe ataki ransomware na hypervisor)."),
+        _v("7.0", "VMware ESXi 7.0 U3 (Ransomware AD Auth Bypass)", "outdated", "outdated", eol_date="2025-10", release_year=2021, requirements={"cpu_cores": 64, "memory_gb": 256, "storage_gb": 6000, "monthly_cost_pln": 2400}, notes="Podatny na CVE-2024-37085 (CISA KEV — masowe ataki ransomware na hypervisor)."),
         _v("8.0.3", "VMware ESXi 8.0 U3b (Najnowsza · Załatana)", "latest", "up_to_date", eol_date="2027-10", release_year=2025, requirements={"cpu_cores": 64, "memory_gb": 256, "storage_gb": 8000, "monthly_cost_pln": 2800}, notes="Załatany hypervisor ESXi 8.0 Update 3."),
     ],
     "kong_gateway": [
@@ -1179,15 +1179,15 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("3.2.3", "Traefik 3.2.3 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 2500}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Aktualny reverse proxy i Kubernetes Ingress z HTTP/3."),
     ],
     "apache_httpd": [
-        _v("2.4.57", "Apache HTTPD 2.4.57 (Nieaktualna – SSRF/ModRewrite)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 1000}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Podatna na CVE-2024-38476 i CVE-2024-38474 (<2.4.60)."),
+        _v("2.4.57", "Apache HTTPD 2.4.57 (Nieaktualna — SSRF/ModRewrite)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 1000}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Podatna na CVE-2024-38476 i CVE-2024-38474 (<2.4.60)."),
         _v("2.4.62", "Apache HTTPD 2.4.62 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "bandwidth_mbps": 2000}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Załatane wydanie Apache HTTP Server."),
     ],
     "nextjs": [
-        _v("14.2.15", "Next.js 14.2.15 (Krytyczne Middleware Auth Bypass)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 200}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Podatna na CVE-2025-29927 (CVSS 9.1 – ominięcie middleware autoryzacji)."),
+        _v("14.2.15", "Next.js 14.2.15 (Krytyczne Middleware Auth Bypass)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 200}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Podatna na CVE-2025-29927 (CVSS 9.1 — ominięcie middleware autoryzacji)."),
         _v("15.2.3", "Next.js 15.2.3 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 300}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Aktualna wersja Next.js z poprawką CVE-2025-29927."),
     ],
     "spring_boot": [
-        _v("2.7.18", "Spring Boot 2.7 (EOL – Starszy JVM)", "eol", "eol", eol_date="2023-11", release_year=2022, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 250}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Po zakończeniu wsparcia OSS – wyższe ryzyko podatności Spring/Tomcat."),
+        _v("2.7.18", "Spring Boot 2.7 (EOL — Starszy JVM)", "eol", "eol", eol_date="2023-11", release_year=2022, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 250}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Po zakończeniu wsparcia OSS — wyższe ryzyko podatności Spring/Tomcat."),
         _v("3.4.1", "Spring Boot 3.4.1 / Java 21 (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 450}, min_requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Java 21 Virtual Threads + aktualne poprawki Spring Security."),
     ],
     "dotnet_api": [
@@ -1196,24 +1196,24 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("9.0", ".NET 9.0 (Najnowsza · Załatana)", "latest", "up_to_date", eol_date="2026-05", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 750}, min_requirements={"cpu_cores": 2, "memory_gb": 2}, notes="Najnowszy runtime ASP.NET Core 9."),
     ],
     "wordpress": [
-        _v("6.1", "WordPress 6.1 (Nieaktualny + wtyczki)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 2, "storage_gb": 50}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Starszy WordPress i wtyczki – bardzo wysoka podatność na skanery internetowe i SQLi/RCE."),
+        _v("6.1", "WordPress 6.1 (Nieaktualny + wtyczki)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 2, "storage_gb": 50}, min_requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Starszy WordPress i wtyczki — bardzo wysoka podatność na skanery internetowe i SQLi/RCE."),
         _v("6.7.1", "WordPress 6.7.1 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "storage_gb": 80}, min_requirements={"cpu_cores": 1, "memory_gb": 2}, notes="Aktualny rdzeń WordPress (zalecany WAF i ograniczenie wp-admin)."),
     ],
     # ===================== ADDITIONAL BASIC BLOCKS =====================
     "cache_basic": [
-        _v("Basic-Clean", "Cache bazowy (czysty – bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 1, "memory_gb": 2, "inherit_category_cves": False}, notes="Generyczny cache bez domyślnych CVE."),
+        _v("Basic-Clean", "Cache bazowy (czysty — bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 1, "memory_gb": 2, "inherit_category_cves": False}, notes="Generyczny cache bez domyślnych CVE."),
         _v("Basic-Class-Risk", "Cache bazowy + typowe podatności Cache", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 1, "memory_gb": 2, "inherit_category_cves": True}, notes="Dziedziczy typowe podatności serwerów cache (Redis/Memcached)."),
     ],
     "queue_basic": [
-        _v("Basic-Clean", "Kolejka bazowa (czysta – bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "inherit_category_cves": False}, notes="Generyczny broker wiadomości bez domyślnych CVE."),
+        _v("Basic-Clean", "Kolejka bazowa (czysta — bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "inherit_category_cves": False}, notes="Generyczny broker wiadomości bez domyślnych CVE."),
         _v("Basic-Class-Risk", "Kolejka bazowa + typowe podatności Brokerów", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 2, "memory_gb": 4, "inherit_category_cves": True}, notes="Dziedziczy typowe podatności brokerów wiadomości (RabbitMQ/Kafka)."),
     ],
     "storage_basic": [
-        _v("Basic-Clean", "Storage bazowy (1 TB – bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"storage_gb": 1000, "inherit_category_cves": False}, notes="Generyczny magazyn danych bez domyślnych CVE."),
+        _v("Basic-Clean", "Storage bazowy (1 TB — bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"storage_gb": 1000, "inherit_category_cves": False}, notes="Generyczny magazyn danych bez domyślnych CVE."),
         _v("Basic-Class-Risk", "Storage bazowy + typowe podatności NAS/S3", "outdated", "outdated", release_year=2024, requirements={"storage_gb": 1000, "inherit_category_cves": True}, notes="Dziedziczy typowe podatności systemów storage/S3."),
     ],
     "iam_basic": [
-        _v("Basic-Clean", "IAM / SSO bazowy (czysty – bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "inherit_category_cves": False}, notes="Generyczny system tożsamości bez domyślnych CVE."),
+        _v("Basic-Clean", "IAM / SSO bazowy (czysty — bez CVE)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 4, "inherit_category_cves": False}, notes="Generyczny system tożsamości bez domyślnych CVE."),
         _v("Basic-Class-Risk", "IAM bazowy + typowe podatności SSO/IAM", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 2, "memory_gb": 4, "inherit_category_cves": True}, notes="Dziedziczy typowe podatności serwerów IAM/SSO."),
     ],
     "siem_basic": [
@@ -1230,7 +1230,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("9.22", "Cisco ASA / FTD 9.22 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 16, "bandwidth_mbps": 10000, "monthly_cost_pln": 1400}, notes="Załatane firmware Cisco ASA/FTD."),
     ],
     "citrix_netscaler": [
-        _v("13.1-48", "NetScaler ADC 13.1-48 (Citrix Bleed KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 4, "memory_gb": 8, "bandwidth_mbps": 5000, "monthly_cost_pln": 1200}, notes="Podatna na CVE-2023-4966 (Citrix Bleed – wyciek tokenów sesyjnych, CISA KEV)."),
+        _v("13.1-48", "NetScaler ADC 13.1-48 (Citrix Bleed KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 4, "memory_gb": 8, "bandwidth_mbps": 5000, "monthly_cost_pln": 1200}, notes="Podatna na CVE-2023-4966 (Citrix Bleed — wyciek tokenów sesyjnych, CISA KEV)."),
         _v("14.1-34", "NetScaler ADC 14.1-34 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 16, "bandwidth_mbps": 10000, "monthly_cost_pln": 1400}, notes="Aktualna załatana wersja NetScaler ADC."),
     ],
     "f5_bigip": [
@@ -1238,7 +1238,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("17.1.2", "F5 BIG-IP 17.1.2 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 8, "memory_gb": 16, "bandwidth_mbps": 20000, "monthly_cost_pln": 2100}, notes="Aktualna wersja F5 BIG-IP."),
     ],
     "mikrotik_routeros": [
-        _v("6.49.7", "RouterOS v6 (Starsza)", "outdated", "outdated", release_year=2022, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 1000}, notes="Starsza linia RouterOS v6 – podatna na CVE-2023-30799."),
+        _v("6.49.7", "RouterOS v6 (Starsza)", "outdated", "outdated", release_year=2022, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 1000}, notes="Starsza linia RouterOS v6 — podatna na CVE-2023-30799."),
         _v("7.16", "RouterOS v7.16 (Najnowsza · Załatana)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 2, "bandwidth_mbps": 2500}, notes="Aktualny RouterOS v7 z WireGuard i poprawkami."),
     ],
     "core_switch": [
@@ -1304,7 +1304,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("30.0", "Nextcloud Hub 9 / 30.0 (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 1000}, notes="Aktualna platforma plików i współpracy on-prem."),
     ],
     "jira_confluence": [
-        _v("8.5.0", "Confluence / Jira 8.5.0 (Krytyczne OGNL KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 300}, notes="Podatna na CVE-2023-22527 (CVSS 10.0, CISA KEV – zdalne wykonanie kodu)."),
+        _v("8.5.0", "Confluence / Jira 8.5.0 (Krytyczne OGNL KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 4, "memory_gb": 16, "storage_gb": 300}, notes="Podatna na CVE-2023-22527 (CVSS 10.0, CISA KEV — zdalne wykonanie kodu)."),
         _v("9.2", "Confluence / Jira 9.2 LTS (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 8, "memory_gb": 16, "storage_gb": 500}, notes="Załatane wydanie Data Center."),
     ],
     "sap_erp": [
@@ -1315,7 +1315,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("18.0", "Odoo 18.0 (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 16}, notes="Najnowsze wydanie Odoo ERP."),
     ],
     "metabase_bi": [
-        _v("0.46.6", "Metabase 0.46.6 (Krytyczne Pre-Auth RCE KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Podatna na CVE-2023-38646 (CVSS 9.8, CISA KEV – Pre-Auth RCE)."),
+        _v("0.46.6", "Metabase 0.46.6 (Krytyczne Pre-Auth RCE KEV)", "outdated", "outdated", release_year=2023, requirements={"cpu_cores": 2, "memory_gb": 4}, notes="Podatna na CVE-2023-38646 (CVSS 9.8, CISA KEV — Pre-Auth RCE)."),
         _v("0.52", "Metabase 0.52 / Superset 4.1 (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8}, notes="Załatany serwer analityki BI."),
     ],
     "django_app": [
@@ -1330,7 +1330,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("Go 1.23", "Go 1.23 Microservice (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 2, "requests_per_second": 1200}, notes="Niski narzut pamięciowy i wysoka wydajność współbieżna."),
     ],
     "php_laravel": [
-        _v("PHP 8.0 / Laravel 9", "PHP 8.0 / Laravel 9 (EOL)", "eol", "eol", eol_date="2023-11", release_year=2021, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 120}, notes="PHP 8.0 po EOL – brak poprawek bezpieczeństwa."),
+        _v("PHP 8.0 / Laravel 9", "PHP 8.0 / Laravel 9 (EOL)", "eol", "eol", eol_date="2023-11", release_year=2021, requirements={"cpu_cores": 2, "memory_gb": 4, "requests_per_second": 120}, notes="PHP 8.0 po EOL — brak poprawek bezpieczeństwa."),
         _v("PHP 8.4 / Laravel 11", "PHP 8.4 / Laravel 11 (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "requests_per_second": 300}, notes="Aktualny stos PHP/Laravel."),
     ],
     "magento_shop": [
@@ -1344,7 +1344,7 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
         _v("10.8", "SonarQube 10.8 LTA (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8}, notes="Analizator SAST i jakości kodu."),
     ],
     "nexus_artifactory": [
-        _v("3.68", "Nexus 3.68 (Krytyczne Path Traversal)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 500}, notes="Podatna na CVE-2024-4956 (CVSS 7.5 – nieautoryzowany odczyt plików)."),
+        _v("3.68", "Nexus 3.68 (Krytyczne Path Traversal)", "outdated", "outdated", release_year=2024, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 500}, notes="Podatna na CVE-2024-4956 (CVSS 7.5 — nieautoryzowany odczyt plików)."),
         _v("3.75", "Nexus 3.75 / Artifactory (Najnowsza)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 4, "memory_gb": 8, "storage_gb": 1000}, notes="Załatane repozytorium artefaktów."),
     ],
     "loki_logging": [
@@ -1365,10 +1365,10 @@ VERSION_CATALOG: dict[str, list[dict[str, Any]]] = {
     ],
     "workstation_fleet": [
         _v("Windows 11 + EDR", "Flota stacji roboczych (Win 11 + EDR)", "latest", "up_to_date", release_year=2025, requirements={"monthly_cost_pln": 0}, notes="Stacje użytkowników końcowych z aktualnym OS i EDR."),
-        _v("Windows 10 Legacy", "Flota stacji (Win 10 – ryzyko phishingu)", "outdated", "outdated", eol_date="2025-10", release_year=2020, requirements={"monthly_cost_pln": 0}, notes="Kończące się wsparcie Windows 10 – częsty wektor wstępny ataków phishing/ransomware."),
+        _v("Windows 10 Legacy", "Flota stacji (Win 10 — ryzyko phishingu)", "outdated", "outdated", eol_date="2025-10", release_year=2020, requirements={"monthly_cost_pln": 0}, notes="Kończące się wsparcie Windows 10 — częsty wektor wstępny ataków phishing/ransomware."),
     ],
     "iot_gateway": [
-        _v("Legacy Firmware", "Brama IoT/OT (Nieaktualny firmware)", "eol", "eol", release_year=2020, requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Urządzenie przemysłowe/IoT bez łatek – wymaga ścisłej segmentacji sieciowej!"),
+        _v("Legacy Firmware", "Brama IoT/OT (Nieaktualny firmware)", "eol", "eol", release_year=2020, requirements={"cpu_cores": 1, "memory_gb": 1}, notes="Urządzenie przemysłowe/IoT bez łatek — wymaga ścisłej segmentacji sieciowej!"),
         _v("Hardened OT 2.0", "Brama IoT/OT (Segmentowana · TLS)", "latest", "up_to_date", release_year=2025, requirements={"cpu_cores": 2, "memory_gb": 2}, notes="Brama OT odizolowana w strefie przemysłowej."),
     ],
 }

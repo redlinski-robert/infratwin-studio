@@ -254,7 +254,7 @@ export function ModelHelpPopover({
                   onClick={() => setPinned((v) => !v)}
                   title={
                     pinned
-                      ? 'Przypięte (nie zamyka się przy kliknięciu obok – kliknij, aby odpiąć)'
+                      ? 'Przypięte (nie zamyka się przy kliknięciu obok — kliknij, aby odpiąć)'
                       : 'Przypnij okienko (pozostanie otwarte podczas pracy obok)'
                   }
                   aria-label="Przypnij lub odepnij okienko"

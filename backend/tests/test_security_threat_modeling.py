@@ -733,3 +733,5 @@ def test_manuals_database_crud_health_check_and_bulk_ai(client):
     for row_res in healthy.json()["results"]:
         assert row_res["changed"] is False
         assert row_res["after_url"] == row_res["before_url"]
+
+

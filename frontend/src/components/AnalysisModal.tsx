@@ -121,12 +121,12 @@ export function AnalysisModal({
   const growthActions: HelpActionLink[] = (
     report.storage_growth_12m.length > 0
       ? report.storage_growth_12m.map((s) => ({
-          label: `${s.name} – edytuj przyrost i rozmiar danych`,
-          detail: `${s.current_gb} GB · +${s.monthly_growth_gb} GB/mies. · limit ${s.storage_gb ?? '–'} GB`,
+          label: `${s.name} — edytuj przyrost i rozmiar danych`,
+          detail: `${s.current_gb} GB · +${s.monthly_growth_gb} GB/mies. · limit ${s.storage_gb ?? '—'} GB`,
           onClick: () => jumpTo(s.id, 'monthly_growth_gb', 'workload'),
         }))
       : growthCapableNodes.slice(0, 6).map((c) => ({
-          label: `${c.name} – ustaw przyrost danych (GB/mies.)`,
+          label: `${c.name} — ustaw przyrost danych (GB/mies.)`,
           detail: `Obecnie: ${c.properties.data_size_gb ?? 'brak'} GB · przyrost: ${c.properties.monthly_growth_gb ?? 'brak'}`,
           onClick: () => jumpTo(c.id, 'monthly_growth_gb', 'workload'),
         }))
@@ -137,15 +137,15 @@ export function AnalysisModal({
   )
     .slice(0, 6)
     .map((p) => ({
-      label: `${p.name} – edytuj vCPU / RAM / Dysk`,
-      detail: `${p.properties.cpu_cores ?? '–'} vCPU · ${p.properties.memory_gb ?? '–'} GB RAM · ${p.properties.storage_gb ?? '–'} GB`,
+      label: `${p.name} — edytuj vCPU / RAM / Dysk`,
+      detail: `${p.properties.cpu_cores ?? '—'} vCPU · ${p.properties.memory_gb ?? '—'} GB RAM · ${p.properties.storage_gb ?? '—'} GB`,
       onClick: () => jumpTo(p.id, 'cpu_cores', 'resource'),
     }));
 
   const opexActions: HelpActionLink[] = (
     missingCostNodes.length > 0 ? missingCostNodes : topCostNodes
   ).map((c) => ({
-    label: `${c.name} – ustaw koszt miesięczny (OPEX)`,
+    label: `${c.name} — ustaw koszt miesięczny (OPEX)`,
     detail:
       c.properties.monthly_cost_pln !== undefined
         ? `Obecnie: ${formatPln(Number(c.properties.monthly_cost_pln))}`
@@ -154,7 +154,7 @@ export function AnalysisModal({
   }));
 
   const capexActions: HelpActionLink[] = topCostNodes.map((c) => ({
-    label: `${c.name} – ustaw koszt jednorazowy (CAPEX)`,
+    label: `${c.name} — ustaw koszt jednorazowy (CAPEX)`,
     detail:
       c.properties.setup_cost_pln !== undefined
         ? `CAPEX: ${formatPln(Number(c.properties.setup_cost_pln))}`
@@ -163,7 +163,7 @@ export function AnalysisModal({
   }));
 
   const spofActions: HelpActionLink[] = report.spof_candidates.slice(0, 6).map((s) => ({
-    label: `${s.name} – ustaw liczbę replik HA`,
+    label: `${s.name} — ustaw liczbę replik HA`,
     detail: `${s.dependent_count} zależnych usług bez redundancji`,
     onClick: () => jumpTo(s.id, 'replica_count', 'availability'),
   }));
@@ -234,11 +234,11 @@ export function AnalysisModal({
                   summary="Suma bezpośrednio zadeklarowanych miesięcznych kosztów utrzymania (licencje, chmura, kolokacja, wsparcie) ze wszystkich komponentów modelu."
                   modelMechanics={[
                     'Wzór: OPEX = Σ monthly_cost_pln dla komponentów z uzupełnionym polem.',
-                    'Puste pola nie są zgadywane ani zastępowane zerem – ich liczba jest raportowana jako „Nieznane pola”, aby nie zaniżać budżetu po cichu.',
+                    'Puste pola nie są zgadywane ani zastępowane zerem — ich liczba jest raportowana jako „Nieznane pola”, aby nie zaniżać budżetu po cichu.',
                   ]}
                   accuracyFactors={[
                     report.monthly_cost_pln.unknown_count > 0
-                      ? `Obecnie ${report.monthly_cost_pln.unknown_count} komponentów nie ma wpisanego kosztu miesięcznego – wynik jest dolnym oszacowaniem.`
+                      ? `Obecnie ${report.monthly_cost_pln.unknown_count} komponentów nie ma wpisanego kosztu miesięcznego — wynik jest dolnym oszacowaniem.`
                       : 'Wszystkie komponenty mają zadeklarowany koszt miesięczny (wysoka wiarygodność sumy).',
                   ]}
                   whereToSet="Inspektor komponentu → sekcja „Ekonomia” → pole „Bezpośredni koszt miesięczny (PLN)”."
@@ -413,8 +413,8 @@ export function AnalysisModal({
                   ]}
                   whereToSet="Inspektor komponentu → sekcja „Zasoby” (vCPU, RAM, Przestrzeń dyskowa) na hoście oraz na usługach do niego podpiętych."
                   actions={report.providers.slice(0, 6).map((p) => ({
-                    label: `${p.name} – edytuj pojemność hosta`,
-                    detail: `${p.hosted_count} usług · vCPU ${p.utilization_pct.cpu_cores ?? '–'}% · RAM ${p.utilization_pct.memory_gb ?? '–'}%`,
+                    label: `${p.name} — edytuj pojemność hosta`,
+                    detail: `${p.hosted_count} usług · vCPU ${p.utilization_pct.cpu_cores ?? '—'}% · RAM ${p.utilization_pct.memory_gb ?? '—'}%`,
                     onClick: () => jumpTo(p.id, 'cpu_cores', 'resource'),
                   }))}
                 />
@@ -443,7 +443,7 @@ export function AnalysisModal({
                           : '';
                       return (
                         <td className={cls}>
-                          {alloc} / {cap ?? '–'}
+                          {alloc} / {cap ?? '—'}
                           {pct !== null && (
                             <div className="table-bar-wrap">
                               <div className="node-util-track">
@@ -504,18 +504,18 @@ export function AnalysisModal({
                 summary="Prognoza łączy dwa źródła przyrostu: zadeklarowany przyrost techniczny na bazie/storage (monthly_growth_gb) ORAZ przyrost generowany automatycznie przez podpięte procesy biznesowe (transakcje/h × rozmiar rekordu × okno pracy)."
                 modelMechanics={[
                   'Przyrost łączny/mies. = monthly_growth_gb (baza) + Σ udziałów podpiętych procesów biznesowych (transactions_per_hour × godziny_mies. × avg_record_kb).',
-                  'Prognoza dodaje 6 lub 12 miesięcy przyrostu do obecnego rozmiaru danych. Wariant sezonowy uwzględnia mnożnik szczytu (peak_multiplier).',
+                  'Rozmiar za 6 mies. = Rozmiar danych + Przyrost łączny × 6; Za 12 mies. = Rozmiar danych + Przyrost łączny × 12 (pokazujemy też wariant sezonowy z uwzględnieniem peak_multiplier).',
                   'Zapas (mies. do zapełnienia) = (Przestrzeń dyskowa − Rozmiar danych) / Przyrost łączny. Gdy zapas ≤ 12 mies., wyliczamy deficyt dyskowy (GB) i orientacyjny koszt rozbudowy (~2,40 PLN/GB/rok).',
                 ]}
                 accuracyFactors={[
-                  'Jeśli do jednej bazy podepniesz kilka procesów biznesowych (np. E-Commerce i Fakturowanie), ich przyrosty sumują się na tej bazie – a jeśli proces korzysta z kilku baz, przyrost dzielony jest proporcjonalnie.',
+                  'Jeśli do jednej bazy podepniesz kilka procesów biznesowych (np. E-Commerce i Fakturowanie), ich przyrosty sumują się na tej bazie — a jeśli proces korzysta z kilku baz, przyrost dzielony jest proporcjonalnie.',
                   'Warto doliczyć ok. 20–30% zapasu w storage_gb na indeksy, logi WAL oraz kopie tymczasowe.',
                 ]}
                 whereToSet="Techniczny przyrost: Inspektor bazy → Obciążenie (Rozmiar danych, Przyrost/mies.) i Zasoby (Przestrzeń dyskowa). Przyrost biznesowy: Inspektor procesu biznesowego → Obciążenie (Transakcje/h, Rozmiar rekordu KB, Mnożnik szczytu)."
                 actions={[
                   ...growthActions,
                   ...(report.business_processes ?? []).slice(0, 4).map((bp) => ({
-                    label: `${bp.name} – zmień wolumen transakcji/h`,
+                    label: `${bp.name} — zmień wolumen transakcji/h`,
                     detail: `Generuje ~+${bp.estimated_monthly_data_gb} GB/mies. (${bp.peak_tps} TPS szczyt)`,
                     onClick: () => jumpTo(bp.id, 'transactions_per_hour', 'workload'),
                   })),
@@ -596,7 +596,7 @@ export function AnalysisModal({
                               title="Przejdź do ustawienia limitu przestrzeni dyskowej (storage_gb)"
                               onClick={() => jumpTo(s.id, 'storage_gb', 'resource')}
                             >
-                              {s.storage_gb ?? '–'} GB
+                              {s.storage_gb ?? '—'} GB
                             </button>
                           </td>
                           <td
@@ -606,7 +606,7 @@ export function AnalysisModal({
                                 : 'text-ok'
                             }
                           >
-                            {s.months_until_full !== null ? `${s.months_until_full} mies.` : '–'}
+                            {s.months_until_full !== null ? `${s.months_until_full} mies.` : '—'}
                             {(s.deficit_12m_gb ?? 0) > 0 && (
                               <small className="text-warn" style={{ display: 'block' }}>
                                 braknie {s.deficit_12m_gb} GB (~{formatPln(s.estimated_expansion_cost_12m_pln ?? 0)}/rok)
@@ -666,7 +666,7 @@ export function AnalysisModal({
             <section className="report-section">
               <div className="report-section-head">
                 <h4>
-                  <Briefcase size={14} /> Procesy biznesowe – wpływ na koszty IT (Showback), obciążenie i luki SLA/RTO
+                  <Briefcase size={14} /> Procesy biznesowe — wpływ na koszty IT (Showback), obciążenie i luki SLA/RTO
                 </h4>
                 <ModelHelpPopover
                   title="Jak procesy biznesowe wpływają na koszty i architekturę IT?"
@@ -679,7 +679,7 @@ export function AnalysisModal({
                   ]}
                   whereToSet="Kliknij proces biznesowy na grafie → prawy panel → sekcje „Biznes”, „Obciążenie” oraz „Ekonomia”."
                   actions={(report.business_processes ?? []).map((bp) => ({
-                    label: `${bp.name} – edytuj parametry biznesowe`,
+                    label: `${bp.name} — edytuj parametry biznesowe`,
                     detail: `Koszt TCO procesu: ${formatPln(bp.total_process_monthly_cost_pln)}/mies. · Przestój: ${formatPln(bp.effective_downtime_per_hour_pln)}/h`,
                     onClick: () => jumpTo(bp.id, 'revenue_per_hour_pln', 'business'),
                   }))}
@@ -733,18 +733,18 @@ export function AnalysisModal({
                         </small>
                       </td>
                       <td>
-                        {bp.sla_target_pct ? `${bp.sla_target_pct}%` : '–'}
+                        {bp.sla_target_pct ? `${bp.sla_target_pct}%` : '—'}
                         {bp.monthly_sla_budget_min !== null && (
                           <small className="muted-text" style={{ display: 'block' }}>
                             budżet: {bp.monthly_sla_budget_min} min/m
                           </small>
                         )}
                         <small className="muted-text" style={{ display: 'block' }}>
-                          RTO: {bp.rto_target_minutes ?? '–'}m · RPO: {bp.rpo_target_minutes ?? '–'}m
+                          RTO: {bp.rto_target_minutes ?? '—'}m · RPO: {bp.rpo_target_minutes ?? '—'}m
                         </small>
                       </td>
                       <td>
-                        {bp.peak_tps > 0 ? `${bp.avg_tps} / ${bp.peak_tps} TPS` : '–'}
+                        {bp.peak_tps > 0 ? `${bp.avg_tps} / ${bp.peak_tps} TPS` : '—'}
                         {bp.estimated_monthly_data_gb > 0 && (
                           <small className="muted-text" style={{ display: 'block' }}>
                             ~+{bp.estimated_monthly_data_gb} GB/mies.

@@ -20,7 +20,7 @@ function sourceLabel(observation: ProxmoxObservation): string {
 
 function displayValue(value: ProxmoxComparisonRow['desired'], field: ProxmoxComparisonRow['field']): string {
   if (typeof value === 'number') return `${numberFormat.format(value)}${fieldUnits[field]}`;
-  return value ?? '–';
+  return value ?? '—';
 }
 
 function ComparisonTable({ rows, revision, onInspect }: {

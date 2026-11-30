@@ -1,9 +1,19 @@
-"""CRUD endpoints for Projects, Environments, and Digital Twins."""
+"""CRUD endpoints for Projects, Environments, and Digital Twins (with SEC-01 RBAC & Audit Log)."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.api.v1.helpers import commit, found, named, twin_view
+from app.core.audit import record_audit
+from app.core.auth import (
+    Actor,
+    get_accessible_project_ids,
+    get_current_actor,
+    require_admin,
+    require_env_permission,
+    require_project_permission,
+    require_twin_permission,
+)
 from app.domain.schemas import Named, ProjectInput
 from app.persistence.db import get_db
 from app.persistence.models import Environment, Outbox, Project, Twin
@@ -12,10 +22,38 @@ router = APIRouter(prefix="/api/v1", tags=["hierarchy"])
 
 
 @router.get("/hierarchy/tree")
-def get_hierarchy_tree(db: Session = Depends(get_db)):
-    projects = list(db.scalars(select(Project).order_by(Project.name)))
-    envs = list(db.scalars(select(Environment).order_by(Environment.name)))
-    twins = list(db.scalars(select(Twin).order_by(Twin.name)))
+def get_hierarchy_tree(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    accessible = get_accessible_project_ids(db, actor)
+    proj_stmt = select(Project).order_by(Project.name)
+    if accessible is not None:
+        if not accessible:
+            return []
+        proj_stmt = proj_stmt.where(Project.id.in_(accessible))
+    projects = list(db.scalars(proj_stmt))
+    proj_ids = {p.id for p in projects}
+    if not proj_ids:
+        return []
+
+    envs = list(
+        db.scalars(
+            select(Environment)
+            .where(Environment.project_id.in_(proj_ids))
+            .order_by(Environment.name)
+        )
+    )
+    env_ids = {e.id for e in envs}
+    twins = (
+        list(
+            db.scalars(
+                select(Twin).where(Twin.environment_id.in_(env_ids)).order_by(Twin.name)
+            )
+        )
+        if env_ids
+        else []
+    )
 
     twins_by_env: dict[str, list[dict]] = {}
     for t in twins:
@@ -42,46 +80,115 @@ def get_hierarchy_tree(db: Session = Depends(get_db)):
 
 
 @router.get("/projects")
-def list_projects(db: Session = Depends(get_db)):
-    return [
-        {**named(p), "description": p.description}
-        for p in db.scalars(select(Project).order_by(Project.name))
-    ]
+def list_projects(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    accessible = get_accessible_project_ids(db, actor)
+    stmt = select(Project).order_by(Project.name)
+    if accessible is not None:
+        if not accessible:
+            return []
+        stmt = stmt.where(Project.id.in_(accessible))
+    return [{**named(p), "description": p.description} for p in db.scalars(stmt)]
 
 
 @router.post("/projects", status_code=201)
-def create_project(body: ProjectInput, db: Session = Depends(get_db)):
+def create_project(
+    body: ProjectInput,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    require_admin(db, actor, resource_type="project")
     p = Project(**body.model_dump())
     db.add(p)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Name or identifier already exists, or constraint violated",
+        ) from exc
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="project.create",
+        resource_type="project",
+        resource_id=p.id,
+        project_id=p.id,
+        details={"name": p.name},
+    )
     commit(db)
     return {**named(p), "description": p.description}
 
 
 @router.put("/projects/{project_id}")
-def update_project(project_id: str, body: ProjectInput, db: Session = Depends(get_db)):
+def update_project(
+    project_id: str,
+    body: ProjectInput,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
     p = found(db, Project, project_id)
+    require_project_permission(db, actor, project_id, "project:write", resource_type="project")
     p.name = body.name
     p.description = body.description
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="project.update",
+        resource_type="project",
+        resource_id=p.id,
+        project_id=p.id,
+        details={"name": p.name},
+    )
     commit(db)
     return {**named(p), "description": p.description}
 
 
 @router.delete("/projects/{project_id}", status_code=204)
-def delete_project(project_id: str, db: Session = Depends(get_db)):
+def delete_project(
+    project_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
     p = found(db, Project, project_id)
+    require_project_permission(db, actor, project_id, "project:delete", resource_type="project")
+    proj_name = p.name
     twins = db.scalars(
         select(Twin).join(Environment).where(Environment.project_id == project_id)
     ).all()
     for t in twins:
         db.add(Outbox(twin_id=t.id, revision=t.revision + 1))
     db.delete(p)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="project.delete",
+        resource_type="project",
+        resource_id=project_id,
+        project_id=project_id,
+        details={"name": proj_name},
+    )
     commit(db)
     return Response(status_code=204)
 
 
 @router.get("/projects/{project_id}/environments")
-def list_environments(project_id: str, db: Session = Depends(get_db)):
+def list_environments(
+    project_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
     found(db, Project, project_id)
+    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     return [
         named(e)
         for e in db.scalars(
@@ -93,35 +200,96 @@ def list_environments(project_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/projects/{project_id}/environments", status_code=201)
-def create_environment(project_id: str, body: Named, db: Session = Depends(get_db)):
+def create_environment(
+    project_id: str,
+    body: Named,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
     found(db, Project, project_id)
+    require_project_permission(db, actor, project_id, "project:write", resource_type="environment")
     e = Environment(project_id=project_id, name=body.name)
     db.add(e)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Name or identifier already exists, or constraint violated",
+        ) from exc
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="environment.create",
+        resource_type="environment",
+        resource_id=e.id,
+        project_id=project_id,
+        details={"name": e.name},
+    )
     commit(db)
     return named(e)
 
 
 @router.put("/environments/{env_id}")
-def rename_environment(env_id: str, body: Named, db: Session = Depends(get_db)):
-    e = found(db, Environment, env_id)
+def rename_environment(
+    env_id: str,
+    body: Named,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    e, project_id = require_env_permission(db, actor, env_id, "project:write")
     e.name = body.name
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="environment.update",
+        resource_type="environment",
+        resource_id=e.id,
+        project_id=project_id,
+        details={"name": e.name},
+    )
     commit(db)
     return named(e)
 
 
 @router.delete("/environments/{env_id}", status_code=204)
-def delete_environment(env_id: str, db: Session = Depends(get_db)):
-    e = found(db, Environment, env_id)
+def delete_environment(
+    env_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    e, project_id = require_env_permission(db, actor, env_id, "project:write")
+    env_name = e.name
     for t in db.scalars(select(Twin).where(Twin.environment_id == env_id)):
         db.add(Outbox(twin_id=t.id, revision=t.revision + 1))
     db.delete(e)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="environment.delete",
+        resource_type="environment",
+        resource_id=env_id,
+        project_id=project_id,
+        details={"name": env_name},
+    )
     commit(db)
     return Response(status_code=204)
 
 
 @router.get("/environments/{env_id}/twins")
-def list_twins(env_id: str, db: Session = Depends(get_db)):
-    found(db, Environment, env_id)
+def list_twins(
+    env_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    require_env_permission(db, actor, env_id, "model:read")
     return [
         twin_view(t)
         for t in db.scalars(
@@ -131,8 +299,13 @@ def list_twins(env_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/environments/{env_id}/twins", status_code=201)
-def create_twin(env_id: str, body: Named, db: Session = Depends(get_db)):
-    found(db, Environment, env_id)
+def create_twin(
+    env_id: str,
+    body: Named,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    _, project_id = require_env_permission(db, actor, env_id, "model:write")
     t = Twin(environment_id=env_id, name=body.name)
     db.add(t)
     try:
@@ -141,22 +314,71 @@ def create_twin(env_id: str, body: Named, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=409, detail="Name already exists") from exc
     db.add(Outbox(twin_id=t.id, revision=0))
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="twin.create",
+        resource_type="twin",
+        resource_id=t.id,
+        project_id=project_id,
+        revision=0,
+        details={"name": t.name, "environment_id": env_id},
+    )
     commit(db)
     return twin_view(t)
 
 
 @router.put("/twins/{twin_id}")
-def rename_twin(twin_id: str, body: Named, db: Session = Depends(get_db)):
+def rename_twin(
+    twin_id: str,
+    body: Named,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
     t = found(db, Twin, twin_id, lock=True)
     t.name = body.name
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="twin.update",
+        resource_type="twin",
+        resource_id=t.id,
+        project_id=project_id,
+        revision=t.revision,
+        details={"name": t.name},
+    )
     commit(db)
     return twin_view(t)
 
 
 @router.delete("/twins/{twin_id}", status_code=204)
-def delete_twin(twin_id: str, db: Session = Depends(get_db)):
+def delete_twin(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
     t = found(db, Twin, twin_id, lock=True)
+    twin_name = t.name
+    rev = t.revision
     db.add(Outbox(twin_id=twin_id, revision=t.revision + 1))
     db.delete(t)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="twin.delete",
+        resource_type="twin",
+        resource_id=twin_id,
+        project_id=project_id,
+        revision=rev,
+        details={"name": twin_name},
+    )
     commit(db)
     return Response(status_code=204)

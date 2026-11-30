@@ -38,7 +38,6 @@ def process_one(drv) -> bool:
             }
             for t in db.scalars(select(ComponentType))
         }
-        # Events carry no snapshots. A delayed event projects the latest committed revision.
         project(drv, event.twin_id, read_model(db, twin.id) if twin else None, type_meta=type_meta)
         if twin:
             latest_assessment = db.scalar(
@@ -84,7 +83,7 @@ def main() -> None:
                     if not process_one(drv):
                         time.sleep(1.5)
         except Exception:
-            log.exception("Graph projection failed. Retrying in 5 seconds.")
+            log.exception("Graph projection failed; retrying in 5 seconds")
             time.sleep(5)
 
 

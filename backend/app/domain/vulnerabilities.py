@@ -516,7 +516,7 @@ PRODUCT_CATALOG: dict[str, dict[str, Any]] = {
     },
 }
 
-# Generic blocks include category CVEs only when inherit_category_cves is enabled.
+# Basic generic blocks: 0 CVEs by default; when inherit_category_cves=True, inherit typical class CVEs
 BASIC_CLASS_CVE_MAP: dict[str, list[str]] = {
     "firewall_basic": ["firewall", "fortigate", "paloalto_panos", "pfsense", "cisco_asa"],
     "waf_basic": ["waf", "citrix_netscaler", "f5_bigip"],
@@ -1105,7 +1105,7 @@ CURATED_VULNERABILITIES: list[dict[str, Any]] = [
     {
         "cve_id": "CVE-2023-4911",
         "sources": ["NVD", "CISA_KEV", "OSV"],
-        "title": "glibc ld.so Buffer Overflow (Looney Tunables – Ubuntu/Debian Legacy)",
+        "title": "glibc ld.so Buffer Overflow (Looney Tunables — Ubuntu/Debian Legacy)",
         "description": "Lokalna eskalacja uprawnień do roota poprzez przepełnienie bufora w dynamicznym linkerze glibc (GLIBC_TUNABLES) na niezałatanych dystrybucjach Linux.",
         "product_key": "ubuntu",
         "vendor": "GNU / Canonical",
@@ -2454,7 +2454,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "NO_AUTH",
                 "CRITICAL",
                 "Brak wymaganego uwierzytelniania",
-                f"{node.name} dopuszcza połączenia bez uwierzytelniania – trywialne przejęcie sesji lub danych.",
+                f"{node.name} dopuszcza połączenia bez uwierzytelniania — trywialne przejęcie sesji lub danych.",
                 0.40,
                 ["auth_bypass", "data_exfiltration"],
             )
@@ -2465,7 +2465,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "NO_TLS",
                 "HIGH",
                 "Brak szyfrowania transmisji (TLS)",
-                f"Ruch do {node.name} odbywa się otwartym tekstem – ryzyko podsłuchu poświadczeń i MITM.",
+                f"Ruch do {node.name} odbywa się otwartym tekstem — ryzyko podsłuchu poświadczeń i MITM.",
                 0.22,
                 ["data_exfiltration", "auth_bypass"],
             )
@@ -2487,7 +2487,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "NO_MFA",
                 "MEDIUM",
                 "Brak uwierzytelniania wieloskładnikowego (MFA)",
-                f"{node.name} nie wymusza MFA – zwiększone ryzyko przejęcia kont i ruchu bocznego.",
+                f"{node.name} nie wymusza MFA — zwiększone ryzyko przejęcia kont i ruchu bocznego.",
                 0.15,
                 ["auth_bypass"],
             )
@@ -2498,7 +2498,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "NO_ENCRYPTION_AT_REST",
                 "HIGH",
                 "Brak szyfrowania danych w spoczynku (Encryption at Rest)",
-                f"Dane na {node.name} są niezaszyfrowane – przejęcie wolumenu/kopii oznacza natychmiastowy pełny wyciek.",
+                f"Dane na {node.name} są niezaszyfrowane — przejęcie wolumenu/kopii oznacza natychmiastowy pełny wyciek.",
                 0.15,
                 ["data_exfiltration"],
             )
@@ -2531,7 +2531,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "NO_BACKUP",
                 "HIGH",
                 "Brak kopii zapasowych bazy danych",
-                f"{node.name} nie ma aktywnego backupu ani relacji BACKED_UP_BY – wysokie ryzyko trwałej utraty danych przy ransomware lub awarii.",
+                f"{node.name} nie ma aktywnego backupu ani relacji BACKED_UP_BY — wysokie ryzyko trwałej utraty danych przy ransomware lub awarii.",
                 0.12,
                 ["dos"],
             )
@@ -2542,7 +2542,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "NO_MONITORING",
                 "MEDIUM",
                 "Brak monitoringu bezpieczeństwa / SIEM",
-                f"{node.name} nie jest objęty relacją MONITORED_BY ani SIEM – wydłużony czas wykrycia włamania (dwell time).",
+                f"{node.name} nie jest objęty relacją MONITORED_BY ani SIEM — wydłużony czas wykrycia włamania (dwell time).",
                 0.10,
                 ["data_exfiltration"],
             )
@@ -2572,7 +2572,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                         "BP_EXPOSED_MGMT_PLUGIN",
                         "HIGH",
                         "Włączony Management UI Plugin (:15672) na eksponowanym brokerze",
-                        f"{node.name} ma aktywny plugin Management UI przy ekspozycji publicznej bez WAF – dodatkowy wektor brute-force/DoS.",
+                        f"{node.name} ma aktywny plugin Management UI przy ekspozycji publicznej bez WAF — dodatkowy wektor brute-force/DoS.",
                         0.24,
                         ["auth_bypass", "dos"],
                     )
@@ -2588,7 +2588,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                     "BP_DEFAULT_GUEST_USER",
                     "CRITICAL",
                     "Aktywne domyślne konto guest/guest w Blueprincie",
-                    f"Wewnątrz {node.name} włączono domyślne konto guest – krytyczne ryzyko nieautoryzowanego dostępu do kolejek.",
+                    f"Wewnątrz {node.name} włączono domyślne konto guest — krytyczne ryzyko nieautoryzowanego dostępu do kolejek.",
                     0.42,
                     ["auth_bypass", "data_exfiltration"],
                 )
@@ -2598,7 +2598,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                     "BP_SHARED_VHOST_LATERAL",
                     "MEDIUM",
                     "Brak ścisłej izolacji vhostów / przestrzeni nazw",
-                    f"Wewnątrz {node.name} wyłączono izolację vhostów – skompromitowany producent może odczytywać lub zatruwać kolejki innych usług.",
+                    f"Wewnątrz {node.name} wyłączono izolację vhostów — skompromitowany producent może odczytywać lub zatruwać kolejki innych usług.",
                     0.18,
                     ["data_exfiltration", "auth_bypass"],
                 )
@@ -2610,7 +2610,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "PRIVILEGED_CONTAINER",
                 "CRITICAL",
                 "Kontener uprzywilejowany (privileged=true)",
-                f"Zasób wewnętrzny {node.name} działa w trybie privileged – trywialna ucieczka do węzła hosta / klastra.",
+                f"Zasób wewnętrzny {node.name} działa w trybie privileged — trywialna ucieczka do węzła hosta / klastra.",
                 0.42,
                 ["privilege_escalation", "rce"],
             )
@@ -2620,7 +2620,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "HOST_NETWORK_EXPOSURE",
                 "HIGH",
                 "Współdzielona sieć hosta (hostNetwork=true)",
-                f"{node.name} korzysta z sieci hosta – ominięcie izolacji NetworkPolicy i dostęp do lokalnych usług węzła.",
+                f"{node.name} korzysta z sieci hosta — ominięcie izolacji NetworkPolicy i dostęp do lokalnych usług węzła.",
                 0.28,
                 ["privilege_escalation", "auth_bypass"],
             )
@@ -2630,7 +2630,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "CONTAINER_RUN_AS_ROOT",
                 "MEDIUM",
                 "Kontener uruchamiany jako root (run_as_non_root=false)",
-                f"{node.name} nie wymusza użytkownika non-root – zwiększone ryzyko eskalacji po RCE.",
+                f"{node.name} nie wymusza użytkownika non-root — zwiększone ryzyko eskalacji po RCE.",
                 0.18,
                 ["privilege_escalation"],
             )
@@ -2640,7 +2640,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "K8S_NO_NETWORK_POLICY",
                 "MEDIUM",
                 "Brak izolacji NetworkPolicy w przestrzeni nazw",
-                f"Namespace {node.name} nie wymusza NetworkPolicy – swobodny ruch boczny między podami.",
+                f"Namespace {node.name} nie wymusza NetworkPolicy — swobodny ruch boczny między podami.",
                 0.18,
                 ["data_exfiltration", "auth_bypass"],
             )
@@ -2650,7 +2650,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "DB_SUPERUSER_LOGIN",
                 "HIGH",
                 "Rola bazodanowa z uprawnieniami SUPERUSER i logowaniem",
-                f"Rola {node.name} posiada pełne uprawnienia SUPERUSER – kompromitacja aplikacji daje pełną kontrolę nad serwerem DB.",
+                f"Rola {node.name} posiada pełne uprawnienia SUPERUSER — kompromitacja aplikacji daje pełną kontrolę nad serwerem DB.",
                 0.34,
                 ["privilege_escalation", "data_exfiltration"],
             )
@@ -2660,7 +2660,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "DB_ROLE_NO_SSL",
                 "HIGH",
                 "Rola DB dopuszcza połączenia bez SSL/TLS",
-                f"Rola {node.name} nie wymusza szyfrowania SSL/TLS – ryzyko podsłuchu poświadczeń.",
+                f"Rola {node.name} nie wymusza szyfrowania SSL/TLS — ryzyko podsłuchu poświadczeń.",
                 0.22,
                 ["auth_bypass", "data_exfiltration"],
             )
@@ -2670,7 +2670,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "ARTIFACT_ANONYMOUS_ACCESS",
                 "HIGH",
                 "Włączony anonimowy dostęp do repozytorium artefaktów",
-                f"Repozytorium {node.name} dopuszcza nieautoryzowany dostęp (anonymous_access=true) – ryzyko wycieku pakietów/obrazów.",
+                f"Repozytorium {node.name} dopuszcza nieautoryzowany dostęp (anonymous_access=true) — ryzyko wycieku pakietów/obrazów.",
                 0.28,
                 ["auth_bypass", "data_exfiltration"],
             )
@@ -2680,7 +2680,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "ARTIFACT_NO_VULN_SCAN",
                 "MEDIUM",
                 "Wyłączone skanowanie bezpieczeństwa artefaktów (Xray / SCA)",
-                f"Repozytorium {node.name} nie skanuje paczek pod kątem podatności – ryzyko ataku supply-chain.",
+                f"Repozytorium {node.name} nie skanuje paczek pod kątem podatności — ryzyko ataku supply-chain.",
                 0.20,
                 ["rce", "supply_chain"],
             )
@@ -2690,7 +2690,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "UPSTREAM_NO_TLS_VERIFY",
                 "HIGH",
                 "Wyłączona weryfikacja certyfikatu TLS dla upstream",
-                f"Zdalne repozytorium {node.name} nie weryfikuje certyfikatu TLS – podatność na MITM i zatrucie paczek.",
+                f"Zdalne repozytorium {node.name} nie weryfikuje certyfikatu TLS — podatność na MITM i zatrucie paczek.",
                 0.26,
                 ["rce", "auth_bypass"],
             )
@@ -2700,7 +2700,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "BP_DEFAULT_GUEST_USER",
                 "CRITICAL",
                 "Aktywne domyślne konto guest/guest",
-                f"Polityka {node.name} dopuszcza domyślne konto guest – krytyczne ryzyko nieautoryzowanego dostępu do brokera.",
+                f"Polityka {node.name} dopuszcza domyślne konto guest — krytyczne ryzyko nieautoryzowanego dostępu do brokera.",
                 0.42,
                 ["auth_bypass", "data_exfiltration"],
             )
@@ -2710,7 +2710,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "BP_SHARED_VHOST_LATERAL",
                 "MEDIUM",
                 "Brak ścisłej izolacji vhosta",
-                f"Virtual Host {node.name} ma wyłączoną izolację uprawnień – ryzyko ruchu bocznego między usługami.",
+                f"Virtual Host {node.name} ma wyłączoną izolację uprawnień — ryzyko ruchu bocznego między usługami.",
                 0.18,
                 ["data_exfiltration", "auth_bypass"],
             )
@@ -2720,7 +2720,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                 "BP_CLASSIC_QUEUE_NO_DLX",
                 "MEDIUM",
                 "Kolejka classic bez Dead-Letter Exchange (DLX)",
-                f"Kolejka {node.name} używa typu classic bez DLX – ryzyko trwałej utraty wiadomości przy awarii lub odrzuceniu.",
+                f"Kolejka {node.name} używa typu classic bez DLX — ryzyko trwałej utraty wiadomości przy awarii lub odrzuceniu.",
                 0.12,
                 ["dos"],
             )
@@ -2739,7 +2739,7 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
                     spec["code"],
                     spec["severity"],
                     spec["title"],
-                    f"{spec['detail']} [Źródło: {spec['source_ref']}] – Naprawa: {spec['remediation']}",
+                    f"{spec['detail']} [Źródło: {spec['source_ref']}] — Naprawa: {spec['remediation']}",
                     float(spec["exploit_bonus"]),
                     list(spec["impact_types"]),
                 )

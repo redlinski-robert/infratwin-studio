@@ -1,4 +1,4 @@
-# Klocki bazowe (generyczne) – bez domyślnych vendor-CVE, z opcją dziedziczenia typowych podatności klasy
+# Klocki bazowe (generyczne) — bez domyślnych vendor-CVE, z opcją dziedziczenia typowych podatności klasy
 - key: firewall_basic
   version: 1
   label: Firewall (Basic)

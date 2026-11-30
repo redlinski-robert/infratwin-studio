@@ -560,7 +560,7 @@ export function getComponentPorts(
       position: POS_FROM_STR[cp.position] ?? Position.Bottom,
       label: cp.label,
       color: cp.color || (cp.type === 'target' ? '#38bdf8' : '#34d399'),
-      hint: `${dirLabel} – własne gniazdo: ${cp.label}${
+      hint: `${dirLabel} — własne gniazdo: ${cp.label}${
         cp.preferredRelTypes?.length ? ` (${cp.preferredRelTypes.join(', ')})` : ''
       }`,
       preferredRelTypes: cp.preferredRelTypes ?? [],

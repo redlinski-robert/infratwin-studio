@@ -909,7 +909,7 @@ def _build_non_destructive_diff(
                     "discovered_display": _fmt_val(new_val),
                     "payload": {k: new_val},
                     "default_selected": False,
-                    "impact_note": "Zaznacz to pole, aby użyć wartości z odczytu.",
+                    "impact_note": "Pole ma już wartość — domyślnie zostaje obecna; zaznacz, aby nadpisać.",
                 }
             )
 
@@ -953,11 +953,11 @@ def _build_non_destructive_diff(
                     "discovered_display": disc_desc,
                     "payload": {**existing, "version": sub.get("version"), "patch_level": sub.get("patch_level"), "enabled": sub.get("enabled", True)},
                     "default_selected": False,
-                    "impact_note": "Zgodne z systemem." if same else "Różna wersja/stan w systemie – zaznacz, aby zaktualizować podkomponent.",
+                    "impact_note": "Zgodne z systemem." if same else "Różna wersja/stan w systemie — zaznacz, aby zaktualizować podkomponent.",
                 }
             )
 
-    # 3. Logical objects (groups/vhosts, nodes, wires, variables) – strictly additive / opt-in conflict
+    # 3. Logical objects (groups/vhosts, nodes, wires, variables) — strictly additive / opt-in conflict
     if disc_bp and isinstance(disc_bp, dict):
         cur_groups = set((cur_bp or {}).get("groups") or [])
         for g in disc_bp.get("groups") or []:
@@ -1033,7 +1033,7 @@ def _build_non_destructive_diff(
                         "discovered_display": cfg_str or str(dn.get("kind")),
                         "payload": {**ex, "config": dn.get("config") or {}},
                         "default_selected": False,
-                        "impact_note": "Konfiguracja zgodna." if same else "Inne parametry obiektu w systemie – zaznacz, aby zaktualizować.",
+                        "impact_note": "Konfiguracja zgodna." if same else "Inne parametry obiektu w systemie — zaznacz, aby zaktualizować.",
                     }
                 )
 
@@ -1101,7 +1101,7 @@ def _build_non_destructive_diff(
                         "discovered_display": _fmt_val(dv.get("value")),
                         "payload": {**ex_v, "value": dv.get("value")},
                         "default_selected": False,
-                        "impact_note": "Różna wartość w systemie – zaznacz, aby zaktualizować.",
+                        "impact_note": "Różna wartość w systemie — zaznacz, aby zaktualizować.",
                     }
                 )
 
@@ -1148,7 +1148,7 @@ def _build_non_destructive_diff(
                         "discovered_display": d_str,
                         "payload": {**dc, "id": ex.get("id", dc.get("id")), "properties": {**ex_props, **d_props}},
                         "default_selected": False,
-                        "impact_note": "Zgodne z systemem." if same else "Różna konfiguracja zasobu wewnętrznego – zaznacz, aby zaktualizować.",
+                        "impact_note": "Zgodne z systemem." if same else "Różna konfiguracja zasobu wewnętrznego — zaznacz, aby zaktualizować.",
                     }
                 )
 

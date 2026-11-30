@@ -1,80 +1,77 @@
-# InfraTwin Studio
+# InfraTwin Studio · 0.2
 
-InfraTwin Studio to narzędzie dla administratorów i zespołów DevOps do modelowania infrastruktury IT. Zbuduj model w przeglądarce, porównaj warianty i sprawdź, które usługi odczują awarię zasobu.
+**Design-first digital infrastructure modelling & analysis platform.** Modularna platforma do projektowania, parametryzowania i analizy modeli infrastruktury IT, przygotowana jako fundament cyfrowych bliźniaków, symulacji oraz optymalizacji techniczno-ekonomicznej.
 
-## Co można zrobić
+## Główne możliwości
 
-- Modelować hosty, VM, sieci, usługi i ich zależności. Projekty zawierają środowiska i wersjonowane warianty.
-- Importować hosty z Ansible, VM i LXC z Proxmox VE oraz topologię RabbitMQ. Podgląd pokazuje zmiany przed zastosowaniem. Kolejki i exchange’e są dostępne w topologii brokera.
-- Sprawdzać alokację CPU i RAM, deklarowane koszty, wzrost danych oraz ryzyka, takie jak brak kopii zapasowej lub pojedynczy punkt awarii.
-- Porównywać warianty, zapisywać migawki i przenosić modele jako JSON lub YAML.
-- Korzystać z Bazy manuali i opcjonalnego Asystenta AI. Wbudowany tryb asystenta działa bez klucza API.
+- **Hierarchia i warianty:** Projekty → Środowiska (`DEV`, `TEST`, `PROD`) → Modele (`Digital Twin`) z kontrolą konfliktów zapisu (`expected_revision`), klonowaniem wariantów i niezmiennymi snapshotami.
+- **Rozszerzalny Component Registry:** ponad 35 wbudowanych typów komponentów + zewnętrzne definicje YAML ([backend/registry/components/observability.yaml](backend/registry/components/observability.yaml)) + rejestracja własnych typów JSON Schema z poziomu interfejsu.
+- **InfraTwin Studio (React + React Flow):**
+  - Ciemny interfejs w stylu edytorów nodowych (katalog po lewej, graf pośrodku, inspektor profili po prawej).
+  - Customowe karty komponentów z paskami utylizacji CPU/RAM, kosztami i znacznikami ostrzeżeń.
+  - **Zagnieżdżanie hostów (Host Nesting):** przełącznik „Grupy hostów” automatycznie grupuje komponenty wewnątrz dostawców zasobów (`HOSTED_ON`), obsługując również wielopoziomowe zagnieżdżenie (np. serwer fizyczny → VM → baza danych).
+  - **Auto-layout** warstwowy oraz ukrywanie krawędzi `HOSTED_ON`.
+  - **Dynamiczne formularze pogrupowane w profile:** Tożsamość, Zasoby, Konfiguracja, Obciążenie, Sieć, Dostępność, Bezpieczeństwo, Ekonomia, Biznes.
+- **Analiza architektury:** pojemność korzeniowa vs alokacje hostów, wykorzystanie %, roczny TCO (12 mies. OPEX + CAPEX), struktura kosztów wg kategorii, **prognoza przyrostu danych (6/12 mies.) i czas do zapełnienia dysku**, wykrywanie **SPOF**, brakujących backupów i konfliktów portów.
+- **PostgreSQL + Neo4j (Transactional Outbox):** PostgreSQL stanowi źródło prawdy, a osobny `graph-worker` asynchronicznie projektuje graf do Neo4j. Wbudowany **Inspektor Neo4j & Blast Radius** podświetla na grafie łańcuchy zależności i wpływ awarii.
+- **Import / Eksport JSON i YAML**, porównywanie wariantów/snapshotów (**Diff**) oraz gotowe szablony architektur (`Modułowa aplikacja Web`, `Simple 3-Tier Web App`, `HA Enterprise Multi-Host Cluster`, `Microservices Kubernetes`, `Zero-Trust DMZ`, `Corporate On-Prem AD`, `AI RAG Platform`).
 
-## Szybki start
+## Architektura
 
-Potrzebujesz Git i [Docker Compose](https://docs.docker.com/compose/install/). Na Windowsie i macOS wystarczy Docker Desktop z uruchomionym silnikiem.
-
-```sh
-git clone https://github.com/redlinski-robert/infratwin-studio.git
-cd infratwin-studio
+```
+infratwin/
+├── backend/
+│   ├── app/
+│   │   ├── api/v1/          # Routery REST (hierarchy, registry, models, analysis, graph, templates, health)
+│   │   ├── core/            # Konfiguracja
+│   │   ├── domain/          # Schematy Pydantic, walidacja, analiza, diff, serializacja YAML, repozytorium
+│   │   ├── persistence/     # SQLAlchemy (PostgreSQL) + driver/zapytania Neo4j
+│   │   ├── registry/        # Loader katalogu komponentów i relacji (YAML + builtin)
+│   │   ├── workers/         # Transactional Outbox worker + rebuild_graph
+│   │   └── main.py
+│   ├── registry/components/ # Zewnętrzne definicje typów YAML
+│   ├── templates/           # Gotowe szablony architektur
+│   ├── migrations/          # Migracje Alembic
+│   └── tests/               # Testy integracyjne Pytest
+├── frontend/
+│   └── src/
+│       ├── api/             # Klient REST TypeScript
+│       ├── components/      # HeaderBar, HierarchyBar, ComponentCatalog, GraphCanvas, InfraNode, HostGroupNode, PropertiesPanel, AnalysisModal, DiffModal, TemplatesModal, GraphExplorerModal
+│       ├── types/           # Kontrakty TypeScript
+│       ├── utils/           # Auto-layout, Host Grouping, formatowanie
+│       └── styles/          # Motyw dark IDE/Blueprint
+├── examples/                # Przykładowe modele (JSON i YAML)
+├── docs/                    # ARCHITECTURE.md, DATA_MODEL.md
+└── compose.yaml
 ```
 
-Skopiuj plik `.env.example` do `.env`.
+## Uruchomienie (Docker Compose)
 
-```sh
-cp .env.example .env
+1. Skopiuj `.env.example` do `.env` (i ustaw własne hasła alfanumeryczne):
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+2. Zbuduj i uruchom stos:
+   ```powershell
+   docker compose up -d --build
+   docker compose ps
+   ```
+3. Adresy lokalne:
+   - **InfraTwin Studio:** http://localhost:8080
+   - **Swagger API:** http://localhost:8080/docs
+   - **OpenAPI JSON:** http://localhost:8080/openapi.json
+   - **Healthcheck:** http://localhost:8080/health/ready
+
+## Uruchomienie testów backendu w Dockerze
+
+```powershell
+docker compose run --rm api sh -c "pip install -q pytest httpx && pytest -q"
 ```
 
-W PowerShellu użyj `Copy-Item .env.example .env`. W pliku `.env` ustaw dwa różne hasła, `POSTGRES_PASSWORD` i `NEO4J_PASSWORD`. Użyj co najmniej 16 losowych liter i cyfr. Zapisz plik i uruchom aplikację.
+## Odbudowa projekcji Neo4j
 
-```sh
-docker compose up --build -d --wait
+```powershell
+docker compose stop graph-worker
+docker compose run --rm api python -m app.rebuild_graph
+docker compose start graph-worker
 ```
-
-- [InfraTwin Studio](http://localhost:8080/)
-- [Swagger UI](http://localhost:8080/docs)
-- [Stan API](http://localhost:8080/health/ready)
-
-Na pierwszy raz wybierz szablon **Modułowa aplikacja Web** lub wczytaj [przykładowy model JSON](examples/modular-web-app.json). W sekcji **Model i analizy** otwórz **Analiza modelu**. Po zapisaniu sprawdź **Zależności modelu** i wybierz zasób, którego wpływ awarii chcesz zobaczyć.
-
-Gdy port `8080` jest zajęty, zmień `INFRATWIN_PORT` w `.env`. `docker compose ps` pokazuje stan usług, a `docker compose logs api graph-worker` ich logi. `docker compose down` zatrzymuje środowisko i zachowuje bazy w wolumenach Dockera.
-
-## Test w infrastrukturze
-
-Compose udostępnia interfejs na `127.0.0.1` hosta. Obraz frontendu zawiera Caddy, który podaje pliki interfejsu i przekazuje żądania do API. PostgreSQL i Neo4j są dostępne wewnątrz sieci Compose.
-
-Na zdalnym hoście testowym zostaw powiązanie z `127.0.0.1` i użyj tunelu SSH. Zastąp `user@lab-host` adresem swojego hosta, a potem otwórz `http://localhost:8080/` na laptopie.
-
-```sh
-ssh -N -L 8080:127.0.0.1:8080 user@lab-host
-```
-
-InfraTwin jest przeznaczony do lokalnych i odizolowanych testów. API nie wymaga logowania. Dostęp zespołowy wymaga ograniczenia dostępu do usługi i uwierzytelnienia przed API.
-
-## Rozwój i testy
-
-Testy API używają tymczasowej bazy SQLite. W katalogu `backend` uruchom je w środowisku wirtualnym Python 3.12.
-
-```sh
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-```
-
-W katalogu `frontend` użyj Node.js 22.
-
-```sh
-npm ci
-npm run build
-```
-
-PostgreSQL przechowuje modele, migawki i rewizje. `graph-worker` synchronizuje graf zależności z Neo4j. API działa na FastAPI, a interfejs korzysta z React i React Flow. Definicje typów i reguł są w `backend/registry`, szablony w `backend/templates`.
-
-- [Architektura](docs/ARCHITECTURE.md)
-- [Model danych i API](docs/DATA_MODEL.md)
-- [Scenariusze testowe](docs/TEST_SCENARIOS.md)
-
-Jeśli zgłaszasz błąd lub wysyłasz pull request, dołącz kroki odtworzenia i mały model z przykładowymi danymi. Wyniki testów ułatwią sprawdzenie zmiany.
-
-## Licencja
-
-Kod i dokumentacja projektu są dostępne na licencji [Apache 2.0](LICENSE). Biblioteki i obrazy kontenerów mają własne licencje. [Informacja o prawach autorskich](NOTICE).

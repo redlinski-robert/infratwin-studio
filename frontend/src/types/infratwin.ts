@@ -1887,3 +1887,71 @@ export interface ApplyManualAiUpdates {
     note: string;
   }[];
 }
+
+// SEC-01: Access, RBAC, Encrypted Secrets Vault & Audit Log
+export type ProjectRole = 'admin' | 'architect' | 'devops' | 'security_analyst' | 'auditor' | 'viewer';
+
+export interface AccessActor {
+  id: string;
+  username: string;
+  display_name: string;
+  global_role: string;
+  is_admin: boolean;
+}
+
+export interface AccessStatus {
+  auth_mode: 'single_user' | 'rbac';
+  actor: AccessActor;
+  external_master_key_configured: boolean;
+  secret_count: number;
+  audit_count: number;
+  user_count: number;
+  roles: ProjectRole[];
+}
+
+export interface SecretMeta {
+  id: string;
+  secret_ref: string;
+  project_id: string | null;
+  name: string;
+  kind: 'proxmox_token' | 'rabbitmq_credentials' | 'ai_api_key' | 'generic';
+  description: string;
+  fingerprint: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  last_rotated_at: string | null;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  timestamp: string;
+  actor_id: string;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  project_id: string | null;
+  revision: number | null;
+  outcome: 'allowed' | 'denied' | 'error';
+  details: Record<string, unknown>;
+}
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  display_name: string;
+  global_role: 'admin' | 'member';
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ProjectMember {
+  project_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: ProjectRole;
+  created_at?: string;
+}

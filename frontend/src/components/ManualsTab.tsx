@@ -222,7 +222,6 @@ export function ManualsTab({ onManualsChanged }: ManualsTabProps) {
     setError('');
     setNotice('');
     try {
-      // Send the links shown in the preview so approval cannot trigger a second lookup.
       const result = await api.applyManualAiUpdates({ provider: bulkResult.provider, changes: approvedChanges });
       setBulkResult(result);
       setApprovedIds(new Set());

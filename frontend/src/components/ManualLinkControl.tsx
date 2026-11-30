@@ -72,7 +72,7 @@ export function ManualLinkControl({
     }
     const safe = sanitizeHttpUrl(trimmed);
     if (!safe) {
-      setErr('Nieprawidłowy lub niebezpieczny adres – wymagany poprawny link https:// lub http://');
+      setErr('Nieprawidłowy lub niebezpieczny adres — wymagany poprawny link https:// lub http://');
       return;
     }
     onChangeUrl(safe);
@@ -148,7 +148,7 @@ export function ManualLinkControl({
         </div>
       </div>
 
-      {/* Row 2: Dedicated action buttons – never occlude the documentation link */}
+      {/* Row 2: Dedicated action buttons — never occlude the documentation link */}
       <div className="manual-link-actions-bar">
         {effectiveUrl && (
           <a
@@ -169,7 +169,7 @@ export function ManualLinkControl({
             setErr('');
             setEditing((v) => !v);
           }}
-          title="Jeśli link nie działa lub chcesz użyć firmowego wiki – zmień go ręcznie"
+          title="Jeśli link nie działa lub chcesz użyć firmowego wiki — zmień go ręcznie"
         >
           <Edit3 size={11} /> Zmień
         </button>

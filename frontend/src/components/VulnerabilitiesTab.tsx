@@ -221,7 +221,7 @@ export function VulnerabilitiesTab({
         <div className="kpi-grid">
           <div className="kpi-card">
             <span>Podatności w bazie</span>
-            <strong>{data?.stats.total ?? '–'}</strong>
+            <strong>{data?.stats.total ?? '—'}</strong>
             <small>
               Krytyczne: {data?.stats.critical ?? 0} · Wysokie: {data?.stats.high ?? 0}
             </small>
@@ -255,7 +255,7 @@ export function VulnerabilitiesTab({
                   : 'text-crit'
               }
             >
-              {hasTwin ? `${modelMatch?.summary.security_posture_score ?? 100} / 100` : '–'}
+              {hasTwin ? `${modelMatch?.summary.security_posture_score ?? 100} / 100` : '—'}
             </strong>
             <small>Ocena odporności konfiguracji i wersji</small>
           </div>

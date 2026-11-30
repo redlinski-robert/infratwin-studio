@@ -162,7 +162,7 @@ export function getAiContextGuide(
     };
 
     const spec = presetPrompts[preset] ?? {
-      desc: 'W tej zakładce tworzysz wewnętrzne obiekty logiczne i połączenia między nimi – dokładnie tak, jak dane lub ruch przepływają wewnątrz tego komponentu.',
+      desc: 'W tej zakładce tworzysz wewnętrzne obiekty logiczne i połączenia między nimi — dokładnie tak, jak dane lub ruch przepływają wewnątrz tego komponentu.',
       prompts: [
         {
           label: '+ Moduł + Polityka dostępu',
@@ -175,7 +175,7 @@ export function getAiContextGuide(
       title: `Obiekty logiczne: ${compName}${grpLabel}`,
       badge: 'Tworzenie obiektów logicznych AI',
       summary: spec.desc,
-      tip: 'Napisz po polsku co utworzyć (np. nazwy kolejek, schematów, tras lub vhostów) albo kliknij gotowy przycisk poniżej – nowe obiekty i połączenia pojawią się od razu na tym grafie.',
+      tip: 'Napisz po polsku co utworzyć (np. nazwy kolejek, schematów, tras lub vhostów) albo kliknij gotowy przycisk poniżej — nowe obiekty i połączenia pojawią się od razu na tym grafie.',
       quickPrompts: spec.prompts,
     };
   }
@@ -200,7 +200,7 @@ export function getAiContextGuide(
         badge: 'Katalog CIS / OWASP',
         summary:
           'Lista realnych błędów konfiguracyjnych pochodzących z dokumentacji producentów oraz benchmarków CIS/OWASP (np. domyślne konto guest/guest w RabbitMQ, otwarty Docker socket, brak hasła w Redis).',
-        tip: 'Zaznacz błędy występujące w badanym środowisku – natychmiast zwiększą one ryzyko i otworzą nowe wektory w Symulacji ataków.',
+        tip: 'Zaznacz błędy występujące w badanym środowisku — natychmiast zwiększą one ryzyko i otworzą nowe wektory w Symulacji ataków.',
         quickPrompts: [
           { label: '+ Włącz błąd guest/guest', prompt: 'Włącz błąd guest/guest w RabbitMQ' },
           { label: 'Usuń wszystkie błędy (Hardening)', prompt: 'Utwardź całą infrastrukturę' },
@@ -225,7 +225,7 @@ export function getAiContextGuide(
         badge: 'Import nieinwazyjny',
         summary:
           'Pozwala pobrać realne dane z działającego środowiska (Ansible facts, API RabbitMQ, Kubernetes, Proxmox, Docker lub dowolne REST API) bez nadpisywania już uzupełnionych pól.',
-        tip: 'Po pobraniu otworzy się checklista różnic – sam decydujesz, które wykryte zmiany dodać do modelu, a istniejące ustawienia pozostają bezpieczne.',
+        tip: 'Po pobraniu otworzy się checklista różnic — sam decydujesz, które wykryte zmiany dodać do modelu, a istniejące ustawienia pozostają bezpieczne.',
         quickPrompts: [
           { label: 'Ustaw dane RODO', prompt: 'Ustaw 50000 rekordów RODO i włącz szyfrowanie' },
         ],
@@ -246,10 +246,10 @@ export function getAiContextGuide(
 
     case 'security_center':
       return {
-        title: 'Security Center – Threat Modeling (STRIDE)',
+        title: 'Security Center — Threat Modeling (STRIDE)',
         badge: 'Analiza zagrożeń, diagramy i raporty',
         summary:
-          'Analiza obejmuje komponenty, ich zasoby wewnętrzne, relacje, przepływy danych i granice zaufania. Gdy brakuje konfiguracji, wynik wskazuje, co sprawdzić.',
+          'Deterministyczny silnik Threat Modeling ocenia komponenty główne (C001), zasoby wewnętrzne blueprintów (C001.1), relacje, przepływy danych i granice zaufania (TB01). Brakujące dane konfiguracyjne są rygorystycznie oznaczane jako „Wymaga weryfikacji” zamiast automatycznego założenia braku zabezpieczenia.',
         tip: 'Możesz przełączać 5 widoków numerowanych diagramów (Threat Map, Risk Heatmap, DFD, Attack Path, Security Controls Map) bez modyfikowania modelu, porównywać rewizje oraz testować wpływ wdrożenia zabezpieczeń w symulatorze What-If.',
         quickPrompts: [
           { label: 'Utwardź całą infrastrukturę', prompt: 'Utwardź całą infrastrukturę' },
@@ -289,7 +289,7 @@ export function getAiContextGuide(
         badge: 'Ścieżki ataku i straty',
         summary:
           'Symuluje realne scenariusze (ransomware, wyciek danych APT, atak oportunistyczny, insider) startując z wybranych punktów wejścia i licząc ścieżkę propagacji, wyciek rekordów oraz szacowane kary RODO/NIS2/DORA.',
-        tip: 'Zwróć uwagę na ikony „?” przy czasie wykrycia i przestoju – tłumaczą wpływ parametrów na pewność estymacji. Możesz poprosić mnie o dodanie WAF, MFA lub usunięcie błędów konfiguracyjnych, a potem porównać wynik!',
+        tip: 'Zwróć uwagę na ikony „?” przy czasie wykrycia i przestoju — tłumaczą wpływ parametrów na pewność estymacji. Możesz poprosić mnie o dodanie WAF, MFA lub usunięcie błędów konfiguracyjnych, a potem porównać wynik!',
         quickPrompts: [
           { label: 'Utwardź infrastrukturę (TLS + MFA)', prompt: 'Utwardź całą infrastrukturę' },
           { label: '+ Dodaj SIEM (Wazuh)', prompt: 'Dodaj Wazuh i podepnij do FastAPI' },
@@ -327,7 +327,7 @@ export function getAiContextGuide(
         title: 'Globalny Import / Eksport IaC',
         badge: 'Docker Compose · K8s · Terraform',
         summary:
-          'Pozwala wkleić plik `docker-compose.yml` (razem z sieciami, wolumenami i zmiennymi środowiskowymi), manifesty Kubernetes YAML lub kod Terraform HCL, aby automatycznie zbudować graf – albo wyeksportować cały model do kodu.',
+          'Pozwala wkleić plik `docker-compose.yml` (razem z sieciami, wolumenami i zmiennymi środowiskowymi), manifesty Kubernetes YAML lub kod Terraform HCL, aby automatycznie zbudować graf — albo wyeksportować cały model do kodu.',
         tip: 'Podczas importu możesz wybrać „Dołącz do bieżącego modelu”, aby bezpiecznie dodać usługi obok istniejącego grafu.',
         quickPrompts: [
           { label: '+ Stos web (WAF+Nginx+API+PG)', prompt: 'Dodaj WAF + Nginx + FastAPI + PostgreSQL 17.4' },
@@ -395,7 +395,7 @@ export function getAiContextGuide(
           : 'Tutaj budujesz cyfrowego bliźniaka swojej infrastruktury: dodajesz komponenty, łączysz je relacjami (np. ROUTES_TO, READS_WRITES, PROTECTED_BY) i konfigurujesz ich parametry.',
         tip: selectedComponent
           ? 'Spróbuj np. „Zmień pamięć na 32 GB RAM i 8 vCPU” albo otwórz na tym komponencie „Obiekty logiczne”, aby stworzyć kolejki, schematy lub trasy.'
-          : 'Opisz poniżej co mam zbudować (np. „Dodaj WAF + Nginx + FastAPI + PostgreSQL 17.4”) albo kliknij dowolną zakładkę – automatycznie wyjaśnię, jak działa.',
+          : 'Opisz poniżej co mam zbudować (np. „Dodaj WAF + Nginx + FastAPI + PostgreSQL 17.4”) albo kliknij dowolną zakładkę — automatycznie wyjaśnię, jak działa.',
         quickPrompts: selectedComponent
           ? [
               { label: 'Zmień RAM na 32 GB / 8 vCPU', prompt: 'Zmień pamięć na 32 GB RAM i 8 vCPU' },

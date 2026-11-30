@@ -157,7 +157,7 @@ export function InventoryTab({
                   {matches.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(({ node, type, parent, source, address }) => (
                     <tr key={node.id}>
                       <td><button type="button" className="link-btn" onClick={() => onInspect(node.id)}>{node.name}</button></td>
-                      <td>{type}</td><td>{parent || '–'}</td><td>{address || '–'}</td><td>{source}</td>
+                      <td>{type}</td><td>{parent || '—'}</td><td>{address || '—'}</td><td>{source}</td>
                     </tr>
                   ))}
                 </tbody>

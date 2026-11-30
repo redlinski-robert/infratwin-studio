@@ -22,7 +22,7 @@ export function CostModelSelector({ value, onChange }: CostModelSelectorProps) {
           </span>
           <ModelHelpPopover
             title="Porównanie modeli obliczania strat i ryzyka"
-            summary="Pozwala przeliczyć ten sam incydent według 4 różnych metodyk finansowych – od ostrożnego rachunku księgowego po stress-test DORA/KNF. Wybrany model wpływa na wszystkie pozycje w Wyciągu kalkulacji strat."
+            summary="Pozwala przeliczyć ten sam incydent według 4 różnych metodyk finansowych — od ostrożnego rachunku księgowego po stress-test DORA/KNF. Wybrany model wpływa na wszystkie pozycje w Wyciągu kalkulacji strat."
             modelMechanics={[
               'Ponemon / IBM (SLE): pełny rynkowy koszt jednego incydentu (100% wszystkich kategorii + kary oczekiwane).',
               'FAIR (Expected Loss): rozdziela straty pierwotne i wtórne, ważąc straty prawdopodobieństwem przełamania P oraz częstością strat wtórnych (55–85%).',
@@ -31,7 +31,7 @@ export function CostModelSelector({ value, onChange }: CostModelSelectorProps) {
             ]}
             accuracyFactors={[
               'Dla porównania ROI zabezpieczeń najlepiej użyć modelu FAIR lub Ponemon.',
-              'Model Konserwatywny pomaga oszacować rezerwę budżetową. Stress-Test pokazuje wyższe straty na potrzeby testu skrajnego i doboru polisy.',
+              'Dla rezerw budżetowych CFO wybierz model Konserwatywny; dla testów wytrzymałości i doboru polisy cyber — Stress-Test.',
             ]}
           />
         </span>
@@ -43,7 +43,7 @@ export function CostModelSelector({ value, onChange }: CostModelSelectorProps) {
       >
         {COST_MODEL_CATALOG.map((m) => (
           <option key={m.key} value={m.key}>
-            {m.shortName} – {m.badge}
+            {m.shortName} — {m.badge}
           </option>
         ))}
       </select>

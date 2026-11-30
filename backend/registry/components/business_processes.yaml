@@ -1,4 +1,4 @@
-# Typowe procesy biznesowe (warstwa Business) – z parametrami SLA, RTO/RPO, przychodów, zespołu i obciążenia
+# Typowe procesy biznesowe (warstwa Business) — z parametrami SLA, RTO/RPO, przychodów, zespołu i obciążenia
 - key: bp_ecommerce_sales
   version: 1
   label: Sprzedaż online / E-Commerce
@@ -17,7 +17,7 @@
       rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 5, x-unit: min, x-profile: business }
       max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 4, x-unit: h, x-profile: business }
       operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
-      peak_multiplier: { type: number, title: Mnożnik szczytu / sezonowości, minimum: 1, default: 2.5, x-profile: workload, description: Np. Black Friday, promocje – skaluje zapotrzebowanie na ruch i straty w szczycie }
+      peak_multiplier: { type: number, title: Mnożnik szczytu / sezonowości, minimum: 1, default: 2.5, x-profile: workload, description: Np. Black Friday, promocje — skaluje zapotrzebowanie na ruch i straty w szczycie }
       transactions_per_hour: { type: number, title: Transakcje / zamówienia na godzinę, minimum: 0, default: 1800, x-unit: tx/h, x-profile: workload }
       avg_record_kb: { type: number, title: Śr. rozmiar danych na transakcję, minimum: 0, default: 24, x-unit: KB, x-profile: workload }
       team_size_dependent: { type: integer, title: Zależny zespół (osoby), minimum: 0, default: 15, x-profile: business }

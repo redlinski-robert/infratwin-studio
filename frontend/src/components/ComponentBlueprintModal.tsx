@@ -687,7 +687,7 @@ export function ComponentBlueprintModal({
       name: 'Khepri (Raft Metadata Store)',
       version: '0.16',
       patch_level: 'up_to_date',
-      failure_note: 'Konsensus Raft – odporny na split-brain przy zachowaniu kworum.',
+      failure_note: 'Konsensus Raft — odporny na split-brain przy zachowaniu kworum.',
     });
   };
 
@@ -1182,7 +1182,7 @@ export function ComponentBlueprintModal({
                             >
                               {tpl.knownVersions.map((kv) => (
                                 <option key={kv.version} value={kv.version}>
-                                  {kv.version} ({kv.patch_level}){kv.note ? ` – ${kv.note}` : ''}
+                                  {kv.version} ({kv.patch_level}){kv.note ? ` — ${kv.note}` : ''}
                                 </option>
                               ))}
                               <option value="__custom__">Własna wersja ({selectedStackItem.version})</option>
@@ -2317,7 +2317,7 @@ export function ComponentBlueprintModal({
                 <div className="bp-cve-preview" style={{ marginTop: 'auto' }}>
                   <strong style={{ fontSize: 11.5 }}>Zasada nieniszczącego importu</strong>
                   <small className="muted-text">
-                    Elementy już istniejące w komponencie zostają domyślnie nietknięte. Po odczycie otworzy się okno z checklistą wszystkich wykrytych różnic – sam wybierzesz, które zmiany wprowadzić.
+                    Elementy już istniejące w komponencie zostają domyślnie nietknięte. Po odczycie otworzy się okno z checklistą wszystkich wykrytych różnic — sam wybierzesz, które zmiany wprowadzić.
                   </small>
                 </div>
               </aside>}
@@ -2531,7 +2531,7 @@ export function ComponentBlueprintModal({
             </div>
             {compileReport.diagnostics.length === 0 ? (
               <div className="bp-diag-ok">
-                <CheckCircle2 size={14} /> Kompilacja pomyślna – brak błędów stosu i obiektów logicznych.
+                <CheckCircle2 size={14} /> Kompilacja pomyślna — brak błędów stosu i obiektów logicznych.
               </div>
             ) : (
               <div className="bp-diag-list">

@@ -7,6 +7,7 @@ import {
   FileCode2,
   FolderOpen,
   GitCompare,
+  KeyRound,
   Save,
   Sparkles,
   Upload,
@@ -27,6 +28,7 @@ interface HeaderBarProps {
   onExportJson: () => void;
   onExportYaml: () => void;
   onOpenDiff: () => void;
+  onOpenAccessModal: () => void;
 }
 
 export function HeaderBar({
@@ -44,6 +46,7 @@ export function HeaderBar({
   onExportJson,
   onExportYaml,
   onOpenDiff,
+  onOpenAccessModal,
 }: HeaderBarProps) {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -135,6 +138,10 @@ export function HeaderBar({
 
         <button disabled={!canDiff || busy} onClick={onOpenDiff} title="Porównaj warianty, snapshoty lub całe środowiska (np. DEV vs PROD)">
           <GitCompare size={14} /> Porównaj
+        </button>
+
+        <button disabled={busy} onClick={onOpenAccessModal} title="Magazyn sekretów, Dziennik audytu i tryb dostępu RBAC (SEC-01)">
+          <KeyRound size={14} /> Sekrety i audyt
         </button>
       </div>
     </header>

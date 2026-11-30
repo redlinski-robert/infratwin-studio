@@ -127,11 +127,11 @@ def _display_properties(properties: dict, keys: list[str], fields: dict) -> str:
         spec = fields.get(key, {})
         label = "Stos wykonawczy" if key == "runtime_stack" else spec.get("title", key)
         unit = spec.get("x-unit")
-        display = str(value) if value is not None else "–"
+        display = str(value) if value is not None else "—"
         if unit and value is not None:
             display += f" {unit}"
         parts.append(f"{label} {display}")
-    return " · ".join(parts) or "–"
+    return " · ".join(parts) or "—"
 
 
 def preview_inventory(

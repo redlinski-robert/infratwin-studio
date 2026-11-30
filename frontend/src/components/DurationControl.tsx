@@ -74,7 +74,7 @@ export function DurationControl({
         <span className="label-with-help">
           <span>{label}</span>
           <ModelHelpPopover
-            title={`${label} – wpływ na estymację`}
+            title={`${label} — wpływ na estymację`}
             confidence={{ level: confidence.level, badgeText: confidence.badgeText }}
             summary={confidence.summary}
             modelMechanics={confidence.modelMechanics}

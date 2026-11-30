@@ -591,7 +591,7 @@ export function SecurityCenterTab({
     return (
       <div className="sec-empty-workspace">
         <Shield size={36} />
-        <h2>Security Center – Threat Modeling (STRIDE)</h2>
+        <h2>Security Center — Threat Modeling (STRIDE)</h2>
         <p>Wybierz lub utwórz projekt, środowisko i wariant modelu w pasku nawigacji, aby uruchomić analizę zagrożeń.</p>
       </div>
     );
@@ -607,7 +607,7 @@ export function SecurityCenterTab({
           <div className="sec-title-group">
             <ShieldCheck size={18} className="sec-accent-icon" />
             <div>
-              <h2>Security Center – Threat Modeling</h2>
+              <h2>Security Center — Threat Modeling</h2>
               <small>
                 Model: <b>{twinName}</b> (rew. {revision})
                 {catalog && ` · Katalog YAML v${catalog.catalog.version} (${catalog.threats.length} zagrożeń, ${catalog.controls.length} zabezpieczeń, ${catalog.rules.length} reguł)`}
@@ -810,7 +810,7 @@ export function SecurityCenterTab({
                 <select value={strideFilter} onChange={(e) => setStrideFilter(e.target.value)}>
                   <option value="ALL">STRIDE: Wszystkie</option>
                   {Object.entries(STRIDE_META).map(([k, v]) => (
-                    <option key={k} value={k}>{k} – {v.name}</option>
+                    <option key={k} value={k}>{k} — {v.name}</option>
                   ))}
                 </select>
                 <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -860,7 +860,7 @@ export function SecurityCenterTab({
                       <select value={mfThreatId} onChange={(e) => setMfThreatId(e.target.value)}>
                         {catalog.threats.map((t) => (
                           <option key={t.id} value={t.id}>
-                            [{t.stride_category}] {t.id} – {t.title}
+                            [{t.stride_category}] {t.id} — {t.title}
                           </option>
                         ))}
                       </select>
@@ -1074,12 +1074,12 @@ export function SecurityCenterTab({
                   {/* Missing Inputs Warning Box */}
                   {selectedFinding.missing_inputs.length > 0 && (
                     <div className="sec-callout-warn">
-                      <strong>Wymagana weryfikacja – brakujące dane wejściowe</strong>
-                      <p>Sprawdź, czy zabezpieczenie jest aktywne, i uzupełnij dane modelu.</p>
+                      <strong>Wymagana weryfikacja — brakujące dane wejściowe</strong>
+                      <p>Brak pola w modelu nie oznacza automatycznie braku zabezpieczenia. Zweryfikuj:</p>
                       <ul>
                         {selectedFinding.missing_inputs.map((m, idx) => (
                           <li key={idx}>
-                            <code>{m.field}</code> – {m.label || m.reason}
+                            <code>{m.field}</code> — {m.label || m.reason}
                           </li>
                         ))}
                       </ul>
@@ -1389,7 +1389,7 @@ export function SecurityCenterTab({
                     <select value={newCtrlId} onChange={(e) => setNewCtrlId(e.target.value)}>
                       {catalog.controls.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.id} – {c.title} ({c.layer})
+                          {c.id} — {c.title} ({c.layer})
                         </option>
                       ))}
                     </select>
@@ -1496,7 +1496,7 @@ export function SecurityCenterTab({
               <div className="sec-panel-card">
                 <h3><Sliders size={15} /> Symulator wdrożenia zabezpieczeń (What-If)</h3>
                 <p className="sec-muted">
-                  Wybierz hipotetyczne zabezpieczenia do przetestowania wpływu na ryzyko rezydualne i koszt wdrożenia (fundament optymalizacji cyberodporności – nie modyfikuje modelu).
+                  Wybierz hipotetyczne zabezpieczenia do przetestowania wpływu na ryzyko rezydualne i koszt wdrożenia (fundament optymalizacji cyberodporności — nie modyfikuje modelu).
                 </p>
                 <div className="sec-whatif-list">
                   {catalog.controls.slice(0, 12).map((c) => {
@@ -1512,7 +1512,7 @@ export function SecurityCenterTab({
                             )
                           }
                         />
-                        <span>{c.id} – {c.title} ({c.estimated_cost_pln} PLN)</span>
+                        <span>{c.id} — {c.title} ({c.estimated_cost_pln} PLN)</span>
                       </label>
                     );
                   })}
@@ -1703,7 +1703,7 @@ export function SecurityCenterTab({
               <div className="sec-form-grid">
                 <label className="sec-span-2">
                   Tytuł raportu (opcjonalny)
-                  <input type="text" value={repTitle} onChange={(e) => setRepTitle(e.target.value)} placeholder={`Raport Threat Modeling – ${twinName}`} />
+                  <input type="text" value={repTitle} onChange={(e) => setRepTitle(e.target.value)} placeholder={`Raport Threat Modeling — ${twinName}`} />
                 </label>
                 <label>
                   Format eksportu
@@ -1868,7 +1868,7 @@ export function SecurityCenterTab({
                   <label>
                     STRIDE
                     <select value={ctStride} onChange={(e) => setCtStride(e.target.value as StrideCategory)}>
-                      {Object.entries(STRIDE_META).map(([k, v]) => <option key={k} value={k}>{k} – {v.name}</option>)}
+                      {Object.entries(STRIDE_META).map(([k, v]) => <option key={k} value={k}>{k} — {v.name}</option>)}
                     </select>
                   </label>
                   <label className="sec-span-2">Tytuł<input value={ctTitle} onChange={(e) => setCtTitle(e.target.value)} /></label>

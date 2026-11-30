@@ -1,7 +1,8 @@
-"""Graph projection & dependency impact query endpoints."""
+"""Graph projection & dependency impact query endpoints (with SEC-01 RBAC enforcement)."""
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.api.v1.helpers import found
+from app.core.auth import Actor, get_current_actor, require_twin_permission
 from app.domain.repository import read_model
 from app.domain.validation import InvalidModel, compute_impact_from_model
 from app.persistence.db import get_db
@@ -11,15 +12,25 @@ router = APIRouter(prefix="/api/v1", tags=["graph"])
 
 
 @router.get("/twins/{twin_id}/graph")
-def get_projected_graph(twin_id: str, db: Session = Depends(get_db)):
+def get_projected_graph(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    require_twin_permission(db, actor, twin_id, "graph:read")
     t = found(db, Twin, twin_id, lock=True)
     if t.graph_revision != t.revision:
-        raise HTTPException(status_code=409, detail=f"Graf zależności oczekuje na aktualizację do rewizji {t.revision}.")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Graf zależności oczekuje na aktualizację do rewizji {t.revision}.",
+        )
     try:
         from app.persistence.neo4j_graph import read_graph
         result = read_graph(twin_id)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Graf zależności jest chwilowo niedostępny.") from exc
+        raise HTTPException(
+            status_code=503, detail="Graf zależności jest chwilowo niedostępny."
+        ) from exc
     return {"revision": t.graph_revision, **result}
 
 
@@ -29,9 +40,10 @@ def get_component_impact(
     component_id: str,
     max_depth: int = Query(default=6, ge=1, le=10),
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ):
     """Return upstream blast radius & downstream dependencies (prefers synced Neo4j, falls back to PostgreSQL)."""
-    t = found(db, Twin, twin_id)
+    t, _ = require_twin_permission(db, actor, twin_id, "graph:read")
     model = read_model(db, twin_id)
     if not any(c.id == component_id for c in model.components):
         raise HTTPException(status_code=404, detail="Component not found")

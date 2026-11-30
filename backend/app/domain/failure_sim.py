@@ -540,7 +540,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     exp = estimate_component_data_exposure(node, ctype.category, exposure_ratio=1.0)
                     comp_lost_records = exp["exposed_records"]
                     c_data_loss = round(max(exp["breach_cost_pln"], get_num(p, "data_size_gb", 0.0) * 350.0, 25_000.0) * cm["data_mult"], 2)
-                    backup_status = "BRAK sprawnego backupu – trwała utrata danych!"
+                    backup_status = "BRAK sprawnego backupu — trwała utrata danych!"
                     add_ledger(
                         "data_loss",
                         "Utrata danych (trwała)",
@@ -760,7 +760,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                 "component_id": direct_ids[0],
                 "component_name": nodes[direct_ids[0]].name,
                 "title": "Przeprowadzaj regularne testy DR / Failover / promocji replik (GameDays)",
-                "detail": f"Symulacja zakładała niesprawność mechanizmów: {', '.join(disabled_mechs)} – regularne ćwiczenia DR minimalizują to ryzyko.",
+                "detail": f"Symulacja zakładała niesprawność mechanizmów: {', '.join(disabled_mechs)} — regularne ćwiczenia DR minimalizują to ryzyko.",
             }
         )
 

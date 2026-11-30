@@ -1,5 +1,6 @@
 import { loadManualSourceOrder } from '../utils/manualSources';
 import type {
+  AccessStatus,
   AiAssistRequest,
   AiAssistResult,
   AiResolveManualRequest,
@@ -8,6 +9,7 @@ import type {
   ApplyManualAiUpdates,
   AttackSimulationRequest,
   AttackSimulationResult,
+  AuditLogEntry,
   BulkManualAiResolveResponse,
   ComponentSubtreeResponse,
   ComponentTypeDef,
@@ -37,11 +39,14 @@ import type {
   MisconfigurationUpdatePayload,
   ModelVulnerabilityMatchResponse,
   NamedEntity,
+  ProjectMember,
+  ProjectRole,
   ProjectedGraph,
   ProxmoxComparison,
   ProxmoxInventoryLink,
   ProxmoxObservation,
   RelationshipTypeDef,
+  SecretMeta,
   SecurityCatalogResponse,
   SecurityControlInstanceItem,
   SecurityDiffResponse,
@@ -56,6 +61,7 @@ import type {
   ThreatDiagramPayload,
   TrustBoundaryItem,
   TwinEntity,
+  UserAccount,
   VulnerabilityCreatePayload,
   VulnerabilityItem,
   VulnerabilityListResponse,
@@ -64,6 +70,33 @@ import type {
   WhatIfSimulationResponse,
 } from '../types/infratwin';
 
+const SESSION_TOKEN_KEY = 'infratwin_session_token';
+
+export function getStoredSessionToken(): string | null {
+  try {
+    return sessionStorage.getItem(SESSION_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSessionToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function authHeaders(withJson: boolean): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (withJson) headers['Content-Type'] = 'application/json';
+  const token = getStoredSessionToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
 function proxmoxObservationsPath(twinId: string, scopeId: string) {
   return `/discovery/twins/${encodeURIComponent(twinId)}/proxmox/${encodeURIComponent(scopeId)}/observations`;
 }
@@ -71,7 +104,7 @@ function proxmoxObservationsPath(twinId: string, scopeId: string) {
 async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch('/api/v1' + path, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: authHeaders(body !== undefined),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
@@ -93,7 +126,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 async function requestText(path: string, method = 'GET', body?: unknown): Promise<string> {
   const res = await fetch('/api/v1' + path, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: authHeaders(body !== undefined),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
@@ -424,4 +457,45 @@ export const api = {
   }) => request<BulkManualAiResolveResponse>('/manuals/bulk-ai-resolve', 'POST', { ...payload, source_order: loadManualSourceOrder() }),
   applyManualAiUpdates: (payload: ApplyManualAiUpdates) =>
     request<BulkManualAiResolveResponse>('/manuals/apply-ai-updates', 'POST', payload),
+
+  // SEC-01: Access, Auth, Secrets Vault, Audit Log & Secret-safe Export
+  exportModelJson: (twinId: string) => request<InfraModel>(`/twins/${twinId}/model/export-json`),
+  getAccessStatus: () => request<AccessStatus>('/access/status'),
+  login: (username: string, password: string) =>
+    request<{ access_token: string; token_type: string; expires_at: string; user: AccessStatus['actor'] }>(
+      '/auth/login',
+      'POST',
+      { username, password }
+    ),
+  logout: () => request<{ status: string }>('/auth/logout', 'POST'),
+  listUsers: () => request<UserAccount[]>('/auth/users'),
+  createUser: (payload: { username: string; display_name: string; password: string; global_role: 'admin' | 'member' }) =>
+    request<UserAccount>('/auth/users', 'POST', payload),
+  listProjectMembers: (projectId: string) =>
+    request<ProjectMember[]>(`/projects/${projectId}/members`),
+  upsertProjectMember: (projectId: string, userId: string, role: ProjectRole) =>
+    request<ProjectMember>(`/projects/${projectId}/members`, 'PUT', { user_id: userId, role }),
+  removeProjectMember: (projectId: string, userId: string) =>
+    request<void>(`/projects/${projectId}/members/${userId}`, 'DELETE'),
+  listSecrets: (projectId?: string) =>
+    request<SecretMeta[]>(projectId ? `/secrets?project_id=${encodeURIComponent(projectId)}` : '/secrets'),
+  createSecret: (payload: {
+    name: string;
+    kind: SecretMeta['kind'];
+    project_id: string | null;
+    description: string;
+    value: string;
+  }) => request<SecretMeta>('/secrets', 'POST', payload),
+  rotateSecret: (secretId: string, value: string, description?: string) =>
+    request<SecretMeta>(`/secrets/${secretId}/rotate`, 'PUT', { value, description }),
+  deleteSecret: (secretId: string) => request<void>(`/secrets/${secretId}`, 'DELETE'),
+  listAuditLogs: (params?: { project_id?: string; action?: string; outcome?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set('project_id', params.project_id);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.outcome) qs.set('outcome', params.outcome);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const qstr = qs.toString();
+    return request<AuditLogEntry[]>(`/audit-logs${qstr ? `?${qstr}` : ''}`);
+  },
 };
