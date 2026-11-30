@@ -62,6 +62,8 @@ infratwin/
    - **OpenAPI JSON:** http://localhost:8080/openapi.json
    - **Healthcheck:** http://localhost:8080/health/ready
 
+W trybie `rbac` ustaw `INFRATWIN_SECRETS_KEY` przed uruchomieniem aplikacji. Wpisy Vault wymagają klucza użytego do ich zaszyfrowania. Jeśli wcześniej używano domyślnego klucza deweloperskiego, przygotuj wartości ze źródła przed zmianą konfiguracji i dodaj je ponownie po ustawieniu własnego klucza. Schemat PostgreSQL tworzy usługa `migrate` za pomocą Alembic.
+
 ## Uruchomienie testów backendu w Dockerze
 
 ```powershell

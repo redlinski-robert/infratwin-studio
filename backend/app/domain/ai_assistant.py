@@ -27,8 +27,6 @@ from app.domain.validation import InvalidModel, validate_model
 from app.persistence.models import ComponentType, RelationshipType
 from app.registry.manuals import (
     get_candidate_manual_urls,
-    get_component_manual_url,
-    get_misconfig_manual_url,
 )
 from app.registry.misconfigs import get_misconfig_by_code
 from app.registry.versions import find_version_spec, get_versions_for_type

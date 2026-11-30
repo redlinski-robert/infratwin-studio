@@ -155,8 +155,9 @@ def test_sec01_rbac_two_projects_two_roles_isolation_and_audit(client, monkeypat
     assert client.put(f"{P}/projects/{proj_a['id']}/members", json={"user_id": arch_user["id"], "role": "architect"}).status_code == 200
     assert client.put(f"{P}/projects/{proj_b['id']}/members", json={"user_id": viewer_user["id"], "role": "viewer"}).status_code == 200
 
-    # Enable strict multi-user RBAC mode
+    # Enable strict multi-user RBAC mode with explicit Vault master key
     monkeypatch.setenv("INFRATWIN_AUTH_MODE", "rbac")
+    monkeypatch.setenv("INFRATWIN_SECRETS_KEY", "TestRbacVaultMasterKey2026Safe")
 
     # 1. Anonymous request rejected with 401
     assert client.get(f"{P}/projects").status_code == 401
@@ -238,6 +239,10 @@ def test_sec01_rbac_two_projects_two_roles_isolation_and_audit(client, monkeypat
     assert client.post(f"{P}/auth/logout", headers=h_bob).status_code == 200
     assert client.get(f"{P}/projects", headers=h_bob).status_code == 401
 
+    monkeypatch.setattr("app.core.auth.SESSION_TTL_HOURS", 0)
+    expired_session = _login(client, "alice_arch", "AlicePassword123!")
+    assert client.get(f"{P}/projects", headers=expired_session).status_code == 401
+
 
 @pytest.mark.security
 def test_sec01_ai_prompt_injection_and_secret_exfil_blocked(client):
@@ -280,3 +285,101 @@ def test_sec01_ai_prompt_injection_and_secret_exfil_blocked(client):
     with SessionLocal() as db:
         blocked = db.scalars(select(AuditLog).where(AuditLog.action == "ai.blocked")).all()
         assert len(blocked) == 4
+
+
+@pytest.mark.security
+def test_infra5_rbac_startup_fails_fast_without_secrets_key(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.core.config import validate_runtime_security_config
+    from app.core.secrets import encrypt_secret
+    from app.main import app
+
+    monkeypatch.setenv("INFRATWIN_AUTH_MODE", "rbac")
+    monkeypatch.delenv("INFRATWIN_SECRETS_KEY", raising=False)
+
+    with pytest.raises(RuntimeError, match="INFRATWIN_SECRETS_KEY must be set when INFRATWIN_AUTH_MODE=rbac"):
+        validate_runtime_security_config()
+
+    with pytest.raises(RuntimeError, match="INFRATWIN_SECRETS_KEY"):
+        with TestClient(app):
+            pass
+
+    with pytest.raises(RuntimeError, match="INFRATWIN_SECRETS_KEY"):
+        encrypt_secret("should-refuse-without-master-key")
+
+
+@pytest.mark.security
+def test_infra5_single_user_logs_warning_without_secrets_key(monkeypatch, caplog):
+    import logging
+    from app.core.config import validate_runtime_security_config
+
+    monkeypatch.setenv("INFRATWIN_AUTH_MODE", "single_user")
+    monkeypatch.delenv("INFRATWIN_SECRETS_KEY", raising=False)
+
+    with caplog.at_level(logging.WARNING, logger="infratwin.config"):
+        validate_runtime_security_config()
+
+    assert any("INFRATWIN_SECRETS_KEY is not set" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.security
+def test_infra5_export_redaction_covers_json_yaml_iac_and_security_reports(client):
+    proj = client.post(f"{P}/projects", json={"name": "Redaction-Check"}).json()
+    env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
+    twin = client.post(f"{P}/environments/{env['id']}/twins", json={"name": "Baseline"}).json()
+
+    leaked_tokens = [
+        "sk-live-secret-token-abcdef1234567890",
+        "PVEAPIToken=root@pam!ci=99887766-deadbeef",
+        "ghp_1234567890abcdefghij1234567890ab",
+        "SuperSecretDbPass99",
+    ]
+    model_payload = {
+        "schema_version": "0.1",
+        "components": [
+            {
+                "id": "gw-1",
+                "name": "public-gw",
+                "type_key": "nginx",
+                "properties": {
+                    "exposed_public": True,
+                    "tls_enabled": False,
+                    "description": (
+                        f"k1={leaked_tokens[0]} k2={leaked_tokens[1]} "
+                        f"k3={leaked_tokens[2]} url=https://dbadmin:{leaked_tokens[3]}@pg.internal:5432/app"
+                    ),
+                },
+            }
+        ],
+        "relationships": [],
+        "expected_revision": 0,
+    }
+    assert client.put(f"{P}/twins/{twin['id']}/model", json=model_payload).status_code == 200
+
+    # 1. JSON & YAML exports
+    for path in (f"{P}/twins/{twin['id']}/model/export-json", f"{P}/twins/{twin['id']}/model/yaml"):
+        res = client.get(path)
+        assert res.status_code == 200, res.text
+        for tok in leaked_tokens:
+            assert tok not in res.text, f"Secret token leaked in {path}"
+        assert "[REDACTED]" in res.text
+
+    # 2. All IaC export formats (docker_compose, kubernetes, terraform)
+    model_only = {k: v for k, v in model_payload.items() if k != "expected_revision"}
+    for fmt in ("docker_compose", "kubernetes", "terraform"):
+        res = client.post(f"{P}/iac/export", json={"model": model_only, "format": fmt})
+        assert res.status_code == 200, res.text
+        for tok in leaked_tokens:
+            assert tok not in res.text, f"Secret token leaked in IaC export ({fmt})"
+
+    # 3. Security Center assessment + generated Markdown report must not leak secrets
+    assess = client.post(f"{P}/twins/{twin['id']}/security/assessments", json={})
+    assert assess.status_code == 201, assess.text
+    assess_id = assess.json()["assessment"]["id"]
+    rep = client.post(
+        f"{P}/twins/{twin['id']}/security/reports",
+        json={"assessment_id": assess_id, "export_format": "markdown", "title": "Redaction Audit"},
+    )
+    assert rep.status_code in (200, 201), rep.text
+    for tok in leaked_tokens:
+        assert tok not in rep.text, "Secret token leaked in Security Center report"

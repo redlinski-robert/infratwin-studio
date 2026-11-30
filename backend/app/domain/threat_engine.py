@@ -14,7 +14,7 @@ import json
 from collections import defaultdict, deque
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domain.hierarchy import is_internal_node

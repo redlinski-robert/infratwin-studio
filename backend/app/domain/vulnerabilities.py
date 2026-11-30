@@ -2428,7 +2428,6 @@ def detect_misconfigurations(model: Model, types: dict, db: Session | None = Non
             }
         )
 
-    nodes_by_id = {n.id: n for n in model.components}
     for node in model.components:
         ctype = types[(node.type_key, node.type_version)]
         p = node.properties

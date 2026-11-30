@@ -8,7 +8,7 @@ from typing import Annotated
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.v1.helpers import commit, found
+from app.api.v1.helpers import commit, flush, found
 from app.core.audit import record_audit
 from app.core.auth import (
     Actor,
@@ -278,7 +278,7 @@ def create_user(
         is_active=True,
     )
     db.add(user)
-    db.flush()
+    flush(db)
     record_audit(
         db,
         actor_id=actor.id,
@@ -453,7 +453,7 @@ def create_secret(
         created_by=actor.username,
     )
     db.add(row)
-    db.flush()
+    flush(db)
     record_audit(
         db,
         actor_id=actor.id,

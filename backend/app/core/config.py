@@ -1,13 +1,17 @@
 """Core configuration for InfraTwin backend."""
+import logging
 from pathlib import Path
 import os
+
+log = logging.getLogger("infratwin.config")
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 APP_VERSION = "0.2.0-dev"
 MODEL_SCHEMA_VERSION = "0.1"
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./infratwin.db")
-AUTO_CREATE_SCHEMA = os.getenv("AUTO_CREATE_SCHEMA", "1") == "1"
+_DEFAULT_AUTO_CREATE = "0" if DATABASE_URL.startswith("postgresql") else "1"
+AUTO_CREATE_SCHEMA = os.getenv("AUTO_CREATE_SCHEMA", _DEFAULT_AUTO_CREATE) == "1"
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
@@ -38,3 +42,19 @@ def get_auth_mode() -> str:
     """Read current auth mode dynamically (allows env overrides in tests without reloading modules)."""
     mode = os.getenv("INFRATWIN_AUTH_MODE", AUTH_MODE).strip().lower()
     return mode if mode in ("single_user", "rbac") else "single_user"
+
+
+def validate_runtime_security_config() -> None:
+    """Enforce fail-fast Vault master key configuration in RBAC mode and warn in single_user mode."""
+    mode = get_auth_mode()
+    has_key = bool(os.getenv("INFRATWIN_SECRETS_KEY", "").strip())
+    if not has_key:
+        if mode == "rbac":
+            raise RuntimeError(
+                "Configuration error: INFRATWIN_SECRETS_KEY must be set when INFRATWIN_AUTH_MODE=rbac. "
+                "Provide a 32-byte Fernet key or strong master passphrase in .env before starting the backend."
+            )
+        log.warning(
+            "INFRATWIN_SECRETS_KEY is not set; using derived local development fallback key "
+            "(single_user mode only). Configure INFRATWIN_SECRETS_KEY in .env for persistent/production use."
+        )

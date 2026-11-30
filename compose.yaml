@@ -8,6 +8,7 @@ x-backend: &backend
     NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
     AUTO_CREATE_SCHEMA: '0'
     INFRATWIN_AUTH_MODE: ${INFRATWIN_AUTH_MODE:-single_user}
+    # Required (fail-fast) when INFRATWIN_AUTH_MODE=rbac; strongly recommended in .env for single_user.
     INFRATWIN_SECRETS_KEY: ${INFRATWIN_SECRETS_KEY:-}
 services:
   postgres:

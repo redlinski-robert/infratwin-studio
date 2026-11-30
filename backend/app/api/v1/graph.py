@@ -1,4 +1,5 @@
 """Graph projection & dependency impact query endpoints (with SEC-01 RBAC enforcement)."""
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.api.v1.helpers import found
@@ -8,6 +9,7 @@ from app.domain.validation import InvalidModel, compute_impact_from_model
 from app.persistence.db import get_db
 from app.persistence.models import Twin
 
+log = logging.getLogger("infratwin.graph")
 router = APIRouter(prefix="/api/v1", tags=["graph"])
 
 
@@ -52,8 +54,8 @@ def get_component_impact(
         try:
             from app.persistence.neo4j_graph import query_component_impact
             return query_component_impact(twin_id, component_id, max_depth=max_depth)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Neo4j impact query failed for twin=%s; falling back to PostgreSQL: %s", twin_id, exc)
 
     try:
         return compute_impact_from_model(model, component_id, max_depth=max_depth)

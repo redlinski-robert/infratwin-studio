@@ -223,7 +223,15 @@ def test_security_custom_schema_rejects_redos_ref_and_null_bytes(client):
         "components": [{"id": "n1", "name": "api", "type_key": "fastapi", "properties": {"description": "ok\x00evil"}}],
         "relationships": [],
     }
-    assert client.put(f"{P}/twins/{t['id']}/model", json={**m_nul, "expected_revision": 0}).status_code == 422
+    rejected = client.put(f"{P}/twins/{t['id']}/model", json={**m_nul, "expected_revision": 0})
+    assert rejected.status_code == 422
+    assert rejected.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get(f"{P}/projects", params={"q": "\x00"}).status_code == 422
+    assert client.get(f"{P}/projects", params={"q": "%00"}).status_code == 200
+    literal = r"Document the literal \u0000 escape"
+    project = client.post(f"{P}/projects", json={"name": "Literal escape", "description": literal})
+    assert project.status_code == 201
+    assert project.json()["description"] == literal
     assert client.post(f"{P}/projects", json={"name": "Bad\nProject"}).status_code == 422
 
 

@@ -20,8 +20,6 @@ from app.core.secrets import redact_text_secrets
 from app.core.security import reject_control_chars, validate_llm_model_name, validate_outbound_url
 from app.domain.security_schemas import AiExplainFindingRequest, GenerateReportRequest
 from app.domain.threat_engine import (
-    STATUS_LABELS,
-    STRIDE_LABELS,
     build_threat_diagram_payload,
     get_assessment_detail,
 )
@@ -582,7 +580,7 @@ def _render_markdown_report(
                 f"- **Wersja katalogu YAML**: `{assessment.catalog_version}`",
                 f"- **SHA-256 katalogu**: `{assessment.catalog_checksum}`",
                 f"- **SHA-256 danych wejściowych (`input_hash`)**: `{assessment.input_hash_sha256}`",
-                f"- **Analiza deterministyczna bez LLM**: `TAK`",
+                "- **Analiza deterministyczna bez LLM**: `TAK`",
                 "",
             ]
         )

@@ -32,13 +32,55 @@ jobs:
         working-directory: backend
         run: pip install -r requirements-dev.txt
 
-      - name: Run Ruff lint checks
+      - name: Run Ruff lint and security checks
         working-directory: backend
-        run: ruff check app tests --select E9,F63,F7,F82
+        run: ruff check app tests tests_integration tests_reference
 
       - name: Run Pytest and Hypothesis suite
         working-directory: backend
         run: python -m pytest -q --junitxml=backend-junit.xml
+
+  security-gates:
+    name: Containerized security gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks secrets scan
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" zricethezav/gitleaks:v8.24.2 \
+            detect --source=/repo --redact --report-format=json --report-path=/tmp/gitleaks.json
+
+      - name: Run Trivy filesystem scan for critical findings
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.58.2 fs /repo --scanners vuln,misconfig --severity CRITICAL --exit-code 1 \
+            --skip-dirs /repo/.git --format json --output /tmp/trivy.json
+
+      - name: Run Semgrep on backend and frontend
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo semgrep/semgrep:1.187.0 \
+            semgrep scan --metrics=off --error --strict --jobs 1 \
+            --config p/python --config p/typescript --config p/react --config p/security-audit \
+            --exclude __tests__ --severity ERROR --json --output /tmp/semgrep.json backend/app frontend/src
+
+      - name: Scan backend and frontend images for critical vulnerabilities
+        run: |
+          for target in backend frontend; do
+            image="infratwin-ci-$target:qa"
+            archive="$RUNNER_TEMP/infratwin-$target.tar"
+            docker build -t "$image" "$target"
+            docker image save --output "$archive" "$image"
+            docker run --rm -v "$archive:/image.tar:ro" -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.58.2 image --input /image.tar --scanners vuln --severity CRITICAL \
+              --exit-code 1 --format json --output /tmp/trivy.json
+            rm "$archive"
+          done
 
   frontend:
     name: Frontend typecheck, unit tests, and build

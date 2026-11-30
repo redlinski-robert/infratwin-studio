@@ -22,6 +22,17 @@ def found(db: Session, cls, obj_id: str, lock: bool = False):
     return obj
 
 
+def flush(db: Session) -> None:
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Name or identifier already exists, or constraint violated",
+        ) from exc
+
+
 def commit(db: Session) -> None:
     try:
         db.commit()

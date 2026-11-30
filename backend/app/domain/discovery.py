@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 import json
 import re
 from typing import Any, cast
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
@@ -154,7 +154,7 @@ def _extract_docker_inspect(payload_text: str) -> tuple[dict[str, Any], list[dic
     for bindings in ports.values():
         if isinstance(bindings, list):
             for b in bindings:
-                if isinstance(b, dict) and str(b.get("HostIp") or "0.0.0.0") not in ("127.0.0.1", "::1", "localhost"):
+                if isinstance(b, dict) and str(b.get("HostIp") or "0.0.0.0") not in ("127.0.0.1", "::1", "localhost"):  # noqa: S104
                     exposed_pub = True
     props["exposed_public"] = exposed_pub
     props["network_zone"] = "public_dmz" if exposed_pub else "app_internal"

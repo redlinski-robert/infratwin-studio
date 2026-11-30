@@ -448,7 +448,7 @@ def _parse_docker_compose(
                 if cport in (443, 8443, 5671, 6380, 993):
                     tls_enabled = True
             elif isinstance(p_entry, dict):
-                host_ip = str(p_entry.get("host_ip") or "0.0.0.0")
+                host_ip = str(p_entry.get("host_ip") or "0.0.0.0")  # noqa: S104
                 if host_ip not in ("127.0.0.1", "localhost", "::1"):
                     exposed_public = True
                 tgt = p_entry.get("target")
@@ -1617,12 +1617,12 @@ def _export_docker_compose(model: Model, types: dict, target_id: str | None) -> 
             vars_map = {str(v.get("name")): v.get("value") for v in (bp.get("variables") or []) if isinstance(v, dict)} if bp else {}
             if vars_map.get("guest_user_enabled") is False:
                 env["RABBITMQ_DEFAULT_USER"] = "app_admin"
-                env["RABBITMQ_DEFAULT_PASS"] = "${RABBITMQ_PASS}"
+                env["RABBITMQ_DEFAULT_PASS"] = "${RABBITMQ_PASS}"  # noqa: S105
         elif n.type_key == "postgresql":
             db_name = str(bp["groups"][0]) if (bp and isinstance(bp.get("groups"), list) and bp["groups"]) else "app_db"
             env["POSTGRES_DB"] = db_name
             env["POSTGRES_USER"] = "app_user"
-            env["POSTGRES_PASSWORD"] = "${POSTGRES_PASSWORD}"
+            env["POSTGRES_PASSWORD"] = "${POSTGRES_PASSWORD}"  # noqa: S105
         if p.get("tls_enabled") is True:
             env["TLS_ENABLED"] = "true"
         if env:
@@ -1835,7 +1835,7 @@ def _export_terraform(model: Model, types: dict, target_id: str | None) -> str:
                 "  ports {",
                 f"    internal = {port}",
                 f"    external = {port}",
-                f'    ip       = "{"0.0.0.0" if p.get("exposed_public") else "127.0.0.1"}"',
+                f'    ip       = "{"0.0.0.0" if p.get("exposed_public") else "127.0.0.1"}"',  # noqa: S104
                 "  }",
                 "}",
                 "",

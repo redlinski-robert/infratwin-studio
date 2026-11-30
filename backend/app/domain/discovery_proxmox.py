@@ -35,11 +35,11 @@ def proxmox_inventory_url(url: str) -> str:
 
 def _capacity(row: dict) -> dict:
     props: dict[str, Any] = {}
-    for key, field in (("maxcpu", "cpu_cores"), ("maxmem", "memory_gb"), ("maxdisk", "storage_gb")):
+    for key, prop_name in (("maxcpu", "cpu_cores"), ("maxmem", "memory_gb"), ("maxdisk", "storage_gb")):
         value = row.get(key)
         if type(value) not in (int, float) or not 0 < value <= 2**63:
             continue
-        props[field] = int(value) if field == "cpu_cores" else round(value / (1024 ** 3), 2)
+        props[prop_name] = int(value) if prop_name == "cpu_cores" else round(value / (1024 ** 3), 2)
     return props
 
 

@@ -1,0 +1,13 @@
+target-version = "py312"
+
+[lint]
+select = ["E9", "F", "B", "S"]
+ignore = [
+    # FastAPI relies on Depends()/Query()/Header() in function default arguments
+    "B008",
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S603"]
+"tests_integration/**" = ["S101", "S105", "S106", "S603"]
+"tests_reference/**" = ["S101", "S105", "S106"]

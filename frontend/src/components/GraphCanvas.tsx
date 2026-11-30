@@ -762,7 +762,7 @@ export function GraphCanvas({
       {!tid ? (
         <div className="welcome-stage">
           <div className="welcome-card welcome-card-wide">
-            <div className="welcome-badge">InfraTwin Studio · Digital Twin & Risk Simulation</div>
+            <div className="welcome-badge">InfraTwin Studio · Digital Twin &amp; Risk Simulation</div>
             <h1>Rozpocznij od czystego środowiska lub gotowego szablonu.</h1>
 
             {/* Separated quick empty environments with Baseline */}

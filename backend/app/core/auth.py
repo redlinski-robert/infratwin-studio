@@ -25,7 +25,6 @@ from app.core.config import SESSION_TTL_HOURS, get_auth_mode
 from app.persistence.db import get_db
 from app.persistence.models import (
     Environment,
-    Project,
     ProjectMembership,
     Twin,
     User,

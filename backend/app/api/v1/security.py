@@ -395,7 +395,8 @@ def create_manual_finding(
                 .order_by(ThreatAssessment.created_at.desc())
                 .limit(1)
             )
-    assert assessment is not None
+    if assessment is None:
+        raise HTTPException(status_code=500, detail="Threat assessment could not be initialized")
 
     model = read_model(db, twin.id)
     types = validate_model(db, model)

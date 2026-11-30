@@ -11,6 +11,7 @@ from typing import Any
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
+from app.core.config import get_auth_mode
 from app.persistence.models import SecretRecord
 
 REDACTED_PLACEHOLDER = "[REDACTED]"
@@ -53,8 +54,9 @@ def _derive_fernet_key(raw: str) -> bytes:
         decoded = base64.urlsafe_b64decode(raw_bytes)
         if len(decoded) == 32:
             return raw_bytes
-    except Exception:
-        pass
+    except (ValueError, TypeError):
+        # Not a raw base64 Fernet key; derive a 32-byte key deterministically below.
+        return base64.urlsafe_b64encode(hashlib.sha256(raw_bytes).digest())
     digest = hashlib.sha256(raw_bytes).digest()
     return base64.urlsafe_b64encode(digest)
 
@@ -68,6 +70,11 @@ def _get_fernet() -> Fernet:
     env_key = os.getenv("INFRATWIN_SECRETS_KEY", "").strip()
     if env_key:
         return Fernet(_derive_fernet_key(env_key))
+    if get_auth_mode() == "rbac":
+        raise RuntimeError(
+            "INFRATWIN_SECRETS_KEY is required when INFRATWIN_AUTH_MODE=rbac; "
+            "refusing to use derived development fallback key."
+        )
     # Derive stable local dev key from DB URL + static app salt so local dev restarts keep vault readable
     # while still never storing the key inside the database.
     if _FALLBACK_KEY_BYTES is None:
