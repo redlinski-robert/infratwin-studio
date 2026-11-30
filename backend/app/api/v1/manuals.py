@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import AliasChoices, BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_audit
+from app.core.auth import Actor, get_current_actor, require_admin
 from app.domain.manuals_db import (
     apply_manual_ai_updates,
     bulk_resolve_manuals,
@@ -53,6 +55,7 @@ def get_manuals(
     only_custom: bool = Query(default=False),
     q: str | None = Query(default=None),
     db: Session = Depends(get_db),
+    _actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
     return list_manuals(
         db,
@@ -65,18 +68,55 @@ def get_manuals(
 
 
 @router.post("/sync-catalog")
-def sync_manuals_catalog(db: Session = Depends(get_db)) -> dict[str, int]:
-    return seed_manuals(db)
+def sync_manuals_catalog(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, int]:
+    require_admin(db, actor, resource_type="manual", resource_id="sync-catalog")
+    result = seed_manuals(db)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="manual.sync_catalog",
+        resource_type="manual",
+        resource_id="sync-catalog",
+    )
+    db.commit()
+    return result
 
 
 @router.post("/check-health")
-def post_check_manuals_health(body: ManualHealthCheckPayload, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return check_manuals_health(db, manual_ids=body.manual_ids, limit=body.limit)
+def post_check_manuals_health(
+    body: ManualHealthCheckPayload,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="manual", resource_id="check-health")
+    result = check_manuals_health(db, manual_ids=body.manual_ids, limit=body.limit)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="manual.check_health",
+        resource_type="manual",
+        resource_id="check-health",
+        details={"limit": body.limit, "requested_count": len(body.manual_ids or [])},
+    )
+    db.commit()
+    return result
 
 
 @router.post("/bulk-ai-resolve")
-def post_bulk_ai_resolve(body: BulkAiResolveManualsPayload, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return bulk_resolve_manuals(
+def post_bulk_ai_resolve(
+    body: BulkAiResolveManualsPayload,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="manual", resource_id="bulk-ai-resolve")
+    result = bulk_resolve_manuals(
         db,
         manual_ids=body.manual_ids,
         source_order=body.source_order,
@@ -89,19 +129,81 @@ def post_bulk_ai_resolve(body: BulkAiResolveManualsPayload, db: Session = Depend
         dry_run=body.dry_run,
         limit=body.limit,
     )
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="manual.bulk_ai_resolve",
+        resource_type="manual",
+        resource_id="bulk-ai-resolve",
+        details={"provider": body.provider, "dry_run": body.dry_run, "limit": body.limit},
+    )
+    db.commit()
+    return result
 
 
 @router.post("/apply-ai-updates")
-def post_apply_ai_updates(body: ApplyManualAiUpdates, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return apply_manual_ai_updates(db, body)
+def post_apply_ai_updates(
+    body: ApplyManualAiUpdates,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="manual", resource_id="apply-ai-updates")
+    result = apply_manual_ai_updates(db, body)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="manual.apply_ai_updates",
+        resource_type="manual",
+        resource_id="apply-ai-updates",
+        details={"updates_count": len(body.changes)},
+    )
+    db.commit()
+    return result
 
 
 @router.put("/{manual_id:path}/reset")
 @router.post("/{manual_id:path}/reset")
-def reset_manual(manual_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return reset_manual_entry(db, manual_id)
+def reset_manual(
+    manual_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="manual", resource_id=manual_id)
+    result = reset_manual_entry(db, manual_id)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="manual.reset",
+        resource_type="manual",
+        resource_id=manual_id,
+    )
+    db.commit()
+    return result
 
 
 @router.put("/{manual_id:path}")
-def put_manual(manual_id: str, body: ManualUpdatePayload, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return update_manual_entry(db, manual_id, body.doc_url, body.notes)
+def put_manual(
+    manual_id: str,
+    body: ManualUpdatePayload,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="manual", resource_id=manual_id)
+    result = update_manual_entry(db, manual_id, body.doc_url, body.notes)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action="manual.update",
+        resource_type="manual",
+        resource_id=manual_id,
+    )
+    db.commit()
+    return result

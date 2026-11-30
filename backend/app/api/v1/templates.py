@@ -1,7 +1,8 @@
 """Built-in architecture templates endpoints."""
 import json
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 import yaml
+from app.core.auth import Actor, get_current_actor
 from app.core.config import TEMPLATES_DIR
 
 router = APIRouter(prefix="/api/v1/templates", tags=["templates"])
@@ -33,7 +34,7 @@ def _load_templates() -> list[dict]:
 
 
 @router.get("")
-def list_templates():
+def list_templates(_actor: Actor = Depends(get_current_actor)):
     return [
         {k: v for k, v in item.items() if k != "model"}
         for item in _load_templates()
@@ -41,7 +42,7 @@ def list_templates():
 
 
 @router.get("/{template_key}")
-def get_template(template_key: str):
+def get_template(template_key: str, _actor: Actor = Depends(get_current_actor)):
     for item in _load_templates():
         if item["key"] == template_key:
             return item

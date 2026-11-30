@@ -154,8 +154,8 @@ export function App() {
     }
   }, []);
 
-  useEffect(() => {
-    Promise.all([
+  const reloadBootstrapData = useCallback(() => {
+    void Promise.all([
       api.listProjects(),
       api.listComponentTypes(),
       api.listRelationshipTypes(),
@@ -166,9 +166,21 @@ export function App() {
         setTypes(t);
         setRtypes(r);
         setTemplates(tpls);
+        setError('');
       })
-      .catch(fail);
+      .catch((err) => {
+        setProjects([]);
+        setEnvs([]);
+        setTwins([]);
+        setPid('');
+        setEid('');
+        fail(err);
+      });
   }, []);
+
+  useEffect(() => {
+    reloadBootstrapData();
+  }, [reloadBootstrapData]);
 
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -1471,7 +1483,7 @@ export function App() {
         activeProjectId={pid}
         onClose={() => setAccessModalOpen(false)}
         onAuthChanged={() => {
-          void api.listProjects().then(setProjects).catch(fail);
+          reloadBootstrapData();
         }}
       />
 

@@ -46,7 +46,11 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "graph:read",
         "discovery:run",
         "ai:assist",
+        "security:read",
+        "security:simulate",
+        "security:export",
         "security:write",
+        "security:rules_manage",
         "secret:read_meta",
         "secret:write",
         "audit:read",
@@ -61,6 +65,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "graph:read",
         "discovery:run",
         "ai:assist",
+        "security:read",
+        "security:simulate",
+        "security:export",
         "secret:read_meta",
     },
     "devops": {
@@ -71,6 +78,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "graph:read",
         "discovery:run",
         "ai:assist",
+        "security:read",
+        "security:simulate",
+        "security:export",
         "secret:read_meta",
         "secret:write",
     },
@@ -79,6 +89,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "model:read",
         "model:export",
         "graph:read",
+        "security:read",
+        "security:simulate",
+        "security:export",
         "security:write",
         "ai:assist",
         "audit:read",
@@ -88,12 +101,15 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "model:read",
         "model:export",
         "graph:read",
+        "security:read",
+        "security:export",
         "audit:read",
     },
     "viewer": {
         "project:read",
         "model:read",
         "graph:read",
+        "security:read",
     },
 }
 
@@ -259,6 +275,33 @@ def require_admin(db: Session, actor: Actor, *, resource_type: str = "admin", re
             resource_type=resource_type,
             resource_id=resource_id,
         )
+
+
+def require_any_project_permission(
+    db: Session,
+    actor: Actor,
+    permission: str,
+    *,
+    resource_type: str,
+    resource_id: str | None = None,
+) -> str:
+    """Require that the actor holds `permission` in at least one project (or is global admin)."""
+    if actor.is_admin:
+        return "admin"
+    roles = db.scalars(
+        select(ProjectMembership.role).where(ProjectMembership.user_id == actor.id)
+    ).all()
+    for role in roles:
+        if permission in ROLE_PERMISSIONS.get(role, set()):
+            return role
+    _deny(
+        db,
+        actor,
+        permission=permission,
+        resource_type=resource_type,
+        resource_id=resource_id,
+    )
+    return "denied"
 
 
 def require_project_permission(

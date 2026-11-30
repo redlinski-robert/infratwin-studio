@@ -4,11 +4,19 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.v1.helpers import commit, found
+from app.api.v1.helpers import commit
+from app.core.audit import record_audit
+from app.core.auth import (
+    Actor,
+    get_current_actor,
+    get_project_role,
+    require_admin,
+    require_twin_permission,
+)
 from app.domain.hierarchy import is_internal_node
 from app.domain.repository import read_model
 from app.domain.security_reports import (
@@ -60,7 +68,6 @@ from app.persistence.models import (
     ThreatFinding,
     ThreatRule,
     TrustBoundary,
-    Twin,
     utcnow,
 )
 from app.persistence.neo4j_graph import project_security_safe
@@ -81,6 +88,67 @@ def _try_project_security_to_neo4j(db: Session, twin_id: str, assessment_id: str
         log.debug("Optional Neo4j security projection skipped for twin=%s", twin_id)
 
 
+def _effective_actor_name(actor: Actor, requested_label: str) -> str:
+    """In RBAC mode never trust client-supplied actor strings; use authenticated username."""
+    return actor.username if actor.auth_mode == "rbac" else requested_label
+
+
+def _audit_security(
+    db: Session,
+    actor: Actor,
+    *,
+    action: str,
+    resource_type: str,
+    resource_id: str | None = None,
+    project_id: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> None:
+    role = get_project_role(db, actor, project_id) if project_id else actor.global_role
+    record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=role or actor.global_role,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        project_id=project_id,
+        details=details,
+    )
+
+
+def _ensure_twin_boundary(db: Session, twin_id: str, boundary_id: str | None) -> None:
+    if not boundary_id:
+        return
+    row = db.get(TrustBoundary, boundary_id)
+    if not row or row.twin_id != twin_id:
+        raise HTTPException(status_code=404, detail="Trust boundary not found")
+
+
+def _ensure_twin_finding(db: Session, twin_id: str, finding_id: str | None) -> None:
+    if not finding_id:
+        return
+    row = db.get(ThreatFinding, finding_id)
+    if not row or row.twin_id != twin_id:
+        raise HTTPException(status_code=404, detail="Finding not found")
+
+
+def _ensure_twin_control(db: Session, twin_id: str, control_instance_id: str | None) -> None:
+    if not control_instance_id:
+        return
+    row = db.get(SecurityControlInstance, control_instance_id)
+    if not row or row.twin_id != twin_id:
+        raise HTTPException(status_code=404, detail="Control instance not found")
+
+
+def _ensure_twin_recommendation(db: Session, twin_id: str, recommendation_id: str | None) -> None:
+    if not recommendation_id:
+        return
+    row = db.get(SecurityRecommendation, recommendation_id)
+    if not row or row.twin_id != twin_id:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+
+
 # ==================== 1. VERSIONED SECURITY CATALOG ====================
 
 
@@ -89,6 +157,7 @@ def get_security_catalog(
     stride: str | None = Query(default=None),
     scope_kind: str | None = Query(default=None),
     db: Session = Depends(get_db),
+    _actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
     meta = get_active_catalog_meta(db)
     t_q = select(ThreatDefinition).order_by(ThreatDefinition.id)
@@ -162,12 +231,30 @@ def get_security_catalog(
 
 
 @router.post("/security/catalog/reload")
-def reload_security_catalog(db: Session = Depends(get_db)) -> dict[str, Any]:
-    return seed_security_catalog(db)
+def reload_security_catalog(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="security_catalog", resource_id="reload")
+    result = seed_security_catalog(db)
+    _audit_security(
+        db,
+        actor,
+        action="security.catalog.reload",
+        resource_type="security_catalog",
+        resource_id="reload",
+    )
+    commit(db)
+    return result
 
 
 @router.post("/security/catalog/threats", status_code=201)
-def create_custom_threat(req: ThreatDefinitionCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_custom_threat(
+    req: ThreatDefinitionCreate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="security_threat", resource_id=req.id)
     if db.get(ThreatDefinition, req.id):
         raise HTTPException(status_code=409, detail="Threat ID already exists")
     meta = get_active_catalog_meta(db)
@@ -185,12 +272,25 @@ def create_custom_threat(req: ThreatDefinitionCreate, db: Session = Depends(get_
         is_custom=True,
     )
     db.add(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.catalog.threat.create",
+        resource_type="security_threat",
+        resource_id=row.id,
+        details={"stride_category": row.stride_category},
+    )
     commit(db)
     return {"id": row.id, "stride_category": row.stride_category, "title": row.title, "is_custom": True}
 
 
 @router.post("/security/catalog/controls", status_code=201)
-def create_custom_control(req: ControlDefinitionCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_custom_control(
+    req: ControlDefinitionCreate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="security_control", resource_id=req.id)
     if db.get(ControlDefinition, req.id):
         raise HTTPException(status_code=409, detail="Control ID already exists")
     meta = get_active_catalog_meta(db)
@@ -212,12 +312,25 @@ def create_custom_control(req: ControlDefinitionCreate, db: Session = Depends(ge
         is_custom=True,
     )
     db.add(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.catalog.control.create",
+        resource_type="security_control",
+        resource_id=row.id,
+        details={"control_type": row.control_type, "layer": row.layer},
+    )
     commit(db)
     return {"id": row.id, "title": row.title, "is_custom": True}
 
 
 @router.post("/security/catalog/rules", status_code=201)
-def create_custom_rule(req: ThreatRuleCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_custom_rule(
+    req: ThreatRuleCreate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    require_admin(db, actor, resource_type="security_rule", resource_id=req.id)
     if db.get(ThreatRule, req.id):
         raise HTTPException(status_code=409, detail="Rule ID already exists")
     if not db.get(ThreatDefinition, req.threat_id):
@@ -242,6 +355,14 @@ def create_custom_rule(req: ThreatRuleCreate, db: Session = Depends(get_db)) -> 
         is_custom=True,
     )
     db.add(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.catalog.rule.create",
+        resource_type="security_rule",
+        resource_id=row.id,
+        details={"threat_id": row.threat_id, "scope_kind": row.scope_kind},
+    )
     commit(db)
     return {"id": row.id, "threat_id": row.threat_id, "scope_kind": row.scope_kind, "is_custom": True}
 
@@ -250,8 +371,12 @@ def create_custom_rule(req: ThreatRuleCreate, db: Session = Depends(get_db)) -> 
 
 
 @router.get("/twins/{twin_id}/security/assessments")
-def list_assessments(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    found(db, Twin, twin_id)
+def list_assessments(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> list[dict[str, Any]]:
+    require_twin_permission(db, actor, twin_id, "security:read")
     rows = list(
         db.scalars(
             select(ThreatAssessment)
@@ -283,9 +408,11 @@ def run_assessment_endpoint(
     twin_id: str,
     req: RunAssessmentRequest | None = None,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, project_id = require_twin_permission(db, actor, twin_id, "security:simulate")
     body = req or RunAssessmentRequest()
+    _ensure_twin_boundary(db, twin.id, body.boundary_id)
     try:
         result = run_threat_assessment(
             db,
@@ -294,10 +421,24 @@ def run_assessment_endpoint(
             include_internal_resources=body.include_internal_resources,
             component_ids=body.component_ids,
             boundary_id=body.boundary_id,
-            created_by=body.created_by,
+            created_by=_effective_actor_name(actor, body.created_by),
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _audit_security(
+        db,
+        actor,
+        action="security.assessment.run",
+        resource_type="threat_assessment",
+        resource_id=result["assessment"]["id"],
+        project_id=project_id,
+        details={
+            "twin_id": twin.id,
+            "snapshot_id": body.snapshot_id,
+            "model_revision": result["assessment"]["model_revision"],
+        },
+    )
+    commit(db)
     _try_project_security_to_neo4j(db, twin.id, result["assessment"]["id"])
     return result
 
@@ -307,8 +448,9 @@ def get_assessment_endpoint(
     twin_id: str,
     assessment_id: str,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, _project_id = require_twin_permission(db, actor, twin_id, "security:read")
     try:
         return get_assessment_detail(db, twin, assessment_id)
     except ValueError as exc:
@@ -321,8 +463,9 @@ def get_threat_diagram(
     assessment_id: str,
     include_internal_resources: bool = Query(default=True),
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, _project_id = require_twin_permission(db, actor, twin_id, "security:read")
     try:
         return build_threat_diagram_payload(
             db, twin, assessment_id, include_internal_resources=include_internal_resources
@@ -337,8 +480,9 @@ def diff_assessments_endpoint(
     base_id: str,
     target_id: str,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, _project_id = require_twin_permission(db, actor, twin_id, "security:read")
     try:
         return diff_threat_assessments(db, twin, base_id, target_id)
     except ValueError as exc:
@@ -351,14 +495,26 @@ def simulate_controls_endpoint(
     assessment_id: str,
     req: SimulateControlsRequest,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, project_id = require_twin_permission(db, actor, twin_id, "security:simulate")
     try:
-        return evaluate_with_control_overrides(
+        result = evaluate_with_control_overrides(
             db, twin, assessment_id, [o.model_dump() for o in req.overrides]
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _audit_security(
+        db,
+        actor,
+        action="security.controls.simulate",
+        resource_type="threat_assessment",
+        resource_id=assessment_id,
+        project_id=project_id,
+        details={"twin_id": twin.id, "overrides_count": len(req.overrides)},
+    )
+    commit(db)
+    return result
 
 
 # ==================== 3. FINDINGS: MANUAL ASSIGN, TRIAGE & OPTIONAL AI ====================
@@ -369,12 +525,15 @@ def create_manual_finding(
     twin_id: str,
     req: ManualFindingCreate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
+    _ensure_twin_boundary(db, twin.id, req.target_boundary_id)
     threat = db.get(ThreatDefinition, req.threat_id)
     if not threat:
         raise HTTPException(status_code=404, detail="Threat definition not found")
 
+    actor_label = _effective_actor_name(actor, req.created_by)
     assessment: ThreatAssessment | None = None
     if req.assessment_id:
         assessment = db.get(ThreatAssessment, req.assessment_id)
@@ -388,7 +547,7 @@ def create_manual_finding(
             .limit(1)
         )
         if not assessment:
-            run_threat_assessment(db, twin, created_by=req.created_by)
+            run_threat_assessment(db, twin, created_by=actor_label)
             assessment = db.scalar(
                 select(ThreatAssessment)
                 .where(ThreatAssessment.twin_id == twin.id)
@@ -448,13 +607,22 @@ def create_manual_finding(
         matched_controls=[],
         data_sources=["manual_assignment"],
         triage_note=req.triage_note,
-        triage_updated_by=req.created_by,
+        triage_updated_by=actor_label,
         triage_updated_at=utcnow(),
         manual_override=True,
     )
     db.add(frow)
     db.flush()
     recompute_assessment_summary(db, assessment)
+    _audit_security(
+        db,
+        actor,
+        action="security.finding.create",
+        resource_type="threat_finding",
+        resource_id=frow.id,
+        project_id=project_id,
+        details={"twin_id": twin.id, "code": frow.code, "threat_id": threat.id, "status": frow.status},
+    )
     commit(db)
     _try_project_security_to_neo4j(db, twin.id, assessment.id)
     return {"id": frow.id, "code": frow.code, "assessment_id": assessment.id, "status": frow.status}
@@ -466,12 +634,14 @@ def triage_finding(
     finding_id: str,
     req: FindingTriageUpdate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     frow = db.get(ThreatFinding, finding_id)
     if not frow or frow.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Finding not found")
 
+    prev_status = frow.status
     frow.status = req.status
     if req.likelihood is not None:
         frow.likelihood = req.likelihood
@@ -484,13 +654,28 @@ def triage_finding(
         frow.residual_risk_score = max(1.0, min(frow.inherent_risk_score, float(frow.residual_risk_score)))
     frow.severity = risk_to_severity(frow.residual_risk_score if req.status == "mitigated" else frow.inherent_risk_score)
     frow.triage_note = req.triage_note
-    frow.triage_updated_by = req.updated_by
+    frow.triage_updated_by = _effective_actor_name(actor, req.updated_by)
     frow.triage_updated_at = utcnow()
     frow.manual_override = True
 
     assessment = db.get(ThreatAssessment, frow.assessment_id)
     if assessment:
         recompute_assessment_summary(db, assessment)
+    _audit_security(
+        db,
+        actor,
+        action="security.finding.triage",
+        resource_type="threat_finding",
+        resource_id=frow.id,
+        project_id=project_id,
+        details={
+            "twin_id": twin_id,
+            "code": frow.code,
+            "previous_status": prev_status,
+            "status": frow.status,
+            "severity": frow.severity,
+        },
+    )
     commit(db)
     _try_project_security_to_neo4j(db, twin_id, frow.assessment_id)
     return {
@@ -509,17 +694,28 @@ def delete_manual_finding(
     twin_id: str,
     finding_id: str,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> None:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     frow = db.get(ThreatFinding, finding_id)
     if not frow or frow.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Finding not found")
     aid = frow.assessment_id
+    code = frow.code
     db.delete(frow)
     db.flush()
     assessment = db.get(ThreatAssessment, aid)
     if assessment:
         recompute_assessment_summary(db, assessment)
+    _audit_security(
+        db,
+        actor,
+        action="security.finding.delete",
+        resource_type="threat_finding",
+        resource_id=finding_id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": code},
+    )
     commit(db)
 
 
@@ -529,20 +725,37 @@ def ai_explain_finding_endpoint(
     finding_id: str,
     req: AiExplainFindingRequest | None = None,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, project_id = require_twin_permission(db, actor, twin_id, "ai:assist")
     frow = db.get(ThreatFinding, finding_id)
     if not frow or frow.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Finding not found")
-    return explain_finding_with_optional_ai(db, twin, frow, req or AiExplainFindingRequest())
+    body = req or AiExplainFindingRequest()
+    result = explain_finding_with_optional_ai(db, twin, frow, body)
+    _audit_security(
+        db,
+        actor,
+        action="security.finding.ai_explain",
+        resource_type="threat_finding",
+        resource_id=frow.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "provider": body.provider},
+    )
+    commit(db)
+    return result
 
 
 # ==================== 4. TRUST BOUNDARIES CRUD ====================
 
 
 @router.get("/twins/{twin_id}/security/boundaries")
-def list_boundaries(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    found(db, Twin, twin_id)
+def list_boundaries(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> list[dict[str, Any]]:
+    require_twin_permission(db, actor, twin_id, "security:read")
     rows = list(db.scalars(select(TrustBoundary).where(TrustBoundary.twin_id == twin_id).order_by(TrustBoundary.code)))
     return [
         {
@@ -564,8 +777,9 @@ def create_boundary(
     twin_id: str,
     req: TrustBoundaryCreate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     stable_k = f"manual::{req.name.strip().lower()}::{utcnow().timestamp()}"
     code = ensure_diagram_code(db, twin_id, "trust_boundary", stable_k, "TB", width=2)
     row = TrustBoundary(
@@ -579,6 +793,16 @@ def create_boundary(
         auto_derived=False,
     )
     db.add(row)
+    db.flush()
+    _audit_security(
+        db,
+        actor,
+        action="security.boundary.create",
+        resource_type="trust_boundary",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": row.code, "boundary_type": row.boundary_type},
+    )
     commit(db)
     return {"id": row.id, "code": row.code, "name": row.name, "boundary_type": row.boundary_type, "member_component_ids": row.member_component_ids}
 
@@ -589,8 +813,9 @@ def update_boundary(
     boundary_id: str,
     req: TrustBoundaryUpdate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(TrustBoundary, boundary_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Trust boundary not found")
@@ -606,17 +831,41 @@ def update_boundary(
         row.description = req.description
     row.auto_derived = False
     row.updated_at = utcnow()
+    _audit_security(
+        db,
+        actor,
+        action="security.boundary.update",
+        resource_type="trust_boundary",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": row.code},
+    )
     commit(db)
     return {"id": row.id, "code": row.code, "name": row.name, "member_component_ids": row.member_component_ids}
 
 
 @router.delete("/twins/{twin_id}/security/boundaries/{boundary_id}", status_code=204)
-def delete_boundary(twin_id: str, boundary_id: str, db: Session = Depends(get_db)) -> None:
-    found(db, Twin, twin_id)
+def delete_boundary(
+    twin_id: str,
+    boundary_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> None:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(TrustBoundary, boundary_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Trust boundary not found")
+    code = row.code
     db.delete(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.boundary.delete",
+        resource_type="trust_boundary",
+        resource_id=boundary_id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": code},
+    )
     commit(db)
 
 
@@ -624,8 +873,12 @@ def delete_boundary(twin_id: str, boundary_id: str, db: Session = Depends(get_db
 
 
 @router.get("/twins/{twin_id}/security/controls")
-def list_control_instances(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    found(db, Twin, twin_id)
+def list_control_instances(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> list[dict[str, Any]]:
+    require_twin_permission(db, actor, twin_id, "security:read")
     defs = {c.id: c for c in db.scalars(select(ControlDefinition))}
     rows = list(
         db.scalars(
@@ -657,8 +910,9 @@ def create_control_instance(
     twin_id: str,
     req: ControlInstanceCreate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     if not db.get(ControlDefinition, req.control_id):
         raise HTTPException(status_code=404, detail="Control definition not found")
     stable_k = f"{req.control_id}::{req.scope_kind}::{req.target_id or 'twin'}"
@@ -693,6 +947,16 @@ def create_control_instance(
             notes=req.notes,
         )
         db.add(row)
+    db.flush()
+    _audit_security(
+        db,
+        actor,
+        action="security.control.upsert",
+        resource_type="security_control_instance",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "control_id": row.control_id, "status": row.status},
+    )
     commit(db)
     return {"id": row.id, "code": row.code, "control_id": row.control_id, "status": row.status}
 
@@ -703,8 +967,9 @@ def update_control_instance(
     instance_id: str,
     req: ControlInstanceUpdate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityControlInstance, instance_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Control instance not found")
@@ -718,17 +983,41 @@ def update_control_instance(
         row.source_detail = req.source_detail
     row.source = "manual"
     row.updated_at = utcnow()
+    _audit_security(
+        db,
+        actor,
+        action="security.control.update",
+        resource_type="security_control_instance",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": row.code, "status": row.status},
+    )
     commit(db)
     return {"id": row.id, "code": row.code, "status": row.status, "effectiveness": row.effectiveness}
 
 
 @router.delete("/twins/{twin_id}/security/controls/{instance_id}", status_code=204)
-def delete_control_instance(twin_id: str, instance_id: str, db: Session = Depends(get_db)) -> None:
-    found(db, Twin, twin_id)
+def delete_control_instance(
+    twin_id: str,
+    instance_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> None:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityControlInstance, instance_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Control instance not found")
+    code = row.code
     db.delete(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.control.delete",
+        resource_type="security_control_instance",
+        resource_id=instance_id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": code},
+    )
     commit(db)
 
 
@@ -741,8 +1030,9 @@ def update_recommendation(
     rec_id: str,
     req: RecommendationUpdate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityRecommendation, rec_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Recommendation not found")
@@ -750,13 +1040,26 @@ def update_recommendation(
     if req.priority is not None:
         row.priority = req.priority
     row.updated_at = utcnow()
+    _audit_security(
+        db,
+        actor,
+        action="security.recommendation.update",
+        resource_type="security_recommendation",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "code": row.code, "status": row.status, "priority": row.priority},
+    )
     commit(db)
     return {"id": row.id, "code": row.code, "status": row.status, "priority": row.priority}
 
 
 @router.get("/twins/{twin_id}/security/evidences")
-def list_evidences(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    found(db, Twin, twin_id)
+def list_evidences(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> list[dict[str, Any]]:
+    require_twin_permission(db, actor, twin_id, "security:read")
     rows = list(
         db.scalars(
             select(SecurityEvidence)
@@ -783,8 +1086,15 @@ def list_evidences(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str
 
 
 @router.post("/twins/{twin_id}/security/evidences", status_code=201)
-def create_evidence(twin_id: str, req: EvidenceCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+def create_evidence(
+    twin_id: str,
+    req: EvidenceCreate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
+    _ensure_twin_finding(db, twin_id, req.finding_id)
+    _ensure_twin_control(db, twin_id, req.control_instance_id)
     row = SecurityEvidence(
         twin_id=twin_id,
         finding_id=req.finding_id,
@@ -795,9 +1105,19 @@ def create_evidence(twin_id: str, req: EvidenceCreate, db: Session = Depends(get
         source=req.source,
         reference_url=req.reference_url,
         content_excerpt=req.content_excerpt,
-        collected_by=req.collected_by,
+        collected_by=_effective_actor_name(actor, req.collected_by),
     )
     db.add(row)
+    db.flush()
+    _audit_security(
+        db,
+        actor,
+        action="security.evidence.create",
+        resource_type="security_evidence",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "evidence_type": row.evidence_type},
+    )
     commit(db)
     return {
         "id": row.id,
@@ -808,18 +1128,36 @@ def create_evidence(twin_id: str, req: EvidenceCreate, db: Session = Depends(get
 
 
 @router.delete("/twins/{twin_id}/security/evidences/{evidence_id}", status_code=204)
-def delete_evidence(twin_id: str, evidence_id: str, db: Session = Depends(get_db)) -> None:
-    found(db, Twin, twin_id)
+def delete_evidence(
+    twin_id: str,
+    evidence_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> None:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityEvidence, evidence_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Evidence not found")
     db.delete(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.evidence.delete",
+        resource_type="security_evidence",
+        resource_id=evidence_id,
+        project_id=project_id,
+        details={"twin_id": twin_id},
+    )
     commit(db)
 
 
 @router.get("/twins/{twin_id}/security/verification-tests")
-def list_verification_tests(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    found(db, Twin, twin_id)
+def list_verification_tests(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> list[dict[str, Any]]:
+    require_twin_permission(db, actor, twin_id, "security:read")
     rows = list(
         db.scalars(
             select(SecurityVerificationTest)
@@ -851,9 +1189,13 @@ def create_verification_test(
     twin_id: str,
     req: VerificationTestCreate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    """Always initializes verification tests as `not_run` — never fabricates execution results."""
-    found(db, Twin, twin_id)
+    """Always initializes verification tests as `not_run` - never fabricates execution results."""
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
+    _ensure_twin_recommendation(db, twin_id, req.recommendation_id)
+    _ensure_twin_finding(db, twin_id, req.finding_id)
+    _ensure_twin_control(db, twin_id, req.control_instance_id)
     row = SecurityVerificationTest(
         twin_id=twin_id,
         recommendation_id=req.recommendation_id,
@@ -868,6 +1210,16 @@ def create_verification_test(
         executed_at=None,
     )
     db.add(row)
+    db.flush()
+    _audit_security(
+        db,
+        actor,
+        action="security.verification_test.create",
+        resource_type="security_verification_test",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "test_method": row.test_method},
+    )
     commit(db)
     return {"id": row.id, "title": row.title, "status": row.status}
 
@@ -878,19 +1230,29 @@ def update_verification_test(
     test_id: str,
     req: VerificationTestUpdate,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityVerificationTest, test_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Verification test not found")
     row.status = req.status
     row.result_notes = req.result_notes
     if req.status != "not_run":
-        row.executed_by = req.executed_by
+        row.executed_by = _effective_actor_name(actor, req.executed_by)
         row.executed_at = utcnow()
     else:
         row.executed_by = None
         row.executed_at = None
+    _audit_security(
+        db,
+        actor,
+        action="security.verification_test.update",
+        resource_type="security_verification_test",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "status": row.status},
+    )
     commit(db)
     return {
         "id": row.id,
@@ -902,12 +1264,26 @@ def update_verification_test(
 
 
 @router.delete("/twins/{twin_id}/security/verification-tests/{test_id}", status_code=204)
-def delete_verification_test(twin_id: str, test_id: str, db: Session = Depends(get_db)) -> None:
-    found(db, Twin, twin_id)
+def delete_verification_test(
+    twin_id: str,
+    test_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> None:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityVerificationTest, test_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Verification test not found")
     db.delete(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.verification_test.delete",
+        resource_type="security_verification_test",
+        resource_id=test_id,
+        project_id=project_id,
+        details={"twin_id": twin_id},
+    )
     commit(db)
 
 
@@ -915,8 +1291,12 @@ def delete_verification_test(twin_id: str, test_id: str, db: Session = Depends(g
 
 
 @router.get("/twins/{twin_id}/security/reports")
-def list_reports(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    found(db, Twin, twin_id)
+def list_reports(
+    twin_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> list[dict[str, Any]]:
+    require_twin_permission(db, actor, twin_id, "security:read")
     rows = list(
         db.scalars(
             select(SecurityReport)
@@ -931,29 +1311,79 @@ def list_reports(twin_id: str, db: Session = Depends(get_db)) -> list[dict[str, 
 def create_report(
     twin_id: str,
     req: GenerateReportRequest,
+    response: Response,
     db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
-    twin = found(db, Twin, twin_id)
+    twin, project_id = require_twin_permission(db, actor, twin_id, "security:export")
+    _ensure_twin_boundary(db, twin.id, req.boundary_id)
     try:
-        return generate_security_report(db, twin, req)
+        result = generate_security_report(db, twin, req)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _audit_security(
+        db,
+        actor,
+        action="security.report.create",
+        resource_type="security_report",
+        resource_id=result["id"],
+        project_id=project_id,
+        details={
+            "twin_id": twin.id,
+            "export_format": result["export_format"],
+            "assessment_id": result["assessment_id"],
+        },
+    )
+    commit(db)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.get("/twins/{twin_id}/security/reports/{report_id}")
-def get_report(twin_id: str, report_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    found(db, Twin, twin_id)
+def get_report(
+    twin_id: str,
+    report_id: str,
+    response: Response,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:export")
     row = db.get(SecurityReport, report_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Report not found")
+    _audit_security(
+        db,
+        actor,
+        action="security.report.read",
+        resource_type="security_report",
+        resource_id=row.id,
+        project_id=project_id,
+        details={"twin_id": twin_id, "export_format": row.export_format, "assessment_id": row.assessment_id},
+    )
+    commit(db)
+    response.headers["Cache-Control"] = "no-store"
     return report_view(row, include_content=True)
 
 
 @router.delete("/twins/{twin_id}/security/reports/{report_id}", status_code=204)
-def delete_report(twin_id: str, report_id: str, db: Session = Depends(get_db)) -> None:
-    found(db, Twin, twin_id)
+def delete_report(
+    twin_id: str,
+    report_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> None:
+    _twin, project_id = require_twin_permission(db, actor, twin_id, "security:write")
     row = db.get(SecurityReport, report_id)
     if not row or row.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Report not found")
     db.delete(row)
+    _audit_security(
+        db,
+        actor,
+        action="security.report.delete",
+        resource_type="security_report",
+        resource_id=report_id,
+        project_id=project_id,
+        details={"twin_id": twin_id},
+    )
     commit(db)
