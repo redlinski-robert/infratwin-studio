@@ -699,3 +699,31 @@ class AuditLog(Base):
     revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     outcome: Mapped[str] = mapped_column(String(20), default="allowed")
     details: Mapped[dict] = mapped_column(JSONType, default=dict)
+
+
+class StructuredEvent(Base):
+    __tablename__ = "structured_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(36), unique=True)
+    schema_version: Mapped[str] = mapped_column(String(16), default="1.0")
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    category: Mapped[str] = mapped_column(String(32), index=True)
+    level: Mapped[str] = mapped_column(String(16), index=True)
+    module: Mapped[str] = mapped_column(String(80))
+    source: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(80), index=True)
+    outcome: Mapped[str] = mapped_column(String(20), default="success")
+    duration_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    project_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    resource_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict] = mapped_column(JSONType, default=dict)
+
+    __table_args__ = (
+        Index("ix_structured_events_ts_category", "timestamp", "category"),
+        Index("ix_structured_events_project_ts", "project_id", "timestamp"),
+    )

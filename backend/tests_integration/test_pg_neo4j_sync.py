@@ -137,10 +137,10 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
         finally:
             fresh_engine.dispose()
 
-        # Walk migrations from base through 0001..0008
+        # Walk migrations from base through 0001..0009
         hist = run_alembic(fresh_url, "history")
         assert hist.returncode == 0, hist.stderr
-        for rev in ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"):
+        for rev in ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"):
             assert rev in hist.stdout, f"Missing migration {rev} in alembic history"
 
         up = run_alembic(fresh_url, "upgrade", "head")
@@ -148,7 +148,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
 
         cur = run_alembic(fresh_url, "current")
         assert cur.returncode == 0, cur.stderr
-        assert "0008 (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
+        assert "0009 (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
 
         chk = run_alembic(fresh_url, "check")
         assert chk.returncode == 0, f"alembic check detected drift:\n{chk.stdout}\n{chk.stderr}"
@@ -169,6 +169,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
             "outbox_events",
             "secrets",
             "audit_logs",
+            "structured_events",
             "users",
             "user_sessions",
             "project_memberships",
@@ -442,6 +443,86 @@ def test_stale_outbox_events_and_full_replay_rebuild(
     assert sorted((edge["source"], edge["target"], edge["type_key"]) for edge in graph["edges"]) == sorted(
         (edge["source"], edge["target"], edge["type_key"]) for edge in _sample_relationships_rev1()
     )
+
+    api_client.delete(f"/api/v1/projects/{project_id}")
+
+
+def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, neo4j_drv, tracked_twin_ids):
+    """LOG-01 PostgreSQL 17 integration: TIMESTAMPTZ UTC storage, indexes, filters, and retention."""
+    from datetime import datetime, timedelta, timezone
+    from app.core.structured_logging import (
+        emit_event,
+        prune_structured_events,
+        query_structured_events,
+    )
+    from app.persistence.models import StructuredEvent
+
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "log01-pg")
+    _drain_outbox(neo4j_drv)
+
+    save = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 0,
+        },
+    )
+    assert save.status_code == 200, save.text
+    assert _drain_outbox(neo4j_drv) >= 1
+
+    # Emit an explicit event and verify PostgreSQL TIMESTAMPTZ + indexes + filters
+    emit_event(
+        module="infratwin.pg-test",
+        source="api",
+        action="pg.integration.ping",
+        category="DATABASE",
+        level="INFO",
+        outcome="success",
+        duration_ms=4.25,
+        project_id=project_id,
+        details={"status_code": 200},
+    )
+
+    with SessionLocal() as db:
+        idx_names = {idx["name"] for idx in inspect(db.bind).get_indexes("structured_events")}
+        assert "ix_structured_events_ts_category" in idx_names
+        assert "ix_structured_events_project_ts" in idx_names
+
+        db_events = query_structured_events(db, category="DATABASE", project_id=project_id)
+        assert len(db_events) >= 1
+        assert db_events[0]["timestamp"].endswith("Z")
+        assert db_events[0]["duration_ms"] == 4.25
+
+        graph_events = query_structured_events(
+            db, category="GRAPH", action="graph.projection.completed", project_id=project_id
+        )
+        assert len(graph_events) >= 1
+
+        # Insert an aged event (40 days old) and verify retention deletes it cleanly on PostgreSQL 17
+        aged_id = str(uuid.uuid4())
+        db.add(
+            StructuredEvent(
+                event_id=aged_id,
+                schema_version="1.0",
+                timestamp=datetime.now(timezone.utc) - timedelta(days=40),
+                category="SYSTEM",
+                level="INFO",
+                module="infratwin.pg-retention",
+                source="system",
+                action="pg.old.event",
+                outcome="success",
+                project_id=project_id,
+                details={},
+            )
+        )
+        db.commit()
+
+        pruned = prune_structured_events(db, retention_days=30, max_rows=50000)
+        assert pruned >= 1
+        still_there = db.scalar(select(StructuredEvent).where(StructuredEvent.event_id == aged_id))
+        assert still_there is None
 
     api_client.delete(f"/api/v1/projects/{project_id}")
     _drain_outbox(neo4j_drv)
