@@ -14,6 +14,7 @@ from app.persistence.models import (
     ProjectRelationshipIdentity,
     Relationship,
     Twin,
+    uid as new_uid,
     utcnow,
 )
 
@@ -70,6 +71,7 @@ def ensure_project_identities_for_write(
 
     resolved: dict[str, str] = {}
     seen_uids_in_twin: set[str] = set()
+    new_idents: list[ProjectComponentIdentity] = []
     now = utcnow()
 
     for node in model.components:
@@ -91,8 +93,9 @@ def ensure_project_identities_for_write(
                     f"Duplicate project identity '{requested_uid}' within the same variant revision."
                 )
             seen_uids_in_twin.add(requested_uid)
-            ident.name = node.name
-            ident.updated_at = now
+            if ident.name != node.name:
+                ident.name = node.name
+                ident.updated_at = now
             resolved[node.id] = ident.uid
             continue
 
@@ -101,14 +104,17 @@ def ensure_project_identities_for_write(
             ident = by_uid[prev_uid]
             if ident.type_key == node.type_key:
                 seen_uids_in_twin.add(prev_uid)
-                ident.name = node.name
-                ident.updated_at = now
+                if ident.name != node.name:
+                    ident.name = node.name
+                    ident.updated_at = now
                 resolved[node.id] = ident.uid
                 continue
 
         # Allocate a fresh durable identity scoped to this project without silently merging with another twin
         canonical_key = _allocate_canonical_key(node.id, twin.id, used_keys)
+        alloc_uid = new_uid()
         new_ident = ProjectComponentIdentity(
+            uid=alloc_uid,
             project_id=project_id,
             canonical_key=canonical_key,
             type_key=node.type_key,
@@ -117,11 +123,14 @@ def ensure_project_identities_for_write(
             created_at=now,
             updated_at=now,
         )
-        db.add(new_ident)
+        new_idents.append(new_ident)
+        by_uid[alloc_uid] = new_ident
+        seen_uids_in_twin.add(alloc_uid)
+        resolved[node.id] = alloc_uid
+
+    if new_idents:
+        db.add_all(new_idents)
         db.flush()
-        by_uid[new_ident.uid] = new_ident
-        seen_uids_in_twin.add(new_ident.uid)
-        resolved[node.id] = new_ident.uid
 
     return resolved
 
@@ -139,7 +148,9 @@ def refresh_project_shared_flags(db: Session, project_id: str) -> None:
     for ident in db.scalars(
         select(ProjectComponentIdentity).where(ProjectComponentIdentity.project_id == project_id)
     ):
-        ident.is_shared = int(counts.get(ident.uid, 0)) > 1
+        desired = int(counts.get(ident.uid, 0)) > 1
+        if bool(ident.is_shared) != desired:
+            ident.is_shared = desired
 
 
 def check_import_collisions(
@@ -389,6 +400,7 @@ def ensure_project_relationship_identities_for_write(
 
     resolved: dict[str, str] = {}
     seen_uids: set[str] = set()
+    new_rel_idents: list[ProjectRelationshipIdentity] = []
     now = utcnow()
 
     for edge in model.relationships:
@@ -413,7 +425,6 @@ def ensure_project_relationship_identities_for_write(
                     f"Duplicate relationship_uid '{req_uid}' within the same variant revision."
                 )
             seen_uids.add(req_uid)
-            ident.updated_at = now
             resolved[edge.id] = ident.uid
             continue
 
@@ -424,12 +435,13 @@ def ensure_project_relationship_identities_for_write(
             ident = by_uid[prev_uid]
             if ident.type_key == edge.type_key and ident.source_uid == src_uid and ident.target_uid == tgt_uid:
                 seen_uids.add(prev_uid)
-                ident.updated_at = now
                 resolved[edge.id] = ident.uid
                 continue
 
         ckey = _allocate_canonical_key(edge.id, twin.id, used_keys)
+        alloc_uid = new_uid()
         new_ident = ProjectRelationshipIdentity(
+            uid=alloc_uid,
             project_id=project_id,
             canonical_key=ckey,
             source_uid=src_uid,
@@ -438,10 +450,13 @@ def ensure_project_relationship_identities_for_write(
             created_at=now,
             updated_at=now,
         )
-        db.add(new_ident)
+        new_rel_idents.append(new_ident)
+        by_uid[alloc_uid] = new_ident
+        seen_uids.add(alloc_uid)
+        resolved[edge.id] = alloc_uid
+
+    if new_rel_idents:
+        db.add_all(new_rel_idents)
         db.flush()
-        by_uid[new_ident.uid] = new_ident
-        seen_uids.add(new_ident.uid)
-        resolved[edge.id] = new_ident.uid
 
     return resolved

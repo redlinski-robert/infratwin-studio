@@ -71,6 +71,10 @@ from app.domain.sim_engine.rules import (
     TransitionRule,
     evaluate_transition_rule,
 )
+from app.domain.sim_engine.world_index import (
+    FailureDomainIndex,
+    build_failure_domain_index,
+)
 
 # Canonical contract-derived edge sets shared across validation, Neo4j, failure_sim, attack_sim, and analysis.
 AVAILABILITY_PROPAGATION_REL_KINDS: frozenset[str] = AVAILABILITY_BLAST_RADIUS_REL_KINDS
@@ -178,6 +182,52 @@ def _combine_component_digests(sorted_uids: tuple[str, ...], comp_digests: dict[
     return h.hexdigest()
 
 
+def _fast_component_state_hash(comp: Any) -> int:
+    """Fast 128-bit BLAKE2b hash of a ComponentSnapshot for O(|changed|) XOR oscillation tracking."""
+    st = comp.state
+    parts = [
+        comp.component_uid,
+        st.availability.value,
+        st.confidentiality.value,
+        st.integrity.value,
+        st.execution.value,
+        st.security.value,
+        st.connectivity.value,
+        st.data.value,
+        st.replication.value,
+        st.recovery.value,
+    ]
+    cap_statuses = st.capabilities.statuses
+    if cap_statuses:
+        for k in sorted(cap_statuses.keys()):
+            parts.append(f"c:{k}={cap_statuses[k].value}")
+    if comp.quantities:
+        for k in sorted(comp.quantities.keys()):
+            q = comp.quantities[k]
+            parts.append(f"q:{k}={q.value}|{q.unit}")
+    if comp.properties:
+        parts.append("p:" + json.dumps(comp.properties, sort_keys=True, default=str, separators=(",", ":")))
+    raw = "\x1f".join(parts).encode("utf-8")
+    return int.from_bytes(hashlib.blake2b(raw, digest_size=16).digest(), "big")
+
+
+def _xor_cycle_matches_exact(
+    candidate_step: int,
+    current_step: int,
+    step_hash_diffs: dict[int, list[tuple[str, int, int]]],
+    current_comp_hashes: dict[str, int],
+) -> bool:
+    """Verify exact per-component equality between candidate_step and current_step on an XOR hit."""
+    # For every component modified in (candidate_step, current_step], its earliest old_hash
+    # was its exact hash at candidate_step; oscillation holds iff current hash equals that earliest old_hash.
+    earliest_before: dict[str, int] = {}
+    for s_idx in range(candidate_step + 1, current_step + 1):
+        for uid, old_h, _new_h in step_hash_diffs.get(s_idx, ()):
+            if uid not in earliest_before:
+                earliest_before[uid] = old_h
+    return all(current_comp_hashes[uid] == orig_h for uid, orig_h in earliest_before.items())
+
+
 def world_state_vector_digest(world: SimulationWorldState) -> str:
     """Deterministic SHA-256 hash of the entire component state vector for oscillation & fixed-point checks."""
     sorted_uids = tuple(sorted(world.components.keys()))
@@ -240,16 +290,24 @@ def _check_target_protection_controls(
     target_uid: str,
     event_class: EventClass,
     world: SimulationWorldState,
+    *,
+    protected_by_uid: dict[str, tuple[RelationshipSnapshot, ...]] | None = None,
 ) -> tuple[Literal["clear", "blocked", "indeterminate"], tuple[str, ...], tuple[str, ...]]:
     """Inspect outgoing PROTECTED_BY edges on target_uid for security/ransomware event classes."""
     if event_class not in (EventClass.LATERAL_MOVEMENT, EventClass.RANSOMWARE_PROPAGATION):
         return "clear", (), ()
 
+    prot_edges = (
+        protected_by_uid.get(target_uid, ())
+        if protected_by_uid is not None
+        else world.get_index().protected_by(target_uid)
+    )
+    if not prot_edges:
+        return "clear", (), ()
+
     blocking_controls: list[str] = []
     missing: list[str] = []
-    for rel in world.outgoing_relationships(target_uid):
-        if rel.type_key != "PROTECTED_BY":
-            continue
+    for rel in prot_edges:
         dec = evaluate_edge_propagation("PROTECTED_BY", event_class, rel.properties)
         if dec.outcome == PropagationOutcome.BLOCKED:
             blocking_controls.append(rel.target_uid)
@@ -304,14 +362,19 @@ class PropagationEngine:
         triggers = tuple(sorted(set(u for u in initial_trigger_uids if u in world.components)))
         groups = tuple(sorted(dependency_groups, key=lambda g: (g.consumer_uid, g.group_id)))
         failovers = tuple(sorted(failover_contracts, key=lambda f: (f.primary_uid, f.standby_uid)))
+        explicit_domains_tuple = tuple(explicit_domains)
         rules = tuple(sorted(transition_rules, key=lambda r: r.sort_key()))
+        active_rules = (
+            tuple(r for r in rules if r.enabled and rule_trigger_event_type in r.trigger_event_types)
+            if (rules and rule_trigger_event_type)
+            else ()
+        )
 
-        # Pre-index adjacency and resilience maps ONCE for O(deg(u)) incremental re-evaluation
-        incoming_by_target: dict[str, list[RelationshipSnapshot]] = defaultdict(list)
-        outgoing_by_source: dict[str, list[RelationshipSnapshot]] = defaultdict(list)
-        for rel in world.relationships:
-            incoming_by_target[rel.target_uid].append(rel)
-            outgoing_by_source[rel.source_uid].append(rel)
+        # Reuse cached O(1) topology & PROTECTED_BY indices on SimulationWorldState (zero O(E) rebuild)
+        world_idx = world.get_index()
+        incoming_by_target = world_idx.incoming_by_uid
+        outgoing_by_source = world_idx.outgoing_by_uid
+        protected_by_uid = world_idx.protected_by_uid
 
         groups_by_member: dict[str, list[DependencyGroupSpec]] = defaultdict(list)
         covered_pairs: set[tuple[str, str]] = set()
@@ -329,14 +392,30 @@ class PropagationEngine:
         all_deltas: list[AppliedEffectDelta] = []
         all_conflicts: list[EffectConflictRecord] = []
 
-        # Track visited world state vectors incrementally (O(|changed|) per step) to detect oscillations (A -> B -> A)
-        sorted_all_uids = tuple(sorted(current_world.components.keys()))
-        comp_digests: dict[str, bytes] = {
-            uid: _component_state_digest(current_world.components[uid]) for uid in sorted_all_uids
-        }
-        initial_digest = _combine_component_digests(sorted_all_uids, comp_digests)
-        seen_digests: dict[str, int] = {initial_digest: 0}
+        # Precompute FailureDomainIndex ONCE when availability/degradation or dependency groups are active
+        need_domains = (
+            bool(groups)
+            or bool(failovers)
+            or (event_class == EventClass.AVAILABILITY_LOSS and bool(triggers or failed_domain_ids))
+        )
+        domain_idx: FailureDomainIndex | None = (
+            build_failure_domain_index(current_world, explicit_domains_tuple) if need_domains else None
+        )
+
+        # Purely monotonic runs (no custom transition_rules and conflict_policy != MARK_INDETERMINATE)
+        # cannot oscillate; skip O(V) state-vector hashing when oscillation is mathematically impossible.
+        track_oscillation = bool(active_rules) or self.conflict_policy == ConflictPolicy.MARK_INDETERMINATE
+        comp_hashes: dict[str, int] = {}
+        state_xor: int = 0
+        seen_xor: dict[int, list[int]] = {}
         step_changed_components: dict[int, set[str]] = {}
+        step_hash_diffs: dict[int, list[tuple[str, int, int]]] = {}
+        if track_oscillation:
+            for uid, snap in current_world.components.items():
+                h_val = _fast_component_state_hash(snap)
+                comp_hashes[uid] = h_val
+                state_xor ^= h_val
+            seen_xor[state_xor] = [-1]
 
         # Optional common-cause expansion for availability failures
         frontier: list[str] = list(triggers)
@@ -344,8 +423,9 @@ class PropagationEngine:
             cc = expand_common_cause_failures(
                 triggers,
                 current_world,
-                explicit_domains=explicit_domains,
+                explicit_domains=explicit_domains_tuple,
                 failed_domain_ids=failed_domain_ids,
+                precomputed_domains=domain_idx,
             )
             cc_extra = [u for u in cc.expanded_failed_uids if u not in set(triggers)]
             if cc_extra:
@@ -385,12 +465,20 @@ class PropagationEngine:
                     current_world, cc_deltas = commit_slot_writes(current_world, winners)
                     all_deltas.extend(cc_deltas)
                     all_conflicts.extend(cc_conflicts)
-                    for d in cc_deltas:
-                        comp_digests[d.component_uid] = _component_state_digest(
-                            current_world.components[d.component_uid]
-                        )
-                    cc_digest = _combine_component_digests(sorted_all_uids, comp_digests)
-                    seen_digests[cc_digest] = 0
+                    if track_oscillation:
+                        cc_diffs: list[tuple[str, int, int]] = []
+                        for d in cc_deltas:
+                            if not d.was_changed:
+                                continue
+                            uid = d.component_uid
+                            old_h = comp_hashes[uid]
+                            new_h = _fast_component_state_hash(current_world.components[uid])
+                            comp_hashes[uid] = new_h
+                            state_xor ^= old_h ^ new_h
+                            cc_diffs.append((uid, old_h, new_h))
+                        if cc_diffs:
+                            step_hash_diffs[0] = cc_diffs
+                        seen_xor.setdefault(state_xor, []).append(0)
                     frontier = sorted(set(frontier) | set(cc_extra))
 
         step = 0
@@ -434,8 +522,9 @@ class PropagationEngine:
                         fo_res = evaluate_failover(
                             fo_contract,
                             current_world,
-                            explicit_domains=explicit_domains,
+                            explicit_domains=explicit_domains_tuple,
                             policy=self.unknown_data_policy,
+                            precomputed_domains=domain_idx,
                         )
                         if fo_res.outcome == FailoverOutcome.FAILOVER_ABSORBED:
                             failover_absorbed = True
@@ -504,9 +593,9 @@ class PropagationEngine:
                         )
                         continue
 
-                    # Check target's PROTECTED_BY controls for lateral movement / ransomware
+                    # Check target's PROTECTED_BY controls for lateral movement / ransomware (O(deg_protected))
                     ctrl_status, ctrl_ids, ctrl_missing = _check_target_protection_controls(
-                        tgt_uid, event_class, current_world
+                        tgt_uid, event_class, current_world, protected_by_uid=protected_by_uid
                     )
                     if ctrl_status == "blocked":
                         records.append(
@@ -639,8 +728,8 @@ class PropagationEngine:
                     next_frontier_candidates.add(tgt_uid)
 
                 # 2. Optional custom TransitionRules evaluated on active nodes (supports non-monotonic oscillation detection!)
-                if rules and rule_trigger_event_type:
-                    for rule in rules:
+                if active_rules and rule_trigger_event_type:
+                    for rule in active_rules:
                         rep = evaluate_transition_rule(
                             rule,
                             current_world,
@@ -704,8 +793,9 @@ class PropagationEngine:
                 grp_eval = evaluate_dependency_group(
                     grp,
                     current_world,
-                    explicit_domains=explicit_domains,
+                    explicit_domains=explicit_domains_tuple,
                     policy=self.unknown_data_policy,
+                    precomputed_domains=domain_idx,
                 )
                 cur_avail = current_world.components[grp.consumer_uid].state.availability
                 new_avail = grp_eval.resulting_availability
@@ -798,22 +888,44 @@ class PropagationEngine:
                 break
 
             changed_uids = {d.component_uid for d in changed_deltas}
-            step_changed_components[step] = changed_uids
             current_world = next_world
 
-            # State-vector oscillation detection (A -> B -> A) updated incrementally for changed nodes only
-            for uid in changed_uids:
-                comp_digests[uid] = _component_state_digest(current_world.components[uid])
-            new_digest = _combine_component_digests(sorted_all_uids, comp_digests)
-            if new_digest in seen_digests:
-                osc_start = seen_digests[new_digest]
-                osc_end = step
-                for s_idx in range(osc_start + 1, step + 1):
-                    osc_comps.update(step_changed_components.get(s_idx, set()))
-                termination = TerminationStatus.OSCILLATION_DETECTED
-                break
+            # Invalidate precomputed FailureDomainIndex only if a custom rule mutated failure_domain property
+            if domain_idx is not None and any(
+                d.target_kind == "property" and d.target_name in ("failure_domain", "failure_domains")
+                for d in changed_deltas
+            ):
+                domain_idx = build_failure_domain_index(current_world, explicit_domains_tuple)
 
-            seen_digests[new_digest] = step
+            # Incremental O(|changed|) Zobrist XOR oscillation detection with exact collision verification
+            if track_oscillation:
+                step_changed_components[step] = changed_uids
+                diffs_for_step: list[tuple[str, int, int]] = []
+                for uid in changed_uids:
+                    old_h = comp_hashes[uid]
+                    new_h = _fast_component_state_hash(current_world.components[uid])
+                    comp_hashes[uid] = new_h
+                    state_xor ^= old_h ^ new_h
+                    diffs_for_step.append((uid, old_h, new_h))
+                step_hash_diffs[step] = diffs_for_step
+
+                candidate_steps = seen_xor.get(state_xor)
+                matched_start: int | None = None
+                if candidate_steps:
+                    for cand_step in candidate_steps:
+                        if _xor_cycle_matches_exact(cand_step, step, step_hash_diffs, comp_hashes):
+                            matched_start = cand_step
+                            break
+                if matched_start is not None:
+                    osc_start = max(0, matched_start)
+                    osc_end = step
+                    for s_idx in range(osc_start + 1, step + 1):
+                        osc_comps.update(step_changed_components.get(s_idx, set()))
+                    termination = TerminationStatus.OSCILLATION_DETECTED
+                    break
+
+                seen_xor.setdefault(state_xor, []).append(step)
+
             frontier = sorted(changed_uids | (next_frontier_candidates & changed_uids))
 
         return PropagationResult(

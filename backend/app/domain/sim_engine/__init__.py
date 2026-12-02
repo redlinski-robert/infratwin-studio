@@ -187,6 +187,12 @@ from app.domain.sim_engine.rules import (
     evaluate_transition_rule,
     execute_single_rule,
 )
+from app.domain.sim_engine.world_index import (
+    FailureDomainIndex,
+    PreparedWorldIndex,
+    build_failure_domain_index,
+    build_world_index,
+)
 from app.domain.sim_engine.trace import (
     DEFAULT_MAX_TRACE_ENTRIES,
     TRACE_SCHEMA_VERSION,
@@ -404,9 +410,13 @@ __all__ = [
     "VulnerabilityEvaluationReport",
     "VulnerabilityStandardMetadata",
     "WorldMisconfigurationReport",
+    "FailureDomainIndex",
+    "PreparedWorldIndex",
     "analyze_causal_paths",
     "apply_mitigation_and_compare",
+    "build_failure_domain_index",
     "build_legacy_failure_mode_meta",
+    "build_world_index",
     "build_trace_from_engine_run",
     "build_trace_from_propagation",
     "classify_legacy_impact_types",

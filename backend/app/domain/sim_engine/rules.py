@@ -48,6 +48,7 @@ from app.domain.sim_engine.ast_dsl import (
     AstValidationError,
     ConditionExpr,
     ControlActiveCondition,
+    EvaluationContext,
     RelationshipCondition,
     assert_finite_nested,
     evaluate_condition,
@@ -453,6 +454,7 @@ def evaluate_transition_rule(
     event_reversible: bool = False,
     policy_override: UnknownDataPolicy | None = None,
     active_relationship: Any = None,
+    prepared_ctx: EvaluationContext | None = None,
 ) -> RuleEvaluationReport:
     """Purely evaluate a TransitionRule under Kleene 3VL without mutating world state."""
     comp = world.get_component(component_uid)
@@ -490,16 +492,20 @@ def evaluate_transition_rule(
             decision=decision,
         )
 
-    ctx = world.build_eval_context(
-        component_uid,
-        event_id=event_id,
-        event_type=event_type,
-        event_occurred_at_ms=event_occurred_at_ms if event_present else None,
-        event_priority=event_priority,
-        event_source_uid=event_source_uid,
-        event_target_uid=event_target_uid or (component_uid if event_present else None),
-        event_payload=event_payload,
-        active_relationship=active_relationship,
+    ctx = (
+        prepared_ctx
+        if prepared_ctx is not None
+        else world.build_eval_context(
+            component_uid,
+            event_id=event_id,
+            event_type=event_type,
+            event_occurred_at_ms=event_occurred_at_ms if event_present else None,
+            event_priority=event_priority,
+            event_source_uid=event_source_uid,
+            event_target_uid=event_target_uid or (component_uid if event_present else None),
+            event_payload=event_payload,
+            active_relationship=active_relationship,
+        )
     )
 
     pre_truths: list[TriState] = []

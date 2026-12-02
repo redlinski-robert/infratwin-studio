@@ -139,6 +139,47 @@ def get_misconfig_by_code_db(db: Session | None, code: str) -> dict[str, Any] | 
     return get_misconfig_by_code(code)
 
 
+def get_misconfigs_by_codes_db(
+    db: Session | None, codes: set[str] | list[str] | tuple[str, ...]
+) -> dict[str, dict[str, Any]]:
+    """Batch-load misconfiguration specs for a set of codes in 1 DB query (eliminates N+1, INFRA-386)."""
+    if not codes:
+        return {}
+    raw_codes = [c for c in dict.fromkeys(codes) if isinstance(c, str) and c]
+    if not raw_codes:
+        return {}
+
+    result: dict[str, dict[str, Any]] = {}
+    if db is not None:
+        lookup_keys: list[str] = []
+        seen_lookup: set[str] = set()
+        for c in raw_codes:
+            for variant in (c, c.strip().upper()):
+                if variant and variant not in seen_lookup:
+                    seen_lookup.add(variant)
+                    lookup_keys.append(variant)
+
+        db_by_code: dict[str, dict[str, Any]] = {}
+        # Chunk at 500 to stay comfortably below SQLite bind-parameter limits
+        for start in range(0, len(lookup_keys), 500):
+            chunk = lookup_keys[start : start + 500]
+            rows = db.scalars(select(Misconfiguration).where(Misconfiguration.code.in_(chunk))).all()
+            for row in rows:
+                db_by_code[row.code] = misconfig_view(row)
+
+        for c in raw_codes:
+            spec = db_by_code.get(c) or db_by_code.get(c.strip().upper())
+            if spec is not None:
+                result[c] = spec
+
+    for c in raw_codes:
+        if c not in result:
+            builtin_spec = get_misconfig_by_code(c)
+            if builtin_spec is not None:
+                result[c] = builtin_spec
+    return result
+
+
 def get_misconfigs_for_component_db(
     db: Session, type_key: str, category: str | None = None
 ) -> list[dict[str, Any]]:

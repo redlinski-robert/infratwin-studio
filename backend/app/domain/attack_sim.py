@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import heapq
-from collections import defaultdict
+from collections import defaultdict, deque
 from typing import Any
 from sqlalchemy.orm import Session
 
@@ -1107,19 +1107,22 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
     dos_affected_ids = set(availability_impacts_by_node.keys())
     disrupted_ids: set[str] = set(compromised_ids) | dos_affected_ids
     if disrupted_ids:
-        changed = True
-        while changed:
-            changed = False
-            for e in req.model.relationships:
-                if (
-                    e.type_key in OUTAGE_PROPAGATION_EDGES
-                    and e.target in disrupted_ids
-                    and e.source not in disrupted_ids
-                    and propagates_availability_failure_for_edge(e.type_key, e.properties)
-                ):
-                    if e.properties.get("failure_impact") != "none":
-                        disrupted_ids.add(e.source)
-                        changed = True
+        # O(V + E) reverse outage adjacency BFS replacing O(V * E) while-changed scan (INFRA-362)
+        outage_dependents: dict[str, list[str]] = defaultdict(list)
+        for e in req.model.relationships:
+            if (
+                e.type_key in OUTAGE_PROPAGATION_EDGES
+                and e.properties.get("failure_impact") != "none"
+                and propagates_availability_failure_for_edge(e.type_key, e.properties)
+            ):
+                outage_dependents[e.target].append(e.source)
+        queue = deque(sorted(disrupted_ids))
+        while queue:
+            cur_id = queue.popleft()
+            for dep_src in outage_dependents.get(cur_id, ()):
+                if dep_src not in disrupted_ids:
+                    disrupted_ids.add(dep_src)
+                    queue.append(dep_src)
 
     disrupted_business = [
         nodes[cid]

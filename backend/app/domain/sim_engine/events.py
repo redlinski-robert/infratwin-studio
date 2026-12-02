@@ -180,10 +180,13 @@ class SimulationEvent(SemanticStrictModel):
                 "Domain SimulationEvent with reversible=True requires a positive duration_ms."
             )
 
-        assert_finite_nested(self.payload, field_name="event.payload")
-        canonical_payload = {
-            k: copy.deepcopy(self.payload[k]) for k in sorted(self.payload.keys())
-        }
+        if self.payload:
+            assert_finite_nested(self.payload, field_name="event.payload")
+            canonical_payload = {
+                k: copy.deepcopy(self.payload[k]) for k in sorted(self.payload.keys())
+            }
+        else:
+            canonical_payload = {}
         object.__setattr__(self, "payload", canonical_payload)
         object.__setattr__(self, "assumptions", tuple(dict.fromkeys(self.assumptions)))
 
@@ -456,8 +459,15 @@ class SimulationEngine:
         mode: SimulationMode = SimulationMode.DISCRETE_TIME,
     ) -> SimulationRunResult:
         """Execute a deterministic simulation without mutating input world, rules, or events."""
-        # Canonicalize rule ordering independent of caller input sequence.
+        # Canonicalize rule ordering independent of caller input sequence and pre-index by trigger_event_type.
         sorted_rules = tuple(sorted(rules, key=lambda r: r.sort_key()))
+        rules_by_event_lists: dict[str, list[TransitionRule]] = defaultdict(list)
+        for rule in sorted_rules:
+            for trig_type in rule.trigger_event_types:
+                rules_by_event_lists[trig_type].append(rule)
+        rules_by_event_type: dict[str, tuple[TransitionRule, ...]] = {
+            ev_type: tuple(r_list) for ev_type, r_list in rules_by_event_lists.items()
+        }
 
         clock = SimulationClock(Decimal("0"))
         queue = DeterministicEventQueue()
@@ -568,9 +578,30 @@ class SimulationEngine:
                 if evt.target_component_uid not in current_world.components:
                     continue
 
-                for rule in sorted_rules:
-                    if evt.event_type not in rule.trigger_event_types:
-                        continue
+                candidate_rules = rules_by_event_type.get(evt.event_type, ())
+                if not candidate_rules:
+                    continue
+
+                comp_snap = current_world.components[evt.target_component_uid]
+                shared_evt_ctx: Any = None
+                for rule in candidate_rules:
+                    rule_applicable = rule.enabled and rule.applicability.matches(
+                        component_uid=comp_snap.component_uid,
+                        type_key=comp_snap.type_key,
+                        category=comp_snap.category,
+                        tags=comp_snap.tags,
+                    )
+                    if rule_applicable and shared_evt_ctx is None:
+                        shared_evt_ctx = current_world.build_eval_context(
+                            evt.target_component_uid,
+                            event_id=evt.event_id,
+                            event_type=evt.event_type,
+                            event_occurred_at_ms=t_next,
+                            event_priority=evt.priority,
+                            event_source_uid=evt.source_component_uid,
+                            event_target_uid=evt.target_component_uid,
+                            event_payload=evt.payload,
+                        )
                     report = evaluate_transition_rule(
                         rule,
                         current_world,
@@ -585,6 +616,7 @@ class SimulationEngine:
                         event_duration_ms=evt.duration_ms,
                         event_reversible=evt.reversible,
                         policy_override=self.unknown_data_policy_override,
+                        prepared_ctx=shared_evt_ctx if rule_applicable else None,
                     )
                     wave_reports.append(report)
 

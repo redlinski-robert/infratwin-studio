@@ -235,64 +235,54 @@ def assign_component_codes(
         key=lambda c: (c.parent_id or "", c.name.lower(), c.id),
     )
 
-    if not persist:
-        existing_rows = list(
-            db.scalars(
-                select(SecurityDiagramCode).where(
-                    SecurityDiagramCode.twin_id == twin_id,
-                    SecurityDiagramCode.entity_kind.in_(["component", "internal_resource"]),
-                )
+    # Single upfront batch SELECT eliminates 3N query + N flush N+1 loop for both persist=False and persist=True (INFRA-386)
+    existing_rows = list(
+        db.scalars(
+            select(SecurityDiagramCode).where(
+                SecurityDiagramCode.twin_id == twin_id,
+                SecurityDiagramCode.entity_kind.in_(["component", "internal_resource"]),
             )
         )
-        existing_map = {(r.entity_kind, r.stable_key): r.code for r in existing_rows}
-        next_comp_seq = max((int(r.seq_num) for r in existing_rows if r.entity_kind == "component"), default=0)
-        next_internal_seq = max((int(r.seq_num) for r in existing_rows if r.entity_kind == "internal_resource"), default=0)
-        per_parent_seq: dict[str, int] = defaultdict(int)
-        for r in existing_rows:
-            if r.entity_kind == "internal_resource" and "." in r.code:
-                parent_part = r.code.rsplit(".", 1)[0]
-                per_parent_seq[parent_part] = max(per_parent_seq[parent_part], int(r.seq_num))
+    )
+    existing_map = {(r.entity_kind, r.stable_key): r.code for r in existing_rows}
+    next_comp_seq = max((int(r.seq_num) for r in existing_rows if r.entity_kind == "component"), default=0)
+    next_internal_seq = max((int(r.seq_num) for r in existing_rows if r.entity_kind == "internal_resource"), default=0)
+    per_parent_seq: dict[str, int] = defaultdict(int)
+    for r in existing_rows:
+        if r.entity_kind == "internal_resource" and "." in r.code:
+            parent_part = r.code.rsplit(".", 1)[0]
+            per_parent_seq[parent_part] = max(per_parent_seq[parent_part], int(r.seq_num))
 
-        for c in main_comps:
-            existing_code = existing_map.get(("component", c.id))
-            if existing_code:
-                codes[c.id] = existing_code
-            else:
-                next_comp_seq += 1
-                codes[c.id] = f"C{next_comp_seq:03d}"
-
-        by_id = {x.id: x for x in model.components}
-        for c in internal_comps:
-            existing_code = existing_map.get(("internal_resource", c.id))
-            if existing_code:
-                codes[c.id] = existing_code
-                continue
-            pcode = codes.get(c.parent_id or "")
-            if not pcode and c.parent_id:
-                cur = by_id.get(c.parent_id)
-                seen = set()
-                while cur and cur.id not in seen:
-                    seen.add(cur.id)
-                    if cur.id in codes:
-                        pcode = codes[cur.id]
-                        break
-                    cur = by_id.get(cur.parent_id) if cur.parent_id else None
-            if pcode:
-                per_parent_seq[pcode] += 1
-                codes[c.id] = f"{pcode}.{per_parent_seq[pcode]}"
-            else:
-                next_internal_seq += 1
-                codes[c.id] = f"B{next_internal_seq:03d}"
-        return codes
+    new_rows: list[SecurityDiagramCode] = []
 
     for c in main_comps:
-        codes[c.id] = ensure_diagram_code(db, twin_id, "component", c.id, "C", width=3)
+        existing_code = existing_map.get(("component", c.id))
+        if existing_code:
+            codes[c.id] = existing_code
+        else:
+            next_comp_seq += 1
+            code = f"C{next_comp_seq:03d}"
+            codes[c.id] = code
+            if persist:
+                new_rows.append(
+                    SecurityDiagramCode(
+                        twin_id=twin_id,
+                        entity_kind="component",
+                        stable_key=c.id,
+                        code=code,
+                        seq_num=next_comp_seq,
+                    )
+                )
 
+    by_id = {x.id: x for x in model.components}
     for c in internal_comps:
+        existing_code = existing_map.get(("internal_resource", c.id))
+        if existing_code:
+            codes[c.id] = existing_code
+            continue
         pcode = codes.get(c.parent_id or "")
         if not pcode and c.parent_id:
             # Resolve root ancestor code if multi-level blueprint hierarchy
-            by_id = {x.id: x for x in model.components}
             cur = by_id.get(c.parent_id)
             seen = set()
             while cur and cur.id not in seen:
@@ -302,11 +292,31 @@ def assign_component_codes(
                     break
                 cur = by_id.get(cur.parent_id) if cur.parent_id else None
         if pcode:
-            codes[c.id] = ensure_diagram_code(
-                db, twin_id, "internal_resource", c.id, "B", width=3, parent_code=pcode
-            )
+            per_parent_seq[pcode] += 1
+            seq_val = per_parent_seq[pcode]
+            code = f"{pcode}.{seq_val}"
+            # Keep global internal_resource seq monotonic if non-parented internal resources also exist
+            next_internal_seq = max(next_internal_seq, seq_val)
         else:
-            codes[c.id] = ensure_diagram_code(db, twin_id, "internal_resource", c.id, "B", width=3)
+            next_internal_seq += 1
+            seq_val = next_internal_seq
+            code = f"B{seq_val:03d}"
+        codes[c.id] = code
+        if persist:
+            new_rows.append(
+                SecurityDiagramCode(
+                    twin_id=twin_id,
+                    entity_kind="internal_resource",
+                    stable_key=c.id,
+                    code=code,
+                    seq_num=seq_val,
+                )
+            )
+
+    if persist and new_rows:
+        db.add_all(new_rows)
+        db.flush()
+
     return codes
 
 
@@ -465,6 +475,27 @@ def sync_auto_trust_boundaries(
             )
         return sorted([*manual_boundaries, *active_auto], key=lambda b: b.code)
 
+    # Batch-load trust_boundary codes once instead of per-boundary ensure_diagram_code queries (INFRA-386)
+    missing_auto_btypes = [
+        btype
+        for btype in ("internet_dmz", "app_internal", "data_restricted", "management")
+        if grouped.get(btype) and not auto_by_type.get(btype)
+    ]
+    existing_tb_map: dict[str, str] = {}
+    next_tb_seq = 0
+    if missing_auto_btypes:
+        tb_code_rows = list(
+            db.scalars(
+                select(SecurityDiagramCode).where(
+                    SecurityDiagramCode.twin_id == twin_id,
+                    SecurityDiagramCode.entity_kind == "trust_boundary",
+                )
+            )
+        )
+        existing_tb_map = {r.stable_key: r.code for r in tb_code_rows}
+        next_tb_seq = max((int(r.seq_num) for r in tb_code_rows), default=0)
+
+    new_tb_code_rows: list[SecurityDiagramCode] = []
     for btype in ("internet_dmz", "app_internal", "data_restricted", "management"):
         members = grouped.get(btype, [])
         row = auto_by_type.get(btype)
@@ -474,7 +505,21 @@ def sync_auto_trust_boundaries(
             continue
         name, zone_key = BOUNDARY_META[btype]
         if not row:
-            code = ensure_diagram_code(db, twin_id, "trust_boundary", f"auto::{btype}", "TB", width=2)
+            stable_key = f"auto::{btype}"
+            code = existing_tb_map.get(stable_key)
+            if not code:
+                next_tb_seq += 1
+                code = f"TB{next_tb_seq:02d}"
+                existing_tb_map[stable_key] = code
+                new_tb_code_rows.append(
+                    SecurityDiagramCode(
+                        twin_id=twin_id,
+                        entity_kind="trust_boundary",
+                        stable_key=stable_key,
+                        code=code,
+                        seq_num=next_tb_seq,
+                    )
+                )
             row = TrustBoundary(
                 twin_id=twin_id,
                 code=code,
@@ -488,10 +533,13 @@ def sync_auto_trust_boundaries(
             )
             db.add(row)
         else:
-            row.member_component_ids = members
-            row.updated_at = now
+            if row.member_component_ids != members:
+                row.member_component_ids = members
+                row.updated_at = now
         active_auto.append(row)
 
+    if new_tb_code_rows:
+        db.add_all(new_tb_code_rows)
     db.flush()
     all_boundaries = sorted([*manual_boundaries, *active_auto], key=lambda b: b.code)
     return all_boundaries

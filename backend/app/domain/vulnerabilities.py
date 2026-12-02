@@ -18,7 +18,7 @@ from app.domain.schemas import Model, VulnerabilityCreate, VulnerabilitySyncRequ
 from app.domain.validation import validate_model
 from app.persistence.models import Vulnerability, VulnerabilitySyncRun
 from app.domain.hierarchy import compute_parent_rollups, is_internal_node
-from app.domain.misconfigurations import get_misconfig_by_code_db
+from app.domain.misconfigurations import get_misconfigs_by_codes_db
 from app.domain.semantics.catalog_contract import SimulationSupportStatus
 from app.domain.sim_engine.misconfigurations import get_misconfiguration_definition
 from app.domain.sim_engine.vulnerabilities import (
@@ -2504,6 +2504,18 @@ def detect_misconfigurations_with_unknowns(
     indeterminate: list[dict] = []
     seen_confirmed_keys: set[tuple[str, str]] = set()
 
+    # Pre-fetch all user-selected active_misconfigs specs in a single batch query (eliminates N+1, INFRA-386)
+    active_misconfig_codes: set[str] = set()
+    for node in model.components:
+        active_mis = (node.properties or {}).get("active_misconfigs")
+        if isinstance(active_mis, list):
+            for code in active_mis:
+                if isinstance(code, str) and code:
+                    active_misconfig_codes.add(code)
+    misconfig_specs_by_code = (
+        get_misconfigs_by_codes_db(db, active_misconfig_codes) if active_misconfig_codes else {}
+    )
+
     def _enrich_formal(code: str) -> dict[str, Any]:
         formal = get_misconfiguration_definition(code)
         return {
@@ -2935,7 +2947,7 @@ def detect_misconfigurations_with_unknowns(
             for code in active_mis:
                 if not isinstance(code, str):
                     continue
-                spec = get_misconfig_by_code_db(db, code)
+                spec = misconfig_specs_by_code.get(code)
                 if not spec:
                     continue
                 add(

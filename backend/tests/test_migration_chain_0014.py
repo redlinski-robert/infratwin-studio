@@ -45,13 +45,13 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_alembic_single_linear_head_0014():
-    """Verify zero colliding revision IDs, single head == 0015, and strict linear chain 0011->0012->0013->0014->0015."""
+    """Verify zero colliding revision IDs, single head == 0016, and strict linear chain 0011..0016."""
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0015"], f"Expected single Alembic head ['0015'], got {heads}"
+    assert heads == ["0016"], f"Expected single Alembic head ['0016'], got {heads}"
 
     revisions = list(script.walk_revisions(base="base", head="heads"))
     rev_ids = [r.revision for r in revisions]
@@ -62,14 +62,16 @@ def test_alembic_single_linear_head_0014():
     assert rev_map["0013"].down_revision == "0012"
     assert rev_map["0014"].down_revision == "0013"
     assert rev_map["0015"].down_revision == "0014"
+    assert rev_map["0016"].down_revision == "0015"
     assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
     assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
     assert "0014_sim_sem" in Path(rev_map["0014"].path).name
     assert "0015_sim_vuln_nullable_cvss" in Path(rev_map["0015"].path).name
+    assert "0016_perf_db_indexes" in Path(rev_map["0016"].path).name
 
 
 def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
-    """Verify 0014_sim_sem upgrades cleanly on top of 0013, downgrades cleanly back to 0013, and re-upgrades on SQLite."""
+    """Verify 0014..0016 upgrade cleanly on top of 0013, downgrade cleanly back to 0013, and re-upgrade on SQLite."""
     db_file = tmp_path / "migration_0014_sqlite.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
 
@@ -78,6 +80,12 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         "vulnerability_instances",
         "infrastructure_observations",
     ]
+    perf_indexes_0016 = [
+        ("components", "ix_components_twin_parent"),
+        ("relationships", "ix_relationships_twin_target"),
+        ("relationships", "ix_relationships_twin_type"),
+        ("outbox_events", "ix_outbox_twin_revision"),
+    ]
     engine = sa.create_engine(db_url)
     try:
         # Bootstrap schema through 0013 (0004 uses PG-only ALTER CONSTRAINT, tested on PG17 below)
@@ -85,6 +93,8 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         with engine.begin() as conn:
             for tbl in sim_sem_tables:
                 conn.execute(sa.text(f"DROP TABLE {tbl}"))
+            for _tbl, idx_name in perf_indexes_0016:
+                conn.execute(sa.text(f"DROP INDEX IF EXISTS {idx_name}"))
     finally:
         engine.dispose()
 
@@ -99,9 +109,13 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
 
     engine = sa.create_engine(db_url)
     try:
-        tables_at_0013 = set(sa.inspect(engine).get_table_names())
+        insp_0013 = sa.inspect(engine)
+        tables_at_0013 = set(insp_0013.get_table_names())
         for tbl in sim_sem_tables:
             assert tbl not in tables_at_0013
+        for tbl, idx_name in perf_indexes_0016:
+            idx_names = {i["name"] for i in insp_0013.get_indexes(tbl)}
+            assert idx_name not in idx_names, f"0016 index {idx_name} still present after downgrade 0013"
     finally:
         engine.dispose()
 
@@ -110,12 +124,16 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
 
     engine = sa.create_engine(db_url)
     try:
-        tables = set(sa.inspect(engine).get_table_names())
+        insp_head = sa.inspect(engine)
+        tables = set(insp_head.get_table_names())
         missing = set(Base.metadata.tables.keys()) - tables
         assert not missing, f"Tables missing after alembic upgrade head: {sorted(missing)}"
+        for tbl, idx_name in perf_indexes_0016:
+            idx_names = {i["name"] for i in insp_head.get_indexes(tbl)}
+            assert idx_name in idx_names, f"0016 index {idx_name} missing after upgrade head"
         with engine.connect() as conn:
             ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0015"
+            assert ver == "0016"
     finally:
         engine.dispose()
 
@@ -326,7 +344,7 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
         tables_after_reup = set(sa.inspect(engine).get_table_names())
         assert sim_sem_tables.issubset(tables_after_reup)
         with engine.connect() as conn:
-            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0015"
+            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0016"
             cols = {c["name"]: c for c in sa.inspect(engine).get_columns("vulnerabilities")}
             assert cols["cvss_score"]["nullable"] is True
     finally:

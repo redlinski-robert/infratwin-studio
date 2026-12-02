@@ -1,18 +1,78 @@
 """Neo4j graph projection and query service."""
 import json
+import logging
 import os
+import threading
+from uuid import uuid4
 from neo4j import GraphDatabase
+from app.core.config import (
+    NEO4J_CONNECTION_ACQUISITION_TIMEOUT,
+    NEO4J_MAX_CONNECTION_POOL_SIZE,
+)
+
+log = logging.getLogger("infratwin.neo4j")
+
+_SHARED_DRIVER_LOCK = threading.Lock()
+_SHARED_DRIVER = None
+_SHARED_DRIVER_KEY: tuple[str, str, str] | None = None
 
 
-def driver():
+def _driver_config() -> tuple[str, str, str]:
     password = os.environ.get("NEO4J_PASSWORD")
     if not password:
         raise RuntimeError("NEO4J_PASSWORD is not configured")
+    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+    user = os.getenv("NEO4J_USER", "neo4j")
+    return uri, user, password
+
+
+def driver():
+    uri, user, password = _driver_config()
     return GraphDatabase.driver(
-        os.getenv("NEO4J_URI", "bolt://localhost:7687"),
-        auth=(os.getenv("NEO4J_USER", "neo4j"), password),
+        uri,
+        auth=(user, password),
         connection_timeout=5,
+        max_connection_pool_size=NEO4J_MAX_CONNECTION_POOL_SIZE,
+        connection_acquisition_timeout=NEO4J_CONNECTION_ACQUISITION_TIMEOUT,
     )
+
+
+def get_shared_driver():
+    """Return a process-wide pooled Neo4j driver reused across HTTP requests (INFRA-386)."""
+    global _SHARED_DRIVER, _SHARED_DRIVER_KEY
+    cfg_key = _driver_config()
+    with _SHARED_DRIVER_LOCK:
+        if _SHARED_DRIVER is not None and _SHARED_DRIVER_KEY == cfg_key:
+            return _SHARED_DRIVER
+        if _SHARED_DRIVER is not None:
+            try:
+                _SHARED_DRIVER.close()
+            except Exception as exc:
+                log.debug("Failed closing previous shared Neo4j driver cleanly: %s", exc)
+            _SHARED_DRIVER = None
+            _SHARED_DRIVER_KEY = None
+        uri, user, password = cfg_key
+        _SHARED_DRIVER = GraphDatabase.driver(
+            uri,
+            auth=(user, password),
+            connection_timeout=5,
+            max_connection_pool_size=NEO4J_MAX_CONNECTION_POOL_SIZE,
+            connection_acquisition_timeout=NEO4J_CONNECTION_ACQUISITION_TIMEOUT,
+        )
+        _SHARED_DRIVER_KEY = cfg_key
+        return _SHARED_DRIVER
+
+
+def close_shared_driver() -> None:
+    """Close and reset the process-wide pooled Neo4j driver on application shutdown."""
+    global _SHARED_DRIVER, _SHARED_DRIVER_KEY
+    with _SHARED_DRIVER_LOCK:
+        if _SHARED_DRIVER is not None:
+            try:
+                _SHARED_DRIVER.close()
+            finally:
+                _SHARED_DRIVER = None
+                _SHARED_DRIVER_KEY = None
 
 
 class StaleProjectionError(RuntimeError):
@@ -51,15 +111,16 @@ def project(
     project_id: str | None = None,
     revision: int | None = None,
 ) -> None:
-    """Atomically replace the graph projection scoped to a single twin_id (including project identity & revision)."""
+    """Atomically and incrementally synchronize the graph projection scoped to a single twin_id (INFRA-386)."""
     type_meta = type_meta or {}
+    sync_marker = f"rev:{revision}:{uuid4().hex[:12]}"
 
     def txfn(tx):
-        tx.run(
-            "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n",
-            twin=twin_id,
-        ).consume()
         if model is None:
+            tx.run(
+                "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n",
+                twin=twin_id,
+            ).consume()
             tx.run(
                 "MATCH (p:TwinProjection {twin_id: $twin}) DETACH DELETE p",
                 twin=twin_id,
@@ -73,10 +134,12 @@ def project(
             revision=revision,
         ).consume()
         nodes = []
+        active_node_ids = []
         containment_edges = []
         for n in model.components:
             tm = type_meta.get((n.type_key, n.type_version), {})
             parent_id = getattr(n, "parent_id", None)
+            active_node_ids.append(n.id)
             nodes.append(
                 {
                     "id": n.id,
@@ -110,6 +173,7 @@ def project(
             }
             for e in model.relationships
         ]
+        # 1. Upsert active components in place (avoids blind DETACH DELETE on unchanged nodes)
         if nodes:
             tx.run(
                 "UNWIND $rows AS row "
@@ -126,33 +190,67 @@ def project(
                 project_id=project_id,
                 revision=revision,
             ).consume()
+            tx.run(
+                "MATCH (n:Component {twin_id: $twin}) "
+                "WHERE NOT n.component_id IN $active_ids "
+                "DETACH DELETE n",
+                twin=twin_id,
+                active_ids=active_node_ids,
+            ).consume()
+        else:
+            tx.run(
+                "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n",
+                twin=twin_id,
+            ).consume()
+
+        # 2. Incrementally reconcile :CONTAINS edges based on updated parent_id
+        tx.run(
+            "MATCH (p:Component {twin_id: $twin})-[r:CONTAINS]->(c:Component {twin_id: $twin}) "
+            "WHERE c.parent_id IS NULL OR c.parent_id <> p.component_id "
+            "DELETE r",
+            twin=twin_id,
+        ).consume()
         if containment_edges:
             tx.run(
                 "UNWIND $rows AS row "
                 "MATCH (p:Component {twin_id: $twin, component_id: row.parent}), "
                 "(c:Component {twin_id: $twin, component_id: row.child}) "
-                "CREATE (p)-[:CONTAINS {implicit: true, kind: 'CONTAINS'}]->(c)",
+                "MERGE (p)-[r:CONTAINS]->(c) "
+                "SET r.implicit = true, r.kind = 'CONTAINS'",
                 rows=containment_edges,
                 twin=twin_id,
             ).consume()
+
+        # 3. Incrementally reconcile :RELATES_TO edges via sync_marker (handles edits, re-wiring, and deletes)
         if edges:
             tx.run(
                 "UNWIND $rows AS row "
                 "MATCH (a:Component {twin_id: $twin, component_id: row.source}), "
                 "(b:Component {twin_id: $twin, component_id: row.target}) "
-                "CREATE (a)-[:RELATES_TO {id: row.id, kind: row.kind, "
-                "propagates_availability: row.propagates_availability, "
-                "properties_json: row.properties_json}]->(b)",
+                "MERGE (a)-[r:RELATES_TO {id: row.id}]->(b) "
+                "SET r.kind = row.kind, "
+                "r.propagates_availability = row.propagates_availability, "
+                "r.properties_json = row.properties_json, "
+                "r._sync_marker = $sync_marker",
                 rows=edges,
                 twin=twin_id,
+                sync_marker=sync_marker,
             ).consume()
+        tx.run(
+            "MATCH (a:Component {twin_id: $twin})-[r:RELATES_TO]->(b:Component {twin_id: $twin}) "
+            "WHERE coalesce(r._sync_marker, '') <> $sync_marker "
+            "DELETE r",
+            twin=twin_id,
+            sync_marker=sync_marker,
+        ).consume()
 
     with drv.session() as session:
         session.execute_write(txfn)
 
 
 def read_graph(twin_id: str, *, expected_revision: int | None = None) -> dict:
-    with driver() as drv, drv.session() as session:
+    drv = get_shared_driver()
+    with drv.session() as session:
         def txfn(tx):
             meta_rec = tx.run(
                 "MATCH (p:TwinProjection {twin_id: $twin}) "
@@ -223,7 +321,8 @@ def query_component_impact(twin_id: str, component_id: str, max_depth: int = 6) 
 
     depth = max(1, min(int(max_depth), 10))
     impact_kinds = sorted(AVAILABILITY_BLAST_RADIUS_REL_KINDS)
-    with driver() as drv, drv.session() as session:
+    drv = get_shared_driver()
+    with drv.session() as session:
         def txfn(tx):
             # Impact traversal:
             # 1) Direct/transitive incoming availability-propagating RELATES_TO + downward CONTAINS from failed parent
@@ -297,13 +396,10 @@ def query_component_impact(twin_id: str, component_id: str, max_depth: int = 6) 
 
 
 def project_security(drv, twin_id: str, boundaries: list, findings: list, controls: list) -> None:
-    """Atomically replace Security & Threat Modeling read projection scoped to a single twin_id."""
+    """Atomically and incrementally synchronize Security & Threat Modeling projection for twin_id (INFRA-386)."""
+    sync_marker = uuid4().hex
 
     def txfn(tx):
-        tx.run("MATCH (n:TrustBoundary {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
-        tx.run("MATCH (n:ThreatFinding {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
-        tx.run("MATCH (n:SecurityControl {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
-
         b_rows = [
             {
                 "id": b.id,
@@ -322,10 +418,28 @@ def project_security(drv, twin_id: str, boundaries: list, findings: list, contro
                 "WITH tb, row "
                 "UNWIND row.members AS cid "
                 "MATCH (c:Component {twin_id: $twin, component_id: cid}) "
-                "MERGE (c)-[:IN_BOUNDARY]->(tb)",
+                "MERGE (c)-[r:IN_BOUNDARY]->(tb) "
+                "SET r._sync_marker = $sync_marker",
                 rows=b_rows,
                 twin=twin_id,
+                sync_marker=sync_marker,
             ).consume()
+            tx.run(
+                "MATCH (tb:TrustBoundary {twin_id: $twin}) "
+                "WHERE NOT tb.boundary_id IN $active_ids "
+                "DETACH DELETE tb",
+                twin=twin_id,
+                active_ids=[r["id"] for r in b_rows],
+            ).consume()
+            tx.run(
+                "MATCH (:Component {twin_id: $twin})-[r:IN_BOUNDARY]->(:TrustBoundary {twin_id: $twin}) "
+                "WHERE coalesce(r._sync_marker, '') <> $sync_marker "
+                "DELETE r",
+                twin=twin_id,
+                sync_marker=sync_marker,
+            ).consume()
+        else:
+            tx.run("MATCH (n:TrustBoundary {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
 
         f_rows = [
             {
@@ -351,10 +465,28 @@ def project_security(drv, twin_id: str, boundaries: list, findings: list, contro
                 "WITH tf, row "
                 "UNWIND row.affected AS cid "
                 "MATCH (c:Component {twin_id: $twin, component_id: cid}) "
-                "MERGE (c)-[:HAS_THREAT]->(tf)",
+                "MERGE (c)-[r:HAS_THREAT]->(tf) "
+                "SET r._sync_marker = $sync_marker",
                 rows=f_rows,
                 twin=twin_id,
+                sync_marker=sync_marker,
             ).consume()
+            tx.run(
+                "MATCH (tf:ThreatFinding {twin_id: $twin}) "
+                "WHERE NOT tf.finding_id IN $active_ids "
+                "DETACH DELETE tf",
+                twin=twin_id,
+                active_ids=[r["id"] for r in f_rows],
+            ).consume()
+            tx.run(
+                "MATCH (:Component {twin_id: $twin})-[r:HAS_THREAT]->(:ThreatFinding {twin_id: $twin}) "
+                "WHERE coalesce(r._sync_marker, '') <> $sync_marker "
+                "DELETE r",
+                twin=twin_id,
+                sync_marker=sync_marker,
+            ).consume()
+        else:
+            tx.run("MATCH (n:ThreatFinding {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
 
         c_rows = [
             {
@@ -380,17 +512,44 @@ def project_security(drv, twin_id: str, boundaries: list, findings: list, contro
             ).consume()
             tx.run(
                 "MATCH (sc:SecurityControl {twin_id: $twin}) "
+                "WHERE NOT sc.instance_id IN $active_ids "
+                "DETACH DELETE sc",
+                twin=twin_id,
+                active_ids=[r["id"] for r in c_rows],
+            ).consume()
+            tx.run(
+                "MATCH (sc:SecurityControl {twin_id: $twin}) "
                 "WHERE sc.scope_kind = 'component' AND sc.target_id IS NOT NULL "
                 "MATCH (c:Component {twin_id: $twin, component_id: sc.target_id}) "
-                "MERGE (sc)-[:PROTECTS]->(c)",
+                "MERGE (sc)-[r:PROTECTS]->(c) "
+                "SET r._sync_marker = $sync_marker",
                 twin=twin_id,
+                sync_marker=sync_marker,
+            ).consume()
+            tx.run(
+                "MATCH (:SecurityControl {twin_id: $twin})-[r:PROTECTS]->(:Component {twin_id: $twin}) "
+                "WHERE coalesce(r._sync_marker, '') <> $sync_marker "
+                "DELETE r",
+                twin=twin_id,
+                sync_marker=sync_marker,
             ).consume()
             tx.run(
                 "MATCH (sc:SecurityControl {twin_id: $twin})-[:PROTECTS]->(c:Component {twin_id: $twin})-[:HAS_THREAT]->(tf:ThreatFinding {twin_id: $twin}) "
                 "WHERE sc.status IN ['implemented', 'partial'] "
-                "MERGE (sc)-[:MITIGATES]->(tf)",
+                "MERGE (sc)-[r:MITIGATES]->(tf) "
+                "SET r._sync_marker = $sync_marker",
                 twin=twin_id,
+                sync_marker=sync_marker,
             ).consume()
+            tx.run(
+                "MATCH (:SecurityControl {twin_id: $twin})-[r:MITIGATES]->(:ThreatFinding {twin_id: $twin}) "
+                "WHERE coalesce(r._sync_marker, '') <> $sync_marker "
+                "DELETE r",
+                twin=twin_id,
+                sync_marker=sync_marker,
+            ).consume()
+        else:
+            tx.run("MATCH (n:SecurityControl {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
 
     with drv.session() as session:
         session.execute_write(txfn)
@@ -401,8 +560,8 @@ def project_security_safe(twin_id: str, boundaries: list, findings: list, contro
     if not os.environ.get("NEO4J_PASSWORD"):
         return False
     try:
-        with driver() as drv:
-            project_security(drv, twin_id, boundaries, findings, controls)
+        drv = get_shared_driver()
+        project_security(drv, twin_id, boundaries, findings, controls)
         return True
     except Exception:
         return False

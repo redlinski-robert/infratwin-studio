@@ -18,6 +18,7 @@ from app.core.config import (
     CORS_ORIGINS,
     get_app_env,
     get_auth_mode,
+    get_max_request_body_bytes,
     validate_runtime_security_config,
 )
 from app.core.correlation import (
@@ -33,6 +34,7 @@ from app.domain.manuals_db import seed_manuals
 from app.domain.misconfigurations import seed_misconfigurations
 from app.domain.vulnerabilities import seed_vulnerabilities
 from app.persistence.db import Base, SessionLocal, engine
+from app.persistence.neo4j_graph import close_shared_driver
 from app.registry.loader import seed
 from app.registry.security_loader import seed_security_catalog
 
@@ -75,6 +77,7 @@ async def lifespan(_app: FastAPI):
         },
     )
     yield
+    close_shared_driver()
     emit_event_safe(
         module="infratwin.api",
         source="api",
@@ -161,16 +164,55 @@ async def _handle_audit_lock_timeout(_request: Request, _exc: AuditLockTimeoutEr
 _JSON_NUL_ESCAPE = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")
 
 
-async def _null_byte_location(request: Request) -> str | None:
+class _PayloadTooLargeError(Exception):
+    """Raised when an HTTP request body exceeds INFRATWIN_MAX_REQUEST_BODY_BYTES (INFRA-386)."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        super().__init__(f"Request payload exceeds maximum allowed size ({max_bytes} bytes).")
+
+
+def _check_content_length(request: Request, max_bytes: int) -> None:
+    raw_len = request.headers.get("content-length")
+    if raw_len:
+        try:
+            if int(raw_len.strip()) > max_bytes:
+                raise _PayloadTooLargeError(max_bytes)
+        except ValueError:
+            pass
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    """Stream request body up to max_bytes without unbounded memory allocation, caching on request._body."""
+    _check_content_length(request, max_bytes)
+    cached = getattr(request, "_body", None)
+    if isinstance(cached, bytes):
+        if len(cached) > max_bytes:
+            raise _PayloadTooLargeError(max_bytes)
+        return cached
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise _PayloadTooLargeError(max_bytes)
+        chunks.append(chunk)
+    body = b"".join(chunks)
+    request._body = body
+    return body
+
+
+async def _null_byte_location(request: Request, max_bytes: int) -> str | None:
     if "\x00" in request.scope["path"] or any(
         "\x00" in part for pair in request.query_params.multi_items() for part in pair
     ):
         return "parameters"
     if request.method in ("POST", "PUT", "PATCH"):
+        _check_content_length(request, max_bytes)
         content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         is_json = not content_type or content_type == "application/json" or content_type.endswith("+json")
         if is_json or content_type.startswith("text/"):
-            body = await request.body()
+            body = await _read_bounded_body(request, max_bytes)
             if b"\x00" in body or (is_json and _JSON_NUL_ESCAPE.search(body)):
                 return "body"
     return None
@@ -204,7 +246,14 @@ async def security_headers_middleware(request: Request, call_next):
                 fuzz_trigger = "user-agent:schemathesis"
 
         app_env = get_app_env()
-        invalid_location = None if (fuzz_trigger and app_env != "fuzz") else await _null_byte_location(request)
+        max_body_bytes = get_max_request_body_bytes()
+        payload_too_large_msg: str | None = None
+        invalid_location: str | None = None
+        if not (fuzz_trigger and app_env != "fuzz"):
+            try:
+                invalid_location = await _null_byte_location(request, max_body_bytes)
+            except _PayloadTooLargeError as exc:
+                payload_too_large_msg = str(exc)
         try:
             if fuzz_trigger and app_env != "fuzz":
                 emit_event_safe(
@@ -229,6 +278,11 @@ async def security_headers_middleware(request: Request, call_next):
                             "Run fuzz tests only against the isolated ephemeral 'infratwin-fuzz' stack (INFRATWIN_ENV=fuzz)."
                         )
                     },
+                )
+            elif payload_too_large_msg:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": payload_too_large_msg},
                 )
             elif invalid_location:
                 response = JSONResponse(

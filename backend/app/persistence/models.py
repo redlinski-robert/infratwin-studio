@@ -447,6 +447,7 @@ class Component(Base):
             postgresql_where=text("parent_id IS NOT NULL"),
             sqlite_where=text("parent_id IS NOT NULL"),
         ),
+        Index("ix_components_twin_parent", "twin_id", "parent_id"),
     )
 
 
@@ -477,6 +478,8 @@ class Relationship(Base):
             ondelete="CASCADE",
         ),
         UniqueConstraint("twin_id", "source", "target", "type_key"),
+        Index("ix_relationships_twin_target", "twin_id", "target"),
+        Index("ix_relationships_twin_type", "twin_id", "type_key"),
     )
 
 
@@ -511,6 +514,10 @@ class Outbox(Base):
     job_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
+    )
+
+    __table_args__ = (
+        Index("ix_outbox_twin_revision", "twin_id", "revision"),
     )
 
 

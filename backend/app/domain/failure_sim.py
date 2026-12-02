@@ -1,6 +1,7 @@
 """Infrastructure failure & disaster simulation engine (cascade, HA/failover, RPO data loss, financial & legal impact)."""
 from __future__ import annotations
 
+import heapq
 from collections import defaultdict, deque
 from sqlalchemy.orm import Session
 
@@ -123,11 +124,15 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                 if isinstance(fd_item, str) and fd_item.strip():
                     explicit_failure_domains[fd_item.strip()].append(n.id)
 
+    hosted_edge_id: dict[tuple[str, str], str] = {}
+    reverse_resilience_dependents: dict[str, set[str]] = defaultdict(set)
     sorted_rels = sorted(req.model.relationships, key=lambda e: (e.source, e.target, e.type_key, e.id))
     for e in sorted_rels:
         if e.type_key == "HOSTED_ON":
             hosted_children[e.target].append(e.source)
             host_of[e.source] = e.target
+            hosted_edge_id.setdefault((e.source, e.target), e.id)
+            reverse_resilience_dependents[e.target].add(e.source)
         elif e.type_key in ("POWERED_BY", "COOLED_BY"):
             physical_dep_children[e.target].append((e.source, e.id, e.type_key))
         elif e.type_key == "CONTAINS":
@@ -135,9 +140,11 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
         elif e.type_key == "FAILOVER_TO":
             # Directed primary -> standby failover contract (INFRA-105)
             failover_edges[e.source].append(e)
+            reverse_resilience_dependents[e.target].add(e.source)
         elif e.type_key == "REPLICATES_TO":
             # Directed primary -> replica contract (INFRA-105)
             replication_edges[e.source].append(e)
+            reverse_resilience_dependents[e.target].add(e.source)
         elif e.type_key == "BACKED_UP_BY":
             backup_targets[e.source].append(e.target)
         elif e.type_key in CRITICAL_DEP_EDGES or e.type_key in SOFT_DEP_EDGES:
@@ -205,12 +212,9 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     if cur_is_degraded
                     else f"Awaria hosta nadrzędnego ({nodes[cur].name})"
                 )
-                rel = next(
-                    (e for e in sorted_rels if e.source == child and e.target == cur and e.type_key == "HOSTED_ON"),
-                    None,
-                )
-                if rel:
-                    cascade_edges.add(rel.id)
+                rel_id = hosted_edge_id.get((child, cur))
+                if rel_id:
+                    cascade_edges.add(rel_id)
                 q.append(child)
 
         for child, rel_id, rel_kind in physical_dep_children.get(cur, ()):
@@ -306,15 +310,51 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
 
         return False, "", ""
 
-    # 3. Dependency & upward hierarchy propagation (deterministic fixed-point loop)
+    # 3. Dependency & upward hierarchy propagation (O((V+E) log V) deterministic frontier worklist)
     rank = {"healthy": 0, "protected_failover": 1, "degraded": 2, "failed_cascade": 3, "failed_direct": 4}
-    changed = True
-    while changed:
-        changed = False
+    _PROPAGATING_STATES = ("failed_direct", "failed_cascade", "degraded")
+    dirty_upward: set[str] = {cid for cid, st in state.items() if st in _PROPAGATING_STATES}
+    dirty_deps: set[str] = {cid for cid in dirty_upward if cid in incoming_deps}
+
+    def _enqueue_dep_change(
+        changed_uid: str,
+        cur_tgt: str,
+        deps_heap: list[str],
+        in_dep_heap: set[str],
+        next_upward: set[str],
+        next_deps: set[str],
+    ) -> None:
+        if state[changed_uid] in _PROPAGATING_STATES:
+            next_upward.add(changed_uid)
+            if changed_uid in incoming_deps:
+                if changed_uid > cur_tgt:
+                    if changed_uid not in in_dep_heap:
+                        heapq.heappush(deps_heap, changed_uid)
+                        in_dep_heap.add(changed_uid)
+                else:
+                    next_deps.add(changed_uid)
+        for prim_id in reverse_resilience_dependents.get(changed_uid, ()):
+            if prim_id in incoming_deps and state[prim_id] in _PROPAGATING_STATES:
+                if prim_id > cur_tgt:
+                    if prim_id not in in_dep_heap:
+                        heapq.heappush(deps_heap, prim_id)
+                        in_dep_heap.add(prim_id)
+                else:
+                    next_deps.add(prim_id)
+
+    while dirty_upward or dirty_deps:
+        next_upward: set[str] = set()
+        next_deps: set[str] = set()
+
         # 3a. Upward propagation from failed/degraded internal resources to their parent component
-        for cid in sorted(state.keys()):
+        upward_heap = sorted(dirty_upward)
+        dirty_upward.clear()
+        in_up_heap = set(upward_heap)
+        while upward_heap:
+            cid = heapq.heappop(upward_heap)
+            in_up_heap.discard(cid)
             st = state[cid]
-            if st not in ("failed_direct", "failed_cascade", "degraded"):
+            if st not in _PROPAGATING_STATES:
                 continue
             par_id = nodes[cid].parent_id
             if not par_id or par_id not in nodes:
@@ -329,13 +369,29 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             if rank[new_par_st] > rank[state[par_id]]:
                 state[par_id] = new_par_st
                 reason[par_id] = f"Propagacja awarii z zasobu wewnętrznego: {nodes[cid].name} ({st})"
-                changed = True
+                if par_id > cid:
+                    if par_id not in in_up_heap:
+                        heapq.heappush(upward_heap, par_id)
+                        in_up_heap.add(par_id)
+                else:
+                    next_upward.add(par_id)
+                if par_id in incoming_deps:
+                    dirty_deps.add(par_id)
+                for prim_id in reverse_resilience_dependents.get(par_id, ()):
+                    if prim_id in incoming_deps and state[prim_id] in _PROPAGATING_STATES:
+                        dirty_deps.add(prim_id)
 
-        # 3b. Explicit dependency cascade propagation (canonical deterministic order)
-        for tgt_id in sorted(incoming_deps.keys()):
+        # 3b. Explicit dependency cascade propagation (canonical deterministic worklist order)
+        deps_heap = sorted(dirty_deps)
+        dirty_deps.clear()
+        in_dep_heap = set(deps_heap)
+
+        while deps_heap:
+            tgt_id = heapq.heappop(deps_heap)
+            in_dep_heap.discard(tgt_id)
             edges = incoming_deps[tgt_id]
             tgt_state = state[tgt_id]
-            if tgt_state not in ("failed_direct", "failed_cascade", "degraded"):
+            if tgt_state not in _PROPAGATING_STATES:
                 continue
 
             ha_ok, mech_kind, ha_note = has_healthy_resilience(tgt_id)
@@ -435,7 +491,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                         else:
                             protection_kind.pop(src_id, None)
                         cascade_edges.add(e.id)
-                        changed = True
+                        _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
                     continue
 
                 # AUTHENTICATES_VIA honors fail_closed contract (INFRA-105 / INFRA-61)
@@ -468,7 +524,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                         else:
                             protection_kind.pop(src_id, None)
                         cascade_edges.add(e.id)
-                        changed = True
+                        _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
                     continue
 
                 # Disk exhaustion read-only partial degradation: WRITES_TO/READS_WRITES fail, READS_FROM degrades
@@ -491,7 +547,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                         else:
                             protection_kind.pop(src_id, None)
                         cascade_edges.add(e.id)
-                        changed = True
+                        _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
                     continue
 
                 raw_fns = e.properties.get("functions")
@@ -537,7 +593,10 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     else:
                         protection_kind.pop(src_id, None)
                     cascade_edges.add(e.id)
-                    changed = True
+                    _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
+
+        dirty_upward = next_upward
+        dirty_deps = next_deps
 
     # Determine effective outage duration
     if req.duration_hours is not None:

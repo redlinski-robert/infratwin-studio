@@ -47,6 +47,7 @@ from app.domain.semantics.unknown_logic import (
 )
 from app.domain.sim_engine.ast_dsl import AstValidationError
 from app.domain.sim_engine.effects import ComponentSnapshot, SimulationWorldState
+from app.domain.sim_engine.world_index import FailureDomainIndex, build_failure_domain_index
 
 
 class DependencyOperator(str, Enum):
@@ -380,12 +381,20 @@ def find_shared_failure_domains(
     component_uids: Iterable[str],
     world: SimulationWorldState,
     explicit_domains: Iterable[FailureDomainSpec] = (),
+    *,
+    precomputed_domains: FailureDomainIndex | tuple[FailureDomainSpec, ...] | None = None,
 ) -> tuple[FailureDomainSpec, ...]:
     """Return all FailureDomains containing 2 or more of the specified components (common-cause risk)."""
+    if isinstance(precomputed_domains, FailureDomainIndex):
+        return precomputed_domains.find_shared(component_uids)
     target_set = set(component_uids)
     if len(target_set) < 2:
         return ()
-    domains = derive_failure_domains(world, explicit_domains)
+    domains = (
+        precomputed_domains
+        if precomputed_domains is not None
+        else derive_failure_domains(world, explicit_domains)
+    )
     shared = [dom for dom in domains if len(target_set.intersection(dom.member_component_uids)) >= 2]
     return tuple(shared)
 
@@ -396,39 +405,56 @@ def expand_common_cause_failures(
     *,
     explicit_domains: Iterable[FailureDomainSpec] = (),
     failed_domain_ids: Iterable[str] = (),
+    precomputed_domains: FailureDomainIndex | tuple[FailureDomainSpec, ...] | None = None,
 ) -> CommonCauseExpansionResult:
-    """Expand direct component or domain failures across shared FailureDomains (fixed point)."""
+    """Expand direct component or domain failures across shared FailureDomains (O(V + D) indexed BFS)."""
     direct = tuple(sorted(set(u for u in failed_uids if u in world.components)))
     failed_set: set[str] = set(direct)
     explicit_failed_doms = set(failed_domain_ids)
 
-    all_domains = derive_failure_domains(world, explicit_domains)
+    if isinstance(precomputed_domains, FailureDomainIndex):
+        domain_idx = precomputed_domains
+    elif precomputed_domains is not None:
+        domain_idx = FailureDomainIndex.from_domains(precomputed_domains, world.components)
+    else:
+        domain_idx = build_failure_domain_index(world, explicit_domains)
+
     triggered: dict[str, FailureDomainSpec] = {}
     affected_map: dict[str, set[str]] = defaultdict(set)
+    visited_dom_keys: set[tuple[str, str]] = set()
 
-    # Provider-rooted domains trigger when their provider root fails; explicit domain IDs trigger directly.
-    provider_by_dom_id: dict[str, str] = {}
-    for dom in all_domains:
-        parts = dom.domain_id.split(".", 2)
-        if len(parts) == 3 and parts[0] == "fd" and parts[2] in world.components:
-            provider_by_dom_id[dom.domain_id] = parts[2]
+    # Collect initial candidate domains from explicit failed_domain_ids and direct failed provider roots
+    pending_doms: dict[tuple[str, str], FailureDomainSpec] = {}
+    if explicit_failed_doms:
+        for dom in domain_idx.domains:
+            if dom.domain_id in explicit_failed_doms:
+                pending_doms[(dom.domain_id, dom.kind.value)] = dom
+    for uid in direct:
+        for dom in domain_idx.domains_by_provider_uid.get(uid, ()):
+            pending_doms[(dom.domain_id, dom.kind.value)] = dom
 
-    changed = True
-    while changed:
-        changed = False
-        for dom in all_domains:
-            root_uid = provider_by_dom_id.get(dom.domain_id)
-            should_trigger = (dom.domain_id in explicit_failed_doms) or (
-                root_uid is not None and root_uid in failed_set
-            )
-            if not should_trigger:
+    # Wave-based BFS processing triggered domains in canonical rank order; each domain expands at most once
+    while pending_doms:
+        wave_keys = sorted(
+            pending_doms.keys(),
+            key=lambda k: domain_idx.domain_order_rank.get(k, 0),
+        )
+        next_pending: dict[tuple[str, str], FailureDomainSpec] = {}
+        for dom_key in wave_keys:
+            if dom_key in visited_dom_keys:
                 continue
+            visited_dom_keys.add(dom_key)
+            dom = pending_doms[dom_key]
             triggered[dom.domain_id] = dom
             for member in dom.member_component_uids:
                 if member not in failed_set:
                     failed_set.add(member)
                     affected_map[dom.domain_id].add(member)
-                    changed = True
+                    for child_dom in domain_idx.domains_by_provider_uid.get(member, ()):
+                        child_key = (child_dom.domain_id, child_dom.kind.value)
+                        if child_key not in visited_dom_keys:
+                            next_pending[child_key] = child_dom
+        pending_doms = next_pending
 
     return CommonCauseExpansionResult(
         direct_failed_uids=direct,
@@ -528,6 +554,7 @@ def evaluate_dependency_group(
     *,
     explicit_domains: Iterable[FailureDomainSpec] = (),
     policy: UnknownDataPolicy = UnknownDataPolicy.CONSERVATIVE_INDETERMINATE,
+    precomputed_domains: FailureDomainIndex | tuple[FailureDomainSpec, ...] | None = None,
 ) -> DependencyGroupEvaluation:
     """Deterministically evaluate a DependencyGroupSpec across all 13 operators under Kleene 3VL."""
     healthy: list[str] = []
@@ -561,7 +588,12 @@ def evaluate_dependency_group(
         else:
             unknown.append(uid)
 
-    shared_domains = find_shared_failure_domains(group.member_uids, world, explicit_domains)
+    shared_domains = find_shared_failure_domains(
+        group.member_uids,
+        world,
+        explicit_domains,
+        precomputed_domains=precomputed_domains,
+    )
     shared_dom_ids = tuple(d.domain_id for d in shared_domains)
 
     n_total = len(group.member_uids)
@@ -811,6 +843,7 @@ def evaluate_failover(
     *,
     explicit_domains: Iterable[FailureDomainSpec] = (),
     policy: UnknownDataPolicy = UnknownDataPolicy.CONSERVATIVE_INDETERMINATE,
+    precomputed_domains: FailureDomainIndex | tuple[FailureDomainSpec, ...] | None = None,
 ) -> FailoverEvaluationResult:
     """Evaluate directional failover A = P OR (R AND F AND E) under Kleene 3VL."""
     primary = world.get_component(contract.primary_uid)
@@ -829,6 +862,7 @@ def evaluate_failover(
         (contract.primary_uid, contract.standby_uid),
         world,
         explicit_domains,
+        precomputed_domains=precomputed_domains,
     )
     shared_dom_ids = tuple(d.domain_id for d in shared_doms)
 
@@ -1055,7 +1089,7 @@ def detect_spof_findings(
             incoming_critical[rel.target_uid].add(rel.source_uid)
             outgoing_by_src_type[(rel.source_uid, rel.type_key)].add(rel.target_uid)
 
-    all_domains = derive_failure_domains(world, explicit_domains)
+    domain_idx: FailureDomainIndex | None = None
     findings: list[SpofFinding] = []
 
     for uid in sorted(incoming_critical.keys()):
@@ -1070,7 +1104,9 @@ def detect_spof_findings(
             routes_siblings = outgoing_by_src_type.get((dep_uid, "ROUTES_TO"), set())
             if len(routes_siblings) >= 2 and uid in routes_siblings:
                 # Only protected if siblings do NOT all share a common failure domain
-                shared = find_shared_failure_domains(routes_siblings, world, all_domains)
+                if domain_idx is None:
+                    domain_idx = build_failure_domain_index(world, explicit_domains)
+                shared = domain_idx.find_shared(routes_siblings)
                 if not shared:
                     continue
             unprotected_dependents.append(dep_uid)
@@ -1084,10 +1120,12 @@ def detect_spof_findings(
 
         # Check if primary + ALL its failover/replication targets share a common failure domain!
         if directed_backups:
+            if domain_idx is None:
+                domain_idx = build_failure_domain_index(world, explicit_domains)
             independent_backup = False
             shared_dom_id: str | None = None
             for peer_uid in sorted(directed_backups):
-                shared = find_shared_failure_domains((uid, peer_uid), world, all_domains)
+                shared = domain_idx.find_shared((uid, peer_uid))
                 if not shared:
                     independent_backup = True
                     break

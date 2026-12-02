@@ -15,7 +15,7 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Annotated, Any, Iterable, Literal, Union
 
-from pydantic import ConfigDict, Field, ValidationError, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from app.domain.semantics.component_state import (
     DIMENSION_ALLOWED_VALUES,
@@ -56,6 +56,7 @@ from app.domain.sim_engine.conflicts import (
     ProposedSlotWrite,
     _values_equivalent,
 )
+from app.domain.sim_engine.world_index import PreparedWorldIndex, build_world_index
 
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _CAPABILITY_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
@@ -184,6 +185,27 @@ class SimulationWorldState(SemanticStrictModel):
     context: dict[str, Any] = Field(default_factory=dict)
     unit_convention: UnitConvention = UnitConvention.STRICT_SI_IEC
 
+    _cached_index: PreparedWorldIndex | None = PrivateAttr(default=None)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SimulationWorldState):
+            return NotImplemented
+        return (
+            self.components == other.components
+            and self.relationships == other.relationships
+            and self.actor == other.actor
+            and self.context == other.context
+            and self.unit_convention == other.unit_convention
+        )
+
+    def get_index(self) -> PreparedWorldIndex:
+        """Return (and lazily cache) an immutable O(1) topology & type index for this world state."""
+        idx = self._cached_index
+        if idx is None:
+            idx = build_world_index(self)
+            self._cached_index = idx
+        return idx
+
     @model_validator(mode="after")
     def canonicalize_world(self) -> "SimulationWorldState":
         assert_finite_nested(self.context, field_name="world.context")
@@ -235,31 +257,39 @@ class SimulationWorldState(SemanticStrictModel):
         if not updated:
             return self
         has_new_key = False
+        types_changed = False
         for uid, snap in updated.items():
             if not isinstance(snap, ComponentSnapshot) or uid != snap.component_uid:
                 raise EffectApplicationError(
                     f"Component map key '{uid}' does not match snapshot component_uid."
                 )
-            if uid not in self.components:
+            existing = self.components.get(uid)
+            if existing is None:
                 has_new_key = True
+            elif existing.type_key != snap.type_key:
+                types_changed = True
         merged = dict(self.components)
         merged.update(updated)
         if has_new_key:
             merged = {k: merged[k] for k in sorted(merged.keys())}
         # Existing ComponentSnapshots, relationships, actor, and context are already validated & frozen.
-        return SimulationWorldState.model_construct(
+        new_world = SimulationWorldState.model_construct(
             components=merged,
             relationships=self.relationships,
             actor=self.actor,
             context=self.context,
             unit_convention=self.unit_convention,
         )
+        # Share immutable topology/type index across state transitions when graph & component types are unchanged.
+        if not has_new_key and not types_changed and self._cached_index is not None:
+            new_world._cached_index = self._cached_index
+        return new_world
 
     def outgoing_relationships(self, component_uid: str) -> tuple[RelationshipSnapshot, ...]:
-        return tuple(r for r in self.relationships if r.source_uid == component_uid)
+        return self.get_index().outgoing(component_uid)
 
     def incoming_relationships(self, component_uid: str) -> tuple[RelationshipSnapshot, ...]:
-        return tuple(r for r in self.relationships if r.target_uid == component_uid)
+        return self.get_index().incoming(component_uid)
 
     def build_eval_context(
         self,
@@ -275,7 +305,8 @@ class SimulationWorldState(SemanticStrictModel):
         active_relationship: RelationshipSnapshot | None = None,
     ) -> EvaluationContext:
         comp = self.get_component(component_uid)
-        return EvaluationContext(
+        idx = self.get_index()
+        return EvaluationContext.model_construct(
             component_state=comp.state,
             component_category=comp.category,
             component_tags=comp.tags,
@@ -291,11 +322,11 @@ class SimulationWorldState(SemanticStrictModel):
             event_priority=event_priority,
             event_source_uid=event_source_uid,
             event_target_uid=event_target_uid,
-            event_payload=copy.deepcopy(event_payload or {}),
+            event_payload=copy.deepcopy(event_payload) if event_payload else {},
             active_relationship=active_relationship.to_eval_dict() if active_relationship else None,
-            outgoing_relationships=tuple(r.to_eval_dict() for r in self.outgoing_relationships(component_uid)),
-            incoming_relationships=tuple(r.to_eval_dict() for r in self.incoming_relationships(component_uid)),
-            component_type_by_uid={uid: snap.type_key for uid, snap in self.components.items()},
+            outgoing_relationships=idx.outgoing_eval_dicts(component_uid),
+            incoming_relationships=idx.incoming_eval_dicts(component_uid),
+            component_type_by_uid=idx.component_type_by_uid,
             context=self.context,
         )
 
@@ -615,8 +646,8 @@ def commit_slot_writes(
 
         dim_updates: dict[StateDimension, Any] = {}
         cap_updates: dict[str, CapabilityStatus] = {}
-        new_quantities = dict(comp.quantities)
-        new_properties = copy.deepcopy(comp.properties)
+        new_quantities: dict[str, QuantityValue] | None = None
+        new_properties: dict[str, Any] | None = None
 
         for write in comp_writes:
             if write.target_kind == "dimension":
@@ -625,7 +656,7 @@ def commit_slot_writes(
                 after = str(write.new_value)
                 dim_updates[dim] = after
                 deltas.append(
-                    AppliedEffectDelta(
+                    AppliedEffectDelta.model_construct(
                         delta_id=_deterministic_delta_id(
                             applied_at_ms=write.occurred_at_ms,
                             event_id=write.event_id,
@@ -659,7 +690,7 @@ def commit_slot_writes(
                 )
                 cap_updates[write.target_name] = after_cap
                 deltas.append(
-                    AppliedEffectDelta(
+                    AppliedEffectDelta.model_construct(
                         delta_id=_deterministic_delta_id(
                             applied_at_ms=write.occurred_at_ms,
                             event_id=write.event_id,
@@ -684,6 +715,8 @@ def commit_slot_writes(
                 )
 
             elif write.target_kind == "quantity":
+                if new_quantities is None:
+                    new_quantities = dict(comp.quantities)
                 had_prev = write.target_name in new_quantities
                 before_q = new_quantities.get(write.target_name)
                 if write.remove_if_absent and write.new_value is None:
@@ -704,7 +737,7 @@ def commit_slot_writes(
                     new_quantities[write.target_name] = write.new_value
                     after_q = write.new_value
                 deltas.append(
-                    AppliedEffectDelta(
+                    AppliedEffectDelta.model_construct(
                         delta_id=_deterministic_delta_id(
                             applied_at_ms=write.occurred_at_ms,
                             event_id=write.event_id,
@@ -729,16 +762,19 @@ def commit_slot_writes(
                 )
 
             elif write.target_kind == "property":
+                if new_properties is None:
+                    new_properties = copy.deepcopy(comp.properties)
                 had_prev = write.target_name in new_properties
                 before_p = copy.deepcopy(new_properties.get(write.target_name))
                 if write.remove_if_absent and write.new_value is None:
                     new_properties.pop(write.target_name, None)
                     after_p = None
                 else:
+                    assert_finite_nested(write.new_value, field_name=f"component.properties.{write.target_name}")
                     after_p = copy.deepcopy(write.new_value)
                     new_properties[write.target_name] = after_p
                 deltas.append(
-                    AppliedEffectDelta(
+                    AppliedEffectDelta.model_construct(
                         delta_id=_deterministic_delta_id(
                             applied_at_ms=write.occurred_at_ms,
                             event_id=write.event_id,
@@ -774,12 +810,24 @@ def commit_slot_writes(
                     f"Effect commit on component '{component_uid}' violated ComponentState invariants: {exc}"
                 ) from exc
 
-        updated_components[component_uid] = ComponentSnapshot(
+        final_properties = (
+            {k: new_properties[k] for k in sorted(new_properties.keys())}
+            if new_properties is not None
+            else comp.properties
+        )
+        final_quantities = (
+            {k: new_quantities[k] for k in sorted(new_quantities.keys())}
+            if new_quantities is not None
+            else comp.quantities
+        )
+
+        # Copy-on-Write: unchanged properties/quantities/tags/controls are already validated & canonicalized.
+        updated_components[component_uid] = ComponentSnapshot.model_construct(
             state=new_state,
             category=comp.category,
             tags=comp.tags,
-            properties=new_properties,
-            quantities=new_quantities,
+            properties=final_properties,
+            quantities=final_quantities,
             controls=comp.controls,
         )
 

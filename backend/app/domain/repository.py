@@ -126,23 +126,21 @@ def write_model(
         if cas.rowcount != 1:
             raise RevisionConflictError("Model changed; reload before saving")
         db.refresh(twin, attribute_names=["revision"])
-    previous_rows = db.execute(
-        select(Component.id, Component.parent_id, Component.component_uid).where(Component.twin_id == twin.id)
-    ).all()
-    previous_rel_rows = db.execute(
-        select(
-            Relationship.id,
-            Relationship.relationship_uid,
-            Relationship.source,
-            Relationship.target,
-            Relationship.type_key,
-        ).where(Relationship.twin_id == twin.id)
-    ).all()
-    previous_uid_by_id = {row.id: row.component_uid for row in previous_rows}
-    previous_rel_uid_by_id = {row.id: row.relationship_uid for row in previous_rel_rows}
+
+    existing_comps_list = list(
+        db.scalars(select(Component).where(Component.twin_id == twin.id))
+    )
+    existing_rels_list = list(
+        db.scalars(select(Relationship).where(Relationship.twin_id == twin.id))
+    )
+    existing_comps = {c.id: c for c in existing_comps_list}
+    existing_rels = {r.id: r for r in existing_rels_list}
+
+    previous_uid_by_id = {row.id: row.component_uid for row in existing_comps_list}
+    previous_rel_uid_by_id = {row.id: row.relationship_uid for row in existing_rels_list}
     previous_rel_uid_by_sig = {
         (row.source, row.target, row.type_key): row.relationship_uid
-        for row in previous_rel_rows
+        for row in existing_rels_list
         if row.relationship_uid
     }
     resolved_uids = ensure_project_identities_for_write(
@@ -156,25 +154,173 @@ def write_model(
         previous_rel_uids=previous_rel_uid_by_id,
         previous_rel_uids_by_sig=previous_rel_uid_by_sig,
     )
-    db.execute(delete(Relationship).where(Relationship.twin_id == twin.id))
-    # Delete descendants first and bound the number of cascading FK triggers per statement.
-    previous_ids = [node.id for node in reversed(_sort_components_parents_first(previous_rows))]
-    for start in range(0, len(previous_ids), _DELETE_BATCH_SIZE):
-        batch = previous_ids[start:start + _DELETE_BATCH_SIZE]
-        db.execute(delete(Component).where(Component.twin_id == twin.id, Component.id.in_(batch)))
+
+    # Incremental diff (INFRA-386): avoid blind delete+reinsert of unchanged components & relationships.
+    incoming_rels = {e.id: e for e in model.relationships}
+    incoming_comp_ids = {n.id for n in model.components}
+
+    # 1. Delete removed relationships and relationships whose unique (source, target, type_key) triple changed
+    rels_to_delete: list[str] = []
+    recreate_rel_ids: set[str] = set()
+    for rel_id, old_rel in existing_rels.items():
+        new_edge = incoming_rels.get(rel_id)
+        if new_edge is None:
+            rels_to_delete.append(rel_id)
+        elif (old_rel.source, old_rel.target, old_rel.type_key) != (
+            new_edge.source,
+            new_edge.target,
+            new_edge.type_key,
+        ):
+            rels_to_delete.append(rel_id)
+            recreate_rel_ids.add(rel_id)
+    if rels_to_delete:
+        for start in range(0, len(rels_to_delete), _DELETE_BATCH_SIZE):
+            batch = rels_to_delete[start : start + _DELETE_BATCH_SIZE]
+            db.execute(
+                delete(Relationship).where(
+                    Relationship.twin_id == twin.id,
+                    Relationship.id.in_(batch),
+                )
+            )
+        for rid in rels_to_delete:
+            old_obj = existing_rels.pop(rid, None)
+            if old_obj is not None:
+                db.expunge(old_obj)
+        db.flush()
+
+    # 2. Compute removed components; detach surviving children whose old parent is being deleted
+    # so fk_components_parent ON DELETE CASCADE never removes a reparented surviving component.
+    removed_comp_ids = set(existing_comps.keys()) - incoming_comp_ids
+    if removed_comp_ids:
+        detached_any = False
+        for comp_id, old_comp in existing_comps.items():
+            if comp_id not in removed_comp_ids and old_comp.parent_id in removed_comp_ids:
+                old_comp.parent_id = None
+                old_comp.name = f"__tmp_reparent_{comp_id}"[:120]
+                detached_any = True
+        if detached_any:
+            db.flush()
+
+        removed_objs = [existing_comps[cid] for cid in removed_comp_ids]
+        removed_ordered = [node.id for node in reversed(_sort_components_parents_first(removed_objs))]
+        for start in range(0, len(removed_ordered), _DELETE_BATCH_SIZE):
+            batch = removed_ordered[start : start + _DELETE_BATCH_SIZE]
+            db.execute(
+                delete(Component).where(
+                    Component.twin_id == twin.id,
+                    Component.id.in_(batch),
+                )
+            )
+        for cid in removed_comp_ids:
+            old_obj = existing_comps.pop(cid, None)
+            if old_obj is not None:
+                db.expunge(old_obj)
+        db.flush()
+
+    # 3. Guard against scoped-name unique collisions on surviving component renames/swaps/reparenting
     ordered_components = _sort_components_parents_first(model.components)
+    occupied_scoped_names = {
+        (c.parent_id, c.name): c.id for c in existing_comps.values()
+    }
+    staged_renames: list[tuple[Component, str, str | None]] = []
     for n in ordered_components:
-        payload = n.model_dump()
-        payload["component_uid"] = resolved_uids.get(n.id)
-        db.add(Component(twin_id=twin.id, **payload))
-    db.flush()
-    rel_objs = []
+        old_comp = existing_comps.get(n.id)
+        if old_comp is None:
+            # If a brand-new component claims a (parent_id, name) still held by a surviving component being renamed
+            holder_id = occupied_scoped_names.get((n.parent_id, n.name))
+            if holder_id is not None and holder_id in existing_comps:
+                holder = existing_comps[holder_id]
+                holder.name = f"__tmp_swap_{holder.id}"[:120]
+                staged_renames.append((holder, holder.name, holder.parent_id))
+            continue
+        if (old_comp.parent_id, old_comp.name) != (n.parent_id, n.name):
+            holder_id = occupied_scoped_names.get((n.parent_id, n.name))
+            if holder_id is not None and holder_id != n.id:
+                old_comp.name = f"__tmp_swap_{old_comp.id}"[:120]
+                staged_renames.append((old_comp, old_comp.name, old_comp.parent_id))
+    if staged_renames:
+        db.flush()
+
+    # 4a. Insert newly added components first (parents before children) so reparented surviving nodes see them
+    new_comp_objs: list[Component] = []
+    for n in ordered_components:
+        if n.id not in existing_comps:
+            new_comp_objs.append(
+                Component(
+                    twin_id=twin.id,
+                    id=n.id,
+                    component_uid=resolved_uids.get(n.id),
+                    name=n.name,
+                    type_key=n.type_key,
+                    type_version=n.type_version,
+                    parent_id=n.parent_id,
+                    properties=dict(n.properties),
+                    layout=n.layout.model_dump(),
+                )
+            )
+    if new_comp_objs:
+        db.add_all(new_comp_objs)
+        db.flush()
+
+    # 4b. Update ONLY changed surviving components (untouched rows emit ZERO SQL UPDATE statements)
+    updated_any_comp = False
+    for n in ordered_components:
+        old_comp = existing_comps.get(n.id)
+        if old_comp is None:
+            continue
+        resolved_uid = resolved_uids.get(n.id)
+        layout_dict = n.layout.model_dump()
+        if old_comp.component_uid != resolved_uid:
+            old_comp.component_uid = resolved_uid
+            updated_any_comp = True
+        if old_comp.name != n.name:
+            old_comp.name = n.name
+            updated_any_comp = True
+        if old_comp.type_key != n.type_key:
+            old_comp.type_key = n.type_key
+            updated_any_comp = True
+        if old_comp.type_version != n.type_version:
+            old_comp.type_version = n.type_version
+            updated_any_comp = True
+        if old_comp.parent_id != n.parent_id:
+            old_comp.parent_id = n.parent_id
+            updated_any_comp = True
+        if old_comp.properties != n.properties:
+            old_comp.properties = dict(n.properties)
+            updated_any_comp = True
+        if old_comp.layout != layout_dict:
+            old_comp.layout = layout_dict
+            updated_any_comp = True
+    if updated_any_comp:
+        db.flush()
+
+    # 5. Insert newly added / recreated relationships and update ONLY changed surviving relationships
+    new_rel_objs: list[Relationship] = []
     for e in model.relationships:
-        epayload = e.model_dump()
-        epayload["relationship_uid"] = resolved_rel_uids.get(e.id)
-        rel_objs.append(Relationship(twin_id=twin.id, **epayload))
-    db.add_all(rel_objs)
+        rel_uid = resolved_rel_uids.get(e.id)
+        old_rel = existing_rels.get(e.id)
+        if old_rel is None or e.id in recreate_rel_ids:
+            new_rel_objs.append(
+                Relationship(
+                    twin_id=twin.id,
+                    id=e.id,
+                    relationship_uid=rel_uid,
+                    source=e.source,
+                    target=e.target,
+                    type_key=e.type_key,
+                    properties=dict(e.properties),
+                )
+            )
+        else:
+            if old_rel.relationship_uid != rel_uid:
+                old_rel.relationship_uid = rel_uid
+            if old_rel.properties != e.properties:
+                old_rel.properties = dict(e.properties)
+
+    if new_rel_objs:
+        db.add_all(new_rel_objs)
     db.flush()
+
     refresh_project_shared_flags(db, twin.project_id)
     if expected_revision is None:
         twin.revision += 1
