@@ -121,6 +121,10 @@ DIMENSION_ENUM_MAP: dict[StateDimension, type[Enum]] = {
     StateDimension.RECOVERY: RecoveryState,
 }
 
+_DIM_ENUM_BY_NAME: dict[str, type[Enum]] = {
+    dim.value: enum_cls for dim, enum_cls in DIMENSION_ENUM_MAP.items()
+}
+
 DIMENSION_ALLOWED_VALUES: dict[StateDimension, frozenset[str]] = {
     dim: frozenset(member.value for member in enum_cls)
     for dim, enum_cls in DIMENSION_ENUM_MAP.items()
@@ -160,9 +164,14 @@ class CapabilitySet(SemanticStrictModel):
         )
 
     def with_status(self, capability: str, status: CapabilityStatus) -> "CapabilitySet":
+        if not isinstance(capability, str) or not capability or not capability.replace("_", "").isalnum():
+            raise ValueError(f"Invalid capability identifier: {capability!r}")
+        resolved_status = (
+            status if isinstance(status, CapabilityStatus) else CapabilityStatus(str(status))
+        )
         updated = dict(self.statuses)
-        updated[capability] = status
-        return CapabilitySet(statuses=updated)
+        updated[capability] = resolved_status
+        return CapabilitySet.model_construct(statuses=updated)
 
     def active_capabilities(self) -> set[str]:
         return {k for k, v in self.statuses.items() if v == CapabilityStatus.AVAILABLE}
@@ -243,20 +252,92 @@ class ComponentState(SemanticStrictModel):
         dimensions: dict[StateDimension | str, Any] | None = None,
         capabilities: dict[str, CapabilityStatus | str] | None = None,
     ) -> "ComponentState":
-        payload = self.model_dump()
+        """Create an updated immutable ComponentState without full Pydantic dump/validate round-trip (INFRA-378).
+
+        Preserves 100% of nine-dimensional enum validation, capability name checks, and cross-dimension invariants.
+        """
+        if not dimensions and not capabilities:
+            return self
+
+        availability = self.availability
+        confidentiality = self.confidentiality
+        integrity = self.integrity
+        execution = self.execution
+        security = self.security
+        connectivity = self.connectivity
+        data = self.data
+        replication = self.replication
+        recovery = self.recovery
+
         if dimensions:
             for key, raw_val in dimensions.items():
                 dim_name = key.value if isinstance(key, StateDimension) else str(key)
-                if dim_name not in {d.value for d in ALL_STATE_DIMENSIONS}:
+                enum_cls = _DIM_ENUM_BY_NAME.get(dim_name)
+                if enum_cls is None:
                     raise ComponentStateValidationError(f"Unknown state dimension: {dim_name!r}")
-                payload[dim_name] = raw_val
+                if isinstance(raw_val, enum_cls):
+                    coerced = raw_val
+                elif isinstance(raw_val, str):
+                    coerced = enum_cls(raw_val)
+                else:
+                    raise ValueError(f"Invalid value {raw_val!r} for dimension '{dim_name}'.")
+
+                if dim_name == "availability":
+                    availability = coerced  # type: ignore[assignment]
+                elif dim_name == "confidentiality":
+                    confidentiality = coerced  # type: ignore[assignment]
+                elif dim_name == "integrity":
+                    integrity = coerced  # type: ignore[assignment]
+                elif dim_name == "execution":
+                    execution = coerced  # type: ignore[assignment]
+                elif dim_name == "security":
+                    security = coerced  # type: ignore[assignment]
+                elif dim_name == "connectivity":
+                    connectivity = coerced  # type: ignore[assignment]
+                elif dim_name == "data":
+                    data = coerced  # type: ignore[assignment]
+                elif dim_name == "replication":
+                    replication = coerced  # type: ignore[assignment]
+                elif dim_name == "recovery":
+                    recovery = coerced  # type: ignore[assignment]
+
+        new_caps = self.capabilities
         if capabilities:
             cap_statuses = dict(self.capabilities.statuses)
             for cap_name, raw_status in capabilities.items():
+                if not isinstance(cap_name, str) or not cap_name or not cap_name.replace("_", "").isalnum():
+                    raise ValueError(f"Invalid capability identifier: {cap_name!r}")
                 cap_statuses[cap_name] = (
                     raw_status
                     if isinstance(raw_status, CapabilityStatus)
                     else CapabilityStatus(str(raw_status))
                 )
-            payload["capabilities"] = {"statuses": cap_statuses}
-        return ComponentState.model_validate(payload)
+            new_caps = CapabilitySet.model_construct(statuses=cap_statuses)
+
+        # Enforce exact ADR-006 cross-dimension consistency invariants atomically
+        if (
+            execution in (ExecutionState.CRASHED, ExecutionState.STOPPED)
+            and availability == AvailabilityState.OPERATIONAL
+        ):
+            raise ValueError(
+                f"Inconsistent state: execution={execution.value} cannot coexist with availability=operational."
+            )
+        if data == DataState.LOST and availability == AvailabilityState.OPERATIONAL:
+            raise ValueError(
+                "Inconsistent state: data=lost cannot coexist with availability=operational."
+            )
+
+        return ComponentState.model_construct(
+            component_uid=self.component_uid,
+            type_key=self.type_key,
+            availability=availability,
+            confidentiality=confidentiality,
+            integrity=integrity,
+            execution=execution,
+            security=security,
+            connectivity=connectivity,
+            data=data,
+            replication=replication,
+            recovery=recovery,
+            capabilities=new_caps,
+        )

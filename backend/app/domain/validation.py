@@ -1,5 +1,7 @@
 """Model integrity validation, custom schema validation, and graph traversal helpers."""
 from collections import defaultdict, deque
+from functools import lru_cache
+import json
 from math import isfinite
 from jsonschema import Draft202012Validator, SchemaError
 from pydantic import ValidationError
@@ -139,14 +141,8 @@ def _validate_component_internals(properties: dict, where: str) -> None:
             raise InvalidModel(f"{where}: {handle_key} must be a string (max 80 chars)")
 
 
-def validate_properties(schema: dict, properties: dict, where: str) -> None:
-    if not _all_finite(properties):
-        raise InvalidModel(f"{where}: non-finite number")
-    if has_null_byte(properties):
-        raise InvalidModel(f"{where}: NUL byte is not allowed in properties")
-    _validate_component_internals(properties, where)
-    # Validate standard flat schema fields excluding structured internals
-    internal_keys = (
+_INTERNAL_PROPERTY_KEYS: frozenset[str] = frozenset(
+    {
         "runtime_stack",
         "discovery_source",
         "logical_blueprint",
@@ -157,13 +153,41 @@ def validate_properties(schema: dict, properties: dict, where: str) -> None:
         "custom_ports",
         "source_handle",
         "target_handle",
-    )
-    if any(k in properties for k in internal_keys):
-        flat_props = {k: v for k, v in properties.items() if k not in internal_keys}
+    }
+)
+
+
+@lru_cache(maxsize=512)
+def _build_cached_validator(canonical_schema_json: str) -> Draft202012Validator:
+    return Draft202012Validator(json.loads(canonical_schema_json))
+
+
+def get_cached_schema_validator(schema: dict) -> Draft202012Validator:
+    """Return a bounded LRU-cached Draft202012Validator keyed by canonical JSON schema (INFRA-378)."""
+    canonical = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+    return _build_cached_validator(canonical)
+
+
+def validate_properties(
+    schema: dict,
+    properties: dict,
+    where: str,
+    *,
+    validator: Draft202012Validator | None = None,
+) -> None:
+    if not _all_finite(properties):
+        raise InvalidModel(f"{where}: non-finite number")
+    if has_null_byte(properties):
+        raise InvalidModel(f"{where}: NUL byte is not allowed in properties")
+    _validate_component_internals(properties, where)
+    # Validate standard flat schema fields excluding structured internals
+    if any(k in _INTERNAL_PROPERTY_KEYS for k in properties):
+        flat_props = {k: v for k, v in properties.items() if k not in _INTERNAL_PROPERTY_KEYS}
     else:
         flat_props = properties
+    active_validator = validator if validator is not None else get_cached_schema_validator(schema)
     errors = sorted(
-        Draft202012Validator(schema).iter_errors(flat_props),
+        active_validator.iter_errors(flat_props),
         key=lambda e: str(e.path),
     )
     if errors:
@@ -207,7 +231,7 @@ def validate_custom_type(body: TypeInput) -> None:
             or field_def.get("minimum", -1) < 0
         ):
             raise InvalidModel(f"{key} must be non-negative numeric")
-        if "default" in field_def and not Draft202012Validator(field_def).is_valid(
+        if "default" in field_def and not get_cached_schema_validator(field_def).is_valid(
             field_def["default"]
         ):
             raise InvalidModel(f"Invalid default: {key}")
@@ -247,14 +271,21 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
 
     types = {(t.key, t.version): t for t in db.scalars(select(ComponentType))}
     rel_types = {t.key: t for t in db.scalars(select(RelationshipType))}
+    comp_validators: dict[tuple[str, int], Draft202012Validator] = {}
+    rel_validators: dict[str, Draft202012Validator] = {}
 
     containment: dict[str, set[str]] = defaultdict(set)
 
     for node in model.components:
-        ctype = types.get((node.type_key, node.type_version))
+        type_pair = (node.type_key, node.type_version)
+        ctype = types.get(type_pair)
         if not ctype:
             raise InvalidModel(f"Unknown type: {node.type_key}@{node.type_version}")
-        validate_properties(ctype.schema, node.properties, node.name)
+        c_val = comp_validators.get(type_pair)
+        if c_val is None:
+            c_val = get_cached_schema_validator(ctype.schema)
+            comp_validators[type_pair] = c_val
+        validate_properties(ctype.schema, node.properties, node.name, validator=c_val)
 
         if node.parent_id is not None:
             if node.parent_id == node.id:
@@ -292,7 +323,11 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
         if edge.type_key not in rel_types:
             raise InvalidModel(f"Unknown relationship type: {edge.type_key}")
 
-        validate_properties(rel_types[edge.type_key].schema, edge.properties, edge.id)
+        r_val = rel_validators.get(edge.type_key)
+        if r_val is None:
+            r_val = get_cached_schema_validator(rel_types[edge.type_key].schema)
+            rel_validators[edge.type_key] = r_val
+        validate_properties(rel_types[edge.type_key].schema, edge.properties, edge.id, validator=r_val)
 
         if edge.type_key == "HOSTED_ON":
             if edge.source in hosts:

@@ -16,11 +16,12 @@ import copy
 import hashlib
 import heapq
 import json
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Iterable, Literal
+from typing import Any, Callable, Iterable, Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -37,6 +38,7 @@ from app.domain.semantics.units import (
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
 from app.domain.sim_engine.ast_dsl import (
     AstValidationError,
+    EvaluationContext,
     SimEngineError,
     assert_finite_nested,
 )
@@ -52,10 +54,14 @@ from app.domain.sim_engine.effects import (
     commit_slot_writes,
     deltas_to_revert_writes,
 )
+from app.domain.sim_engine.rule_ir import (
+    PreparedRuleSet,
+    evaluate_prepared_rule,
+    prepare_rule_set,
+)
 from app.domain.sim_engine.rules import (
     RuleEvaluationReport,
     TransitionRule,
-    evaluate_transition_rule,
 )
 
 DEFAULT_MAX_EVENTS = 10_000
@@ -73,6 +79,14 @@ class SimulationModeError(SimEngineError):
 
 class SimulationLimitError(SimEngineError):
     """Raised when a simulation exceeds max_events or max_waves_per_timestamp safety guards."""
+
+
+class SimulationWallTimeError(SimulationLimitError):
+    """Raised when a simulation exceeds its configured wall-clock time budget (INFRA-110)."""
+
+
+class SimulationCancelledError(SimEngineError):
+    """Raised when cooperative cancellation terminates a simulation cleanly (INFRA-110)."""
 
 
 class SimulationMode(str, Enum):
@@ -453,21 +467,16 @@ class SimulationEngine:
     def run(
         self,
         world: SimulationWorldState,
-        rules: Iterable[TransitionRule],
+        rules: Iterable[TransitionRule] | PreparedRuleSet,
         initial_events: Iterable[SimulationEvent],
         *,
         mode: SimulationMode = SimulationMode.DISCRETE_TIME,
+        cancel_check: Callable[[], bool] | None = None,
+        deadline_monotonic: float | None = None,
     ) -> SimulationRunResult:
         """Execute a deterministic simulation without mutating input world, rules, or events."""
-        # Canonicalize rule ordering independent of caller input sequence and pre-index by trigger_event_type.
-        sorted_rules = tuple(sorted(rules, key=lambda r: r.sort_key()))
-        rules_by_event_lists: dict[str, list[TransitionRule]] = defaultdict(list)
-        for rule in sorted_rules:
-            for trig_type in rule.trigger_event_types:
-                rules_by_event_lists[trig_type].append(rule)
-        rules_by_event_type: dict[str, tuple[TransitionRule, ...]] = {
-            ev_type: tuple(r_list) for ev_type, r_list in rules_by_event_lists.items()
-        }
+        # Compile (or reuse cached) PreparedRuleSet preserving canonical sort_key order (INFRA-384).
+        prepared_rules = rules if isinstance(rules, PreparedRuleSet) else prepare_rule_set(rules)
 
         clock = SimulationClock(Decimal("0"))
         queue = DeterministicEventQueue()
@@ -515,6 +524,11 @@ class SimulationEngine:
         step_index = 0
 
         while not queue.is_empty():
+            if cancel_check is not None and cancel_check():
+                raise SimulationCancelledError("Simulation cancelled cooperatively by CancellationToken.")
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                raise SimulationWallTimeError("Exceeded max_wall_time_ms wall-clock budget.")
+
             t_next, phase, batch = queue.pop_next_phase()
 
             if mode == SimulationMode.STATIC and t_next > 0:
@@ -578,32 +592,62 @@ class SimulationEngine:
                 if evt.target_component_uid not in current_world.components:
                     continue
 
-                candidate_rules = rules_by_event_type.get(evt.event_type, ())
+                candidate_rules = prepared_rules.rules_for_event_type(evt.event_type)
                 if not candidate_rules:
                     continue
 
                 comp_snap = current_world.components[evt.target_component_uid]
-                shared_evt_ctx: Any = None
-                for rule in candidate_rules:
-                    rule_applicable = rule.enabled and rule.applicability.matches(
+                shared_evt_ctx: EvaluationContext | None = None
+                shared_ctx_has_rels = False
+                for compiled_rule in candidate_rules:
+                    rule = compiled_rule.rule
+                    rule_applicable = rule.enabled and compiled_rule.matches_component(
                         component_uid=comp_snap.component_uid,
                         type_key=comp_snap.type_key,
                         category=comp_snap.category,
                         tags=comp_snap.tags,
                     )
-                    if rule_applicable and shared_evt_ctx is None:
-                        shared_evt_ctx = current_world.build_eval_context(
-                            evt.target_component_uid,
-                            event_id=evt.event_id,
-                            event_type=evt.event_type,
-                            event_occurred_at_ms=t_next,
-                            event_priority=evt.priority,
-                            event_source_uid=evt.source_component_uid,
-                            event_target_uid=evt.target_component_uid,
-                            event_payload=evt.payload,
-                        )
-                    report = evaluate_transition_rule(
-                        rule,
+                    if rule_applicable:
+                        needs_rels = compiled_rule.dependencies.reads_relationships
+                        if shared_evt_ctx is None or (needs_rels and not shared_ctx_has_rels):
+                            if needs_rels:
+                                shared_evt_ctx = current_world.build_eval_context(
+                                    evt.target_component_uid,
+                                    event_id=evt.event_id,
+                                    event_type=evt.event_type,
+                                    event_occurred_at_ms=t_next,
+                                    event_priority=evt.priority,
+                                    event_source_uid=evt.source_component_uid,
+                                    event_target_uid=evt.target_component_uid,
+                                    event_payload=evt.payload,
+                                )
+                                shared_ctx_has_rels = True
+                            else:
+                                shared_evt_ctx = EvaluationContext.model_construct(
+                                    component_state=comp_snap.state,
+                                    component_category=comp_snap.category,
+                                    component_tags=comp_snap.tags,
+                                    component_properties=comp_snap.properties,
+                                    component_quantities=comp_snap.quantities,
+                                    controls=comp_snap.controls,
+                                    actor_role=current_world.actor.role,
+                                    actor_capabilities=current_world.actor.capabilities,
+                                    actor_properties=current_world.actor.properties,
+                                    event_id=evt.event_id,
+                                    event_type=evt.event_type,
+                                    event_occurred_at_ms=t_next,
+                                    event_priority=evt.priority,
+                                    event_source_uid=evt.source_component_uid,
+                                    event_target_uid=evt.target_component_uid,
+                                    event_payload=copy.deepcopy(evt.payload) if evt.payload else {},
+                                    active_relationship=None,
+                                    outgoing_relationships=(),
+                                    incoming_relationships=(),
+                                    component_type_by_uid=current_world.get_index().component_type_by_uid,
+                                    context=current_world.context,
+                                )
+                    report = evaluate_prepared_rule(
+                        compiled_rule,
                         current_world,
                         evt.target_component_uid,
                         event_id=evt.event_id,
@@ -755,6 +799,7 @@ __all__ = [
     "DEFAULT_MAX_WAVES_PER_TIMESTAMP",
     "DeterministicEventQueue",
     "EventInternalKind",
+    "SimulationCancelledError",
     "SimulationClock",
     "SimulationClockError",
     "SimulationEngine",
@@ -764,6 +809,7 @@ __all__ = [
     "SimulationModeError",
     "SimulationRunResult",
     "SimulationStepTrace",
+    "SimulationWallTimeError",
     "deterministic_event_id",
     "event_sort_key",
 ]

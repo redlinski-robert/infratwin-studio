@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from functools import lru_cache
 from typing import Any, Collection
 
 from pydantic import ConfigDict, Field
@@ -106,17 +107,30 @@ class EventExecutionDecision(SemanticStrictModel):
     missing_inputs: tuple[str, ...] = ()
 
 
-def evaluate_rule_transition(
+@lru_cache(maxsize=128)
+def _cached_rule_transition_empty_missing(
+    applicable: bool,
+    precondition: TriState,
+    blocked_by_control: TriState,
+    policy: UnknownDataPolicy,
+) -> RuleEvaluationOutcome:
+    return _build_rule_transition(
+        applicable=applicable,
+        precondition=precondition,
+        blocked_by_control=blocked_by_control,
+        policy=policy,
+        missing_tuple=(),
+    )
+
+
+def _build_rule_transition(
     *,
     applicable: bool,
     precondition: TriState,
-    blocked_by_control: TriState = TriState.FALSE,
-    policy: UnknownDataPolicy = UnknownDataPolicy.CONSERVATIVE_INDETERMINATE,
-    missing_inputs: tuple[str, ...] | list[str] = (),
+    blocked_by_control: TriState,
+    policy: UnknownDataPolicy,
+    missing_tuple: tuple[str, ...],
 ) -> RuleEvaluationOutcome:
-    """Evaluate rule reachability under Kleene 3VL without mutating state or executing events."""
-    missing_tuple = tuple(dict.fromkeys(str(m) for m in missing_inputs if str(m)))
-
     if not applicable:
         return RuleEvaluationOutcome(
             status=RuleEvaluationStatus.NOT_APPLICABLE,
@@ -208,6 +222,74 @@ def evaluate_rule_transition(
     )
 
 
+def evaluate_rule_transition(
+    *,
+    applicable: bool,
+    precondition: TriState,
+    blocked_by_control: TriState = TriState.FALSE,
+    policy: UnknownDataPolicy = UnknownDataPolicy.CONSERVATIVE_INDETERMINATE,
+    missing_inputs: tuple[str, ...] | list[str] = (),
+) -> RuleEvaluationOutcome:
+    """Evaluate rule reachability under Kleene 3VL without mutating state or executing events."""
+    if not missing_inputs:
+        return _cached_rule_transition_empty_missing(
+            applicable, precondition, blocked_by_control, policy
+        )
+    missing_tuple = tuple(dict.fromkeys(str(m) for m in missing_inputs if str(m)))
+    if not missing_tuple:
+        return _cached_rule_transition_empty_missing(
+            applicable, precondition, blocked_by_control, policy
+        )
+    return _build_rule_transition(
+        applicable=applicable,
+        precondition=precondition,
+        blocked_by_control=blocked_by_control,
+        policy=policy,
+        missing_tuple=missing_tuple,
+    )
+
+
+@lru_cache(maxsize=64)
+def _cached_event_decision_empty_missing(
+    status: RuleEvaluationStatus,
+    can_execute_event: bool,
+    assumption_applied: bool,
+    event_present: bool,
+    simulation_supported: bool,
+) -> EventExecutionDecision:
+    if not simulation_supported:
+        return EventExecutionDecision(
+            should_execute=False,
+            evaluation_status=status,
+            reason="Definition is marked detection-only or unsupported for simulation execution.",
+            assumption_applied=assumption_applied,
+            missing_inputs=(),
+        )
+    if not event_present:
+        return EventExecutionDecision(
+            should_execute=False,
+            evaluation_status=status,
+            reason="Reachability evaluated without a triggering simulation event; no state transition executed.",
+            assumption_applied=assumption_applied,
+            missing_inputs=(),
+        )
+    if not can_execute_event:
+        return EventExecutionDecision(
+            should_execute=False,
+            evaluation_status=status,
+            reason=f"Execution prevented because evaluation status is {status.value}.",
+            assumption_applied=assumption_applied,
+            missing_inputs=(),
+        )
+    return EventExecutionDecision(
+        should_execute=True,
+        evaluation_status=status,
+        reason="Triggering event present and rule evaluation permits transition execution.",
+        assumption_applied=assumption_applied,
+        missing_inputs=(),
+    )
+
+
 def decide_event_execution(
     evaluation: RuleEvaluationOutcome,
     *,
@@ -215,6 +297,14 @@ def decide_event_execution(
     simulation_supported: bool = True,
 ) -> EventExecutionDecision:
     """Separate transition reachability evaluation from actual simulation event execution."""
+    if not evaluation.missing_inputs:
+        return _cached_event_decision_empty_missing(
+            evaluation.status,
+            evaluation.can_execute_event,
+            evaluation.assumption_applied,
+            event_present,
+            simulation_supported,
+        )
     if not simulation_supported:
         return EventExecutionDecision(
             should_execute=False,

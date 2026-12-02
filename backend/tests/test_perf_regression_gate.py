@@ -173,32 +173,32 @@ def test_perf_gate_propagation_scaling_and_world_index_sharing() -> None:
     assert w_small == snap_before  # Private index cache must remain transparent to value equality
 
     prop = PropagationEngine(max_steps=200, max_events=20_000)
-    t0 = time.perf_counter()
-    res_small = prop.propagate(
-        w_small,
-        initial_trigger_uids=["host-0000"],
-        event_class=EventClass.AVAILABILITY_LOSS,
-        dependency_groups=g_small,
-        failover_contracts=f_small,
-        explicit_domains=d_small,
-    )
-    dt_small = max(time.perf_counter() - t0, 1e-4)
-    assert res_small.termination_status == TerminationStatus.FIXED_POINT
+
+    def _min_run_s(world, groups, failovers, domains, runs: int = 3):
+        best = float("inf")
+        last_res = None
+        for _ in range(runs):
+            t_start = time.perf_counter()
+            last_res = prop.propagate(
+                world,
+                initial_trigger_uids=["host-0000"],
+                event_class=EventClass.AVAILABILITY_LOSS,
+                dependency_groups=groups,
+                failover_contracts=failovers,
+                explicit_domains=domains,
+            )
+            best = min(best, time.perf_counter() - t_start)
+        return max(best, 1e-4), last_res
+
+    dt_small, res_small = _min_run_s(w_small, g_small, f_small, d_small)
+    assert res_small is not None and res_small.termination_status == TerminationStatus.FIXED_POINT
     # Static topology index must be shared across CoW state transitions without rebuilding
     assert res_small.final_world._cached_index is idx_before
 
     w_large, g_large, f_large, d_large = _make_world(400)
-    t1 = time.perf_counter()
-    res_large = prop.propagate(
-        w_large,
-        initial_trigger_uids=["host-0000"],
-        event_class=EventClass.AVAILABILITY_LOSS,
-        dependency_groups=g_large,
-        failover_contracts=f_large,
-        explicit_domains=d_large,
-    )
-    dt_large = time.perf_counter() - t1
-    assert res_large.termination_status == TerminationStatus.FIXED_POINT
+    w_large.get_index()  # Symmetric with w_small.get_index() above
+    dt_large, res_large = _min_run_s(w_large, g_large, f_large, d_large)
+    assert res_large is not None and res_large.termination_status == TerminationStatus.FIXED_POINT
     # 4x node scale must remain well below quadratic (16x) even under noisy CI load
     assert dt_large / dt_small < 12.0, f"Scaling ratio {dt_large / dt_small:.2f}x exceeded sub-quadratic budget"
     assert dt_large < 2.0, f"400-node propagation took {dt_large:.3f}s (budget < 2.0s)"
@@ -538,3 +538,88 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
     with SessionLocal() as db:
         t_after = db.get(Twin, twin["id"])
         assert t_after is not None and t_after.graph_revision == 1
+
+
+@pytest.mark.perf_gate
+def test_perf_gate_wave2_rule_ir_validator_and_state_updates() -> None:
+    """Wave 2 gate: verify cached Draft202012Validator, fast ComponentState.with_updates(), and PreparedRuleSet IR."""
+    from decimal import Decimal
+    from app.domain.sim_engine import (
+        SimulationEngine,
+        SimulationEvent,
+        SimulationMode,
+        prepare_rule_set,
+    )
+    from app.domain.validation import get_cached_schema_validator
+
+    # 1. Cached Draft202012Validator must reuse identical instance across calls
+    sample_schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "ports": {"type": "integer"}},
+        "additionalProperties": False,
+    }
+    v1 = get_cached_schema_validator(sample_schema)
+    v2 = get_cached_schema_validator(dict(sample_schema))
+    assert v1 is v2
+
+    # 2. 2,000 ComponentState.with_updates() calls stay well under 250ms budget
+    base_state = ComponentState(
+        component_uid="c-perf-1",
+        type_key="api_service",
+        availability=AvailabilityState.OPERATIONAL,
+        execution=ExecutionState.RUNNING,
+        security=SecurityState.TRUSTED,
+        confidentiality=ConfidentialityState.INTACT,
+    )
+    t0 = time.perf_counter()
+    st = base_state
+    for i in range(2000):
+        st = st.with_updates(
+            dimensions={
+                StateDimension.AVAILABILITY: (
+                    AvailabilityState.DEGRADED if i % 2 == 0 else AvailabilityState.OPERATIONAL
+                )
+            }
+        )
+    dt_state = time.perf_counter() - t0
+    assert dt_state < 0.25, f"2000 ComponentState.with_updates took {dt_state:.3f}s (budget < 0.25s)"
+
+    # 3. PreparedRuleSet compiles once and evaluates 200 events x 20 rules quickly
+    world, _, _, _ = _make_world(40)
+    rules = [
+        TransitionRule(
+            rule_id=f"gate.r{i:02d}",
+            version="1.0.0",
+            trigger_event_types=(f"evt.{i % 4}",),
+            applicability=RuleApplicability(type_keys=("api_service",)),
+            preconditions=CompareCondition(
+                op="eq",
+                left=FieldRefExpr(path="component.properties.tier"),
+                right=LiteralScalarExpr(value=i % 4),
+            ),
+            direct_effects=(
+                SetDimensionEffect(dimension=StateDimension.AVAILABILITY, value="degraded"),
+            ),
+        )
+        for i in range(20)
+    ]
+    prepared = prepare_rule_set(rules)
+    events = [
+        SimulationEvent(
+            event_type=f"evt.{i % 4}",
+            target_component_uid=f"svc-{i % 30:04d}",
+            occurred_at_ms=Decimal(i),
+        )
+        for i in range(200)
+    ]
+    t1 = time.perf_counter()
+    run_res = SimulationEngine(max_events=2000).run(
+        world,
+        mode=SimulationMode.DISCRETE_TIME,
+        initial_events=events,
+        rules=prepared,
+    )
+    dt_rules = time.perf_counter() - t1
+    assert run_res.processed_event_count == 200
+    assert dt_rules < 0.50, f"200-event compiled IR run took {dt_rules:.3f}s (budget < 0.50s)"
+

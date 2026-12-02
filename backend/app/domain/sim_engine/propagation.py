@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections import defaultdict, deque
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Iterable, Literal
+from typing import Any, Callable, Iterable, Literal
 
 from pydantic import ConfigDict
 
@@ -67,9 +68,13 @@ from app.domain.sim_engine.resilience import (
     evaluate_failover,
     expand_common_cause_failures,
 )
+from app.domain.sim_engine.rule_ir import (
+    PreparedRuleSet,
+    evaluate_prepared_rule,
+    prepare_rule_set,
+)
 from app.domain.sim_engine.rules import (
     TransitionRule,
-    evaluate_transition_rule,
 )
 from app.domain.sim_engine.world_index import (
     FailureDomainIndex,
@@ -100,6 +105,8 @@ class TerminationStatus(str, Enum):
     OSCILLATION_DETECTED = "OSCILLATION_DETECTED"
     STEP_LIMIT_REACHED = "STEP_LIMIT_REACHED"
     EVENT_LIMIT_REACHED = "EVENT_LIMIT_REACHED"
+    WALL_TIME_LIMIT_REACHED = "WALL_TIME_LIMIT_REACHED"
+    CANCELLED = "CANCELLED"
 
 
 class PropagationHopRecord(SemanticStrictModel):
@@ -352,8 +359,11 @@ class PropagationEngine:
         failover_contracts: Iterable[FailoverContract] = (),
         explicit_domains: Iterable[FailureDomainSpec] = (),
         failed_domain_ids: Iterable[str] = (),
-        transition_rules: Iterable[TransitionRule] = (),
+        transition_rules: Iterable[TransitionRule] | PreparedRuleSet = (),
         rule_trigger_event_type: str | None = None,
+        precomputed_domains: FailureDomainIndex | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+        deadline_monotonic: float | None = None,
     ) -> PropagationResult:
         """Propagate state changes incrementally across RelationshipContracts, resilience groups, and optional rules.
 
@@ -363,10 +373,17 @@ class PropagationEngine:
         groups = tuple(sorted(dependency_groups, key=lambda g: (g.consumer_uid, g.group_id)))
         failovers = tuple(sorted(failover_contracts, key=lambda f: (f.primary_uid, f.standby_uid)))
         explicit_domains_tuple = tuple(explicit_domains)
-        rules = tuple(sorted(transition_rules, key=lambda r: r.sort_key()))
+        prepared_rules: PreparedRuleSet | None = None
+        if rule_trigger_event_type:
+            if isinstance(transition_rules, PreparedRuleSet):
+                prepared_rules = transition_rules
+            else:
+                raw_rules = tuple(transition_rules)
+                if raw_rules:
+                    prepared_rules = prepare_rule_set(raw_rules)
         active_rules = (
-            tuple(r for r in rules if r.enabled and rule_trigger_event_type in r.trigger_event_types)
-            if (rules and rule_trigger_event_type)
+            prepared_rules.rules_for_event_type(rule_trigger_event_type)
+            if (prepared_rules is not None and rule_trigger_event_type)
             else ()
         )
 
@@ -399,7 +416,9 @@ class PropagationEngine:
             or (event_class == EventClass.AVAILABILITY_LOSS and bool(triggers or failed_domain_ids))
         )
         domain_idx: FailureDomainIndex | None = (
-            build_failure_domain_index(current_world, explicit_domains_tuple) if need_domains else None
+            precomputed_domains
+            if precomputed_domains is not None
+            else (build_failure_domain_index(current_world, explicit_domains_tuple) if need_domains else None)
         )
 
         # Purely monotonic runs (no custom transition_rules and conflict_policy != MARK_INDETERMINATE)
@@ -489,6 +508,12 @@ class PropagationEngine:
         osc_comps: set[str] = set()
 
         while frontier:
+            if cancel_check is not None and cancel_check():
+                termination = TerminationStatus.CANCELLED
+                break
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                termination = TerminationStatus.WALL_TIME_LIMIT_REACHED
+                break
             if step >= self.max_steps:
                 termination = TerminationStatus.STEP_LIMIT_REACHED
                 break
@@ -727,11 +752,18 @@ class PropagationEngine:
                     )
                     next_frontier_candidates.add(tgt_uid)
 
-                # 2. Optional custom TransitionRules evaluated on active nodes (supports non-monotonic oscillation detection!)
-                if active_rules and rule_trigger_event_type:
-                    for rule in active_rules:
-                        rep = evaluate_transition_rule(
-                            rule,
+                # 2. Optional custom TransitionRules evaluated via compiled IR (supports non-monotonic oscillation detection!)
+                if prepared_rules is not None and rule_trigger_event_type and active_rules:
+                    for compiled_rule in prepared_rules.matching_rules(
+                        rule_trigger_event_type,
+                        component_uid=src_comp.component_uid,
+                        type_key=src_comp.type_key,
+                        category=src_comp.category,
+                        tags=src_comp.tags,
+                    ):
+                        rule = compiled_rule.rule
+                        rep = evaluate_prepared_rule(
+                            compiled_rule,
                             current_world,
                             src_uid,
                             event_id=f"rule_s{step}_{rule.rule_id}_{src_uid}",

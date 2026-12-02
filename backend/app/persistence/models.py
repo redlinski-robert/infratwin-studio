@@ -1338,6 +1338,55 @@ class UserViewPreference(Base):
     )
 
 
+class SimulationExecution(Base):
+    """INFRA-110 / INFRA-378: Isolated, versioned simulation execution record decoupled from Twin.revision."""
+
+    __tablename__ = "simulation_executions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    twin_id: Mapped[str | None] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("snapshots.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    model_revision: Mapped[int] = mapped_column(Integer, default=0)
+    mode: Mapped[str] = mapped_column(String(32), default="propagation")
+    status: Mapped[str] = mapped_column(String(32), default="COMPLETED", index=True)
+    completeness_status: Mapped[str] = mapped_column(String(32), default="COMPLETE")
+    termination_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    limit_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    execution_implementation_id: Mapped[str] = mapped_column(String(64), default="python_optimized_v1")
+    contract_version: Mapped[str] = mapped_column(String(32), default="1.0.0")
+    engine_version: Mapped[str] = mapped_column(String(32), default="1.0.0")
+    cache_key: Mapped[str] = mapped_column(String(64), index=True)
+    input_digest: Mapped[str] = mapped_column(String(64))
+    result_digest: Mapped[str] = mapped_column(String(64))
+    manifest_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    request_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    result_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    wall_time_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+    correlation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('COMPLETED', 'PARTIAL_LIMIT_EXCEEDED', 'CANCELLED', 'ERROR')",
+            name="ck_sim_exec_status",
+        ),
+        CheckConstraint(
+            "completeness_status IN ('COMPLETE', 'PARTIAL_LIMIT_EXCEEDED', 'CANCELLED', 'ERROR')",
+            name="ck_sim_exec_completeness",
+        ),
+        Index("ix_sim_exec_project_created", "project_id", "created_at"),
+        Index("ix_sim_exec_project_cache", "project_id", "cache_key"),
+    )
+
+
 from app.persistence.semantic_models import (  # noqa: E402, F401
     InfrastructureObservation,
     MisconfigurationInstance,
