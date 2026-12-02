@@ -1,8 +1,11 @@
 """Model integrity validation, custom schema validation, and graph traversal helpers."""
 from collections import defaultdict, deque
+import copy
 from functools import lru_cache
 import json
 from math import isfinite
+import threading
+from typing import Any
 from jsonschema import Draft202012Validator, SchemaError
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -162,10 +165,45 @@ def _build_cached_validator(canonical_schema_json: str) -> Draft202012Validator:
     return Draft202012Validator(json.loads(canonical_schema_json))
 
 
-def get_cached_schema_validator(schema: dict) -> Draft202012Validator:
-    """Return a bounded LRU-cached Draft202012Validator keyed by canonical JSON schema (INFRA-378)."""
+@lru_cache(maxsize=256)
+def _build_cached_field_validator(canonical_field_json: str) -> Draft202012Validator:
+    return Draft202012Validator(json.loads(canonical_field_json))
+
+
+_TAGGED_VALIDATOR_LOCK = threading.Lock()
+_TAGGED_VALIDATOR_CACHE: dict[tuple[Any, ...], tuple[dict, Draft202012Validator]] = {}
+_MAX_TAGGED_VALIDATOR_CACHE = 512
+
+
+def get_cached_schema_validator(
+    schema: dict,
+    *,
+    cache_tag: tuple[Any, ...] | None = None,
+) -> Draft202012Validator:
+    """Return a bounded LRU-cached Draft202012Validator for component/relationship schemas (INFRA-378 / REV-20).
+
+    When `cache_tag` (e.g., ('comp', type_key, type_version)) is supplied, verifies dict equality before
+    avoiding repeated json.dumps(schema, sort_keys=True) calls while still catching in-place edits immediately.
+    """
+    if cache_tag is not None:
+        with _TAGGED_VALIDATOR_LOCK:
+            tagged = _TAGGED_VALIDATOR_CACHE.get(cache_tag)
+            if tagged is not None and tagged[0] == schema:
+                return tagged[1]
     canonical = json.dumps(schema, sort_keys=True, separators=(",", ":"))
-    return _build_cached_validator(canonical)
+    validator = _build_cached_validator(canonical)
+    if cache_tag is not None:
+        with _TAGGED_VALIDATOR_LOCK:
+            if len(_TAGGED_VALIDATOR_CACHE) >= _MAX_TAGGED_VALIDATOR_CACHE:
+                _TAGGED_VALIDATOR_CACHE.clear()
+            _TAGGED_VALIDATOR_CACHE[cache_tag] = (copy.deepcopy(schema), validator)
+    return validator
+
+
+def _get_cached_field_validator(field_def: dict) -> Draft202012Validator:
+    """Separate bounded LRU cache for per-field sub-schemas in validate_custom_type() (REV-20)."""
+    canonical = json.dumps(field_def, sort_keys=True, separators=(",", ":"))
+    return _build_cached_field_validator(canonical)
 
 
 def validate_properties(
@@ -231,7 +269,7 @@ def validate_custom_type(body: TypeInput) -> None:
             or field_def.get("minimum", -1) < 0
         ):
             raise InvalidModel(f"{key} must be non-negative numeric")
-        if "default" in field_def and not get_cached_schema_validator(field_def).is_valid(
+        if "default" in field_def and not _get_cached_field_validator(field_def).is_valid(
             field_def["default"]
         ):
             raise InvalidModel(f"Invalid default: {key}")
@@ -283,7 +321,9 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
             raise InvalidModel(f"Unknown type: {node.type_key}@{node.type_version}")
         c_val = comp_validators.get(type_pair)
         if c_val is None:
-            c_val = get_cached_schema_validator(ctype.schema)
+            c_val = get_cached_schema_validator(
+                ctype.schema, cache_tag=("comp", ctype.key, ctype.version)
+            )
             comp_validators[type_pair] = c_val
         validate_properties(ctype.schema, node.properties, node.name, validator=c_val)
 
@@ -325,7 +365,9 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
 
         r_val = rel_validators.get(edge.type_key)
         if r_val is None:
-            r_val = get_cached_schema_validator(rel_types[edge.type_key].schema)
+            r_val = get_cached_schema_validator(
+                rel_types[edge.type_key].schema, cache_tag=("rel", edge.type_key)
+            )
             rel_validators[edge.type_key] = r_val
         validate_properties(rel_types[edge.type_key].schema, edge.properties, edge.id, validator=r_val)
 

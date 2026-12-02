@@ -105,7 +105,9 @@ class TerminationStatus(str, Enum):
     OSCILLATION_DETECTED = "OSCILLATION_DETECTED"
     STEP_LIMIT_REACHED = "STEP_LIMIT_REACHED"
     EVENT_LIMIT_REACHED = "EVENT_LIMIT_REACHED"
+    WAVE_LIMIT_REACHED = "WAVE_LIMIT_REACHED"
     WALL_TIME_LIMIT_REACHED = "WALL_TIME_LIMIT_REACHED"
+    MEMORY_LIMIT_REACHED = "MEMORY_LIMIT_REACHED"
     CANCELLED = "CANCELLED"
 
 
@@ -364,6 +366,7 @@ class PropagationEngine:
         precomputed_domains: FailureDomainIndex | None = None,
         cancel_check: Callable[[], bool] | None = None,
         deadline_monotonic: float | None = None,
+        memory_check: Callable[[int], bool] | None = None,
     ) -> PropagationResult:
         """Propagate state changes incrementally across RelationshipContracts, resilience groups, and optional rules.
 
@@ -514,6 +517,18 @@ class PropagationEngine:
             if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
                 termination = TerminationStatus.WALL_TIME_LIMIT_REACHED
                 break
+            if memory_check is not None:
+                est_bytes = (
+                    len(world.components) * 2048
+                    + len(world.relationships) * 512
+                    + len(records) * 640
+                    + len(all_deltas) * 512
+                    + len(all_conflicts) * 512
+                    + len(frontier) * 128
+                )
+                if memory_check(est_bytes):
+                    termination = TerminationStatus.MEMORY_LIMIT_REACHED
+                    break
             if step >= self.max_steps:
                 termination = TerminationStatus.STEP_LIMIT_REACHED
                 break

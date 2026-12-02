@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,14 +18,17 @@ from app.core.auth import (
     require_any_project_permission,
     require_project_permission,
 )
+from app.core.config import get_sim_exec_max_persisted_bytes, get_sim_sync_limit_caps
 from app.core.correlation import get_correlation_context, update_correlation_context
 from app.domain.attack_sim import simulate_attack
 from app.domain.failure_sim import simulate_failure
 from app.domain.repository import read_model
 from app.domain.schemas import AttackSimulationRequest, FailureSimulationRequest, Model
 from app.domain.semantics.domain_model import SemanticStrictModel
-from app.domain.semantics.relationship_contracts import EventClass
+from app.domain.semantics.relationship_contracts import EventClass, RelationshipContractError
+from app.domain.semantics.units import QuantitySemanticError
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
+from app.domain.sim_engine.ast_dsl import SimEngineError
 from app.domain.sim_engine.compute_contracts import (
     COMPUTE_CONTRACT_VERSION,
     EXECUTION_IMPLEMENTATION_ID,
@@ -42,9 +46,12 @@ from app.domain.sim_engine.resilience import (
     FailureDomainSpec,
 )
 from app.domain.sim_engine.rules import TransitionRule
-from app.domain.sim_engine.runtime import SimulationRuntime, world_from_domain_model
+from app.domain.sim_engine.runtime import (
+    SimulationRuntime,
+    world_and_uid_map_from_domain_model,
+)
 from app.domain.validation import InvalidModel
-from app.persistence.db import get_db
+from app.persistence.db import SessionLocal, get_db
 from app.persistence.models import ComponentType, Project, SimulationExecution, Snapshot, Twin
 
 router = APIRouter(prefix="/api/v1/simulations", tags=["simulations"])
@@ -79,12 +86,11 @@ class ProjectSimulationExecuteRequest(SemanticStrictModel):
     transition_rules: tuple[TransitionRule, ...] = ()
     initial_events: tuple[SimulationEvent, ...] = ()
 
-    # Policies & hard limits
+    # Policies & hard limits (global process tracemalloc is intentionally NOT exposed in HTTP API — REV-05)
     unknown_data_policy: UnknownDataPolicy = UnknownDataPolicy.CONSERVATIVE_INDETERMINATE
     conflict_policy: ConflictPolicy = ConflictPolicy.MOST_SEVERE_WINS
     limits: ResourceLimits = Field(default_factory=ResourceLimits)
     determinism: DeterminismSpec = Field(default_factory=DeterminismSpec)
-    trace_memory: bool = False
 
     @model_validator(mode="after")
     def validate_single_input_source(self) -> "ProjectSimulationExecuteRequest":
@@ -96,18 +102,114 @@ class ProjectSimulationExecuteRequest(SemanticStrictModel):
         return self
 
 
-def _compute_catalog_digest(types: dict[tuple[str, int], ComponentType]) -> str:
-    payload = [
-        {
-            "key": ct.key,
-            "version": ct.version,
-            "category": ct.category,
-            "resource_role": ct.resource_role,
-        }
-        for _k, ct in sorted(types.items())
-    ]
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def _validate_sync_limits(limits: ResourceLimits) -> None:
+    """Enforce server-side resource caps on synchronous HTTP execution requests (REV-06)."""
+    caps = get_sim_sync_limit_caps()
+    exceeded: list[str] = []
+    for field_name, max_allowed in caps.items():
+        requested = getattr(limits, field_name)
+        if requested > max_allowed:
+            exceeded.append(f"{field_name}={requested} exceeds server sync cap ({max_allowed})")
+    if exceeded:
+        raise HTTPException(
+            status_code=422,
+            detail="Requested simulation resource limits exceed synchronous API caps: " + "; ".join(exceeded),
+        )
+
+
+def _load_lightweight_catalog(db: Session) -> tuple[dict[tuple[str, int], Any], str]:
+    """Load column-projected ComponentType metadata (including presentation_scope & schema) and compute digest (REV-08/13)."""
+    rows = db.execute(
+        select(
+            ComponentType.key,
+            ComponentType.version,
+            ComponentType.category,
+            ComponentType.resource_role,
+            ComponentType.presentation_scope,
+            ComponentType.schema,
+        ).order_by(ComponentType.key, ComponentType.version)
+    ).all()
+    types: dict[tuple[str, int], Any] = {}
+    payload: list[dict[str, Any]] = []
+    for key, version, category, resource_role, presentation_scope, schema in rows:
+        types[(key, version)] = SimpleNamespace(
+            key=key,
+            version=version,
+            category=category,
+            resource_role=resource_role,
+            presentation_scope=presentation_scope,
+            schema=schema,
+        )
+        payload.append(
+            {
+                "key": key,
+                "version": version,
+                "category": category,
+                "resource_role": resource_role,
+                "presentation_scope": presentation_scope,
+                "schema": schema,
+            }
+        )
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return types, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _remap_request_uids(
+    body: ProjectSimulationExecuteRequest,
+    uid_map: dict[str, str],
+) -> tuple[
+    tuple[str, ...],
+    tuple[DependencyGroupSpec, ...],
+    tuple[FailoverContract, ...],
+    tuple[FailureDomainSpec, ...],
+    tuple[SimulationEvent, ...],
+]:
+    """Translate domain Node.id (including >36-char IDs) & component_uid references to canonical world UIDs (REV-07)."""
+    if not uid_map:
+        return (
+            body.initial_trigger_uids,
+            body.dependency_groups,
+            body.failover_contracts,
+            body.explicit_domains,
+            body.initial_events,
+        )
+
+    def _m(raw: str) -> str:
+        return uid_map.get(raw, raw)
+
+    triggers = tuple(_m(u) for u in body.initial_trigger_uids)
+    dep_groups = tuple(
+        g.model_copy(
+            update={
+                "consumer_uid": _m(g.consumer_uid),
+                "member_uids": tuple(_m(u) for u in g.member_uids),
+            }
+        )
+        for g in body.dependency_groups
+    )
+    failovers = tuple(
+        f.model_copy(
+            update={
+                "primary_uid": _m(f.primary_uid),
+                "standby_uid": _m(f.standby_uid),
+            }
+        )
+        for f in body.failover_contracts
+    )
+    domains = tuple(
+        d.model_copy(update={"member_uids": tuple(_m(u) for u in d.member_uids)})
+        for d in body.explicit_domains
+    )
+    events = tuple(
+        e.model_copy(
+            update={
+                "target_component_uid": _m(e.target_component_uid),
+                "source_component_uid": _m(e.source_component_uid) if e.source_component_uid is not None else None,
+            }
+        )
+        for e in body.initial_events
+    )
+    return triggers, dep_groups, failovers, domains, events
 
 
 def _execution_summary_view(row: SimulationExecution) -> dict[str, Any]:
@@ -133,6 +235,10 @@ def _execution_summary_view(row: SimulationExecution) -> dict[str, Any]:
         "correlation_id": row.correlation_id,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
+
+
+def _json_byte_size(obj: Any) -> int:
+    return len(json.dumps(obj, separators=(",", ":"), default=str).encode("utf-8"))
 
 
 @router.post("/attack")
@@ -203,22 +309,23 @@ def execute_project_simulation(
     db: Session = Depends(get_db),
     actor: Actor = Depends(get_current_actor),
 ):
-    """Execute an isolated, immutable, versioned simulation in memory (zero DB queries during compute)."""
+    """Execute an isolated, immutable, versioned simulation in memory (zero DB queries or held PG connections during compute)."""
     role = require_project_permission(
         db, actor, project_id, "security:simulate", resource_type="simulation", resource_id=project_id
     )
     update_correlation_context(project_id=project_id)
+    _validate_sync_limits(body.limits)
 
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # Phase 1: DB reads only — materialize immutable SimulationWorldState BEFORE entering compute engine.
+    # Phase 1: Short DB reads only — materialize immutable SimulationWorldState BEFORE closing DB session.
     resolved_twin_id: str | None = None
     resolved_snapshot_id: str | None = None
     model_revision = 0
-    types = {(ct.key, ct.version): ct for ct in db.scalars(select(ComponentType))}
-    catalog_digest = _compute_catalog_digest(types)
+    catalog_digest: str | None = None
+    uid_map: dict[str, str] = {}
 
     if body.snapshot_id is not None:
         snap = db.get(Snapshot, body.snapshot_id)
@@ -227,8 +334,16 @@ def execute_project_simulation(
         twin = db.get(Twin, snap.twin_id)
         if twin is None or twin.project_id != project_id:
             raise HTTPException(status_code=404, detail="Snapshot not found")
-        domain_model = Model.model_validate(snap.model)
-        world = world_from_domain_model(domain_model, types)
+        types, catalog_digest = _load_lightweight_catalog(db)
+        try:
+            domain_model = Model.model_validate(snap.model)
+            world, node_uid_map = world_and_uid_map_from_domain_model(domain_model, types)
+        except (ValidationError, ValueError, RelationshipContractError, SimEngineError, QuantitySemanticError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid snapshot model for simulation: {exc}") from exc
+        uid_map = dict(node_uid_map)
+        for node in domain_model.components:
+            if node.component_uid and node.component_uid not in uid_map:
+                uid_map[node.component_uid] = node_uid_map[node.id]
         resolved_twin_id = twin.id
         resolved_snapshot_id = snap.id
         model_revision = snap.revision
@@ -236,95 +351,176 @@ def execute_project_simulation(
         twin = db.get(Twin, body.twin_id)
         if twin is None or twin.project_id != project_id:
             raise HTTPException(status_code=404, detail="Twin not found")
+        types, catalog_digest = _load_lightweight_catalog(db)
         domain_model = read_model(db, twin.id)
-        world = world_from_domain_model(domain_model, types)
+        try:
+            world, node_uid_map = world_and_uid_map_from_domain_model(domain_model, types)
+        except (ValidationError, ValueError, RelationshipContractError, SimEngineError, QuantitySemanticError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid twin model for simulation: {exc}") from exc
+        uid_map = dict(node_uid_map)
+        for node in domain_model.components:
+            if node.component_uid and node.component_uid not in uid_map:
+                uid_map[node.component_uid] = node_uid_map[node.id]
         resolved_twin_id = twin.id
         model_revision = twin.revision
     else:
+        # Inline canonical world is self-contained — avoid unnecessary ComponentType catalog DB reads (REV-13).
         world = body.world  # type: ignore[assignment]
 
-    compute_req = ComputeExecutionRequest(
-        mode=body.mode,
-        world=world,
-        event_class=body.event_class,
-        initial_trigger_uids=body.initial_trigger_uids,
-        dependency_groups=body.dependency_groups,
-        failover_contracts=body.failover_contracts,
-        explicit_domains=body.explicit_domains,
-        failed_domain_ids=body.failed_domain_ids,
-        rule_trigger_event_type=body.rule_trigger_event_type,
-        simulation_mode=body.simulation_mode,
-        transition_rules=body.transition_rules,
-        initial_events=body.initial_events,
-        unknown_data_policy=body.unknown_data_policy,
-        conflict_policy=body.conflict_policy,
-        limits=body.limits,
-        determinism=body.determinism,
-        project_id=project_id,
-        twin_id=resolved_twin_id,
-        snapshot_id=resolved_snapshot_id,
-        model_revision=model_revision,
-        catalog_digest=catalog_digest,
-    )
-    plan = _RUNTIME.prepare(compute_req)
+    # Immediately return Phase 1 DB connection to the pool BEFORE entering CPU-bound compute (REV-06).
+    db.close()
 
-    # Phase 2: Pure in-memory isolated simulation execution (0 SQL queries, 0 model mutations).
-    result = _RUNTIME.execute(plan, trace_memory=body.trace_memory)
+    try:
+        triggers, dep_groups, failovers, domains, init_events = _remap_request_uids(body, uid_map)
+        compute_req = ComputeExecutionRequest(
+            mode=body.mode,
+            world=world,
+            event_class=body.event_class,
+            initial_trigger_uids=triggers,
+            dependency_groups=dep_groups,
+            failover_contracts=failovers,
+            explicit_domains=domains,
+            failed_domain_ids=body.failed_domain_ids,
+            rule_trigger_event_type=body.rule_trigger_event_type,
+            simulation_mode=body.simulation_mode,
+            transition_rules=body.transition_rules,
+            initial_events=init_events,
+            unknown_data_policy=body.unknown_data_policy,
+            conflict_policy=body.conflict_policy,
+            limits=body.limits,
+            determinism=body.determinism,
+            project_id=project_id,
+            twin_id=resolved_twin_id,
+            snapshot_id=resolved_snapshot_id,
+            model_revision=model_revision,
+            catalog_digest=catalog_digest,
+        )
+    except (ValidationError, ValueError, RelationshipContractError, SimEngineError, QuantitySemanticError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid simulation request: {exc}") from exc
 
-    # Phase 3: Persist isolated execution record & audit log (Twin.revision remains untouched).
+    # Phase 2: Pure in-memory isolated simulation execution (0 SQL queries, 0 held PG connections,
+    # pre-flight limits checked BEFORE prepare_execution_plan(), trace_memory never exposed to HTTP).
+    result = _RUNTIME.execute(compute_req)
+
+    # Phase 3: Persist isolated execution record & audit log using a fresh short DB session (REV-06 / REV-13).
     cache_key = result.manifest.cache_key()
     corr_id = get_correlation_context().correlation_id
     result_payload = result.model_dump(mode="json")
+    max_persisted_bytes = get_sim_exec_max_persisted_bytes()
 
-    exec_row = SimulationExecution(
-        id=result.execution_id,
-        project_id=project_id,
-        twin_id=resolved_twin_id,
-        snapshot_id=resolved_snapshot_id,
-        model_revision=model_revision,
-        mode=body.mode,
-        status=result.status,
-        completeness_status=result.completeness_status,
-        termination_status=(
-            result.termination_status.value if result.termination_status is not None else None
-        ),
-        limit_reason=result.limit_reason,
-        execution_implementation_id=result.manifest.execution_implementation_id,
-        contract_version=result.manifest.contract_version,
-        engine_version=result.manifest.engine_version,
-        cache_key=cache_key,
-        input_digest=result.input_digest,
-        result_digest=result.result_digest,
-        manifest_json=result.manifest.model_dump(mode="json"),
-        request_json=compute_req.model_dump(mode="json"),
-        result_json=result_payload,
-        wall_time_ms=result.wall_time_ms,
-        created_by=actor.username,
-        correlation_id=corr_id,
+    is_preflight_rejected = (
+        result.status == "PARTIAL_LIMIT_EXCEEDED"
+        and result.steps_executed == 0
+        and result.events_processed == 0
+        and bool(result.limit_reason)
+        and any(
+            marker in (result.limit_reason or "")
+            for marker in ("max_graph_nodes exceeded", "max_ast_nodes exceeded", "max_memory_mb exceeded before start")
+        )
     )
-    db.add(exec_row)
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=role,
-        action="simulation.runtime.execute",
-        resource_type="simulation_execution",
-        resource_id=result.execution_id,
-        project_id=project_id,
-        revision=model_revision,
-        details={
-            "mode": body.mode,
-            "status": result.status,
-            "completeness_status": result.completeness_status,
-            "twin_id": resolved_twin_id,
-            "snapshot_id": resolved_snapshot_id,
-            "cache_key": cache_key,
-            "result_digest": result.result_digest,
-            "affected_count": len(result.affected_component_uids),
-        },
-    )
-    db.commit()
+
+    persisted_result_json: dict[str, Any] = dict(result_payload)
+    if is_preflight_rejected or _json_byte_size(persisted_result_json) > max_persisted_bytes:
+        persisted_result_json = {
+            **result_payload,
+            "final_component_states": {},
+            "final_component_states_truncated": True,
+        }
+
+    with SessionLocal() as persist_db:
+        if is_preflight_rejected:
+            persisted_request_json: dict[str, Any] = {
+                "_storage": "omitted_preflight_limit",
+                "mode": body.mode,
+                "input_digest": result.input_digest,
+                "limit_reason": result.limit_reason,
+                "limits": body.limits.model_dump(mode="json"),
+            }
+        else:
+            # Content-addressed deduplication within the same project_id (REV-13)
+            existing_rows = persist_db.scalars(
+                select(SimulationExecution)
+                .where(
+                    SimulationExecution.project_id == project_id,
+                    SimulationExecution.input_digest == result.input_digest,
+                )
+                .order_by(SimulationExecution.created_at.asc())
+                .limit(10)
+            ).all()
+            dedup_source = next(
+                (r for r in existing_rows if isinstance(r.request_json, dict) and "world" in r.request_json),
+                None,
+            )
+            if dedup_source is not None:
+                persisted_request_json = {
+                    "_storage": "dedup_ref",
+                    "ref_execution_id": dedup_source.id,
+                    "input_digest": result.input_digest,
+                }
+            else:
+                full_req_json = compute_req.model_dump(mode="json")
+                req_bytes = _json_byte_size(full_req_json)
+                if req_bytes > max_persisted_bytes:
+                    persisted_request_json = {
+                        "_storage": "omitted_size_limit",
+                        "mode": body.mode,
+                        "input_digest": result.input_digest,
+                        "snapshot_id": resolved_snapshot_id,
+                        "payload_bytes": req_bytes,
+                    }
+                else:
+                    persisted_request_json = full_req_json
+
+        exec_row = SimulationExecution(
+            id=result.execution_id,
+            project_id=project_id,
+            twin_id=resolved_twin_id,
+            snapshot_id=resolved_snapshot_id,
+            model_revision=model_revision,
+            mode=body.mode,
+            status=result.status,
+            completeness_status=result.completeness_status,
+            termination_status=(
+                result.termination_status.value if result.termination_status is not None else None
+            ),
+            limit_reason=result.limit_reason,
+            execution_implementation_id=result.manifest.execution_implementation_id,
+            contract_version=result.manifest.contract_version,
+            engine_version=result.manifest.engine_version,
+            cache_key=cache_key,
+            input_digest=result.input_digest,
+            result_digest=result.result_digest,
+            manifest_json=result.manifest.model_dump(mode="json"),
+            request_json=persisted_request_json,
+            result_json=persisted_result_json,
+            wall_time_ms=result.wall_time_ms,
+            created_by=actor.username,
+            correlation_id=corr_id,
+        )
+        persist_db.add(exec_row)
+        record_audit(
+            persist_db,
+            actor_id=actor.id,
+            actor_name=actor.username,
+            actor_role=role,
+            action="simulation.runtime.execute",
+            resource_type="simulation_execution",
+            resource_id=result.execution_id,
+            project_id=project_id,
+            revision=model_revision,
+            details={
+                "mode": body.mode,
+                "status": result.status,
+                "completeness_status": result.completeness_status,
+                "twin_id": resolved_twin_id,
+                "snapshot_id": resolved_snapshot_id,
+                "cache_key": cache_key,
+                "result_digest": result.result_digest,
+                "affected_count": len(result.affected_component_uids),
+            },
+        )
+        persist_db.commit()
+
     return {**result_payload, "cache_key": cache_key}
 
 
@@ -404,10 +600,47 @@ def replay_project_simulation_execution(
     if row is None:
         raise HTTPException(status_code=404, detail="Simulation execution not found")
 
-    stored_req = ComputeExecutionRequest.model_validate(row.request_json)
+    raw_req = row.request_json if isinstance(row.request_json, dict) else {}
+    storage_kind = raw_req.get("_storage")
+    if storage_kind == "dedup_ref":
+        ref_id = raw_req.get("ref_execution_id")
+        ref_row = (
+            db.scalar(
+                select(SimulationExecution).where(
+                    SimulationExecution.id == ref_id,
+                    SimulationExecution.project_id == project_id,
+                )
+            )
+            if isinstance(ref_id, str)
+            else None
+        )
+        if ref_row is None or not isinstance(ref_row.request_json, dict) or "world" not in ref_row.request_json:
+            raise HTTPException(
+                status_code=409,
+                detail="Referenced deduplicated execution request snapshot is no longer available for replay.",
+            )
+        raw_req = ref_row.request_json
+    elif storage_kind in ("omitted_preflight_limit", "omitted_size_limit"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Execution request snapshot was not persisted ({storage_kind}) and cannot be replayed.",
+        )
+
+    orig_id = row.id
+    orig_model_revision = row.model_revision
+    orig_digest = row.result_digest
+    orig_manifest = dict(row.manifest_json or {})
+
+    # Close Phase 1 DB session BEFORE compute (REV-06)
+    db.close()
+
+    try:
+        stored_req = ComputeExecutionRequest.model_validate(raw_req)
+    except (ValidationError, ValueError, RelationshipContractError, SimEngineError, QuantitySemanticError) as exc:
+        raise HTTPException(status_code=422, detail=f"Stored execution request is invalid: {exc}") from exc
+
     replayed = _RUNTIME.execute(stored_req)
 
-    orig_manifest = row.manifest_json or {}
     new_manifest = replayed.manifest.model_dump(mode="json")
     drift: list[str] = []
     for key in (
@@ -420,31 +653,33 @@ def replay_project_simulation_execution(
         if orig_manifest.get(key) != new_manifest.get(key):
             drift.append(f"{key}: {orig_manifest.get(key)!r} -> {new_manifest.get(key)!r}")
 
-    reproducible = replayed.result_digest == row.result_digest
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=role,
-        action="simulation.runtime.replay",
-        resource_type="simulation_execution",
-        resource_id=execution_id,
-        project_id=project_id,
-        revision=row.model_revision,
-        details={
-            "replayed_execution_id": replayed.execution_id,
-            "reproducible": reproducible,
-            "original_digest": row.result_digest,
-            "replayed_digest": replayed.result_digest,
-            "version_drift": drift,
-        },
-    )
-    db.commit()
+    reproducible = replayed.result_digest == orig_digest
+    with SessionLocal() as persist_db:
+        record_audit(
+            persist_db,
+            actor_id=actor.id,
+            actor_name=actor.username,
+            actor_role=role,
+            action="simulation.runtime.replay",
+            resource_type="simulation_execution",
+            resource_id=execution_id,
+            project_id=project_id,
+            revision=orig_model_revision,
+            details={
+                "replayed_execution_id": replayed.execution_id,
+                "reproducible": reproducible,
+                "original_digest": orig_digest,
+                "replayed_digest": replayed.result_digest,
+                "version_drift": drift,
+            },
+        )
+        persist_db.commit()
+
     return {
-        "execution_id": row.id,
+        "execution_id": orig_id,
         "replayed_execution_id": replayed.execution_id,
         "reproducible": reproducible,
-        "original_digest": row.result_digest,
+        "original_digest": orig_digest,
         "replayed_digest": replayed.result_digest,
         "version_drift": drift,
         "result": replayed.model_dump(mode="json"),

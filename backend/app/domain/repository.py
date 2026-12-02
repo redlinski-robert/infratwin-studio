@@ -1,4 +1,5 @@
 """Transactional repository operations for reading and writing twin models."""
+from uuid import uuid4
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from app.core.correlation import build_outbox_correlation_fields
@@ -190,13 +191,14 @@ def write_model(
 
     # 2. Compute removed components; detach surviving children whose old parent is being deleted
     # so fk_components_parent ON DELETE CASCADE never removes a reparented surviving component.
+    stage_nonce = uuid4().hex[:8]
     removed_comp_ids = set(existing_comps.keys()) - incoming_comp_ids
     if removed_comp_ids:
         detached_any = False
         for comp_id, old_comp in existing_comps.items():
             if comp_id not in removed_comp_ids and old_comp.parent_id in removed_comp_ids:
                 old_comp.parent_id = None
-                old_comp.name = f"__tmp_reparent_{comp_id}"[:120]
+                old_comp.name = f"__tmp_{stage_nonce}_{comp_id}"[:120]
                 detached_any = True
         if detached_any:
             db.flush()
@@ -217,28 +219,25 @@ def write_model(
                 db.expunge(old_obj)
         db.flush()
 
-    # 3. Guard against scoped-name unique collisions on surviving component renames/swaps/reparenting
+    # 3. Guard against scoped-name unique collisions on renames, chains, swaps, and parent-child inversions.
+    # For EVERY target (parent_id, name) currently occupied in DB by a different surviving holder,
+    # stage-rename the HOLDER with a unique nonce prefix so Step 4a/4b never hit uq_components_*_name
+    # regardless of SQL UPDATE execution order.
     ordered_components = _sort_components_parents_first(model.components)
     occupied_scoped_names = {
         (c.parent_id, c.name): c.id for c in existing_comps.values()
     }
-    staged_renames: list[tuple[Component, str, str | None]] = []
+    staged_holder_ids: set[str] = set()
     for n in ordered_components:
-        old_comp = existing_comps.get(n.id)
-        if old_comp is None:
-            # If a brand-new component claims a (parent_id, name) still held by a surviving component being renamed
-            holder_id = occupied_scoped_names.get((n.parent_id, n.name))
-            if holder_id is not None and holder_id in existing_comps:
-                holder = existing_comps[holder_id]
-                holder.name = f"__tmp_swap_{holder.id}"[:120]
-                staged_renames.append((holder, holder.name, holder.parent_id))
-            continue
-        if (old_comp.parent_id, old_comp.name) != (n.parent_id, n.name):
-            holder_id = occupied_scoped_names.get((n.parent_id, n.name))
-            if holder_id is not None and holder_id != n.id:
-                old_comp.name = f"__tmp_swap_{old_comp.id}"[:120]
-                staged_renames.append((old_comp, old_comp.name, old_comp.parent_id))
-    if staged_renames:
+        holder_id = occupied_scoped_names.get((n.parent_id, n.name))
+        if holder_id is not None and holder_id != n.id and holder_id not in staged_holder_ids:
+            holder = existing_comps.get(holder_id)
+            if holder is not None:
+                occupied_scoped_names.pop((holder.parent_id, holder.name), None)
+                holder.name = f"__tmp_{stage_nonce}_{holder.id}"[:120]
+                occupied_scoped_names[(holder.parent_id, holder.name)] = holder.id
+                staged_holder_ids.add(holder.id)
+    if staged_holder_ids:
         db.flush()
 
     # 4a. Insert newly added components first (parents before children) so reparented surviving nodes see them

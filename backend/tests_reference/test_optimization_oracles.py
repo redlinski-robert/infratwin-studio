@@ -35,7 +35,6 @@ from app.domain.sim_engine.ast_dsl import (
     AnyCondition,
     ArithBinaryExpr,
     CompareCondition,
-    ConstCondition,
     ConvertUnitExpr,
     FieldRefExpr,
     LiteralQuantityExpr,
@@ -51,8 +50,8 @@ from app.domain.sim_engine.compute_contracts import (
 from app.domain.sim_engine.effects import (
     ComponentSnapshot,
     RelationshipSnapshot,
+    SetCapabilityEffect,
     SetDimensionEffect,
-    SetPropertyEffect,
     SetQuantityEffect,
     SimulationWorldState,
 )
@@ -338,18 +337,110 @@ def test_oracle_failover_boolean_truth_table_all_16_combinations():
         assert actual_available == expected_available, f"Mismatch for (P={p}, R={r}, F={f}, E={e}): {out}"
 
 
+def test_oracle_failover_3vl_unknown_and_policies():
+    """Verify evaluate_failover handles 3VL UNKNOWN inputs across all UnknownDataPolicy modes (REV-16)."""
+    world_unknown_quorum = SimulationWorldState.from_components(
+        [
+            ComponentSnapshot(
+                state=ComponentState(
+                    component_uid="primary",
+                    type_key="postgresql",
+                    availability=AvailabilityState.UNAVAILABLE,
+                )
+            ),
+            ComponentSnapshot(
+                state=ComponentState(
+                    component_uid="secondary",
+                    type_key="postgresql",
+                    availability=AvailabilityState.OPERATIONAL,
+                )
+            ),
+        ]
+    )
+    contract_unknown_q = FailoverContract(
+        primary_uid="primary",
+        standby_uid="secondary",
+        failover_mode="automatic",
+        failover_mechanism_works=True,
+        quorum_required=True,
+        quorum_satisfied=TriState.UNKNOWN,
+        switchover_time=QuantityValue.known(Decimal("10"), "s"),
+        max_rto=QuantityValue.known(Decimal("30"), "s"),
+    )
+    out_cons = evaluate_failover(
+        contract_unknown_q, world_unknown_quorum, policy=UnknownDataPolicy.CONSERVATIVE_INDETERMINATE
+    )
+    assert out_cons.outcome == FailoverOutcome.INDETERMINATE
+    assert out_cons.missing_inputs
+
+    out_pess = evaluate_failover(
+        contract_unknown_q, world_unknown_quorum, policy=UnknownDataPolicy.PESSIMISTIC_ASSUME_EXPOSED
+    )
+    assert out_pess.outcome == FailoverOutcome.FAILOVER_FAILED
+
+    out_opt = evaluate_failover(
+        contract_unknown_q, world_unknown_quorum, policy=UnknownDataPolicy.OPTIMISTIC_ASSUME_SAFE
+    )
+    assert out_opt.outcome == FailoverOutcome.FAILOVER_ABSORBED
+
+    # Unknown standby availability must NOT claim failover absorbed under conservative policy
+    world_unknown_standby = SimulationWorldState.from_components(
+        [
+            ComponentSnapshot(
+                state=ComponentState(
+                    component_uid="primary",
+                    type_key="postgresql",
+                    availability=AvailabilityState.UNAVAILABLE,
+                )
+            ),
+            ComponentSnapshot(
+                state=ComponentState(
+                    component_uid="secondary",
+                    type_key="postgresql",
+                    availability=AvailabilityState.UNKNOWN,
+                )
+            ),
+        ]
+    )
+    contract_known_q = FailoverContract(
+        primary_uid="primary",
+        standby_uid="secondary",
+        failover_mode="automatic",
+        failover_mechanism_works=True,
+        quorum_required=False,
+    )
+    out_unk_standby = evaluate_failover(
+        contract_known_q, world_unknown_standby, policy=UnknownDataPolicy.CONSERVATIVE_INDETERMINATE
+    )
+    assert out_unk_standby.outcome == FailoverOutcome.INDETERMINATE
+
+
 # ---------------------------------------------------------------------------
 # Oracle 3: Kleene 3VL Truth Tables + Exact Decimal & SI/IEC Unit Arithmetic
 # ---------------------------------------------------------------------------
 
 
 def test_oracle_kleene_3vl_truth_tables_via_runtime():
-    """Verify full Kleene 3VL truth tables (AND, OR, NOT) through compiled rules in SimulationRuntime."""
+    """Verify full dynamic Kleene 3VL truth tables (AND, OR, NOT) at runtime via FieldRefExpr (REV-16).
+
+    Uses runtime FieldRefExpr comparisons (NOT foldable ConstCondition) and verifies WHICH exact
+    rules fired via per-rule capabilities on final_component_states.
+    """
     rt = SimulationRuntime()
     vals = ("true", "false", "unknown")
 
     for a, b in itertools.product(vals, vals):
-        world = SimulationWorldState.from_components([_snapshot("c1")])
+        props: dict[str, int] = {}
+        if a == "true":
+            props["a"] = 1
+        elif a == "false":
+            props["a"] = 0
+        if b == "true":
+            props["b"] = 1
+        elif b == "false":
+            props["b"] = 0
+
+        world = SimulationWorldState.from_components([_snapshot("c1", props=props)])
 
         def _make_rule(rid: str, cond) -> TransitionRule:
             return TransitionRule(
@@ -360,13 +451,21 @@ def test_oracle_kleene_3vl_truth_tables_via_runtime():
                 applicability=RuleApplicability(component_uids=("c1",)),
                 preconditions=cond,
                 direct_effects=(
-                    SetPropertyEffect(property_key=rid, expression=LiteralScalarExpr(value=True)),
+                    SetCapabilityEffect(capability=rid, status=CapabilityStatus.AVAILABLE),
                 ),
                 unknown_data_policy=UnknownDataPolicy.CONSERVATIVE_INDETERMINATE,
             )
 
-        ca = ConstCondition(value=TriState(a))
-        cb = ConstCondition(value=TriState(b))
+        ca = CompareCondition(
+            left=FieldRefExpr(path="component.properties.a"),
+            op="eq",
+            right=LiteralScalarExpr(value=1),
+        )
+        cb = CompareCondition(
+            left=FieldRefExpr(path="component.properties.b"),
+            op="eq",
+            right=LiteralScalarExpr(value=1),
+        )
         rules = (
             _make_rule("and_fired", AllCondition(children=(ca, cb))),
             _make_rule("or_fired", AnyCondition(children=(ca, cb))),
@@ -387,18 +486,21 @@ def test_oracle_kleene_3vl_truth_tables_via_runtime():
         expected_and = _oracle_kleene_and(a, b)
         expected_or = _oracle_kleene_or(a, b)
         expected_not_a = _oracle_kleene_not(a)
-        expected_fired_count = sum(
-            [
-                expected_and == "true",
-                expected_or == "true",
-                expected_not_a == "true",
-                expected_and == "false",
-                expected_or == "false",
-            ]
-        )
-        assert res.deltas_count == expected_fired_count, (
-            f"Kleene mismatch for ({a}, {b}): expected {expected_fired_count} deltas, got {res.deltas_count}"
-        )
+        expected_caps = {
+            "and_fired": expected_and == "true",
+            "or_fired": expected_or == "true",
+            "not_a_fired": expected_not_a == "true",
+            "and_is_false": expected_and == "false",
+            "or_is_false": expected_or == "false",
+        }
+        final_caps = res.final_component_states["c1"].capabilities
+        for cap_name, should_fire in expected_caps.items():
+            actually_fired = final_caps.is_available(cap_name)
+            assert actually_fired == should_fire, (
+                f"Dynamic Kleene 3VL mismatch for ({a}, {b}) on {cap_name}: "
+                f"expected={should_fire}, actual={actually_fired}"
+            )
+        assert res.deltas_count == sum(expected_caps.values())
 
 
 def test_oracle_exact_decimal_and_unit_conversion():

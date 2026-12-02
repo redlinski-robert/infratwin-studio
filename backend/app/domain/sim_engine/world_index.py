@@ -7,12 +7,24 @@ mutating or duplicating underlying SimulationWorldState snapshots.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+import threading
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Iterable
 
 if TYPE_CHECKING:
     from app.domain.sim_engine.effects import RelationshipSnapshot, SimulationWorldState
     from app.domain.sim_engine.resilience import FailureDomainSpec
+
+
+def _freeze_read_only(obj: Any) -> Any:
+    """Recursively wrap dicts/lists into read-only MappingProxyType/tuple views to prevent cache poisoning (REV-11)."""
+    if isinstance(obj, dict):
+        return MappingProxyType({k: _freeze_read_only(v) for k, v in obj.items()})
+    if isinstance(obj, list):
+        return tuple(_freeze_read_only(v) for v in obj)
+    return obj
 
 
 @dataclass(slots=True, frozen=True)
@@ -25,11 +37,14 @@ class PreparedWorldIndex:
     incoming_by_uid: dict[str, tuple[RelationshipSnapshot, ...]]
     protected_by_uid: dict[str, tuple[RelationshipSnapshot, ...]]
     component_type_by_uid: dict[str, str]
-    _outgoing_eval_cache: dict[str, tuple[dict[str, Any], ...]] = field(
+    _outgoing_eval_cache: dict[str, tuple[Mapping[str, Any], ...]] = field(
         default_factory=dict, repr=False, compare=False, hash=False
     )
-    _incoming_eval_cache: dict[str, tuple[dict[str, Any], ...]] = field(
+    _incoming_eval_cache: dict[str, tuple[Mapping[str, Any], ...]] = field(
         default_factory=dict, repr=False, compare=False, hash=False
+    )
+    _eval_cache_lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False, hash=False
     )
 
     def __deepcopy__(self, _memo: dict[int, Any]) -> PreparedWorldIndex:
@@ -44,22 +59,30 @@ class PreparedWorldIndex:
     def protected_by(self, component_uid: str) -> tuple[RelationshipSnapshot, ...]:
         return self.protected_by_uid.get(component_uid, ())
 
-    def outgoing_eval_dicts(self, component_uid: str) -> tuple[dict[str, Any], ...]:
+    def outgoing_eval_dicts(self, component_uid: str) -> tuple[Mapping[str, Any], ...]:
         cached = self._outgoing_eval_cache.get(component_uid)
         if cached is not None:
             return cached
         rels = self.outgoing_by_uid.get(component_uid, ())
-        built = tuple(r.to_eval_dict() for r in rels) if rels else ()
-        self._outgoing_eval_cache[component_uid] = built
+        built = tuple(_freeze_read_only(r.to_eval_dict()) for r in rels) if rels else ()
+        with self._eval_cache_lock:
+            existing = self._outgoing_eval_cache.get(component_uid)
+            if existing is not None:
+                return existing
+            self._outgoing_eval_cache[component_uid] = built
         return built
 
-    def incoming_eval_dicts(self, component_uid: str) -> tuple[dict[str, Any], ...]:
+    def incoming_eval_dicts(self, component_uid: str) -> tuple[Mapping[str, Any], ...]:
         cached = self._incoming_eval_cache.get(component_uid)
         if cached is not None:
             return cached
         rels = self.incoming_by_uid.get(component_uid, ())
-        built = tuple(r.to_eval_dict() for r in rels) if rels else ()
-        self._incoming_eval_cache[component_uid] = built
+        built = tuple(_freeze_read_only(r.to_eval_dict()) for r in rels) if rels else ()
+        with self._eval_cache_lock:
+            existing = self._incoming_eval_cache.get(component_uid)
+            if existing is not None:
+                return existing
+            self._incoming_eval_cache[component_uid] = built
         return built
 
 

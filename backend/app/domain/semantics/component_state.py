@@ -163,12 +163,15 @@ class CapabilitySet(SemanticStrictModel):
             CapabilityStatus.DEGRADED,
         )
 
-    def with_status(self, capability: str, status: CapabilityStatus) -> "CapabilitySet":
+    def with_status(self, capability: str, status: CapabilityStatus | str) -> "CapabilitySet":
         if not isinstance(capability, str) or not capability or not capability.replace("_", "").isalnum():
             raise ValueError(f"Invalid capability identifier: {capability!r}")
-        resolved_status = (
-            status if isinstance(status, CapabilityStatus) else CapabilityStatus(str(status))
-        )
+        if isinstance(status, CapabilityStatus):
+            resolved_status = status
+        elif isinstance(status, str):
+            resolved_status = CapabilityStatus(status)
+        else:
+            raise ValueError(f"Invalid capability status {status!r} for capability '{capability}'.")
         updated = dict(self.statuses)
         updated[capability] = resolved_status
         return CapabilitySet.model_construct(statuses=updated)
@@ -307,11 +310,15 @@ class ComponentState(SemanticStrictModel):
             for cap_name, raw_status in capabilities.items():
                 if not isinstance(cap_name, str) or not cap_name or not cap_name.replace("_", "").isalnum():
                     raise ValueError(f"Invalid capability identifier: {cap_name!r}")
-                cap_statuses[cap_name] = (
-                    raw_status
-                    if isinstance(raw_status, CapabilityStatus)
-                    else CapabilityStatus(str(raw_status))
-                )
+                if isinstance(raw_status, CapabilityStatus):
+                    coerced_status = raw_status
+                elif isinstance(raw_status, str):
+                    coerced_status = CapabilityStatus(raw_status)
+                else:
+                    raise ValueError(
+                        f"Invalid capability status {raw_status!r} for capability '{cap_name}'."
+                    )
+                cap_statuses[cap_name] = coerced_status
             new_caps = CapabilitySet.model_construct(statuses=cap_statuses)
 
         # Enforce exact ADR-006 cross-dimension consistency invariants atomically

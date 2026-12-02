@@ -137,10 +137,13 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
         finally:
             fresh_engine.dispose()
 
-        # Walk migrations from base through 0001..0011
+        # Walk migrations from base through 0001..0017
         hist = run_alembic(fresh_url, "history")
         assert hist.returncode == 0, hist.stderr
-        for rev in ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"):
+        for rev in (
+            "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008",
+            "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017",
+        ):
             assert rev in hist.stdout, f"Missing migration {rev} in alembic history"
 
         up = run_alembic(fresh_url, "upgrade", "head")
@@ -148,7 +151,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
 
         cur = run_alembic(fresh_url, "current")
         assert cur.returncode == 0, cur.stderr
-        assert "0011 (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
+        assert "0017 (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
 
         chk = run_alembic(fresh_url, "check")
         assert chk.returncode == 0, f"alembic check detected drift:\n{chk.stdout}\n{chk.stderr}"
@@ -172,6 +175,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
             "audit_logs",
             "audit_checkpoints",
             "structured_events",
+            "simulation_executions",
             "users",
             "user_sessions",
             "project_memberships",
@@ -321,29 +325,34 @@ def test_neo4j_transient_outage_preserves_outbox_and_recovers(
         )
 
     # Use the real driver against a closed local port and disable its backoff for this test.
-    with monkeypatch.context() as outage:
-        outage.setattr("app.persistence.neo4j_graph.driver", unavailable_driver)
-        g_down = api_client.get(f"/api/v1/twins/{twin_id}/graph")
-        assert g_down.status_code == 503
-        imp_fallback = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
-        assert imp_fallback.status_code == 200
-        assert imp_fallback.json()["source"] == "postgresql"
+    down_shared = unavailable_driver()
+    try:
+        with monkeypatch.context() as outage:
+            outage.setattr("app.persistence.neo4j_graph.driver", unavailable_driver)
+            outage.setattr("app.persistence.neo4j_graph.get_shared_driver", lambda: down_shared)
+            g_down = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+            assert g_down.status_code == 503
+            imp_fallback = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
+            assert imp_fallback.status_code == 200
+            assert imp_fallback.json()["source"] == "postgresql"
 
-        # The API still commits revision 2 to PostgreSQL during the outage.
-        save2 = api_client.put(
-            f"/api/v1/twins/{twin_id}/model",
-            json={
-                "schema_version": "0.1",
-                "components": _sample_components_rev1()[:2],
-                "relationships": [_sample_relationships_rev1()[0]],
-                "expected_revision": 1,
-            },
-        )
-        assert save2.status_code == 200, save2.text
-        assert save2.json()["revision"] == 2
+            # The API still commits revision 2 to PostgreSQL during the outage.
+            save2 = api_client.put(
+                f"/api/v1/twins/{twin_id}/model",
+                json={
+                    "schema_version": "0.1",
+                    "components": _sample_components_rev1()[:2],
+                    "relationships": [_sample_relationships_rev1()[0]],
+                    "expected_revision": 1,
+                },
+            )
+            assert save2.status_code == 200, save2.text
+            assert save2.json()["revision"] == 2
 
-        with unavailable_driver() as down_driver, pytest.raises(ServiceUnavailable):
-            process_one(down_driver)
+            with unavailable_driver() as down_driver, pytest.raises(ServiceUnavailable):
+                process_one(down_driver)
+    finally:
+        down_shared.close()
 
     # Outbox event must still exist in PostgreSQL and graph_revision must remain 1
     with SessionLocal() as db:
@@ -703,6 +712,126 @@ def test_dom04_dom05_pg_neo4j_direct_project_twin_identity_and_stale_projection(
     )
     stale_graph = api_client.get(f"/api/v1/twins/{twin_id}/graph")
     assert stale_graph.status_code == 409
+
+    # Cleanup
+    api_client.delete(f"/api/v1/projects/{project_id}")
+    _drain_outbox(neo4j_drv)
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 0
+
+
+def test_pg17_write_model_renames_swaps_and_neo4j_monotonic_projection_e2e(
+    api_client, neo4j_drv, tracked_twin_ids
+):
+    """Gate E2E on live PG 17 + Neo4j 5.26: REV-01 chain/swap/inversion, REV-04 out-of-order guard, empty TrustBoundary."""
+    from types import SimpleNamespace
+    from app.domain.repository import read_model
+    from app.persistence.neo4j_graph import project, project_security
+
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "gate-rev01-rev04")
+
+    # 1. Seed initial hierarchy on PG 17: Alpha + Beta + parent/child X
+    rev1 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 0,
+            "components": [
+                {"id": "c1", "name": "Alpha", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 0, "y": 0}},
+                {"id": "c2", "name": "Beta", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 100, "y": 0}},
+                {"id": "z_node", "name": "X", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 200, "y": 0}},
+                {"id": "a_node", "name": "X", "type_key": "physical_server", "type_version": 1, "parent_id": "z_node", "properties": {}, "layout": {"x": 210, "y": 20}},
+            ],
+            "relationships": [
+                {"id": "r1", "source": "c1", "target": "c2", "type_key": "REQUIRES", "properties": {}},
+                {"id": "r2", "source": "c2", "target": "z_node", "type_key": "REQUIRES", "properties": {}},
+            ],
+        },
+    )
+    assert rev1.status_code == 200, rev1.text
+    assert _drain_outbox(neo4j_drv) >= 1
+    with SessionLocal() as db:
+        model_rev1 = read_model(db, twin_id)
+
+    # 2. Chain rename (c1->Beta, c2->Gamma) + parent-child inversion (a_node root, z_node child of a_node) + delete single edge r2
+    rev2 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 1,
+            "components": [
+                {"id": "c1", "name": "Beta", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 0, "y": 0}},
+                {"id": "c2", "name": "Gamma", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 100, "y": 0}},
+                {"id": "a_node", "name": "X", "type_key": "physical_server", "type_version": 1, "parent_id": None, "properties": {}, "layout": {"x": 200, "y": 0}},
+                {"id": "z_node", "name": "X", "type_key": "physical_server", "type_version": 1, "parent_id": "a_node", "properties": {}, "layout": {"x": 210, "y": 20}},
+            ],
+            "relationships": [
+                {"id": "r1", "source": "c1", "target": "c2", "type_key": "REQUIRES", "properties": {}},
+            ],
+        },
+    )
+    assert rev2.status_code == 200, rev2.text
+
+    # 3. Pure swap Beta <-> Gamma without deleting either node + CAS conflict check
+    stale_cas = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 1,
+            "components": [],
+            "relationships": [],
+        },
+    )
+    assert stale_cas.status_code == 409
+
+    rev3 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 2,
+            "components": [
+                {"id": "c1", "name": "Gamma", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 0, "y": 0}},
+                {"id": "c2", "name": "Beta", "type_key": "physical_server", "type_version": 1, "properties": {}, "layout": {"x": 100, "y": 0}},
+                {"id": "a_node", "name": "X", "type_key": "physical_server", "type_version": 1, "parent_id": None, "properties": {}, "layout": {"x": 200, "y": 0}},
+                {"id": "z_node", "name": "X", "type_key": "physical_server", "type_version": 1, "parent_id": "a_node", "properties": {}, "layout": {"x": 210, "y": 20}},
+            ],
+            "relationships": [
+                {"id": "r1", "source": "c1", "target": "c2", "type_key": "REQUIRES", "properties": {}},
+            ],
+        },
+    )
+    assert rev3.status_code == 200, rev3.text
+    assert _drain_outbox(neo4j_drv) >= 1
+
+    # Verify Neo4j 5.26 reflects rev 3 with single edge r1 (r2 removed cleanly) and inverted containment
+    graph_rev3 = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_rev3.status_code == 200, graph_rev3.text
+    g3 = graph_rev3.json()
+    assert g3["projected_revision"] == 3
+    assert [e["id"] for e in g3["edges"]] == ["r1"]
+    assert g3["containment"] == [{"parent_id": "a_node", "child_id": "z_node"}]
+
+    # 4. REV-04 live Neo4j monotonicity guard: projecting stale rev 1 after rev 3 MUST return False and preserve rev 3!
+    applied_stale = project(neo4j_drv, twin_id, model_rev1, project_id=project_id, revision=1)
+    assert applied_stale is False
+    graph_after_stale = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_after_stale.status_code == 200
+    assert graph_after_stale.json()["projected_revision"] == 3
+    assert [e["id"] for e in graph_after_stale.json()["edges"]] == ["r1"]
+
+    # 5. Live Neo4j empty TrustBoundary projection (0 members) must succeed cleanly
+    empty_tb = SimpleNamespace(
+        id="tb-empty-1",
+        code="TB-EMPTY",
+        name="Empty Boundary",
+        boundary_type="dmz",
+        member_component_ids=[],
+    )
+    assert project_security(neo4j_drv, twin_id, [empty_tb], [], [], revision=3) is True
+    tb_cnt_recs, _, _ = neo4j_drv.execute_query(
+        "MATCH (tb:TrustBoundary {twin_id: $twin, boundary_id: 'tb-empty-1'}) RETURN count(tb) AS cnt",
+        twin=twin_id,
+    )
+    assert int(tb_cnt_recs[0]["cnt"]) == 1
 
     # Cleanup
     api_client.delete(f"/api/v1/projects/{project_id}")

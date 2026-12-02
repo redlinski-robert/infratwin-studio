@@ -11,6 +11,7 @@ Hard invariants:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 from decimal import Decimal
@@ -617,7 +618,11 @@ def evaluate_transition_rule(
     eff_delay_ms = rule.effect_delay_ms()
     eff_duration_ms = rule.effect_duration_ms() if rule.effect_duration is not None else event_duration_ms
     eff_reversible = rule.reversible or (event_reversible and eff_duration_ms is not None)
-    eff_event_id = event_id or f"eval_{rule.rule_id}_{component_uid}"
+    raw_event_id = event_id or f"eval_{rule.rule_id}_{component_uid}"
+    if len(raw_event_id) > 128:
+        eff_event_id = f"{raw_event_id[:111]}_{hashlib.sha256(raw_event_id.encode('utf-8')).hexdigest()[:16]}"
+    else:
+        eff_event_id = raw_event_id
     effective_priority = rule.priority
 
     proposed: list[ProposedSlotWrite] = []

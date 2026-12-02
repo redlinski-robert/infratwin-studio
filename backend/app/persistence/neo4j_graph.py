@@ -110,12 +110,16 @@ def project(
     *,
     project_id: str | None = None,
     revision: int | None = None,
-) -> None:
-    """Atomically and incrementally synchronize the graph projection scoped to a single twin_id (INFRA-386)."""
+) -> bool:
+    """Atomically and incrementally synchronize the graph projection scoped to a single twin_id (INFRA-386).
+
+    Enforces revision monotonicity inside the Neo4j write transaction: if TwinProjection already holds a
+    strictly higher revision than `revision`, the stale projection is ignored and False is returned.
+    """
     type_meta = type_meta or {}
     sync_marker = f"rev:{revision}:{uuid4().hex[:12]}"
 
-    def txfn(tx):
+    def txfn(tx) -> bool:
         if model is None:
             tx.run(
                 "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n",
@@ -125,10 +129,26 @@ def project(
                 "MATCH (p:TwinProjection {twin_id: $twin}) DETACH DELETE p",
                 twin=twin_id,
             ).consume()
-            return
-        tx.run(
+            return True
+        rev_res = tx.run(
             "MERGE (p:TwinProjection {twin_id: $twin}) "
-            "SET p.project_id = $project_id, p.revision = $revision",
+            "SET p._lock = $sync_marker "
+            "RETURN p.revision AS prev_rev",
+            twin=twin_id,
+            sync_marker=sync_marker,
+        )
+        rev_rec = rev_res.single() if hasattr(rev_res, "single") else None
+        prev_rev = rev_rec["prev_rev"] if rev_rec is not None else None
+        if prev_rev is not None and revision is not None and int(prev_rev) > int(revision):
+            tx.run(
+                "MATCH (p:TwinProjection {twin_id: $twin}) REMOVE p._lock",
+                twin=twin_id,
+            ).consume()
+            return False
+        tx.run(
+            "MATCH (p:TwinProjection {twin_id: $twin}) "
+            "SET p.project_id = $project_id, p.revision = $revision "
+            "REMOVE p._lock",
             twin=twin_id,
             project_id=project_id,
             revision=revision,
@@ -243,9 +263,11 @@ def project(
             twin=twin_id,
             sync_marker=sync_marker,
         ).consume()
+        return True
 
     with drv.session() as session:
-        session.execute_write(txfn)
+        result = session.execute_write(txfn)
+        return True if result is None else bool(result)
 
 
 def read_graph(twin_id: str, *, expected_revision: int | None = None) -> dict:
@@ -395,11 +417,28 @@ def query_component_impact(twin_id: str, component_id: str, max_depth: int = 6) 
         return session.execute_read(txfn)
 
 
-def project_security(drv, twin_id: str, boundaries: list, findings: list, controls: list) -> None:
+def project_security(
+    drv,
+    twin_id: str,
+    boundaries: list,
+    findings: list,
+    controls: list,
+    *,
+    revision: int | None = None,
+) -> bool:
     """Atomically and incrementally synchronize Security & Threat Modeling projection for twin_id (INFRA-386)."""
     sync_marker = uuid4().hex
 
-    def txfn(tx):
+    def txfn(tx) -> bool:
+        if revision is not None:
+            rev_res = tx.run(
+                "OPTIONAL MATCH (p:TwinProjection {twin_id: $twin}) RETURN p.revision AS prev_rev",
+                twin=twin_id,
+            )
+            rev_rec = rev_res.single() if hasattr(rev_res, "single") else None
+            prev_rev = rev_rec["prev_rev"] if rev_rec is not None else None
+            if prev_rev is not None and int(prev_rev) > int(revision):
+                return False
         b_rows = [
             {
                 "id": b.id,
@@ -414,16 +453,26 @@ def project_security(drv, twin_id: str, boundaries: list, findings: list, contro
             tx.run(
                 "UNWIND $rows AS row "
                 "MERGE (tb:TrustBoundary {twin_id: $twin, boundary_id: row.id}) "
-                "SET tb.code = row.code, tb.name = row.name, tb.boundary_type = row.boundary_type "
-                "WITH tb, row "
-                "UNWIND row.members AS cid "
-                "MATCH (c:Component {twin_id: $twin, component_id: cid}) "
-                "MERGE (c)-[r:IN_BOUNDARY]->(tb) "
-                "SET r._sync_marker = $sync_marker",
+                "SET tb.code = row.code, tb.name = row.name, tb.boundary_type = row.boundary_type",
                 rows=b_rows,
                 twin=twin_id,
-                sync_marker=sync_marker,
             ).consume()
+            b_member_rows = [
+                {"boundary_id": row["id"], "cid": cid}
+                for row in b_rows
+                for cid in row["members"]
+            ]
+            if b_member_rows:
+                tx.run(
+                    "UNWIND $rows AS row "
+                    "MATCH (tb:TrustBoundary {twin_id: $twin, boundary_id: row.boundary_id}), "
+                    "(c:Component {twin_id: $twin, component_id: row.cid}) "
+                    "MERGE (c)-[r:IN_BOUNDARY]->(tb) "
+                    "SET r._sync_marker = $sync_marker",
+                    rows=b_member_rows,
+                    twin=twin_id,
+                    sync_marker=sync_marker,
+                ).consume()
             tx.run(
                 "MATCH (tb:TrustBoundary {twin_id: $twin}) "
                 "WHERE NOT tb.boundary_id IN $active_ids "
@@ -461,16 +510,26 @@ def project_security(drv, twin_id: str, boundaries: list, findings: list, contro
                 "MERGE (tf:ThreatFinding {twin_id: $twin, finding_id: row.id}) "
                 "SET tf.code = row.code, tf.threat_id = row.threat_id, tf.stride = row.stride, "
                 "tf.status = row.status, tf.severity = row.severity, "
-                "tf.residual_risk = row.residual_risk, tf.title = row.title "
-                "WITH tf, row "
-                "UNWIND row.affected AS cid "
-                "MATCH (c:Component {twin_id: $twin, component_id: cid}) "
-                "MERGE (c)-[r:HAS_THREAT]->(tf) "
-                "SET r._sync_marker = $sync_marker",
+                "tf.residual_risk = row.residual_risk, tf.title = row.title",
                 rows=f_rows,
                 twin=twin_id,
-                sync_marker=sync_marker,
             ).consume()
+            f_affected_rows = [
+                {"finding_id": row["id"], "cid": cid}
+                for row in f_rows
+                for cid in row["affected"]
+            ]
+            if f_affected_rows:
+                tx.run(
+                    "UNWIND $rows AS row "
+                    "MATCH (tf:ThreatFinding {twin_id: $twin, finding_id: row.finding_id}), "
+                    "(c:Component {twin_id: $twin, component_id: row.cid}) "
+                    "MERGE (c)-[r:HAS_THREAT]->(tf) "
+                    "SET r._sync_marker = $sync_marker",
+                    rows=f_affected_rows,
+                    twin=twin_id,
+                    sync_marker=sync_marker,
+                ).consume()
             tx.run(
                 "MATCH (tf:ThreatFinding {twin_id: $twin}) "
                 "WHERE NOT tf.finding_id IN $active_ids "
@@ -550,9 +609,11 @@ def project_security(drv, twin_id: str, boundaries: list, findings: list, contro
             ).consume()
         else:
             tx.run("MATCH (n:SecurityControl {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
+        return True
 
     with drv.session() as session:
-        session.execute_write(txfn)
+        result = session.execute_write(txfn)
+        return True if result is None else bool(result)
 
 
 def project_security_safe(twin_id: str, boundaries: list, findings: list, controls: list) -> bool:

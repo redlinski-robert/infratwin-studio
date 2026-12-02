@@ -24,6 +24,9 @@ from app.persistence.models import (
     MisconfigurationInstance,
     Project,
     ProjectComponentIdentity,
+    SimulationExecution,
+    Snapshot,
+    Twin,
     Vulnerability,
     VulnerabilityInstance,
 )
@@ -311,6 +314,85 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
                 )
                 sess.commit()
 
+        # Verify 0017 simulation_executions table: JSONB columns, CHECK constraints, and FK ON DELETE SET NULL / CASCADE
+        insp_0017 = sa.inspect(engine)
+        assert "simulation_executions" in set(insp_0017.get_table_names())
+        se_cols = {c["name"]: c for c in insp_0017.get_columns("simulation_executions")}
+        for jcol in ("manifest_json", "request_json", "result_json"):
+            assert "JSONB" in str(se_cols[jcol]["type"]).upper(), f"{jcol} should be JSONB on PG 17"
+
+        twin_id = str(uuid4())
+        snap_id = str(uuid4())
+        exec_id = str(uuid4())
+        with Session(engine) as sess:
+            sess.add(Twin(id=twin_id, project_id=proj_id, name="Twin0017", revision=1, graph_revision=0))
+            sess.flush()
+            sess.add(Snapshot(id=snap_id, twin_id=twin_id, name="Snap0017", revision=1, model={}, created_at=now))
+            sess.flush()
+            sess.add(
+                SimulationExecution(
+                    id=exec_id,
+                    project_id=proj_id,
+                    twin_id=twin_id,
+                    snapshot_id=snap_id,
+                    cache_key="a" * 64,
+                    input_digest="b" * 64,
+                    result_digest="c" * 64,
+                    manifest_json={"ok": True},
+                    request_json={"mode": "propagation"},
+                    result_json={"status": "COMPLETED"},
+                    created_at=now,
+                )
+            )
+            sess.commit()
+
+        # Check constraints ck_sim_exec_status and ck_sim_exec_completeness
+        with pytest.raises(IntegrityError):
+            with Session(engine) as sess:
+                sess.add(
+                    SimulationExecution(
+                        id=str(uuid4()),
+                        project_id=proj_id,
+                        status="INVALID_STATUS",
+                        cache_key="d" * 64,
+                        input_digest="e" * 64,
+                        result_digest="f" * 64,
+                        manifest_json={},
+                        request_json={},
+                        result_json={},
+                        created_at=now,
+                    )
+                )
+                sess.commit()
+
+        with pytest.raises(IntegrityError):
+            with Session(engine) as sess:
+                sess.add(
+                    SimulationExecution(
+                        id=str(uuid4()),
+                        project_id=proj_id,
+                        completeness_status="INVALID_COMPLETENESS",
+                        cache_key="d" * 64,
+                        input_digest="e" * 64,
+                        result_digest="f" * 64,
+                        manifest_json={},
+                        request_json={},
+                        result_json={},
+                        created_at=now,
+                    )
+                )
+                sess.commit()
+
+        # Verify ON DELETE SET NULL for snapshot_id and twin_id on simulation_executions
+        with engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM snapshots WHERE id = :sid"), {"sid": snap_id})
+            conn.execute(sa.text("DELETE FROM digital_twins WHERE id = :tid"), {"tid": twin_id})
+            row = conn.execute(
+                sa.text("SELECT twin_id, snapshot_id, status, model_revision FROM simulation_executions WHERE id = :eid"),
+                {"eid": exec_id},
+            ).one()
+            assert row[0] is None and row[1] is None and row[2] == "COMPLETED" and row[3] == 0
+
         # Verify FK ON DELETE SET NULL on source_observation_id
         with engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM infrastructure_observations WHERE id = :oid"), {"oid": obs_id})
@@ -334,6 +416,7 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
     try:
         tables_at_0011 = set(sa.inspect(engine).get_table_names())
         assert not (sim_sem_tables & tables_at_0011), f"0014 tables left after downgrade 0011: {sim_sem_tables & tables_at_0011}"
+        assert "simulation_executions" not in tables_at_0011
         assert "view_definitions" not in tables_at_0011
         assert "systems" not in tables_at_0011
     finally:
@@ -346,8 +429,9 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
     try:
         tables_after_reup = set(sa.inspect(engine).get_table_names())
         assert sim_sem_tables.issubset(tables_after_reup)
+        assert "simulation_executions" in tables_after_reup
         with engine.connect() as conn:
-            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0016"
+            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0017"
             cols = {c["name"]: c for c in sa.inspect(engine).get_columns("vulnerabilities")}
             assert cols["cvss_score"]["nullable"] is True
     finally:

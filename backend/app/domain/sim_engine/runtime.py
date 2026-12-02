@@ -6,20 +6,28 @@ Hard architectural invariants:
 - Thread-safe concurrent execution: multiple threads may execute simultaneously against the
   same immutable `SimulationWorldState` and `PreparedRuleSet` with bit-identical digests and
   zero cross-run state leakage.
-- Hard resource limits (`max_wall_time_ms`, `max_events`, `max_steps`, `max_graph_nodes`,
-  `max_ast_nodes`, `max_waves_per_timestamp`) and cooperative cancellation (`CancellationToken`)
-  ALWAYS emit explicit `PARTIAL_LIMIT_EXCEEDED` / `CANCELLED` envelopes and NEVER claim `COMPLETE`.
+- Hard resource limits (`max_wall_time_ms`, `max_memory_mb`, `max_events`, `max_steps`,
+  `max_graph_nodes`, `max_ast_nodes`, `max_waves_per_timestamp`) and cooperative cancellation
+  (`CancellationToken`) ALWAYS emit explicit `PARTIAL_LIMIT_EXCEEDED` / `CANCELLED` envelopes
+  and NEVER claim `COMPLETE`.
+- Engine/contract errors (`SimEngineError`, `QuantitySemanticError`, `RelationshipContractError`)
+  are captured into controlled `status="ERROR"` envelopes instead of unhandled crashes.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
+import os
+import sys
 import threading
 import time
 import tracemalloc
 from decimal import Decimal, ROUND_HALF_EVEN
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
+
+from pydantic import ValidationError
 
 from app.domain.schemas import Model
 from app.domain.semantics.component_contracts import (
@@ -27,6 +35,10 @@ from app.domain.semantics.component_contracts import (
     resolve_component_contract,
 )
 from app.domain.semantics.component_state import ComponentState
+from app.domain.semantics.quantities import QuantityValue
+from app.domain.semantics.relationship_contracts import RelationshipContractError
+from app.domain.semantics.units import QuantitySemanticError
+from app.domain.sim_engine.ast_dsl import ControlRecord, SimEngineError
 from app.domain.sim_engine.compute_contracts import (
     COMPUTE_CONTRACT_VERSION,
     COMPUTE_ENGINE_VERSION,
@@ -40,6 +52,7 @@ from app.domain.sim_engine.compute_contracts import (
     ExecutionVersionManifest,
     PreparedExecutionPlan,
     TypedMetricEnvelope,
+    compute_request_parameters_digest,
     prepare_execution_plan,
 )
 from app.domain.sim_engine.effects import (
@@ -52,16 +65,77 @@ from app.domain.sim_engine.events import (
     SimulationCancelledError,
     SimulationEngine,
     SimulationLimitError,
+    SimulationMemoryLimitError,
     SimulationWallTimeError,
+    SimulationWaveLimitError,
 )
 from app.domain.sim_engine.propagation import (
     PropagationEngine,
     TerminationStatus,
 )
+from app.domain.sim_engine.rule_ir import _canonical_typed_encode
 from app.domain.sim_engine.rules import TransitionRule
 
 _HUNDRED = Decimal("100")
 _PCT_QUANT = Decimal("0.01")
+
+# Thread-safe reference-counted tracemalloc coordination for diagnostic Python callers (REV-05).
+_TRACEMALLOC_LOCK = threading.Lock()
+_TRACEMALLOC_ACTIVE_REFS = 0
+_TRACEMALLOC_STARTED_BY_RUNTIME = False
+
+
+def _get_process_rss_bytes() -> int | None:
+    """Read current process resident memory (RSS / WorkingSetSize) in bytes without global side effects."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/self/statm", encoding="ascii") as fh:
+                parts = fh.read().split()
+                if len(parts) >= 2:
+                    return int(parts[1]) * int(os.sysconf("SC_PAGE_SIZE"))
+        elif sys.platform == "win32":
+            class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = _PROCESS_MEMORY_COUNTERS()
+            counters.cb = ctypes.sizeof(counters)
+            handle = ctypes.windll.kernel32.GetCurrentProcess()
+            if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                return int(counters.WorkingSetSize)
+    except Exception:
+        return None
+    return None
+
+
+def _make_memory_check(max_memory_mb: int) -> Callable[[int], bool]:
+    """Build a cooperative per-run memory limit guard combining deterministic allocation budget + live RSS delta."""
+    max_bytes = int(max_memory_mb) * 1024 * 1024
+    start_rss = _get_process_rss_bytes()
+    checks = 0
+
+    def _exceeded(estimated_run_bytes: int) -> bool:
+        nonlocal checks
+        if estimated_run_bytes > max_bytes:
+            return True
+        checks += 1
+        if start_rss is not None and (checks == 1 or checks % 16 == 0):
+            cur_rss = _get_process_rss_bytes()
+            if cur_rss is not None and (cur_rss - start_rss) > max_bytes:
+                return True
+        return False
+
+    return _exceeded
 
 
 class CancellationToken:
@@ -102,19 +176,69 @@ def _resolve_node_uid(node_id: str, component_uid: str | None) -> str:
     return hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:36]
 
 
-def world_from_domain_model(
+def _extract_tags_from_props(props: dict[str, Any]) -> tuple[str, ...]:
+    raw = props.get("tags")
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return tuple(sorted({str(t).strip() for t in raw if isinstance(t, str) and t.strip()}))
+    return ()
+
+
+def _extract_quantities_from_props(props: dict[str, Any]) -> dict[str, QuantityValue]:
+    raw = props.get("quantities")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, QuantityValue] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k:
+            continue
+        if isinstance(v, QuantityValue):
+            out[k] = v
+        elif isinstance(v, dict) and "unit" in v:
+            try:
+                out[k] = QuantityValue.model_validate(v)
+            except (ValidationError, ValueError, QuantitySemanticError):
+                continue
+    return out
+
+
+def _extract_controls_from_props(props: dict[str, Any]) -> dict[str, ControlRecord]:
+    raw = props.get("controls")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, ControlRecord] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k:
+            continue
+        if isinstance(v, ControlRecord):
+            out[k] = v
+        elif isinstance(v, dict):
+            try:
+                payload = dict(v)
+                payload.setdefault("control_id", k)
+                out[k] = ControlRecord.model_validate(payload)
+            except (ValidationError, ValueError):
+                continue
+    return out
+
+
+def world_and_uid_map_from_domain_model(
     model: Model,
     types: dict[tuple[str, int], Any] | None = None,
     *,
     actor: ActorContext | None = None,
     context: dict[str, Any] | None = None,
-) -> SimulationWorldState:
-    """Materialize a canonical 9-dim immutable SimulationWorldState from a persistent Model without mutating it."""
+) -> tuple[SimulationWorldState, dict[str, str]]:
+    """Materialize an immutable SimulationWorldState + node_id->component_uid map from a domain Model (REV-07).
+
+    Preserves parent_id containment hierarchy via synthetic CONTAINS relationships (when no explicit
+    CONTAINS edge already links parent -> child) and extracts tags, quantities, and controls from properties.
+    """
     type_lookup = types or {}
     uid_by_node_id: dict[str, str] = {}
     snapshots: list[ComponentSnapshot] = []
 
-    for node in sorted(model.components, key=lambda c: c.id):
+    sorted_nodes = sorted(model.components, key=lambda c: c.id)
+    for node in sorted_nodes:
         resolved_uid = _resolve_node_uid(node.id, node.component_uid)
         uid_by_node_id[node.id] = resolved_uid
 
@@ -141,33 +265,84 @@ def world_from_domain_model(
             ComponentSnapshot(
                 state=state,
                 category=category,
+                tags=_extract_tags_from_props(props),
                 properties=props,
+                quantities=_extract_quantities_from_props(props),
+                controls=_extract_controls_from_props(props),
             )
         )
 
     rel_snapshots: list[RelationshipSnapshot] = []
+    explicit_contains_pairs: set[tuple[str, str]] = set()
+    used_rel_ids: set[str] = set()
     for edge in sorted(model.relationships, key=lambda r: r.id):
         src_uid = uid_by_node_id.get(edge.source)
         tgt_uid = uid_by_node_id.get(edge.target)
         if src_uid is None or tgt_uid is None:
             continue
         rel_props = dict(edge.properties) if isinstance(edge.properties, dict) else {}
+        rel_snap = RelationshipSnapshot(
+            relationship_id=edge.id,
+            source_uid=src_uid,
+            target_uid=tgt_uid,
+            type_key=edge.type_key,
+            properties=rel_props,
+        )
+        rel_snapshots.append(rel_snap)
+        used_rel_ids.add(rel_snap.relationship_id)
+        if rel_snap.type_key == "CONTAINS":
+            explicit_contains_pairs.add((rel_snap.source_uid, rel_snap.target_uid))
+
+    # Materialize implicit parent_id hierarchy as canonical CONTAINS relationships (consistent with failure_sim & Neo4j)
+    for node in sorted_nodes:
+        if not node.parent_id:
+            continue
+        parent_uid = uid_by_node_id.get(node.parent_id)
+        child_uid = uid_by_node_id[node.id]
+        if parent_uid is None or parent_uid == child_uid:
+            continue
+        if (parent_uid, child_uid) in explicit_contains_pairs:
+            continue
+        syn_id = f"contains__{parent_uid}__{child_uid}"
+        if len(syn_id) > 100 or syn_id in used_rel_ids:
+            h = hashlib.sha256(f"{parent_uid}:{child_uid}".encode("utf-8")).hexdigest()[:24]
+            syn_id = f"contains__{h}"
+        used_rel_ids.add(syn_id)
+        explicit_contains_pairs.add((parent_uid, child_uid))
         rel_snapshots.append(
             RelationshipSnapshot(
-                relationship_id=edge.id,
-                source_uid=src_uid,
-                target_uid=tgt_uid,
-                type_key=edge.type_key,
-                properties=rel_props,
+                relationship_id=syn_id,
+                source_uid=parent_uid,
+                target_uid=child_uid,
+                type_key="CONTAINS",
+                properties={"implicit": True},
             )
         )
 
-    return SimulationWorldState.from_components(
+    world = SimulationWorldState.from_components(
         snapshots,
         relationships=rel_snapshots,
         actor=actor or ActorContext(),
         context=dict(context or {}),
     )
+    return world, uid_by_node_id
+
+
+def world_from_domain_model(
+    model: Model,
+    types: dict[tuple[str, int], Any] | None = None,
+    *,
+    actor: ActorContext | None = None,
+    context: dict[str, Any] | None = None,
+) -> SimulationWorldState:
+    """Materialize a canonical 9-dim immutable SimulationWorldState from a persistent Model without mutating it."""
+    world, _uid_map = world_and_uid_map_from_domain_model(
+        model,
+        types,
+        actor=actor,
+        context=context,
+    )
+    return world
 
 
 def _count_ast_nodes(expr: Any) -> int:
@@ -220,20 +395,74 @@ def compute_result_digest(
     affected_component_uids: tuple[str, ...],
     final_component_states: dict[str, ComponentState],
     metrics: dict[str, TypedMetricEnvelope],
+    final_component_properties: dict[str, dict[str, Any]] | None = None,
+    final_component_quantities: dict[str, dict[str, Any]] | None = None,
+    deltas: tuple[Any, ...] = (),
+    conflicts: tuple[Any, ...] = (),
+    limit_reason: str | None = None,
+    error_detail: str | None = None,
+    final_sim_time_ms: Decimal | None = None,
 ) -> str:
-    """Compute a deterministic SHA-256 digest over canonical simulation outcomes (excluding wall_time & execution_id)."""
-    payload = {
+    """Compute a deterministic, type-preserving SHA-256 digest over complete simulation outcomes (REV-09)."""
+    payload: dict[str, Any] = {
         "mode": mode,
         "status": status,
         "termination_status": termination_status.value if termination_status is not None else None,
         "completeness_status": completeness_status,
+        "limit_reason": limit_reason,
+        "error_detail": error_detail,
         "steps_executed": steps_executed,
         "events_processed": events_processed,
+        "final_sim_time_ms": str(final_sim_time_ms) if final_sim_time_ms is not None else None,
         "affected_component_uids": list(affected_component_uids),
         "final_component_states": {
             uid: final_component_states[uid].model_dump(mode="json")
             for uid in sorted(final_component_states.keys())
         },
+        "final_component_properties": (
+            {
+                uid: _canonical_typed_encode(final_component_properties[uid])
+                for uid in sorted(final_component_properties.keys())
+            }
+            if final_component_properties is not None
+            else None
+        ),
+        "final_component_quantities": (
+            {
+                uid: {
+                    qk: (
+                        qv.model_dump(mode="json")
+                        if hasattr(qv, "model_dump")
+                        else _canonical_typed_encode(qv)
+                    )
+                    for qk, qv in sorted(final_component_quantities[uid].items())
+                }
+                for uid in sorted(final_component_quantities.keys())
+            }
+            if final_component_quantities is not None
+            else None
+        ),
+        "deltas": [
+            _canonical_typed_encode(
+                {
+                    "component_uid": getattr(d, "component_uid", None),
+                    "target_kind": getattr(d, "target_kind", None),
+                    "target_name": getattr(d, "target_name", None),
+                    "before_value": getattr(d, "before_value", None),
+                    "after_value": getattr(d, "after_value", None),
+                    "was_changed": getattr(d, "was_changed", None),
+                    "rule_id": getattr(d, "rule_id", None),
+                    "occurred_at_ms": getattr(d, "occurred_at_ms", None),
+                }
+            )
+            for d in deltas
+        ],
+        "conflicts": [
+            _canonical_typed_encode(
+                c.model_dump(mode="python") if hasattr(c, "model_dump") else c
+            )
+            for c in conflicts
+        ],
         "metrics": {
             k: {
                 "presence": metrics[k].presence.value,
@@ -247,6 +476,12 @@ def compute_result_digest(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _truncate_reason(text: str | None, max_len: int = 300) -> str | None:
+    if text is None:
+        return None
+    return text if len(text) <= max_len else text[: max_len - 3] + "..."
+
+
 def _build_metrics(
     *,
     total_components: int,
@@ -257,6 +492,7 @@ def _build_metrics(
     conflicts_count: int,
     completeness_status: CompletenessStatus,
     limit_reason: str | None,
+    error_detail: str | None = None,
 ) -> dict[str, TypedMetricEnvelope]:
     if total_components == 0:
         ratio_env = TypedMetricEnvelope.absent(
@@ -282,12 +518,17 @@ def _build_metrics(
     if completeness_status == "PARTIAL_LIMIT_EXCEEDED":
         metrics["completeness_gap"] = TypedMetricEnvelope.absent(
             DataPresenceState.LIMIT_REACHED,
-            reason=limit_reason or "resource_limit_exceeded",
+            reason=_truncate_reason(limit_reason or "resource_limit_exceeded", 300),
         )
     elif completeness_status == "CANCELLED":
         metrics["completeness_gap"] = TypedMetricEnvelope.absent(
             DataPresenceState.INCOMPLETE,
-            reason=limit_reason or "cancelled",
+            reason=_truncate_reason(limit_reason or "cancelled", 300),
+        )
+    elif completeness_status == "ERROR":
+        metrics["completeness_gap"] = TypedMetricEnvelope.absent(
+            DataPresenceState.INCOMPLETE,
+            reason=_truncate_reason(error_detail or "simulation_error", 300),
         )
     return metrics
 
@@ -310,23 +551,26 @@ class SimulationRuntime:
         trace_memory: bool = False,
     ) -> ComputeExecutionResult:
         """Execute a simulation purely in memory with zero DB I/O and hard resource/cancellation guards."""
+        global _TRACEMALLOC_ACTIVE_REFS, _TRACEMALLOC_STARTED_BY_RUNTIME
+
         exec_id = execution_id or str(uuid4())
         t0 = time.perf_counter()
 
-        started_tracemalloc = False
-        if trace_memory and not tracemalloc.is_tracing():
-            tracemalloc.start()
-            started_tracemalloc = True
-        elif trace_memory:
-            tracemalloc.reset_peak()
+        acquired_tracemalloc = False
+        if trace_memory:
+            with _TRACEMALLOC_LOCK:
+                _TRACEMALLOC_ACTIVE_REFS += 1
+                acquired_tracemalloc = True
+                if _TRACEMALLOC_ACTIVE_REFS == 1:
+                    if not tracemalloc.is_tracing():
+                        tracemalloc.start()
+                        _TRACEMALLOC_STARTED_BY_RUNTIME = True
+                    else:
+                        tracemalloc.reset_peak()
 
         try:
-            plan = (
-                request_or_plan
-                if isinstance(request_or_plan, PreparedExecutionPlan)
-                else prepare_execution_plan(request_or_plan)
-            )
-            req = plan.request
+            plan_in = request_or_plan if isinstance(request_or_plan, PreparedExecutionPlan) else None
+            req = plan_in.request if plan_in is not None else request_or_plan
             limits = req.limits
             world = req.world
             method: ComputationMethod = (
@@ -336,11 +580,12 @@ class SimulationRuntime:
             )
             total_ast_nodes = _count_rules_ast_nodes(req.transition_rules)
 
-            # 1. Pre-flight cooperative cancellation check
+            # 1. Pre-flight cooperative cancellation check BEFORE heavy compilation/indexing (REV-06)
             if cancel_token is not None and cancel_token.is_cancelled():
                 return self._finalize_envelope(
                     exec_id=exec_id,
-                    plan=plan,
+                    req=req,
+                    plan=plan_in,
                     method=method,
                     status="CANCELLED",
                     termination_status=TerminationStatus.CANCELLED,
@@ -349,20 +594,22 @@ class SimulationRuntime:
                     error_detail=None,
                     steps_executed=0,
                     events_processed=0,
-                    deltas_count=0,
-                    conflicts_count=0,
+                    deltas=(),
+                    conflicts=(),
                     initial_world=world,
                     final_world=world,
+                    final_sim_time_ms=Decimal("0"),
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
                 )
 
-            # 2. Pre-flight hard graph size and AST budget checks
+            # 2. Pre-flight hard graph size, AST budget, and baseline memory checks BEFORE prepare_execution_plan()
             if len(world.components) > limits.max_graph_nodes:
                 return self._finalize_envelope(
                     exec_id=exec_id,
-                    plan=plan,
+                    req=req,
+                    plan=plan_in,
                     method=method,
                     status="PARTIAL_LIMIT_EXCEEDED",
                     termination_status=TerminationStatus.STEP_LIMIT_REACHED,
@@ -373,10 +620,11 @@ class SimulationRuntime:
                     error_detail=None,
                     steps_executed=0,
                     events_processed=0,
-                    deltas_count=0,
-                    conflicts_count=0,
+                    deltas=(),
+                    conflicts=(),
                     initial_world=world,
                     final_world=world,
+                    final_sim_time_ms=Decimal("0"),
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
@@ -385,7 +633,8 @@ class SimulationRuntime:
             if total_ast_nodes > limits.max_ast_nodes:
                 return self._finalize_envelope(
                     exec_id=exec_id,
-                    plan=plan,
+                    req=req,
+                    plan=plan_in,
                     method=method,
                     status="PARTIAL_LIMIT_EXCEEDED",
                     termination_status=TerminationStatus.STEP_LIMIT_REACHED,
@@ -396,10 +645,64 @@ class SimulationRuntime:
                     error_detail=None,
                     steps_executed=0,
                     events_processed=0,
-                    deltas_count=0,
-                    conflicts_count=0,
+                    deltas=(),
+                    conflicts=(),
                     initial_world=world,
                     final_world=world,
+                    final_sim_time_ms=Decimal("0"),
+                    total_ast_nodes=total_ast_nodes,
+                    t0=t0,
+                    trace_memory=trace_memory,
+                )
+
+            baseline_est_bytes = len(world.components) * 2048 + len(world.relationships) * 512
+            if baseline_est_bytes > limits.max_memory_mb * 1024 * 1024:
+                return self._finalize_envelope(
+                    exec_id=exec_id,
+                    req=req,
+                    plan=plan_in,
+                    method=method,
+                    status="PARTIAL_LIMIT_EXCEEDED",
+                    termination_status=TerminationStatus.MEMORY_LIMIT_REACHED,
+                    completeness_status="PARTIAL_LIMIT_EXCEEDED",
+                    limit_reason=(
+                        f"max_memory_mb exceeded before start (~{round(baseline_est_bytes / (1024 * 1024), 2)} MB "
+                        f"> {limits.max_memory_mb} MB)"
+                    ),
+                    error_detail=None,
+                    steps_executed=0,
+                    events_processed=0,
+                    deltas=(),
+                    conflicts=(),
+                    initial_world=world,
+                    final_world=world,
+                    final_sim_time_ms=Decimal("0"),
+                    total_ast_nodes=total_ast_nodes,
+                    t0=t0,
+                    trace_memory=trace_memory,
+                )
+
+            # 3. Compile rules and prepare indices only AFTER pre-flight passes
+            try:
+                plan = plan_in if plan_in is not None else prepare_execution_plan(req)
+            except (SimEngineError, QuantitySemanticError, RelationshipContractError) as exc:
+                return self._finalize_envelope(
+                    exec_id=exec_id,
+                    req=req,
+                    plan=plan_in,
+                    method=method,
+                    status="ERROR",
+                    termination_status=None,
+                    completeness_status="ERROR",
+                    limit_reason=None,
+                    error_detail=f"{type(exc).__name__}: {exc}",
+                    steps_executed=0,
+                    events_processed=0,
+                    deltas=(),
+                    conflicts=(),
+                    initial_world=world,
+                    final_world=world,
+                    final_sim_time_ms=Decimal("0"),
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
@@ -407,29 +710,55 @@ class SimulationRuntime:
 
             deadline = time.monotonic() + (limits.max_wall_time_ms / 1000.0)
             cancel_check = cancel_token.is_cancelled if cancel_token is not None else None
+            memory_check = _make_memory_check(limits.max_memory_mb)
 
-            # 3. Pure in-memory compute phase
+            # 4. Pure in-memory compute phase
             if req.mode == "propagation":
-                engine = PropagationEngine(
-                    max_steps=limits.max_steps,
-                    max_events=limits.max_events,
-                    conflict_policy=req.conflict_policy,
-                    unknown_data_policy=req.unknown_data_policy,
-                )
-                prop = engine.propagate(
-                    world,
-                    event_class=req.event_class,
-                    initial_trigger_uids=req.initial_trigger_uids,
-                    dependency_groups=req.dependency_groups,
-                    failover_contracts=req.failover_contracts,
-                    explicit_domains=req.explicit_domains,
-                    failed_domain_ids=req.failed_domain_ids,
-                    transition_rules=plan.prepared_rules,
-                    rule_trigger_event_type=req.rule_trigger_event_type,
-                    precomputed_domains=plan.domain_index,
-                    cancel_check=cancel_check,
-                    deadline_monotonic=deadline,
-                )
+                try:
+                    engine = PropagationEngine(
+                        max_steps=limits.max_steps,
+                        max_events=limits.max_events,
+                        conflict_policy=req.conflict_policy,
+                        unknown_data_policy=req.unknown_data_policy,
+                    )
+                    prop = engine.propagate(
+                        world,
+                        event_class=req.event_class,
+                        initial_trigger_uids=req.initial_trigger_uids,
+                        dependency_groups=req.dependency_groups,
+                        failover_contracts=req.failover_contracts,
+                        explicit_domains=req.explicit_domains,
+                        failed_domain_ids=req.failed_domain_ids,
+                        transition_rules=plan.prepared_rules,
+                        rule_trigger_event_type=req.rule_trigger_event_type,
+                        precomputed_domains=plan.domain_index,
+                        cancel_check=cancel_check,
+                        deadline_monotonic=deadline,
+                        memory_check=memory_check,
+                    )
+                except (SimEngineError, QuantitySemanticError, RelationshipContractError) as exc:
+                    return self._finalize_envelope(
+                        exec_id=exec_id,
+                        req=req,
+                        plan=plan,
+                        method=method,
+                        status="ERROR",
+                        termination_status=None,
+                        completeness_status="ERROR",
+                        limit_reason=None,
+                        error_detail=f"{type(exc).__name__}: {exc}",
+                        steps_executed=0,
+                        events_processed=0,
+                        deltas=(),
+                        conflicts=(),
+                        initial_world=world,
+                        final_world=world,
+                        final_sim_time_ms=Decimal("0"),
+                        total_ast_nodes=total_ast_nodes,
+                        t0=t0,
+                        trace_memory=trace_memory,
+                    )
+
                 term = prop.termination_status
                 if term in (TerminationStatus.FIXED_POINT, TerminationStatus.QUEUE_EMPTY):
                     status: ExecutionStatus = "COMPLETED"
@@ -447,6 +776,10 @@ class SimulationRuntime:
                         if cancel_token is not None and cancel_token.reason
                         else "cancelled"
                     )
+                elif term == TerminationStatus.MEMORY_LIMIT_REACHED:
+                    status = "PARTIAL_LIMIT_EXCEEDED"
+                    completeness = "PARTIAL_LIMIT_EXCEEDED"
+                    limit_reason = f"max_memory_mb exceeded ({limits.max_memory_mb} MB)"
                 else:
                     status = "PARTIAL_LIMIT_EXCEEDED"
                     completeness = "PARTIAL_LIMIT_EXCEEDED"
@@ -454,6 +787,7 @@ class SimulationRuntime:
 
                 return self._finalize_envelope(
                     exec_id=exec_id,
+                    req=req,
                     plan=plan,
                     method=method,
                     status=status,
@@ -463,23 +797,24 @@ class SimulationRuntime:
                     error_detail=None,
                     steps_executed=prop.steps_executed,
                     events_processed=prop.events_processed,
-                    deltas_count=len(prop.deltas),
-                    conflicts_count=len(prop.conflicts),
+                    deltas=prop.deltas,
+                    conflicts=prop.conflicts,
                     initial_world=world,
                     final_world=prop.final_world,
+                    final_sim_time_ms=Decimal("0"),
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
                 )
 
             # Discrete-events mode
-            sim_engine = SimulationEngine(
-                max_events=limits.max_events,
-                max_waves_per_timestamp=limits.max_waves_per_timestamp,
-                conflict_policy=req.conflict_policy,
-                unknown_data_policy_override=req.unknown_data_policy,
-            )
             try:
+                sim_engine = SimulationEngine(
+                    max_events=limits.max_events,
+                    max_waves_per_timestamp=limits.max_waves_per_timestamp,
+                    conflict_policy=req.conflict_policy,
+                    unknown_data_policy_override=req.unknown_data_policy,
+                )
                 run_res = sim_engine.run(
                     world,
                     mode=req.simulation_mode,
@@ -487,10 +822,12 @@ class SimulationRuntime:
                     rules=plan.prepared_rules,
                     cancel_check=cancel_check,
                     deadline_monotonic=deadline,
+                    memory_check=memory_check,
                 )
             except SimulationCancelledError as exc:
                 return self._finalize_envelope(
                     exec_id=exec_id,
+                    req=req,
                     plan=plan,
                     method=method,
                     status="CANCELLED",
@@ -502,12 +839,13 @@ class SimulationRuntime:
                         else str(exc)
                     ),
                     error_detail=None,
-                    steps_executed=0,
-                    events_processed=0,
-                    deltas_count=0,
-                    conflicts_count=0,
+                    steps_executed=exc.steps_executed,
+                    events_processed=exc.events_processed,
+                    deltas=exc.all_deltas,
+                    conflicts=exc.all_conflicts,
                     initial_world=world,
-                    final_world=world,
+                    final_world=exc.final_world or world,
+                    final_sim_time_ms=exc.final_sim_time_ms,
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
@@ -515,6 +853,7 @@ class SimulationRuntime:
             except SimulationWallTimeError as exc:
                 return self._finalize_envelope(
                     exec_id=exec_id,
+                    req=req,
                     plan=plan,
                     method=method,
                     status="PARTIAL_LIMIT_EXCEEDED",
@@ -522,12 +861,57 @@ class SimulationRuntime:
                     completeness_status="PARTIAL_LIMIT_EXCEEDED",
                     limit_reason=str(exc),
                     error_detail=None,
-                    steps_executed=0,
-                    events_processed=0,
-                    deltas_count=0,
-                    conflicts_count=0,
+                    steps_executed=exc.steps_executed,
+                    events_processed=exc.events_processed,
+                    deltas=exc.all_deltas,
+                    conflicts=exc.all_conflicts,
                     initial_world=world,
-                    final_world=world,
+                    final_world=exc.final_world or world,
+                    final_sim_time_ms=exc.final_sim_time_ms,
+                    total_ast_nodes=total_ast_nodes,
+                    t0=t0,
+                    trace_memory=trace_memory,
+                )
+            except SimulationMemoryLimitError as exc:
+                return self._finalize_envelope(
+                    exec_id=exec_id,
+                    req=req,
+                    plan=plan,
+                    method=method,
+                    status="PARTIAL_LIMIT_EXCEEDED",
+                    termination_status=TerminationStatus.MEMORY_LIMIT_REACHED,
+                    completeness_status="PARTIAL_LIMIT_EXCEEDED",
+                    limit_reason=str(exc),
+                    error_detail=None,
+                    steps_executed=exc.steps_executed,
+                    events_processed=exc.events_processed,
+                    deltas=exc.all_deltas,
+                    conflicts=exc.all_conflicts,
+                    initial_world=world,
+                    final_world=exc.final_world or world,
+                    final_sim_time_ms=exc.final_sim_time_ms,
+                    total_ast_nodes=total_ast_nodes,
+                    t0=t0,
+                    trace_memory=trace_memory,
+                )
+            except SimulationWaveLimitError as exc:
+                return self._finalize_envelope(
+                    exec_id=exec_id,
+                    req=req,
+                    plan=plan,
+                    method=method,
+                    status="PARTIAL_LIMIT_EXCEEDED",
+                    termination_status=TerminationStatus.WAVE_LIMIT_REACHED,
+                    completeness_status="PARTIAL_LIMIT_EXCEEDED",
+                    limit_reason=str(exc),
+                    error_detail=None,
+                    steps_executed=exc.steps_executed,
+                    events_processed=exc.events_processed,
+                    deltas=exc.all_deltas,
+                    conflicts=exc.all_conflicts,
+                    initial_world=world,
+                    final_world=exc.final_world or world,
+                    final_sim_time_ms=exc.final_sim_time_ms,
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
@@ -535,6 +919,7 @@ class SimulationRuntime:
             except SimulationLimitError as exc:
                 return self._finalize_envelope(
                     exec_id=exec_id,
+                    req=req,
                     plan=plan,
                     method=method,
                     status="PARTIAL_LIMIT_EXCEEDED",
@@ -542,12 +927,35 @@ class SimulationRuntime:
                     completeness_status="PARTIAL_LIMIT_EXCEEDED",
                     limit_reason=str(exc),
                     error_detail=None,
+                    steps_executed=exc.steps_executed,
+                    events_processed=exc.events_processed,
+                    deltas=exc.all_deltas,
+                    conflicts=exc.all_conflicts,
+                    initial_world=world,
+                    final_world=exc.final_world or world,
+                    final_sim_time_ms=exc.final_sim_time_ms,
+                    total_ast_nodes=total_ast_nodes,
+                    t0=t0,
+                    trace_memory=trace_memory,
+                )
+            except (SimEngineError, QuantitySemanticError, RelationshipContractError) as exc:
+                return self._finalize_envelope(
+                    exec_id=exec_id,
+                    req=req,
+                    plan=plan,
+                    method=method,
+                    status="ERROR",
+                    termination_status=None,
+                    completeness_status="ERROR",
+                    limit_reason=None,
+                    error_detail=f"{type(exc).__name__}: {exc}",
                     steps_executed=0,
                     events_processed=0,
-                    deltas_count=0,
-                    conflicts_count=0,
+                    deltas=(),
+                    conflicts=(),
                     initial_world=world,
                     final_world=world,
+                    final_sim_time_ms=Decimal("0"),
                     total_ast_nodes=total_ast_nodes,
                     t0=t0,
                     trace_memory=trace_memory,
@@ -555,6 +963,7 @@ class SimulationRuntime:
 
             return self._finalize_envelope(
                 exec_id=exec_id,
+                req=req,
                 plan=plan,
                 method=method,
                 status="COMPLETED",
@@ -564,23 +973,29 @@ class SimulationRuntime:
                 error_detail=None,
                 steps_executed=len(run_res.trace),
                 events_processed=run_res.processed_event_count,
-                deltas_count=len(run_res.all_deltas),
-                conflicts_count=len(run_res.all_conflicts),
+                deltas=run_res.all_deltas,
+                conflicts=run_res.all_conflicts,
                 initial_world=world,
                 final_world=run_res.final_world,
+                final_sim_time_ms=run_res.final_sim_time_ms,
                 total_ast_nodes=total_ast_nodes,
                 t0=t0,
                 trace_memory=trace_memory,
             )
         finally:
-            if started_tracemalloc:
-                tracemalloc.stop()
+            if acquired_tracemalloc:
+                with _TRACEMALLOC_LOCK:
+                    _TRACEMALLOC_ACTIVE_REFS = max(0, _TRACEMALLOC_ACTIVE_REFS - 1)
+                    if _TRACEMALLOC_ACTIVE_REFS == 0 and _TRACEMALLOC_STARTED_BY_RUNTIME:
+                        tracemalloc.stop()
+                        _TRACEMALLOC_STARTED_BY_RUNTIME = False
 
     def _finalize_envelope(
         self,
         *,
         exec_id: str,
-        plan: PreparedExecutionPlan,
+        req: ComputeExecutionRequest,
+        plan: PreparedExecutionPlan | None,
         method: ComputationMethod,
         status: ExecutionStatus,
         termination_status: TerminationStatus | None,
@@ -589,25 +1004,45 @@ class SimulationRuntime:
         error_detail: str | None,
         steps_executed: int,
         events_processed: int,
-        deltas_count: int,
-        conflicts_count: int,
+        deltas: tuple[Any, ...],
+        conflicts: tuple[Any, ...],
         initial_world: SimulationWorldState,
         final_world: SimulationWorldState,
+        final_sim_time_ms: Decimal,
         total_ast_nodes: int,
         t0: float,
         trace_memory: bool,
     ) -> ComputeExecutionResult:
-        req = plan.request
-        final_states: dict[str, ComponentState] = {
-            uid: final_world.components[uid].state for uid in sorted(final_world.components.keys())
-        }
-        affected = tuple(
-            uid
-            for uid in sorted(final_states.keys())
-            if uid in initial_world.components
-            and final_states[uid] != initial_world.components[uid].state
-        )
+        bounded_limit_reason = _truncate_reason(limit_reason, 300)
+        bounded_error_detail = _truncate_reason(error_detail, 1000)
 
+        sorted_uids = sorted(final_world.components.keys())
+        final_states: dict[str, ComponentState] = {
+            uid: final_world.components[uid].state for uid in sorted_uids
+        }
+        final_props: dict[str, dict[str, Any]] = {
+            uid: final_world.components[uid].properties for uid in sorted_uids
+        }
+        final_qtys: dict[str, dict[str, Any]] = {
+            uid: final_world.components[uid].quantities for uid in sorted_uids
+        }
+        affected_list: list[str] = []
+        for uid in sorted_uids:
+            init_comp = initial_world.components.get(uid)
+            if init_comp is None:
+                continue
+            fin_comp = final_world.components[uid]
+            if (
+                fin_comp.state != init_comp.state
+                or fin_comp.properties != init_comp.properties
+                or fin_comp.quantities != init_comp.quantities
+                or fin_comp.controls != init_comp.controls
+            ):
+                affected_list.append(uid)
+        affected = tuple(affected_list)
+
+        deltas_count = len(deltas)
+        conflicts_count = len(conflicts)
         metrics = _build_metrics(
             total_components=len(final_states),
             affected_count=len(affected),
@@ -616,7 +1051,37 @@ class SimulationRuntime:
             deltas_count=deltas_count,
             conflicts_count=conflicts_count,
             completeness_status=completeness_status,
-            limit_reason=limit_reason,
+            limit_reason=bounded_limit_reason,
+            error_detail=bounded_error_detail,
+        )
+
+        if plan is not None:
+            rules_version = plan.prepared_rules.ruleset_fingerprint
+            parameters_digest = plan.parameters_digest
+            input_digest = plan.input_digest
+            rules_compiled = len(plan.prepared_rules.rules)
+        else:
+            parameters_digest = compute_request_parameters_digest(req)
+            rules_version = "preflight_uncompiled"
+            input_digest = hashlib.sha256(
+                f"preflight:{req.mode}:{len(initial_world.components)}:{len(initial_world.relationships)}:{parameters_digest}".encode(
+                    "utf-8"
+                )
+            ).hexdigest()
+            rules_compiled = 0
+
+        prob_cfg: dict[str, Any] | None = (
+            {
+                "prng_algorithm": req.determinism.prng_algorithm,
+                "prng_stream_seed": req.determinism.prng_stream_seed,
+                "float_abs_tolerance": req.determinism.float_abs_tolerance,
+                "float_rel_tolerance": req.determinism.float_rel_tolerance,
+            }
+            if (
+                req.determinism.prng_algorithm != "none_deterministic"
+                or req.determinism.prng_stream_seed is not None
+            )
+            else None
         )
 
         manifest = ExecutionVersionManifest(
@@ -625,17 +1090,18 @@ class SimulationRuntime:
             contract_version=COMPUTE_CONTRACT_VERSION,
             model_version=req.model_revision,
             input_snapshot_id=req.snapshot_id,
-            rules_version=plan.prepared_rules.ruleset_fingerprint,
-            parameters_digest=plan.parameters_digest,
+            input_digest=input_digest,
+            rules_version=rules_version,
+            parameters_digest=parameters_digest,
             computation_method=method,
             limits=req.limits,
-            probabilistic_config=None,
+            probabilistic_config=prob_cfg,
             completeness_status=completeness_status,
             validation_info={
-                "contract_valid": True,
+                "contract_valid": status != "ERROR",
                 "graph_nodes": len(initial_world.components),
                 "ast_nodes_checked": total_ast_nodes,
-                "rules_compiled": len(plan.prepared_rules.rules),
+                "rules_compiled": rules_compiled,
             },
             catalog_digest=req.catalog_digest,
             project_id=req.project_id,
@@ -652,23 +1118,32 @@ class SimulationRuntime:
             affected_component_uids=affected,
             final_component_states=final_states,
             metrics=metrics,
+            final_component_properties=final_props,
+            final_component_quantities=final_qtys,
+            deltas=deltas,
+            conflicts=conflicts,
+            limit_reason=bounded_limit_reason,
+            error_detail=bounded_error_detail,
+            final_sim_time_ms=final_sim_time_ms,
         )
 
         wall_ms = round((time.perf_counter() - t0) * 1000.0, 4)
         peak_kib: float | None = None
-        if trace_memory and tracemalloc.is_tracing():
-            _cur, peak = tracemalloc.get_traced_memory()
-            peak_kib = round(peak / 1024.0, 2)
+        if trace_memory:
+            with _TRACEMALLOC_LOCK:
+                if tracemalloc.is_tracing():
+                    _cur, peak = tracemalloc.get_traced_memory()
+                    peak_kib = round(peak / 1024.0, 2)
 
         return ComputeExecutionResult(
             execution_id=exec_id,
             status=status,
             termination_status=termination_status,
             completeness_status=completeness_status,
-            limit_reason=limit_reason,
-            error_detail=error_detail,
+            limit_reason=bounded_limit_reason,
+            error_detail=bounded_error_detail,
             manifest=manifest,
-            input_digest=plan.input_digest,
+            input_digest=input_digest,
             result_digest=result_digest,
             steps_executed=steps_executed,
             events_processed=events_processed,
@@ -686,5 +1161,6 @@ __all__ = [
     "CancellationToken",
     "SimulationRuntime",
     "compute_result_digest",
+    "world_and_uid_map_from_domain_model",
     "world_from_domain_model",
 ]

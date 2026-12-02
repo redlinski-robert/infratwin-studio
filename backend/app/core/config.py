@@ -32,6 +32,20 @@ MAX_REQUEST_BODY_BYTES = max(
     1024, int(os.getenv("INFRATWIN_MAX_REQUEST_BODY_BYTES", str(16 * 1024 * 1024)))
 )
 
+# INFRA-110 / REV-06 / REV-13: Server-side caps for synchronous HTTP /simulations/execute & persisted payload size
+SIM_SYNC_MAX_WALL_TIME_MS = max(100, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_WALL_TIME_MS", "30000")))
+SIM_SYNC_MAX_MEMORY_MB = max(16, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_MEMORY_MB", "512")))
+SIM_SYNC_MAX_EVENTS = max(1, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_EVENTS", "50000")))
+SIM_SYNC_MAX_STEPS = max(1, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_STEPS", "2000")))
+SIM_SYNC_MAX_GRAPH_NODES = max(1, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_GRAPH_NODES", "10000")))
+SIM_SYNC_MAX_AST_NODES = max(1, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_AST_NODES", "1024")))
+SIM_SYNC_MAX_WAVES_PER_TIMESTAMP = max(
+    1, int(os.getenv("INFRATWIN_SIM_SYNC_MAX_WAVES_PER_TIMESTAMP", "500"))
+)
+SIM_EXEC_MAX_PERSISTED_BYTES = max(
+    4096, int(os.getenv("INFRATWIN_SIM_EXEC_MAX_PERSISTED_BYTES", str(2 * 1024 * 1024)))
+)
+
 REGISTRY_DIR = Path(os.getenv("REGISTRY_DIR", str(BACKEND_ROOT / "registry")))
 TEMPLATES_DIR = Path(os.getenv("TEMPLATES_DIR", str(BACKEND_ROOT / "templates")))
 
@@ -77,6 +91,36 @@ def get_max_request_body_bytes() -> int:
         return max(1024, int(raw.strip()))
     except ValueError:
         return MAX_REQUEST_BODY_BYTES
+
+
+def _read_env_int(name: str, default: int, minimum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(minimum, int(raw.strip()))
+    except ValueError:
+        return default
+
+
+def get_sim_sync_limit_caps() -> dict[str, int]:
+    """Return dynamic server-side caps for synchronous HTTP simulation execution (REV-06)."""
+    return {
+        "max_wall_time_ms": _read_env_int("INFRATWIN_SIM_SYNC_MAX_WALL_TIME_MS", SIM_SYNC_MAX_WALL_TIME_MS, 100),
+        "max_memory_mb": _read_env_int("INFRATWIN_SIM_SYNC_MAX_MEMORY_MB", SIM_SYNC_MAX_MEMORY_MB, 16),
+        "max_events": _read_env_int("INFRATWIN_SIM_SYNC_MAX_EVENTS", SIM_SYNC_MAX_EVENTS, 1),
+        "max_steps": _read_env_int("INFRATWIN_SIM_SYNC_MAX_STEPS", SIM_SYNC_MAX_STEPS, 1),
+        "max_graph_nodes": _read_env_int("INFRATWIN_SIM_SYNC_MAX_GRAPH_NODES", SIM_SYNC_MAX_GRAPH_NODES, 1),
+        "max_ast_nodes": _read_env_int("INFRATWIN_SIM_SYNC_MAX_AST_NODES", SIM_SYNC_MAX_AST_NODES, 1),
+        "max_waves_per_timestamp": _read_env_int(
+            "INFRATWIN_SIM_SYNC_MAX_WAVES_PER_TIMESTAMP", SIM_SYNC_MAX_WAVES_PER_TIMESTAMP, 1
+        ),
+    }
+
+
+def get_sim_exec_max_persisted_bytes() -> int:
+    """Return dynamic byte budget for persisted SimulationExecution JSON blobs (REV-13)."""
+    return _read_env_int("INFRATWIN_SIM_EXEC_MAX_PERSISTED_BYTES", SIM_EXEC_MAX_PERSISTED_BYTES, 4096)
 
 
 def validate_runtime_security_config() -> None:

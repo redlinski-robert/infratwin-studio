@@ -4,7 +4,7 @@ import math
 import re
 import time
 from typing import Any
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -164,12 +164,108 @@ async def _handle_audit_lock_timeout(_request: Request, _exc: AuditLockTimeoutEr
 _JSON_NUL_ESCAPE = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")
 
 
-class _PayloadTooLargeError(Exception):
-    """Raised when an HTTP request body exceeds INFRATWIN_MAX_REQUEST_BODY_BYTES (INFRA-386)."""
+class _PayloadTooLargeError(HTTPException):
+    """Raised when an HTTP request body exceeds INFRATWIN_MAX_REQUEST_BODY_BYTES (INFRA-386 / REV-10).
+
+    Subclasses HTTPException(status_code=413) so FastAPI's request-body error wrapper re-raises it
+    as HTTP 413 instead of converting it to HTTP 400 Bad Request.
+    """
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
-        super().__init__(f"Request payload exceeds maximum allowed size ({max_bytes} bytes).")
+        super().__init__(
+            status_code=413,
+            detail=f"Request payload exceeds maximum allowed size ({max_bytes} bytes).",
+        )
+
+
+@app.exception_handler(_PayloadTooLargeError)
+async def _handle_payload_too_large(_request: Request, exc: _PayloadTooLargeError):
+    return JSONResponse(
+        status_code=413,
+        content={"detail": str(exc.detail)},
+    )
+
+
+class RequestBodySizeLimitMiddleware:
+    """Pure ASGI body size limiter enforcing max_request_body_bytes across ALL Content-Types and chunked streams."""
+
+    def __init__(self, asgi_app) -> None:
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        max_bytes = get_max_request_body_bytes()
+        for raw_name, raw_val in scope.get("headers") or ():
+            if raw_name.lower() == b"content-length":
+                try:
+                    if int(raw_val.decode("latin-1").strip()) > max_bytes:
+                        resp = JSONResponse(
+                            status_code=413,
+                            content={"detail": f"Request payload exceeds maximum allowed size ({max_bytes} bytes)."},
+                        )
+                        await resp(scope, receive, send)
+                        return
+                except ValueError:
+                    pass
+                break
+
+        received_bytes = 0
+        response_started = False
+        suppressed_non_413 = False
+        exceeded_error: _PayloadTooLargeError | None = None
+
+        async def bounded_receive():
+            nonlocal received_bytes, exceeded_error
+            message = await receive()
+            if message.get("type") == "http.request":
+                chunk = message.get("body", b"")
+                if chunk:
+                    received_bytes += len(chunk)
+                    if received_bytes > max_bytes:
+                        exceeded_error = _PayloadTooLargeError(max_bytes)
+                        raise exceeded_error
+            return message
+
+        async def tracked_send(message):
+            nonlocal response_started, suppressed_non_413
+            if exceeded_error is not None and not response_started:
+                if message.get("type") == "http.response.start":
+                    if message.get("status") == 413:
+                        response_started = True
+                        await send(message)
+                        return
+                    # Downstream parser converted the oversized body error into 400/422; suppress and emit 413 below.
+                    suppressed_non_413 = True
+                    return
+                if suppressed_non_413:
+                    return
+            if suppressed_non_413:
+                return
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, bounded_receive, tracked_send)
+        except _PayloadTooLargeError as exc:
+            if response_started:
+                raise
+            resp = JSONResponse(status_code=413, content={"detail": str(exc.detail)})
+            await resp(scope, receive, send)
+            return
+
+        if exceeded_error is not None and not response_started:
+            resp = JSONResponse(status_code=413, content={"detail": str(exceeded_error.detail)})
+            await resp(scope, receive, send)
+
+
+# Register pure ASGI limiter BEFORE security_headers_middleware so it wraps FastAPI routes inside
+# security_headers_middleware (preserving 403 fuzz guard, security headers, correlation IDs, and 413 access logs).
+app.add_middleware(RequestBodySizeLimitMiddleware)
 
 
 def _check_content_length(request: Request, max_bytes: int) -> None:
@@ -253,7 +349,7 @@ async def security_headers_middleware(request: Request, call_next):
             try:
                 invalid_location = await _null_byte_location(request, max_body_bytes)
             except _PayloadTooLargeError as exc:
-                payload_too_large_msg = str(exc)
+                payload_too_large_msg = str(exc.detail)
         try:
             if fuzz_trigger and app_env != "fuzz":
                 emit_event_safe(
@@ -291,6 +387,11 @@ async def security_headers_middleware(request: Request, call_next):
                 )
             else:
                 response = await call_next(request)
+        except _PayloadTooLargeError as exc:
+            response = JSONResponse(
+                status_code=413,
+                content={"detail": str(exc.detail)},
+            )
         except Exception as exc:
             duration_ms = (time.perf_counter() - started) * 1000.0
             route_obj = request.scope.get("route")

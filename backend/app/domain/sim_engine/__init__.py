@@ -121,11 +121,13 @@ from app.domain.sim_engine.events import (
     SimulationEngine,
     SimulationEvent,
     SimulationLimitError,
+    SimulationMemoryLimitError,
     SimulationMode,
     SimulationModeError,
     SimulationRunResult,
     SimulationStepTrace,
     SimulationWallTimeError,
+    SimulationWaveLimitError,
     deterministic_event_id,
     event_sort_key,
 )
@@ -244,6 +246,7 @@ from app.domain.sim_engine.runtime import (
     CancellationToken,
     SimulationRuntime,
     compute_result_digest,
+    world_and_uid_map_from_domain_model,
     world_from_domain_model,
 )
 from app.domain.sim_engine.world_index import (
@@ -479,6 +482,7 @@ __all__ = [
     "SimulationEngine",
     "SimulationEvent",
     "SimulationLimitError",
+    "SimulationMemoryLimitError",
     "SimulationMode",
     "SimulationModeError",
     "SimulationRunResult",
@@ -486,6 +490,7 @@ __all__ = [
     "SimulationStepTrace",
     "SimulationTrace",
     "SimulationWallTimeError",
+    "SimulationWaveLimitError",
     "SimulationWorldState",
     "SingleRuleExecutionResult",
     "SpofFinding",
@@ -579,6 +584,7 @@ __all__ = [
     "validate_dsl_path",
     "validate_value_ast",
     "validate_vulnerability_component_contract",
+    "world_and_uid_map_from_domain_model",
     "world_from_domain_model",
     "world_state_vector_digest",
 ]

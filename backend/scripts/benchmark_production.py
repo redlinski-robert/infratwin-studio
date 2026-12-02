@@ -30,10 +30,26 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-# Configure isolated temporary SQLite database before importing app.persistence.db
+# Parse optional --database-url early before importing app.persistence.db so PG 17 mode works seamlessly (REV-15)
+def _early_database_url(argv: list[str]) -> str | None:
+    for idx, arg in enumerate(argv):
+        if arg == "--database-url" and idx + 1 < len(argv):
+            return argv[idx + 1]
+        if arg.startswith("--database-url="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+_CLI_DB_URL = _early_database_url(sys.argv[1:])
+if _CLI_DB_URL:
+    os.environ["DATABASE_URL"] = _CLI_DB_URL
+
+# Configure isolated temporary SQLite database only when DATABASE_URL is not already provided
 _TMP_DIR = tempfile.TemporaryDirectory(prefix="infratwin_bench_")
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(_TMP_DIR.name) / 'bench.db'}")
-os.environ.setdefault("AUTO_CREATE_SCHEMA", "1")
+_USING_TEMP_SQLITE = "DATABASE_URL" not in os.environ or not os.environ["DATABASE_URL"].strip()
+if _USING_TEMP_SQLITE:
+    os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP_DIR.name) / 'bench.db'}"
+os.environ.setdefault("AUTO_CREATE_SCHEMA", "1" if _USING_TEMP_SQLITE else "0")
 os.environ.setdefault("INFRATWIN_ENV", "test")
 
 import pydantic  # noqa: E402
@@ -81,6 +97,7 @@ from app.domain.sim_engine import (  # noqa: E402
     SimulationMode,
     SimulationWorldState,
     TransitionRule,
+    clear_rule_ir_cache,
     detect_spof_findings,
 )
 from app.domain.threat_engine import assign_component_codes  # noqa: E402
@@ -173,8 +190,11 @@ def _measure(
     warmup: int = 1,
     iterations: int = 5,
     count_sql: bool = False,
+    before_iter: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     for _ in range(warmup):
+        if before_iter is not None:
+            before_iter()
         fn()
 
     times_ms: list[float] = []
@@ -192,6 +212,8 @@ def _measure(
 
     try:
         for _i in range(iterations):
+            if before_iter is not None:
+                before_iter()
             gc.collect()
             counter["n"] = 0
             t0 = time.perf_counter()
@@ -206,6 +228,8 @@ def _measure(
             event.remove(engine, "before_cursor_execute", _before_cursor)
 
     # Dedicated untimed pass for tracemalloc so memory tracing never distorts p50/p95 latency
+    if before_iter is not None:
+        before_iter()
     gc.collect()
     tracemalloc.start()
     try:
@@ -510,29 +534,51 @@ def _build_domain_model(n_nodes: int, *, with_misconfigs: bool = False) -> Model
     return Model(components=comps, relationships=rels)
 
 
-def _init_bench_db() -> tuple[str, str]:
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+def _init_bench_db() -> tuple[str, str, str]:
+    from uuid import uuid4
+
+    if _USING_TEMP_SQLITE:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+    else:
+        Base.metadata.create_all(engine)
+    run_tag = uuid4().hex[:8]
     with SessionLocal() as db:
         seed_registry(db)
         seed_vulnerabilities(db)
         seed_misconfigurations(db)
         seed_security_catalog(db)
-        proj = Project(name="BenchProject", description="Benchmark project")
+        proj = Project(name=f"BenchProject-{run_tag}", description="Benchmark project")
         db.add(proj)
         db.flush()
         env = Environment(project_id=proj.id, name="BENCH")
         db.add(env)
         db.flush()
-        twin = Twin(project_id=proj.id, environment_id=env.id, name="BenchTwin")
+        twin = Twin(project_id=proj.id, environment_id=env.id, name="BenchTwinWarm")
         db.add(twin)
         db.commit()
-        return proj.id, twin.id
+        return proj.id, env.id, twin.id
+
+
+def _cleanup_bench_project(project_id: str) -> None:
+    if _USING_TEMP_SQLITE:
+        return
+    with SessionLocal() as db:
+        proj = db.get(Project, project_id)
+        if proj is not None:
+            db.delete(proj)
+            db.commit()
 
 
 def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
-    _proj_id, twin_id = _init_bench_db()
+    proj_id, env_id, warm_twin_id = _init_bench_db()
+    try:
+        return _run_benchmarks_inner(proj_id=proj_id, env_id=env_id, warm_twin_id=warm_twin_id, quick=quick)
+    finally:
+        _cleanup_bench_project(proj_id)
 
+
+def _run_benchmarks_inner(*, proj_id: str, env_id: str, warm_twin_id: str, quick: bool) -> dict[str, Any]:
     n_prop = 200 if quick else 500
     n_ev_nodes = 100 if quick else 200
     n_rules = 25 if quick else 40
@@ -544,10 +590,13 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
 
     scenarios: dict[str, Any] = {}
 
-    # 1. sim_engine failure propagation with groups, failovers, failure domains
+    # 1. sim_engine failure propagation (explicitly split COLD vs WARM — REV-15)
     world_prop, groups, failovers, domains = _build_sim_world(n_prop, with_controls=False)
     trig_uids = ["host-0000", "svc-0000", "svc-0006"]
     prop_engine = PropagationEngine(max_steps=200, max_events=20_000)
+
+    def _reset_prop_index() -> None:
+        world_prop._cached_index = None
 
     def _run_prop_avail() -> str:
         res = prop_engine.propagate(
@@ -570,10 +619,18 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
             }
         )
 
-    scenarios["sim_engine_propagation_avail"] = _measure(_run_prop_avail, iterations=iters)
+    scenarios["sim_engine_propagation_avail_cold"] = _measure(
+        _run_prop_avail, warmup=1, iterations=iters, before_iter=_reset_prop_index
+    )
+    scenarios["sim_engine_propagation_avail_warm"] = _measure(
+        _run_prop_avail, warmup=1, iterations=iters
+    )
 
-    # 2. sim_engine lateral movement propagation with PROTECTED_BY controls (O(E^2) target)
+    # 2. sim_engine lateral movement propagation with PROTECTED_BY controls (COLD vs WARM)
     world_lat, _, _, _ = _build_sim_world(n_prop, with_controls=True)
+
+    def _reset_lat_index() -> None:
+        world_lat._cached_index = None
 
     def _run_prop_lateral() -> str:
         res = prop_engine.propagate(
@@ -592,7 +649,12 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
             }
         )
 
-    scenarios["sim_engine_propagation_lateral"] = _measure(_run_prop_lateral, iterations=iters)
+    scenarios["sim_engine_propagation_lateral_cold"] = _measure(
+        _run_prop_lateral, warmup=1, iterations=iters, before_iter=_reset_lat_index
+    )
+    scenarios["sim_engine_propagation_lateral_warm"] = _measure(
+        _run_prop_lateral, warmup=1, iterations=iters
+    )
 
     # 3. sim_engine SPOF detection (derive_failure_domains hotspot)
     def _run_spof() -> str:
@@ -601,18 +663,27 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
 
     scenarios["sim_engine_spof"] = _measure(_run_spof, iterations=iters)
 
-    # 4. SimulationEngine.run() with rules & events
+    # 4. SimulationEngine.run() with rules & events (COLD includes IR compile; WARM measures steady-state IR)
     world_ev, _, _, _ = _build_sim_world(n_ev_nodes, with_controls=False)
     rules, init_events = _build_rules_and_events(world_ev, n_rules=n_rules, n_events=n_events)
     sim_engine = SimulationEngine(max_events=5000)
+
+    def _reset_events_caches() -> None:
+        clear_rule_ir_cache()
+        world_ev._cached_index = None
 
     def _run_events() -> str:
         res = sim_engine.run(world_ev, rules, init_events, mode=SimulationMode.DISCRETE_TIME)
         return res.canonical_digest()
 
-    scenarios["sim_engine_events_rules"] = _measure(_run_events, iterations=iters)
+    scenarios["sim_engine_events_rules_cold"] = _measure(
+        _run_events, warmup=1, iterations=iters, before_iter=_reset_events_caches
+    )
+    scenarios["sim_engine_events_rules_warm"] = _measure(
+        _run_events, warmup=1, iterations=iters
+    )
 
-    # 5. Legacy failure_sim (quadratic while changed target)
+    # 5. Legacy failure_sim (fixed exact keys: affected_components + graph_overlay + summary — REV-15)
     fail_model = _build_domain_model(n_fail, with_misconfigs=False)
     fail_req = FailureSimulationRequest(
         model=fail_model,
@@ -623,18 +694,25 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
     def _run_legacy_failure() -> str:
         with SessionLocal() as db:
             res = simulate_failure(db, fail_req)
+        overlay = res.get("graph_overlay", {})
         return _digest(
             {
-                "failed": sorted(
-                    c["id"] for c in res.get("components", []) if c.get("status") != "healthy"
+                "affected": sorted(
+                    (c["component_id"], c.get("status"))
+                    for c in res.get("affected_components", [])
+                    if c.get("status") != "healthy"
                 ),
+                "failed_direct": sorted(overlay.get("failed_direct_ids", [])),
+                "failed_cascade": sorted(overlay.get("failed_cascade_ids", [])),
+                "degraded": sorted(overlay.get("degraded_ids", [])),
+                "protected": sorted(overlay.get("protected_ids", [])),
                 "summary": res.get("summary", {}),
             }
         )
 
     scenarios["legacy_failure_sim"] = _measure(_run_legacy_failure, iterations=iters)
 
-    # 6. Legacy attack_sim (quadratic outage loop + active_misconfigs N+1 target)
+    # 6. Legacy attack_sim (fixed exact keys: compromised_components, disrupted_business_count, graph_overlay.disrupted_ids — REV-15)
     atk_model = _build_domain_model(n_atk, with_misconfigs=True)
     atk_req = AttackSimulationRequest(
         model=atk_model,
@@ -645,19 +723,23 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
     def _run_legacy_attack() -> str:
         with SessionLocal() as db:
             res = simulate_attack(db, atk_req)
+        comp_details = res.get("compromised_components", [])
+        summary = res.get("summary", {})
+        overlay = res.get("graph_overlay", {})
         return _digest(
             {
-                "compromised": sorted(res.get("compromised_component_ids", [])),
-                "disrupted_count": res.get("summary", {}).get("disrupted_components_count"),
-                "misconfigs": len(res.get("misconfigurations", [])),
+                "compromised": sorted(c["component_id"] for c in comp_details),
+                "compromised_count": summary.get("compromised_count"),
+                "disrupted_business_count": summary.get("disrupted_business_count"),
+                "disrupted_ids": sorted(overlay.get("disrupted_ids", [])),
+                "misconfigs": sum(len(c.get("misconfigurations", [])) for c in comp_details),
             }
         )
 
     scenarios["legacy_attack_sim"] = _measure(_run_legacy_attack, iterations=iters, count_sql=True)
 
-    # 7. DB & validation cycle: validate_model + write_model + incremental update + codes + misconfigs
+    # 7. DB & validation cycle split cleanly into COLD full-insert (fresh twin per iter) vs WARM 1-node edit (REV-15)
     db_model = _build_domain_model(n_db, with_misconfigs=True)
-    # Prepare an edited copy (1 component property modified) to measure incremental write_model
     db_model_edited = Model(
         components=[
             c.model_copy(update={"properties": {**c.properties, "cpu_cores": 4}})
@@ -668,16 +750,27 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
         relationships=list(db_model.relationships),
     )
 
-    def _run_db_cycle() -> str:
+    cold_state = {"twin_id": "", "seq": 0}
+
+    def _prepare_cold_twin() -> None:
+        cold_state["seq"] += 1
         with SessionLocal() as db:
-            twin = db.get(Twin, twin_id)
+            t = Twin(
+                project_id=proj_id,
+                environment_id=env_id,
+                name=f"BenchTwinCold-{cold_state['seq']}",
+            )
+            db.add(t)
+            db.commit()
+            cold_state["twin_id"] = t.id
+
+    def _run_db_cycle_cold() -> str:
+        with SessionLocal() as db:
+            twin = db.get(Twin, cold_state["twin_id"])
             if twin is None:
-                raise RuntimeError(f"Benchmark twin not found: {twin_id}")
+                raise RuntimeError("Cold benchmark twin not found")
             types = validate_model(db, db_model)
             write_model(db, twin, db_model)
-            db.flush()
-            # Measure incremental single-node edit save
-            write_model(db, twin, db_model_edited)
             db.flush()
             loaded = read_model(db, twin.id)
             codes = assign_component_codes(db, twin.id, loaded, types, persist=True)
@@ -693,8 +786,52 @@ def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
                 }
             )
 
-    scenarios["db_validate_write_codes_misconfigs"] = _measure(
-        _run_db_cycle, warmup=1, iterations=iters, count_sql=True
+    scenarios["db_validate_write_codes_misconfigs_cold"] = _measure(
+        _run_db_cycle_cold, warmup=1, iterations=iters, count_sql=True, before_iter=_prepare_cold_twin
+    )
+
+    # Pre-seed warm_twin_id once so warm_edit measures steady-state incremental 1-node diff + code lookup
+    with SessionLocal() as db:
+        wt = db.get(Twin, warm_twin_id)
+        if wt is None:
+            raise RuntimeError(f"Warm benchmark twin not found: {warm_twin_id}")
+        wt_types = validate_model(db, db_model)
+        write_model(db, wt, db_model)
+        db.flush()
+        assign_component_codes(db, wt.id, read_model(db, wt.id), wt_types, persist=True)
+        db.commit()
+
+    def _reset_warm_twin() -> None:
+        with SessionLocal() as db:
+            wt = db.get(Twin, warm_twin_id)
+            if wt is not None:
+                write_model(db, wt, db_model)
+                db.commit()
+
+    def _run_db_cycle_warm_edit() -> str:
+        with SessionLocal() as db:
+            wt = db.get(Twin, warm_twin_id)
+            if wt is None:
+                raise RuntimeError(f"Warm benchmark twin not found: {warm_twin_id}")
+            types = validate_model(db, db_model_edited)
+            write_model(db, wt, db_model_edited)
+            db.flush()
+            loaded = read_model(db, wt.id)
+            codes = assign_component_codes(db, wt.id, loaded, types, persist=True)
+            mis_found, mis_unk = detect_misconfigurations_with_unknowns(loaded, types, db=db)
+            db.commit()
+            return _digest(
+                {
+                    "n_comp": len(loaded.components),
+                    "n_rel": len(loaded.relationships),
+                    "codes_count": len(codes),
+                    "mis_found": len(mis_found),
+                    "mis_unk": len(mis_unk),
+                }
+            )
+
+    scenarios["db_validate_write_codes_misconfigs_warm_edit"] = _measure(
+        _run_db_cycle_warm_edit, warmup=1, iterations=iters, count_sql=True, before_iter=_reset_warm_twin
     )
 
     report = {
@@ -773,6 +910,7 @@ def compare_reports(before_path: Path, after_path: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="InfraTwin Studio Production Benchmark Harness (INFRA-366)")
     parser.add_argument("--quick", action="store_true", help="Run smaller scales for fast local checks")
+    parser.add_argument("--database-url", type=str, default=None, help="Override DATABASE_URL (e.g. PostgreSQL 17)")
     parser.add_argument("--output", type=Path, help="Write JSON report to file")
     parser.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="Compare two benchmark JSON files")
     args = parser.parse_args()

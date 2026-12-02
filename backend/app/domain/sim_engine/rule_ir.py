@@ -11,9 +11,11 @@ import json
 import threading
 import weakref
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable, Literal
+from enum import Enum
+from typing import Any, Callable, Iterable, Literal
 
 from app.domain.semantics.component_state import CapabilityStatus, StateDimension
 from app.domain.semantics.quantities import QuantityValue
@@ -710,30 +712,83 @@ def _compile_effect(
     raise EffectApplicationError(f"Unsupported StateEffect type: {type(eff).__name__}")
 
 
-# Identity cache for immutable frozen TransitionRule fingerprints with weakref identity guard & GC finalizer
+# Identity cache for immutable frozen TransitionRule fingerprints with weakref identity guard & safe eviction
 _RULE_FP_BY_ID: dict[int, tuple[weakref.ReferenceType[TransitionRule], str]] = {}
 _RULE_FP_LOCK = threading.Lock()
 
 
-def _evict_rule_fp(obj_id: int) -> None:
-    with _RULE_FP_LOCK:
-        _RULE_FP_BY_ID.pop(obj_id, None)
+def _make_rule_fp_evict_cb(obj_id: int) -> Callable[[weakref.ReferenceType[TransitionRule]], None]:
+    def _evict(dead_ref: weakref.ReferenceType[TransitionRule]) -> None:
+        with _RULE_FP_LOCK:
+            current = _RULE_FP_BY_ID.get(obj_id)
+            if current is not None and current[0] is dead_ref:
+                _RULE_FP_BY_ID.pop(obj_id, None)
+
+    return _evict
+
+
+def _canonical_typed_encode(obj: Any) -> Any:
+    """Lossless, type-preserving canonical encoding for rule fingerprints (distinguishes Decimal vs str vs int vs bool)."""
+    if obj is None:
+        return None
+    if isinstance(obj, bool):
+        return ["bool", obj]
+    if isinstance(obj, Enum):
+        return ["Enum", type(obj).__qualname__, _canonical_typed_encode(obj.value)]
+    if isinstance(obj, int):
+        return ["int", obj]
+    if isinstance(obj, Decimal):
+        return ["Decimal", str(obj)]
+    if isinstance(obj, float):
+        return ["float", repr(obj)]
+    if isinstance(obj, str):
+        return ["str", obj]
+    if isinstance(obj, bytes):
+        return ["bytes", obj.hex()]
+    if isinstance(obj, dict):
+        return [
+            "dict",
+            [
+                [_canonical_typed_encode(k), _canonical_typed_encode(v)]
+                for k, v in sorted(obj.items(), key=lambda kv: (type(kv[0]).__qualname__, str(kv[0])))
+            ],
+        ]
+    if isinstance(obj, list):
+        return ["list", [_canonical_typed_encode(x) for x in obj]]
+    if isinstance(obj, tuple):
+        return ["tuple", [_canonical_typed_encode(x) for x in obj]]
+    if isinstance(obj, (set, frozenset)):
+        encoded = [_canonical_typed_encode(x) for x in obj]
+        encoded.sort(key=lambda e: json.dumps(e, separators=(",", ":")))
+        return [type(obj).__name__, encoded]
+    return [type(obj).__qualname__, str(obj)]
+
+
+def _bound_synthetic_event_id(raw_id: str) -> str:
+    """Keep synthetic evaluation event_id within ProposedSlotWrite.event_id max_length=128."""
+    if len(raw_id) <= 128:
+        return raw_id
+    digest = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()[:16]
+    return f"{raw_id[:111]}_{digest}"
 
 
 def compute_rule_fingerprint(rule: TransitionRule) -> str:
-    """Compute a deterministic SHA-256 fingerprint for selective IR cache invalidation."""
+    """Compute a deterministic, type-preserving SHA-256 fingerprint for selective IR cache invalidation."""
     obj_id = id(rule)
     with _RULE_FP_LOCK:
         entry = _RULE_FP_BY_ID.get(obj_id)
         if entry is not None and entry[0]() is rule:
             return entry[1]
-    raw = json.dumps(rule.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), default=str)
+    typed_payload = _canonical_typed_encode(rule.model_dump(mode="python"))
+    raw = json.dumps(typed_payload, separators=(",", ":"))
     fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     try:
-        ref = weakref.ref(rule)
+        ref = weakref.ref(rule, _make_rule_fp_evict_cb(obj_id))
         with _RULE_FP_LOCK:
+            existing = _RULE_FP_BY_ID.get(obj_id)
+            if existing is not None and existing[0]() is rule:
+                return existing[1]
             _RULE_FP_BY_ID[obj_id] = (ref, fp)
-        weakref.finalize(rule, _evict_rule_fp, obj_id)
     except TypeError:
         return fp
     return fp
@@ -1028,7 +1083,7 @@ def _resolve_ir_field(ref: IRFieldRef, ctx: EvaluationContext) -> tuple[bool, An
             return second in ctx.active_relationship, ctx.active_relationship.get(second)
         if second == "properties":
             props = ctx.active_relationship.get("properties")
-            if not isinstance(props, dict):
+            if not isinstance(props, Mapping):
                 return False, None
             return _lookup_nested(props, list(ref.tail))
 
@@ -1107,13 +1162,13 @@ def eval_ir_value(node: IRValueNode, ctx: EvaluationContext) -> tuple[Any, bool,
 
 
 def _eval_ir_relationship_cond(node: IRRelationshipCond, ctx: EvaluationContext) -> tuple[TriState, tuple[str, ...]]:
-    candidates: list[dict[str, Any]] = []
+    candidates: list[Mapping[str, Any]] = []
     if node.direction in ("any", "outgoing"):
         candidates.extend(ctx.outgoing_relationships)
     if node.direction in ("any", "incoming"):
         candidates.extend(ctx.incoming_relationships)
 
-    matched_edges: list[dict[str, Any]] = []
+    matched_edges: list[Mapping[str, Any]] = []
     comp_uid = ctx.component_state.component_uid
     for rel in candidates:
         if node.canonical_rel_type is not None:
@@ -1136,7 +1191,7 @@ def _eval_ir_relationship_cond(node: IRRelationshipCond, ctx: EvaluationContext)
             decision = evaluate_edge_propagation(
                 str(rel["type_key"]),
                 node.event_class,
-                rel.get("properties") if isinstance(rel.get("properties"), dict) else {},
+                rel.get("properties") if isinstance(rel.get("properties"), Mapping) else {},
             )
             if decision.outcome == node.expected_outcome:
                 truths.append(TriState.TRUE)
@@ -1154,7 +1209,7 @@ def _eval_ir_relationship_cond(node: IRRelationshipCond, ctx: EvaluationContext)
         truths = []
         missing = []
         for rel in matched_edges:
-            props = rel.get("properties") if isinstance(rel.get("properties"), dict) else {}
+            props = rel.get("properties") if isinstance(rel.get("properties"), Mapping) else {}
             if node.property_key not in props or props[node.property_key] is None:
                 truths.append(TriState.UNKNOWN)
                 rel_id = rel.get("relationship_id", rel.get("type_key", "rel"))
@@ -1663,7 +1718,7 @@ def evaluate_prepared_rule(
     eff_delay_ms = compiled.effect_delay_ms
     eff_duration_ms = compiled.effect_duration_ms if rule.effect_duration is not None else event_duration_ms
     eff_reversible = rule.reversible or (event_reversible and eff_duration_ms is not None)
-    eff_event_id = event_id or f"eval_{rule.rule_id}_{component_uid}"
+    eff_event_id = _bound_synthetic_event_id(event_id or f"eval_{rule.rule_id}_{component_uid}")
     effective_priority = rule.priority
     write_time_ms = event_occurred_at_ms + eff_delay_ms
 
@@ -1769,11 +1824,10 @@ class PreparedRuleSet:
     rules: tuple[CompiledRule, ...]
     ruleset_fingerprint: str
     by_event_type: dict[str, tuple[CompiledRule, ...]]
-    # Multi-level applicability sub-indices per event_type for O(1) candidate lookup
-    _universal_by_event: dict[str, tuple[CompiledRule, ...]]
-    _by_event_type_key: dict[tuple[str, str], tuple[CompiledRule, ...]]
-    _by_event_uid: dict[tuple[str, str], tuple[CompiledRule, ...]]
-    _rank_by_fp: dict[str, int]
+    # Multi-level applicability sub-indices per event_type keyed by canonical rule index for O(1) candidate lookup
+    _universal_by_event: dict[str, tuple[tuple[int, CompiledRule], ...]]
+    _by_event_type_key: dict[tuple[str, str], tuple[tuple[int, CompiledRule], ...]]
+    _by_event_uid: dict[tuple[str, str], tuple[tuple[int, CompiledRule], ...]]
 
     def rules_for_event_type(self, event_type: str) -> tuple[CompiledRule, ...]:
         """Return all compiled rules triggered by event_type in canonical sort_key order."""
@@ -1789,27 +1843,27 @@ class PreparedRuleSet:
         tags: tuple[str, ...],
     ) -> tuple[CompiledRule, ...]:
         """Return ONLY enabled, applicable compiled rules for (event_type, component) in canonical order."""
-        candidates: list[CompiledRule] = []
-        seen_fp: set[str] = set()
+        candidates: list[tuple[int, CompiledRule]] = []
+        seen_idx: set[int] = set()
         for bucket in (
             self._universal_by_event.get(event_type, ()),
             self._by_event_type_key.get((event_type, type_key), ()),
             self._by_event_uid.get((event_type, component_uid), ()),
         ):
-            for cr in bucket:
-                if cr.ir_fingerprint in seen_fp:
+            for idx, cr in bucket:
+                if idx in seen_idx:
                     continue
-                seen_fp.add(cr.ir_fingerprint)
+                seen_idx.add(idx)
                 if cr.rule.enabled and cr.matches_component(
                     component_uid=component_uid,
                     type_key=type_key,
                     category=category,
                     tags=tags,
                 ):
-                    candidates.append(cr)
+                    candidates.append((idx, cr))
         if len(candidates) > 1:
-            candidates.sort(key=lambda c: self._rank_by_fp[c.ir_fingerprint])
-        return tuple(candidates)
+            candidates.sort(key=lambda item: item[0])
+        return tuple(cr for _idx, cr in candidates)
 
 
 def prepare_rule_set(rules: Iterable[TransitionRule], *, use_cache: bool = True) -> PreparedRuleSet:
@@ -1819,24 +1873,23 @@ def prepare_rule_set(rules: Iterable[TransitionRule], *, use_cache: bool = True)
 
     fp_hasher = hashlib.sha256()
     by_event_lists: dict[str, list[CompiledRule]] = defaultdict(list)
-    univ_lists: dict[str, list[CompiledRule]] = defaultdict(list)
-    by_tk_lists: dict[tuple[str, str], list[CompiledRule]] = defaultdict(list)
-    by_uid_lists: dict[tuple[str, str], list[CompiledRule]] = defaultdict(list)
-    rank_by_fp: dict[str, int] = {}
+    univ_lists: dict[str, list[tuple[int, CompiledRule]]] = defaultdict(list)
+    by_tk_lists: dict[tuple[str, str], list[tuple[int, CompiledRule]]] = defaultdict(list)
+    by_uid_lists: dict[tuple[str, str], list[tuple[int, CompiledRule]]] = defaultdict(list)
 
     for idx, cr in enumerate(compiled_list):
         fp_hasher.update(cr.ir_fingerprint.encode("ascii"))
-        rank_by_fp[cr.ir_fingerprint] = idx
+        entry = (idx, cr)
         for ev_type in cr.rule.trigger_event_types:
             by_event_lists[ev_type].append(cr)
             if cr.component_uids_set:
                 for uid in cr.component_uids_set:
-                    by_uid_lists[(ev_type, uid)].append(cr)
+                    by_uid_lists[(ev_type, uid)].append(entry)
             elif cr.type_keys_set:
                 for tk in cr.type_keys_set:
-                    by_tk_lists[(ev_type, tk)].append(cr)
+                    by_tk_lists[(ev_type, tk)].append(entry)
             else:
-                univ_lists[ev_type].append(cr)
+                univ_lists[ev_type].append(entry)
 
     return PreparedRuleSet(
         rules=compiled_list,
@@ -1845,7 +1898,6 @@ def prepare_rule_set(rules: Iterable[TransitionRule], *, use_cache: bool = True)
         _universal_by_event={k: tuple(v) for k, v in univ_lists.items()},
         _by_event_type_key={k: tuple(v) for k, v in by_tk_lists.items()},
         _by_event_uid={k: tuple(v) for k, v in by_uid_lists.items()},
-        _rank_by_fp=rank_by_fp,
     )
 
 

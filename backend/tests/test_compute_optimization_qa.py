@@ -658,6 +658,31 @@ def test_differential_legacy_failure_and_attack_sim_vs_naive_fixed_point(client)
     actual_atk_ids = {item["component_id"] for item in atk_res["compromised_components"]}
     assert actual_atk_ids == reach_oracle
 
+    # REV-16: Also verify disrupted_ids BFS in attack_sim against naive fixed-point (adding an upstream dependent)
+    comps_disrupt = [
+        *comps,
+        Node(id="portal", name="Portal", type_key="nginx", type_version=1, properties={"exposed_public": False}),
+    ]
+    rels_disrupt = [
+        *rels,
+        Edge(id="e5", source="portal", target="db", type_key="REQUIRES"),
+    ]
+    model_disrupt = Model(components=comps_disrupt, relationships=rels_disrupt)
+    with SessionLocal() as db:
+        atk_disrupt = simulate_attack(
+            db,
+            AttackSimulationRequest(
+                model=model_disrupt,
+                entry_component_ids=["edge"],
+                max_hops=5,
+                attacker_skill="nation_state",
+            ),
+        )
+    disrupted_ids = set(atk_disrupt["graph_overlay"]["disrupted_ids"])
+    comp_ids_disrupt = {item["component_id"] for item in atk_disrupt["compromised_components"]}
+    assert "db" in comp_ids_disrupt
+    assert "portal" in disrupted_ids and "portal" not in comp_ids_disrupt
+
 
 # ---------------------------------------------------------------------------
 # 2. Concurrency Isolation & Memory Stability
@@ -1220,3 +1245,480 @@ def test_security_negative_boundaries(client):
         headers={"Content-Type": "application/json"},
     )
     assert res_bad_limit.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# 8. Remediation Regression Suite (REV-02, REV-05..REV-09, REV-11..REV-20)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.regression
+def test_rev02_and_rev18_rule_fingerprint_type_preservation_duplicates_and_event_id():
+    """REV-02: Decimal('10') vs '10' vs 10 must NEVER collide in _COMPILED_RULE_CACHE; REV-18 duplicates & event_id."""
+    from app.domain.sim_engine.rule_ir import compute_rule_fingerprint, prepare_rule_set
+
+    clear_rule_ir_cache()
+    world = SimulationWorldState.from_components(
+        [_snap("a"), _snap("b")],
+        relationships=[
+            RelationshipSnapshot(
+                relationship_id="e1",
+                source_uid="a",
+                target_uid="b",
+                type_key="REQUIRES",
+                properties={"weight": 10},
+            )
+        ],
+    )
+    r_dec = TransitionRule(
+        rule_id="same-id",
+        version="1.0.0",
+        name="Decimal weight",
+        trigger_event_types=("check",),
+        relationship_conditions=(RelationshipCondition(property_key="weight", expected_value=Decimal("10")),),
+        direct_effects=(SetPropertyEffect(property_key="hit", expression=LiteralScalarExpr(value=True)),),
+    )
+    r_str = TransitionRule(
+        rule_id="same-id",
+        version="1.0.0",
+        name="Decimal weight",
+        trigger_event_types=("check",),
+        relationship_conditions=(RelationshipCondition(property_key="weight", expected_value="10"),),
+        direct_effects=(SetPropertyEffect(property_key="hit", expression=LiteralScalarExpr(value=True)),),
+    )
+    r_int = TransitionRule(
+        rule_id="same-id",
+        version="1.0.0",
+        name="Decimal weight",
+        trigger_event_types=("check",),
+        relationship_conditions=(RelationshipCondition(property_key="weight", expected_value=10),),
+        direct_effects=(SetPropertyEffect(property_key="hit", expression=LiteralScalarExpr(value=True)),),
+    )
+
+    fp_dec = compute_rule_fingerprint(r_dec)
+    fp_str = compute_rule_fingerprint(r_str)
+    fp_int = compute_rule_fingerprint(r_int)
+    assert len({fp_dec, fp_str, fp_int}) == 3
+
+    c_dec = compile_transition_rule(r_dec)
+    c_str = compile_transition_rule(r_str)
+    assert c_dec is not c_str
+
+    ref_str = evaluate_transition_rule(r_str, world, "a", event_type="check")
+    ir_str = evaluate_prepared_rule(c_str, world, "a", event_type="check")
+    ref_dec = evaluate_transition_rule(r_dec, world, "a", event_type="check")
+    ir_dec = evaluate_prepared_rule(c_dec, world, "a", event_type="check")
+    assert ir_str.evaluation.status == ref_str.evaluation.status
+    assert ir_dec.evaluation.status == ref_dec.evaluation.status
+    assert ir_dec.evaluation.status != ir_str.evaluation.status
+
+    # REV-18: Duplicate identical rules preserve cardinality in PreparedRuleSet.matching_rules()
+    prs = prepare_rule_set([r_dec, r_dec])
+    matched = prs.matching_rules("check", component_uid="a", type_key="service", category="Application", tags=())
+    assert len(matched) == 2
+
+    # REV-18: Synthetic event_id stays within ProposedSlotWrite max_length=128 for max-length rule_id + uid
+    long_uid = "u" * 36
+    long_rule = TransitionRule(
+        rule_id="r" * 100,
+        version="1.0.0",
+        name="Max len rule",
+        trigger_event_types=("go",),
+        direct_effects=(SetPropertyEffect(property_key="ok", expression=LiteralScalarExpr(value=1)),),
+    )
+    long_world = SimulationWorldState.from_components([_snap(long_uid)])
+    rep_ir = evaluate_prepared_rule(compile_transition_rule(long_rule), long_world, long_uid, event_type="go")
+    rep_ref = evaluate_transition_rule(long_rule, long_world, long_uid, event_type="go")
+    assert len(rep_ir.proposed_writes[0].event_id) <= 128
+    assert rep_ir.proposed_writes[0].event_id == rep_ref.proposed_writes[0].event_id
+
+
+@pytest.mark.regression
+def test_rev05_rev06_rev13_limits_tracemalloc_preflight_db_release_and_dedup(client, monkeypatch):
+    """REV-05/06/13: trace_memory blocked on HTTP, server caps enforced, pre-flight before prepare, memory/wall limits, dedup."""
+    from app.domain.sim_engine import runtime as runtime_mod
+    from app.persistence.models import SimulationExecution
+    from sqlalchemy import select
+
+    p = client.post("/api/v1/projects", json={"name": "Rev0506Proj"}).json()
+    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
+    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "CapTwin"}).json()
+    assert (
+        client.put(
+            f"/api/v1/twins/{t['id']}/model",
+            json={
+                "schema_version": "0.1",
+                "expected_revision": 0,
+                "components": [
+                    {"id": "n1", "name": "Node1", "type_key": "fastapi", "type_version": 1, "properties": {}},
+                    {"id": "n2", "name": "Node2", "type_key": "postgresql", "type_version": 1, "properties": {}},
+                ],
+                "relationships": [{"id": "r1", "source": "n1", "target": "n2", "type_key": "REQUIRES", "properties": {}}],
+            },
+        ).status_code
+        == 200
+    )
+
+    # REV-05: Public HTTP API rejects trace_memory with 422
+    tm_res = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={"twin_id": t["id"], "trace_memory": True},
+    )
+    assert tm_res.status_code == 422
+
+    # REV-05: Concurrent internal trace_memory=True executions remain thread-safe
+    rt = SimulationRuntime()
+    rich_world = _build_rich_world()
+    req_mem = ComputeExecutionRequest(mode="propagation", world=rich_world, initial_trigger_uids=("db",))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results_tm = list(pool.map(lambda _i: rt.execute(req_mem, trace_memory=True), range(8)))
+    assert all(r.status == "COMPLETED" and r.peak_tracemalloc_kib is not None for r in results_tm)
+
+    # REV-06: Server-side sync cap rejects max_wall_time_ms=3600000 with 422
+    cap_res = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={"twin_id": t["id"], "limits": {"max_wall_time_ms": 3_600_000}},
+    )
+    assert cap_res.status_code == 422
+    assert "max_wall_time_ms" in cap_res.json()["detail"]
+
+    # REV-06: Pre-flight max_graph_nodes / max_ast_nodes reject BEFORE prepare_execution_plan()
+    prepare_calls = 0
+    orig_prepare = runtime_mod.prepare_execution_plan
+
+    def _spy_prepare(req):
+        nonlocal prepare_calls
+        prepare_calls += 1
+        return orig_prepare(req)
+
+    monkeypatch.setattr(runtime_mod, "prepare_execution_plan", _spy_prepare)
+    preflight_res = rt.execute(
+        ComputeExecutionRequest(
+            mode="propagation",
+            world=rich_world,
+            initial_trigger_uids=("db",),
+            limits=ResourceLimits(max_graph_nodes=1),
+        )
+    )
+    assert preflight_res.status == "PARTIAL_LIMIT_EXCEEDED"
+    assert prepare_calls == 0, "prepare_execution_plan() must NOT run when pre-flight rejects max_graph_nodes"
+    monkeypatch.setattr(runtime_mod, "prepare_execution_plan", orig_prepare)
+
+    # REV-06: max_memory_mb is actively enforced via cooperative memory_check -> MEMORY_LIMIT_REACHED
+    monkeypatch.setattr(runtime_mod, "_make_memory_check", lambda _mb: (lambda _est: True))
+    mem_lim_res = rt.execute(
+        ComputeExecutionRequest(
+            mode="propagation",
+            world=rich_world,
+            initial_trigger_uids=("db",),
+            limits=ResourceLimits(max_memory_mb=16),
+        )
+    )
+    assert mem_lim_res.status == "PARTIAL_LIMIT_EXCEEDED"
+    assert mem_lim_res.termination_status == TerminationStatus.MEMORY_LIMIT_REACHED
+
+    # REV-06: max_wall_time_ms enforced cleanly in discrete_events
+    monkeypatch.undo()
+    loop_rule = TransitionRule(
+        rule_id="self-loop",
+        version="1.0.0",
+        name="Loop",
+        trigger_event_types=("tick",),
+        direct_effects=(SetPropertyEffect(property_key="ticked", expression=LiteralScalarExpr(value=True)),),
+    )
+    # Trigger wall-time limit via pre-expired clock patch
+    orig_mono = runtime_mod.time.monotonic
+    ticks = {"n": 0}
+
+    def _advancing_mono() -> float:
+        ticks["n"] += 1
+        return orig_mono() + (100.0 if ticks["n"] > 1 else 0.0)
+
+    monkeypatch.setattr(runtime_mod.time, "monotonic", _advancing_mono)
+    wt_res = rt.execute(
+        ComputeExecutionRequest(
+            mode="discrete_events",
+            world=rich_world,
+            transition_rules=(loop_rule,),
+            initial_events=(SimulationEvent(event_type="tick", target_component_uid="gw", occurred_at_ms=Decimal("0")),),
+            limits=ResourceLimits(max_wall_time_ms=10),
+        )
+    )
+    monkeypatch.setattr(runtime_mod.time, "monotonic", orig_mono)
+    assert wt_res.status == "PARTIAL_LIMIT_EXCEEDED"
+    assert wt_res.termination_status == TerminationStatus.WALL_TIME_LIMIT_REACHED
+
+    # REV-13: Inline world executes with 0 queries against component_types; duplicate runs deduplicate request_json
+    sql_seen: list[str] = []
+
+    def _cap_sql(_conn, _cursor, stmt, *_args):
+        sql_seen.append(str(stmt).lower())
+
+    sa_event.listen(app_engine, "before_cursor_execute", _cap_sql)
+    try:
+        inline_res = client.post(
+            f"/api/v1/projects/{p['id']}/simulations/execute",
+            json={
+                "world": rich_world.model_dump(mode="json"),
+                "mode": "propagation",
+                "initial_trigger_uids": ["db"],
+            },
+        )
+    finally:
+        sa_event.remove(app_engine, "before_cursor_execute", _cap_sql)
+    assert inline_res.status_code == 201, inline_res.text
+    assert not any("component_types" in s for s in sql_seen), "Inline world should not query component_types"
+
+    # Run identical inline world a second time -> persisted request_json uses dedup_ref and replays cleanly!
+    inline_res2 = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={
+            "world": rich_world.model_dump(mode="json"),
+            "mode": "propagation",
+            "initial_trigger_uids": ["db"],
+        },
+    )
+    assert inline_res2.status_code == 201
+    exec2_id = inline_res2.json()["execution_id"]
+    with SessionLocal() as db:
+        row2 = db.scalar(select(SimulationExecution).where(SimulationExecution.id == exec2_id))
+        assert row2 is not None
+        assert row2.request_json.get("_storage") == "dedup_ref"
+
+    replay2 = client.post(f"/api/v1/projects/{p['id']}/simulations/executions/{exec2_id}/replay")
+    assert replay2.status_code == 200, replay2.text
+    assert replay2.json()["reproducible"] is True
+
+
+@pytest.mark.regression
+def test_rev07_rev08_rev09_mapping_cache_keys_digests_errors_and_partial_state(client):
+    """REV-07/08/09: parent_id->CONTAINS, UID>36 remap, inline cache_key separation, property digests, ERROR envelope, partial discrete state."""
+    from app.domain.sim_engine.compute_contracts import DeterminismSpec
+    from app.domain.sim_engine.conflicts import ConflictPolicy
+    from app.domain.sim_engine.resilience import DependencyGroupSpec, DependencyOperator
+    from app.domain.sim_engine.rules import SecondaryEventTemplate
+    from app.domain.sim_engine.runtime import world_from_domain_model
+
+    # REV-07: parent_id generates implicit CONTAINS + maps tags/quantities/controls
+    m = Model(
+        components=[
+            Node(id="parent_1", name="Host", type_key="physical_server", type_version=1, properties={"tags": ["tier0"]}),
+            Node(id="child_1", name="App", type_key="fastapi", type_version=1, parent_id="parent_1", properties={}),
+        ],
+        relationships=[],
+    )
+    w_dom = world_from_domain_model(m)
+    assert any(r.type_key == "CONTAINS" and r.source_uid == "parent_1" and r.target_uid == "child_1" for r in w_dom.relationships)
+    assert w_dom.components["parent_1"].tags == ("tier0",)
+
+    # REV-07: Node.id > 36 chars remapped transparently through HTTP /execute
+    long_db_id = "very-long-database-component-identifier-exceeding-36-chars"
+    long_api_id = "very-long-api-service-identifier-also-exceeding-36-chars"
+    p = client.post("/api/v1/projects", json={"name": "Rev07LongUidProj"}).json()
+    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
+    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "LongUidTwin"}).json()
+    assert (
+        client.put(
+            f"/api/v1/twins/{t['id']}/model",
+            json={
+                "schema_version": "0.1",
+                "expected_revision": 0,
+                "components": [
+                    {"id": long_api_id, "name": "LongAPI", "type_key": "fastapi", "type_version": 1, "properties": {}},
+                    {"id": long_db_id, "name": "LongDB", "type_key": "postgresql", "type_version": 1, "properties": {}},
+                ],
+                "relationships": [
+                    {"id": "rel-long", "source": long_api_id, "target": long_db_id, "type_key": "REQUIRES", "properties": {}}
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    long_exec = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={"twin_id": t["id"], "mode": "propagation", "initial_trigger_uids": [long_db_id]},
+    )
+    assert long_exec.status_code == 201, long_exec.text
+    assert len(long_exec.json()["affected_component_uids"]) == 1
+
+    # REV-08: Distinct inline worlds produce distinct manifest.cache_key(); determinism & order-invariance
+    rt = SimulationRuntime()
+    w1 = SimulationWorldState.from_components([_snap("x", type_key="fastapi")])
+    w2 = SimulationWorldState.from_components([_snap("x", type_key="postgresql"), _snap("y", type_key="nginx")])
+    r1 = rt.execute(ComputeExecutionRequest(mode="propagation", world=w1, initial_trigger_uids=("x",)))
+    r2 = rt.execute(ComputeExecutionRequest(mode="propagation", world=w2, initial_trigger_uids=("x",)))
+    assert r1.input_digest != r2.input_digest
+    assert r1.manifest.cache_key() != r2.manifest.cache_key()
+
+    r_det_a = rt.execute(
+        ComputeExecutionRequest(
+            mode="propagation",
+            world=w1,
+            determinism=DeterminismSpec(prng_algorithm="pcg64", prng_stream_seed=42),
+        )
+    )
+    r_det_b = rt.execute(
+        ComputeExecutionRequest(
+            mode="propagation",
+            world=w1,
+            determinism=DeterminismSpec(prng_algorithm="pcg64", prng_stream_seed=99),
+        )
+    )
+    assert r_det_a.manifest.probabilistic_config is not None
+    assert r_det_a.manifest.cache_key() != r_det_b.manifest.cache_key()
+
+    g1 = DependencyGroupSpec(group_id="g1", consumer_uid="x", operator=DependencyOperator.ALL, member_uids=("y",))
+    g2 = DependencyGroupSpec(group_id="g2", consumer_uid="x", operator=DependencyOperator.ANY, member_uids=("y",))
+    r_ord1 = rt.execute(ComputeExecutionRequest(mode="propagation", world=w2, dependency_groups=(g1, g2)))
+    r_ord2 = rt.execute(ComputeExecutionRequest(mode="propagation", world=w2, dependency_groups=(g2, g1)))
+    assert r_ord1.manifest.cache_key() == r_ord2.manifest.cache_key()
+
+    # REV-09: SetPropertyEffect changes affect result_digest AND affected_component_uids
+    rule_cost_100 = TransitionRule(
+        rule_id="set-cost",
+        version="1.0.0",
+        name="Cost 100",
+        trigger_event_types=("bill",),
+        direct_effects=(SetPropertyEffect(property_key="cost", expression=LiteralScalarExpr(value=100)),),
+    )
+    rule_cost_999 = TransitionRule(
+        rule_id="set-cost",
+        version="1.0.0",
+        name="Cost 999",
+        trigger_event_types=("bill",),
+        direct_effects=(SetPropertyEffect(property_key="cost", expression=LiteralScalarExpr(value=999999)),),
+    )
+    ev_bill = (SimulationEvent(event_type="bill", target_component_uid="x", occurred_at_ms=Decimal("0")),)
+    res_100 = rt.execute(ComputeExecutionRequest(mode="discrete_events", world=w1, transition_rules=(rule_cost_100,), initial_events=ev_bill))
+    res_999 = rt.execute(ComputeExecutionRequest(mode="discrete_events", world=w1, transition_rules=(rule_cost_999,), initial_events=ev_bill))
+    assert res_100.affected_component_uids == ("x",)
+    assert res_100.result_digest != res_999.result_digest
+
+    # REV-09: SemanticConflictError under conflict_policy="error_on_conflict" returns controlled ERROR envelope via HTTP (no 500!)
+    r_c1 = TransitionRule(
+        rule_id="conf-1",
+        version="1.0.0",
+        name="Conflict A",
+        priority=10,
+        trigger_event_types=("clash",),
+        direct_effects=(SetDimensionEffect(dimension=StateDimension.AVAILABILITY, value="degraded"),),
+    )
+    r_c2 = TransitionRule(
+        rule_id="conf-2",
+        version="1.0.0",
+        name="Conflict B",
+        priority=10,
+        trigger_event_types=("clash",),
+        direct_effects=(SetDimensionEffect(dimension=StateDimension.AVAILABILITY, value="unavailable"),),
+    )
+    err_http = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={
+            "world": w1.model_dump(mode="json"),
+            "mode": "discrete_events",
+            "conflict_policy": ConflictPolicy.ERROR_ON_CONFLICT.value,
+            "transition_rules": [r_c1.model_dump(mode="json"), r_c2.model_dump(mode="json")],
+            "initial_events": [
+                SimulationEvent(event_type="clash", target_component_uid="x", occurred_at_ms=Decimal("0")).model_dump(mode="json")
+            ],
+        },
+    )
+    assert err_http.status_code == 201, err_http.text
+    err_body = err_http.json()
+    assert err_body["status"] == "ERROR"
+    assert err_body["completeness_status"] == "ERROR"
+    assert err_body["error_detail"] and "SemanticConflictError" in err_body["error_detail"]
+
+    # REV-09: discrete_events max_waves_per_timestamp preserves partial progress AND emits WAVE_LIMIT_REACHED
+    zero_loop_rule = TransitionRule(
+        rule_id="wave-loop",
+        version="1.0.0",
+        name="Zero-delay self emission",
+        trigger_event_types=("ping",),
+        direct_effects=(SetDimensionEffect(dimension=StateDimension.AVAILABILITY, value="degraded"),),
+        secondary_events=(SecondaryEventTemplate(event_type="ping", target_mode="same_component"),),
+    )
+    wave_res = rt.execute(
+        ComputeExecutionRequest(
+            mode="discrete_events",
+            world=w1,
+            transition_rules=(zero_loop_rule,),
+            initial_events=(SimulationEvent(event_type="ping", target_component_uid="x", occurred_at_ms=Decimal("0")),),
+            limits=ResourceLimits(max_waves_per_timestamp=3, max_events=100),
+        )
+    )
+    assert wave_res.status == "PARTIAL_LIMIT_EXCEEDED"
+    assert wave_res.termination_status == TerminationStatus.WAVE_LIMIT_REACHED
+    assert wave_res.steps_executed >= 2
+    assert wave_res.events_processed >= 2
+    assert wave_res.final_component_states["x"].availability == AvailabilityState.DEGRADED
+
+
+@pytest.mark.regression
+def test_rev11_rev12_rev16_rev17_rev20_world_copy_metric_envelope_policies_and_validators():
+    """REV-11/12/16/17/20: model_copy resets index, read-only eval views, VALUE!=0, 3VL propagation policies, strict capability status."""
+    from pydantic import ValidationError
+    from app.domain.sim_engine.propagation import PropagationEngine
+    from app.domain.validation import _build_cached_field_validator, _build_cached_validator, get_cached_schema_validator
+
+    # REV-11: model_copy(update=...) invalidates _cached_index; eval dicts are read-only MappingProxyType
+    w_rel = SimulationWorldState.from_components(
+        [_snap("a"), _snap("b")],
+        relationships=[RelationshipSnapshot(relationship_id="e1", source_uid="a", target_uid="b", type_key="REQUIRES")],
+    )
+    assert len(w_rel.outgoing_relationships("a")) == 1
+    eval_views = w_rel.get_index().outgoing_eval_dicts("a")
+    with pytest.raises(TypeError):
+        eval_views[0]["type_key"] = "TAMPERED"  # type: ignore[index]
+    w_copy = w_rel.model_copy(update={"relationships": ()})
+    assert w_copy.outgoing_relationships("a") == ()
+
+    # REV-12: TypedMetricEnvelope rejects presence=VALUE with value=0
+    with pytest.raises(ValidationError):
+        TypedMetricEnvelope.model_validate_json('{"presence": "value", "value": "0", "unit": "count"}')
+    z_env = TypedMetricEnvelope.model_validate_json('{"presence": "zero", "value": "0", "unit": "count"}')
+    assert z_env.presence == DataPresenceState.ZERO and z_env.value == Decimal("0")
+
+    # REV-16: PropagationEngine unknown_data_policy branches on AUTHENTICATES_VIA with unknown fail_closed
+    w_auth = SimulationWorldState.from_components(
+        [_snap("idp", availability=AvailabilityState.UNAVAILABLE), _snap("svc")],
+        relationships=[
+            RelationshipSnapshot(
+                relationship_id="auth1",
+                source_uid="svc",
+                target_uid="idp",
+                type_key="AUTHENTICATES_VIA",
+                properties={},
+            )
+        ],
+    )
+    res_pess = PropagationEngine(unknown_data_policy=UnknownDataPolicy.PESSIMISTIC_ASSUME_EXPOSED).propagate(
+        w_auth, initial_trigger_uids=("idp",), event_class=EventClass.AVAILABILITY_LOSS
+    )
+    res_cons = PropagationEngine(unknown_data_policy=UnknownDataPolicy.CONSERVATIVE_INDETERMINATE).propagate(
+        w_auth, initial_trigger_uids=("idp",), event_class=EventClass.AVAILABILITY_LOSS
+    )
+    assert res_pess.final_world.components["svc"].state.availability == AvailabilityState.UNAVAILABLE
+    assert res_cons.final_world.components["svc"].state.availability == AvailabilityState.OPERATIONAL
+
+    # REV-17: CapabilitySet.with_status & ComponentState.with_updates reject non-str object with matching __str__
+    class _FakeStatus:
+        def __str__(self) -> str:
+            return "available"
+
+    cs = CapabilitySet()
+    with pytest.raises(ValueError):
+        cs.with_status("read", _FakeStatus())  # type: ignore[arg-type]
+    st = _snap("c1").state
+    with pytest.raises(ValueError):
+        st.with_updates(capabilities={"read": _FakeStatus()})  # type: ignore[dict-item]
+
+    # REV-20: Field sub-schema cache is separate from component schema cache
+    _build_cached_validator.cache_clear()
+    _build_cached_field_validator.cache_clear()
+    s1 = {"type": "object", "additionalProperties": False, "properties": {"k": {"type": "string"}}}
+    v1 = get_cached_schema_validator(s1, cache_tag=("comp", "demo", 1))
+    v2 = get_cached_schema_validator(s1, cache_tag=("comp", "demo", 1))
+    assert v1 is v2
+    assert _build_cached_validator.cache_info().currsize == 1
+    assert _build_cached_field_validator.cache_info().currsize == 0

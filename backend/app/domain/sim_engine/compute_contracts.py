@@ -24,7 +24,7 @@ from app.domain.semantics.units import to_finite_decimal
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
 from app.domain.sim_engine.conflicts import ConflictPolicy
 from app.domain.sim_engine.effects import SimulationWorldState
-from app.domain.sim_engine.events import SimulationEvent, SimulationMode
+from app.domain.sim_engine.events import SimulationEvent, SimulationMode, event_sort_key
 from app.domain.sim_engine.propagation import TerminationStatus
 from app.domain.sim_engine.resilience import (
     DependencyGroupSpec,
@@ -86,6 +86,8 @@ class TypedMetricEnvelope(SemanticStrictModel):
         elif self.presence == DataPresenceState.VALUE:
             if self.value is None:
                 raise ValueError("DataPresenceState.VALUE requires a non-null finite Decimal value.")
+            if self.value == 0:
+                raise ValueError("Use DataPresenceState.ZERO instead of DataPresenceState.VALUE when value == 0.")
         elif self.presence in (
             DataPresenceState.NULL,
             DataPresenceState.UNKNOWN,
@@ -178,6 +180,7 @@ class ExecutionVersionManifest(SemanticStrictModel):
     contract_version: str = COMPUTE_CONTRACT_VERSION
     model_version: int = 0
     input_snapshot_id: str | None = None
+    input_digest: str = ""
     rules_version: str = ""
     parameters_digest: str = ""
     computation_method: ComputationMethod = "deterministic_propagation"
@@ -190,7 +193,7 @@ class ExecutionVersionManifest(SemanticStrictModel):
     twin_id: str | None = None
 
     def cache_key(self) -> str:
-        """Deterministic SHA-256 cache key integrating all versioning, snapshot, rule, and limit attributes."""
+        """Deterministic SHA-256 cache key integrating all versioning, input/world, snapshot, rule, and limit attributes."""
         payload = {
             "engine_version": self.engine_version,
             "execution_implementation_id": self.execution_implementation_id,
@@ -199,6 +202,7 @@ class ExecutionVersionManifest(SemanticStrictModel):
             "twin_id": self.twin_id,
             "model_version": self.model_version,
             "input_snapshot_id": self.input_snapshot_id,
+            "input_digest": self.input_digest,
             "rules_version": self.rules_version,
             "parameters_digest": self.parameters_digest,
             "computation_method": self.computation_method,
@@ -259,6 +263,36 @@ class PreparedExecutionPlan:
     input_digest: str
 
 
+def _canonical_sorted_dumps(items: tuple[Any, ...]) -> list[dict[str, Any]]:
+    dumped = [item.model_dump(mode="json") for item in items]
+    dumped.sort(key=lambda d: json.dumps(d, sort_keys=True, separators=(",", ":"), default=str))
+    return dumped
+
+
+def compute_request_parameters_digest(request: ComputeExecutionRequest) -> str:
+    """Compute canonical, order-independent SHA-256 digest of execution parameters & determinism config."""
+    params_payload = {
+        "mode": request.mode,
+        "event_class": request.event_class.value,
+        "initial_trigger_uids": sorted(set(request.initial_trigger_uids)),
+        "dependency_groups": _canonical_sorted_dumps(request.dependency_groups),
+        "failover_contracts": _canonical_sorted_dumps(request.failover_contracts),
+        "explicit_domains": _canonical_sorted_dumps(request.explicit_domains),
+        "failed_domain_ids": sorted(set(request.failed_domain_ids)),
+        "rule_trigger_event_type": request.rule_trigger_event_type,
+        "simulation_mode": request.simulation_mode.value,
+        "unknown_data_policy": request.unknown_data_policy.value,
+        "conflict_policy": request.conflict_policy.value,
+        "determinism": request.determinism.model_dump(mode="json"),
+        "initial_events": [
+            e.model_dump(mode="json") for e in sorted(request.initial_events, key=event_sort_key)
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(params_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+
+
 def prepare_execution_plan(request: ComputeExecutionRequest) -> PreparedExecutionPlan:
     """Compile and index a validated ComputeExecutionRequest into a slotted PreparedExecutionPlan."""
     world_idx = request.world.get_index()
@@ -278,23 +312,7 @@ def prepare_execution_plan(request: ComputeExecutionRequest) -> PreparedExecutio
         else None
     )
 
-    params_payload = {
-        "mode": request.mode,
-        "event_class": request.event_class.value,
-        "initial_trigger_uids": sorted(set(request.initial_trigger_uids)),
-        "dependency_groups": [g.model_dump(mode="json") for g in request.dependency_groups],
-        "failover_contracts": [f.model_dump(mode="json") for f in request.failover_contracts],
-        "explicit_domains": [d.model_dump(mode="json") for d in request.explicit_domains],
-        "failed_domain_ids": sorted(set(request.failed_domain_ids)),
-        "rule_trigger_event_type": request.rule_trigger_event_type,
-        "simulation_mode": request.simulation_mode.value,
-        "unknown_data_policy": request.unknown_data_policy.value,
-        "conflict_policy": request.conflict_policy.value,
-        "initial_events": [e.model_dump(mode="json") for e in request.initial_events],
-    }
-    params_digest = hashlib.sha256(
-        json.dumps(params_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+    params_digest = compute_request_parameters_digest(request)
 
     world_payload = request.world.model_dump(mode="json")
     input_digest = hashlib.sha256(
@@ -384,6 +402,7 @@ __all__ = [
     "PreparedExecutionPlan",
     "ResourceLimits",
     "TypedMetricEnvelope",
+    "compute_request_parameters_digest",
     "export_canonical_json_schemas",
     "prepare_execution_plan",
 ]

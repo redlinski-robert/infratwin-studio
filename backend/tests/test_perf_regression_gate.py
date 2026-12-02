@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import time
 from typing import Any
 
@@ -443,36 +444,122 @@ def test_perf_gate_sql_query_budgets_and_incremental_write_edge_cases(client) ->
         assert len(loaded.relationships) == 1
         assert loaded.relationships[0].target == "p2"
 
+        # 5. REV-01 regressions: true chain rename, pure A<->B swap without delete, and parent-child inversion
+        chain_base = Model(
+            components=[
+                Node(id="c1", name="Alpha", type_key="physical_server", type_version=1, properties={}, layout=Position(x=0, y=0)),
+                Node(id="c2", name="Beta", type_key="physical_server", type_version=1, properties={}, layout=Position(x=100, y=0)),
+            ],
+            relationships=[],
+        )
+        write_model(db, twin, chain_base)
+        db.commit()
+
+        # 5a. Chain rename: c1 -> Beta, c2 -> Gamma
+        chain_next = Model(
+            components=[
+                Node(id="c1", name="Beta", type_key="physical_server", type_version=1, properties={}, layout=Position(x=0, y=0)),
+                Node(id="c2", name="Gamma", type_key="physical_server", type_version=1, properties={}, layout=Position(x=100, y=0)),
+            ],
+            relationships=[],
+        )
+        write_model(db, twin, chain_next)
+        db.commit()
+        by_id_chain = {c.id: c for c in read_model(db, twin.id).components}
+        assert by_id_chain["c1"].name == "Beta" and by_id_chain["c2"].name == "Gamma"
+
+        # 5b. Pure swap without deleting either node: c1 <-> c2
+        pure_swap = Model(
+            components=[
+                Node(id="c1", name="Gamma", type_key="physical_server", type_version=1, properties={}, layout=Position(x=0, y=0)),
+                Node(id="c2", name="Beta", type_key="physical_server", type_version=1, properties={}, layout=Position(x=100, y=0)),
+            ],
+            relationships=[],
+        )
+        write_model(db, twin, pure_swap)
+        db.commit()
+        by_id_swap = {c.id: c for c in read_model(db, twin.id).components}
+        assert by_id_swap["c1"].name == "Gamma" and by_id_swap["c2"].name == "Beta"
+
+        # 5c. Parent-child inversion with identical name "X"
+        inv_base = Model(
+            components=[
+                Node(id="z_node", name="X", type_key="physical_server", type_version=1, properties={}, layout=Position(x=0, y=0)),
+                Node(id="a_node", name="X", type_key="physical_server", type_version=1, parent_id="z_node", properties={}, layout=Position(x=10, y=10)),
+            ],
+            relationships=[],
+        )
+        write_model(db, twin, inv_base)
+        db.commit()
+        inv_flipped = Model(
+            components=[
+                Node(id="a_node", name="X", type_key="physical_server", type_version=1, parent_id=None, properties={}, layout=Position(x=0, y=0)),
+                Node(id="z_node", name="X", type_key="physical_server", type_version=1, parent_id="a_node", properties={}, layout=Position(x=10, y=10)),
+            ],
+            relationships=[],
+        )
+        write_model(db, twin, inv_flipped)
+        db.commit()
+        by_id_inv = {c.id: c for c in read_model(db, twin.id).components}
+        assert by_id_inv["a_node"].parent_id is None and by_id_inv["a_node"].name == "X"
+        assert by_id_inv["z_node"].parent_id == "a_node" and by_id_inv["z_node"].name == "X"
+
 
 @pytest.mark.perf_gate
 def test_perf_gate_request_body_limit_413(client, monkeypatch) -> None:
-    """Verify INFRATWIN_MAX_REQUEST_BODY_BYTES enforces HTTP 413 Payload Too Large."""
+    """Verify INFRATWIN_MAX_REQUEST_BODY_BYTES enforces HTTP 413 for JSON and chunked non-JSON Content-Types (REV-10)."""
     monkeypatch.setenv("INFRATWIN_MAX_REQUEST_BODY_BYTES", "2048")
 
     # Small valid request succeeds
     ok_resp = client.post("/api/v1/projects", json={"name": "SmallBodyProj", "description": "ok"})
     assert ok_resp.status_code == 201
 
-    # Oversized payload rejected cleanly with 413
+    # Oversized JSON payload rejected cleanly with 413
     oversized = {"name": "BigBodyProj", "description": "x" * 3000}
     big_resp = client.post("/api/v1/projects", json=oversized)
     assert big_resp.status_code == 413
     assert "maximum allowed size" in big_resp.json()["detail"].lower()
 
+    # Chunked streaming requests (no Content-Length) across JSON, octet-stream, multipart, and yaml -> all 413 (REV-10)
+    def _chunk_gen(payload: bytes):
+        for start in range(0, len(payload), 512):
+            yield payload[start : start + 512]
+
+    for ctype, raw_payload in (
+        ("application/json", json.dumps({"name": "ChunkJson", "description": "j" * 3000}).encode("utf-8")),
+        ("application/octet-stream", b"\x01\x02" * 1600),
+        ("multipart/form-data; boundary=----itb", b"------itb\r\n" + b"M" * 3000 + b"\r\n------itb--"),
+        ("application/x-yaml", b"name: BigYaml\ndescription: " + b"y" * 3000),
+    ):
+        resp = client.post(
+            "/api/v1/projects",
+            content=_chunk_gen(raw_payload),
+            headers={"Content-Type": ctype},
+        )
+        assert resp.status_code == 413, f"Chunked {ctype} bypassed 413 guard (got {resp.status_code})"
+        assert "maximum allowed size" in resp.json()["detail"].lower()
+
 
 @pytest.mark.perf_gate
 def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeypatch) -> None:
-    """Verify incremental Neo4j Cypher projection (no blind DETACH DELETE) and decoupled graph_worker PG tx."""
+    """Verify incremental Neo4j Cypher projection, revision monotonicity guard (REV-04), and live _TYPE_META_CACHE (REV-14)."""
     executed_queries: list[str] = []
+    fake_prev_rev: dict[str, int | None] = {"value": None}
 
     class _FakeResult:
+        def __init__(self, prev_rev: int | None = None) -> None:
+            self._prev_rev = prev_rev
+
         def consume(self) -> None:
             return None
+
+        def single(self):
+            return {"prev_rev": self._prev_rev}
 
     class _FakeTx:
         def run(self, query: str, **_params: Any) -> _FakeResult:
             executed_queries.append(query)
-            return _FakeResult()
+            return _FakeResult(fake_prev_rev["value"])
 
     class _FakeSession:
         def __enter__(self) -> "_FakeSession":
@@ -497,12 +584,21 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
             Edge(id="r1", source="n1", target="n2", type_key="REQUIRES", properties={}),
         ],
     )
-    neo4j_graph.project(_FakeDriver(), "twin-inc-1", model, project_id="proj-1", revision=3)
+    applied_ok = neo4j_graph.project(_FakeDriver(), "twin-inc-1", model, project_id="proj-1", revision=6)
+    assert applied_ok is True
     assert any("MERGE (n:Component {twin_id: $twin, component_id: row.id})" in q for q in executed_queries)
     assert any("WHERE NOT n.component_id IN $active_ids" in q for q in executed_queries)
     assert not any(q.strip() == "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n" for q in executed_queries)
 
-    # Verify decoupled graph_worker does not hold PG row locks across Neo4j writes and caches ComponentType metadata
+    # REV-04: Out-of-order stale revision (rev 5 after rev 6) MUST be skipped without overwriting components
+    executed_queries.clear()
+    fake_prev_rev["value"] = 6
+    applied_stale = neo4j_graph.project(_FakeDriver(), "twin-inc-1", model, project_id="proj-1", revision=5)
+    assert applied_stale is False
+    assert not any("MERGE (n:Component" in q for q in executed_queries)
+    fake_prev_rev["value"] = None
+
+    # Verify decoupled graph_worker does not hold PG row locks across Neo4j writes and invalidates _TYPE_META_CACHE on edits
     proj = client.post("/api/v1/projects", json={"name": "WorkerDecoupledProj"}).json()
     env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
     twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "WorkerTwin"}).json()
@@ -522,15 +618,16 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
     graph_worker.clear_type_meta_cache()
     concurrent_db_ok = False
 
-    def _project_hook(drv, tid, mod, **kwargs) -> None:
+    def _project_hook(drv, tid, mod, **kwargs) -> bool:
         nonlocal concurrent_db_ok
         # Opening an independent PG transaction during Neo4j projection must succeed without blocking
         with SessionLocal() as other_db:
             t_row = other_db.scalar(select(Twin).where(Twin.id == tid))
             concurrent_db_ok = t_row is not None and t_row.revision == kwargs.get("revision")
+        return True
 
     monkeypatch.setattr(graph_worker, "project", _project_hook)
-    monkeypatch.setattr(graph_worker, "project_security", lambda *_a, **_kw: None)
+    monkeypatch.setattr(graph_worker, "project_security", lambda *_a, **_kw: True)
 
     assert graph_worker.process_one(_FakeDriver()) is True
     assert concurrent_db_ok is True
@@ -538,6 +635,22 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
     with SessionLocal() as db:
         t_after = db.get(Twin, twin["id"])
         assert t_after is not None and t_after.graph_revision == 1
+
+        # REV-14: In-place edit of ComponentType.presentation_scope must invalidate _TYPE_META_CACHE immediately
+        from app.persistence.models import ComponentType
+
+        ct = db.get(ComponentType, ("fastapi", 1))
+        assert ct is not None
+        orig_scope = ct.presentation_scope
+        try:
+            ct.presentation_scope = "logical_only"
+            db.commit()
+            refreshed_meta = graph_worker._get_type_meta(db)
+            assert refreshed_meta[("fastapi", 1)]["presentation_scope"] == "logical_only"
+        finally:
+            ct.presentation_scope = orig_scope
+            db.commit()
+            graph_worker.clear_type_meta_cache()
 
 
 @pytest.mark.perf_gate

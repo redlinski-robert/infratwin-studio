@@ -206,6 +206,18 @@ class SimulationWorldState(SemanticStrictModel):
             self._cached_index = idx
         return idx
 
+    def model_copy(
+        self,
+        *,
+        update: dict[str, Any] | None = None,
+        deep: bool = False,
+    ) -> "SimulationWorldState":
+        """Copy world state while invalidating stale _cached_index whenever fields are updated (REV-11)."""
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            copied._cached_index = None
+        return copied
+
     @model_validator(mode="after")
     def canonicalize_world(self) -> "SimulationWorldState":
         assert_finite_nested(self.context, field_name="world.context")

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol, Union
 
@@ -657,9 +658,9 @@ class EvaluationContext(SemanticStrictModel):
     event_target_uid: str | None = None
     event_payload: dict[str, Any] = Field(default_factory=dict)
 
-    active_relationship: dict[str, Any] | None = None
-    outgoing_relationships: tuple[dict[str, Any], ...] = ()
-    incoming_relationships: tuple[dict[str, Any], ...] = ()
+    active_relationship: Mapping[str, Any] | None = None
+    outgoing_relationships: tuple[Mapping[str, Any], ...] = ()
+    incoming_relationships: tuple[Mapping[str, Any], ...] = ()
     component_type_by_uid: dict[str, str] = Field(default_factory=dict)
 
     context: dict[str, Any] = Field(default_factory=dict)
@@ -680,10 +681,10 @@ class ConditionEvalResult(SemanticStrictModel):
     missing_inputs: tuple[str, ...] = ()
 
 
-def _lookup_nested(mapping: dict[str, Any], segments: list[str]) -> tuple[bool, Any]:
+def _lookup_nested(mapping: Mapping[str, Any], segments: list[str]) -> tuple[bool, Any]:
     cur: Any = mapping
     for seg in segments:
-        if not isinstance(cur, dict) or seg not in cur:
+        if not isinstance(cur, Mapping) or seg not in cur:
             return False, None
         cur = cur[seg]
     return True, cur
@@ -753,7 +754,7 @@ def _resolve_path(path: str, ctx: EvaluationContext) -> tuple[bool, Any]:
             return second in ctx.active_relationship, ctx.active_relationship.get(second)
         if second == "properties":
             props = ctx.active_relationship.get("properties")
-            if not isinstance(props, dict):
+            if not isinstance(props, Mapping):
                 return False, None
             return _lookup_nested(props, segments[2:])
 
@@ -1079,7 +1080,7 @@ def _evaluate_relationship_condition(
             decision = evaluate_edge_propagation(
                 str(rel["type_key"]),
                 expr.event_class,
-                rel.get("properties") if isinstance(rel.get("properties"), dict) else {},
+                rel.get("properties") if isinstance(rel.get("properties"), Mapping) else {},
             )
             if decision.outcome == expr.expected_outcome:
                 truths.append(TriState.TRUE)
@@ -1100,7 +1101,7 @@ def _evaluate_relationship_condition(
         truths = []
         missing = []
         for rel in matched_edges:
-            props = rel.get("properties") if isinstance(rel.get("properties"), dict) else {}
+            props = rel.get("properties") if isinstance(rel.get("properties"), Mapping) else {}
             if expr.property_key not in props or props[expr.property_key] is None:
                 truths.append(TriState.UNKNOWN)
                 rel_id = rel.get("relationship_id", rel.get("type_key", "rel"))

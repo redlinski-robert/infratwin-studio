@@ -78,15 +78,61 @@ class SimulationModeError(SimEngineError):
 
 
 class SimulationLimitError(SimEngineError):
-    """Raised when a simulation exceeds max_events or max_waves_per_timestamp safety guards."""
+    """Raised when a simulation exceeds max_events, max_waves_per_timestamp, wall-time, or memory safety guards."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        steps_executed: int = 0,
+        events_processed: int = 0,
+        final_world: SimulationWorldState | None = None,
+        final_sim_time_ms: Decimal = Decimal("0"),
+        all_deltas: tuple[AppliedEffectDelta, ...] = (),
+        all_conflicts: tuple[EffectConflictRecord, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.steps_executed = steps_executed
+        self.events_processed = events_processed
+        self.final_world = final_world
+        self.final_sim_time_ms = final_sim_time_ms
+        self.all_deltas = all_deltas
+        self.all_conflicts = all_conflicts
+
+
+class SimulationWaveLimitError(SimulationLimitError):
+    """Raised when a simulation exceeds max_waves_per_timestamp (zero-delay loop protection)."""
 
 
 class SimulationWallTimeError(SimulationLimitError):
     """Raised when a simulation exceeds its configured wall-clock time budget (INFRA-110)."""
 
 
+class SimulationMemoryLimitError(SimulationLimitError):
+    """Raised when a simulation exceeds its configured max_memory_mb memory budget (REV-06)."""
+
+
 class SimulationCancelledError(SimEngineError):
     """Raised when cooperative cancellation terminates a simulation cleanly (INFRA-110)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        steps_executed: int = 0,
+        events_processed: int = 0,
+        final_world: SimulationWorldState | None = None,
+        final_sim_time_ms: Decimal = Decimal("0"),
+        all_deltas: tuple[AppliedEffectDelta, ...] = (),
+        all_conflicts: tuple[EffectConflictRecord, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.steps_executed = steps_executed
+        self.events_processed = events_processed
+        self.final_world = final_world
+        self.final_sim_time_ms = final_sim_time_ms
+        self.all_deltas = all_deltas
+        self.all_conflicts = all_conflicts
 
 
 class SimulationMode(str, Enum):
@@ -473,6 +519,7 @@ class SimulationEngine:
         mode: SimulationMode = SimulationMode.DISCRETE_TIME,
         cancel_check: Callable[[], bool] | None = None,
         deadline_monotonic: float | None = None,
+        memory_check: Callable[[int], bool] | None = None,
     ) -> SimulationRunResult:
         """Execute a deterministic simulation without mutating input world, rules, or events."""
         # Compile (or reuse cached) PreparedRuleSet preserving canonical sort_key order (INFRA-384).
@@ -525,9 +572,44 @@ class SimulationEngine:
 
         while not queue.is_empty():
             if cancel_check is not None and cancel_check():
-                raise SimulationCancelledError("Simulation cancelled cooperatively by CancellationToken.")
+                raise SimulationCancelledError(
+                    "Simulation cancelled cooperatively by CancellationToken.",
+                    steps_executed=len(trace),
+                    events_processed=processed_events,
+                    final_world=current_world,
+                    final_sim_time_ms=clock.current_time_ms,
+                    all_deltas=tuple(all_deltas),
+                    all_conflicts=tuple(all_conflicts),
+                )
             if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
-                raise SimulationWallTimeError("Exceeded max_wall_time_ms wall-clock budget.")
+                raise SimulationWallTimeError(
+                    "Exceeded max_wall_time_ms wall-clock budget.",
+                    steps_executed=len(trace),
+                    events_processed=processed_events,
+                    final_world=current_world,
+                    final_sim_time_ms=clock.current_time_ms,
+                    all_deltas=tuple(all_deltas),
+                    all_conflicts=tuple(all_conflicts),
+                )
+            if memory_check is not None:
+                est_bytes = (
+                    len(world.components) * 2048
+                    + len(world.relationships) * 512
+                    + len(trace) * 1024
+                    + len(all_deltas) * 512
+                    + len(all_conflicts) * 512
+                    + len(queue) * 512
+                )
+                if memory_check(est_bytes):
+                    raise SimulationMemoryLimitError(
+                        "Exceeded max_memory_mb memory budget.",
+                        steps_executed=len(trace),
+                        events_processed=processed_events,
+                        final_world=current_world,
+                        final_sim_time_ms=clock.current_time_ms,
+                        all_deltas=tuple(all_deltas),
+                        all_conflicts=tuple(all_conflicts),
+                    )
 
             t_next, phase, batch = queue.pop_next_phase()
 
@@ -544,16 +626,28 @@ class SimulationEngine:
                 wave_counter_at_t = 0
 
             if wave_counter_at_t >= self.max_waves_per_timestamp:
-                raise SimulationLimitError(
+                raise SimulationWaveLimitError(
                     f"Exceeded max_waves_per_timestamp ({self.max_waves_per_timestamp}) at t={t_next}ms; "
-                    "possible zero-delay causal loop."
+                    "possible zero-delay causal loop.",
+                    steps_executed=len(trace),
+                    events_processed=processed_events,
+                    final_world=current_world,
+                    final_sim_time_ms=clock.current_time_ms,
+                    all_deltas=tuple(all_deltas),
+                    all_conflicts=tuple(all_conflicts),
                 )
 
-            processed_events += len(batch)
-            if processed_events > self.max_events:
+            if processed_events + len(batch) > self.max_events:
                 raise SimulationLimitError(
-                    f"Exceeded max_events safety limit ({self.max_events}) at t={t_next}ms."
+                    f"Exceeded max_events safety limit ({self.max_events}) at t={t_next}ms.",
+                    steps_executed=len(trace),
+                    events_processed=processed_events,
+                    final_world=current_world,
+                    final_sim_time_ms=clock.current_time_ms,
+                    all_deltas=tuple(all_deltas),
+                    all_conflicts=tuple(all_conflicts),
                 )
+            processed_events += len(batch)
 
             # Evaluate all events in this simultaneous phase against the exact same pre-wave snapshot.
             wave_proposals: list[ProposedSlotWrite] = []
@@ -805,11 +899,13 @@ __all__ = [
     "SimulationEngine",
     "SimulationEvent",
     "SimulationLimitError",
+    "SimulationMemoryLimitError",
     "SimulationMode",
     "SimulationModeError",
     "SimulationRunResult",
     "SimulationStepTrace",
     "SimulationWallTimeError",
+    "SimulationWaveLimitError",
     "deterministic_event_id",
     "event_sort_key",
 ]

@@ -433,7 +433,10 @@ def expand_common_cause_failures(
         for dom in domain_idx.domains_by_provider_uid.get(uid, ()):
             pending_doms[(dom.domain_id, dom.kind.value)] = dom
 
-    # Wave-based BFS processing triggered domains in canonical rank order; each domain expands at most once
+    # Wave-based BFS processing triggered domains in canonical rank order; each domain expands at most once.
+    # Note (REV-19): Wave-BFS preserves identical expanded_failed_uids and triggered_domains as fixed-point
+    # iteration while attributing affected_by_domain by shortest hop distance (all direct provider domains at
+    # hop 1 expand before 2-hop transitive provider domains).
     while pending_doms:
         wave_keys = sorted(
             pending_doms.keys(),
