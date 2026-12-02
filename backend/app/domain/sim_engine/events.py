@@ -193,8 +193,8 @@ class SimulationEvent(SemanticStrictModel):
 
     event_id: str = Field(default="", max_length=128)
     event_type: SemanticId
-    target_component_uid: str = Field(min_length=1, max_length=64)
-    source_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str = Field(min_length=1, max_length=80)
+    source_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
     rule_id: str | None = Field(default=None, min_length=1, max_length=100)
 
     occurred_at_ms: Decimal = Decimal("0")

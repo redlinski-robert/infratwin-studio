@@ -349,7 +349,7 @@ class SetDimensionEffect(SemanticStrictModel):
     kind: Literal["set_dimension"] = "set_dimension"
     dimension: StateDimension
     value: str = Field(min_length=1, max_length=64)
-    target_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def validate_dimension_value(self) -> "SetDimensionEffect":
@@ -368,7 +368,7 @@ class SetCapabilityEffect(SemanticStrictModel):
     kind: Literal["set_capability"] = "set_capability"
     capability: str = Field(min_length=1, max_length=64)
     status: CapabilityStatus
-    target_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def validate_capability_name(self) -> "SetCapabilityEffect":
@@ -383,7 +383,7 @@ class SetQuantityEffect(SemanticStrictModel):
     kind: Literal["set_quantity"] = "set_quantity"
     quantity_key: str = Field(min_length=1, max_length=64)
     expression: ValueExpr
-    target_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def validate_effect(self) -> "SetQuantityEffect":
@@ -400,7 +400,7 @@ class AdjustQuantityEffect(SemanticStrictModel):
     quantity_key: str = Field(min_length=1, max_length=64)
     operation: Literal["add", "sub", "mul", "div"]
     operand: ValueExpr
-    target_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def validate_effect(self) -> "AdjustQuantityEffect":
@@ -416,7 +416,7 @@ class SetPropertyEffect(SemanticStrictModel):
     kind: Literal["set_property"] = "set_property"
     property_key: str = Field(min_length=1, max_length=64)
     expression: ValueExpr
-    target_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def validate_effect(self) -> "SetPropertyEffect":

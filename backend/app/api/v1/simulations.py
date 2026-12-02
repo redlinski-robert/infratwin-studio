@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ConfigDict, Field, ValidationError, model_validator
@@ -38,8 +38,8 @@ from app.domain.sim_engine.compute_contracts import (
     export_canonical_json_schemas,
 )
 from app.domain.sim_engine.conflicts import ConflictPolicy
-from app.domain.sim_engine.effects import SimulationWorldState
-from app.domain.sim_engine.events import SimulationEvent, SimulationMode
+from app.domain.sim_engine.effects import SimulationWorldState, StateEffect
+from app.domain.sim_engine.events import SimulationEvent, SimulationMode, deterministic_event_id
 from app.domain.sim_engine.resilience import (
     DependencyGroupSpec,
     FailoverContract,
@@ -154,6 +154,60 @@ def _load_lightweight_catalog(db: Session) -> tuple[dict[tuple[str, int], Any], 
     return types, hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _remap_state_effect(eff: StateEffect, remap: Callable[[str], str]) -> StateEffect:
+    if eff.target_component_uid is None:
+        return eff
+    mapped = remap(eff.target_component_uid)
+    if mapped == eff.target_component_uid:
+        return eff
+    return eff.model_copy(update={"target_component_uid": mapped})
+
+
+def _remap_transition_rule(rule: TransitionRule, remap: Callable[[str], str]) -> TransitionRule:
+    app = rule.applicability
+    new_app = app
+    if app.component_uids:
+        mapped_uids = tuple(sorted({remap(u) for u in app.component_uids}))
+        if mapped_uids != app.component_uids:
+            new_app = app.model_copy(update={"component_uids": mapped_uids})
+
+    new_direct = tuple(_remap_state_effect(eff, remap) for eff in rule.direct_effects)
+    direct_changed = any(a is not b for a, b in zip(new_direct, rule.direct_effects, strict=True))
+
+    new_cond_list = []
+    cond_changed = False
+    for ce in rule.conditional_effects:
+        mapped_effs = tuple(_remap_state_effect(eff, remap) for eff in ce.effects)
+        if any(a is not b for a, b in zip(mapped_effs, ce.effects, strict=True)):
+            cond_changed = True
+            new_cond_list.append(ce.model_copy(update={"effects": mapped_effs}))
+        else:
+            new_cond_list.append(ce)
+
+    new_sec_list = []
+    sec_changed = False
+    for sec in rule.secondary_events:
+        if sec.target_component_uid is not None:
+            mapped_tgt = remap(sec.target_component_uid)
+            if mapped_tgt != sec.target_component_uid:
+                sec_changed = True
+                new_sec_list.append(sec.model_copy(update={"target_component_uid": mapped_tgt}))
+                continue
+        new_sec_list.append(sec)
+
+    if new_app is app and not direct_changed and not cond_changed and not sec_changed:
+        return rule
+
+    return rule.model_copy(
+        update={
+            "applicability": new_app,
+            "direct_effects": new_direct,
+            "conditional_effects": tuple(new_cond_list),
+            "secondary_events": tuple(new_sec_list),
+        }
+    )
+
+
 def _remap_request_uids(
     body: ProjectSimulationExecuteRequest,
     uid_map: dict[str, str],
@@ -162,15 +216,17 @@ def _remap_request_uids(
     tuple[DependencyGroupSpec, ...],
     tuple[FailoverContract, ...],
     tuple[FailureDomainSpec, ...],
+    tuple[TransitionRule, ...],
     tuple[SimulationEvent, ...],
 ]:
-    """Translate domain Node.id (including >36-char IDs) & component_uid references to canonical world UIDs (REV-07)."""
+    """Translate domain Node.id (including >36-char IDs) & component_uid references to canonical world UIDs (REV-07/NEW-02/NEW-07)."""
     if not uid_map:
         return (
             body.initial_trigger_uids,
             body.dependency_groups,
             body.failover_contracts,
             body.explicit_domains,
+            body.transition_rules,
             body.initial_events,
         )
 
@@ -182,7 +238,7 @@ def _remap_request_uids(
         g.model_copy(
             update={
                 "consumer_uid": _m(g.consumer_uid),
-                "member_uids": tuple(_m(u) for u in g.member_uids),
+                "member_uids": tuple(sorted({_m(u) for u in g.member_uids})),
             }
         )
         for g in body.dependency_groups
@@ -197,19 +253,71 @@ def _remap_request_uids(
         for f in body.failover_contracts
     )
     domains = tuple(
-        d.model_copy(update={"member_uids": tuple(_m(u) for u in d.member_uids)})
-        for d in body.explicit_domains
-    )
-    events = tuple(
-        e.model_copy(
+        d.model_copy(
             update={
-                "target_component_uid": _m(e.target_component_uid),
-                "source_component_uid": _m(e.source_component_uid) if e.source_component_uid is not None else None,
+                "member_component_uids": tuple(sorted({_m(u) for u in d.member_component_uids})),
             }
         )
-        for e in body.initial_events
+        for d in body.explicit_domains
     )
-    return triggers, dep_groups, failovers, domains, events
+    rules = tuple(_remap_transition_rule(r, _m) for r in body.transition_rules)
+
+    remapped_events: list[SimulationEvent] = []
+    for e in body.initial_events:
+        new_target = _m(e.target_component_uid)
+        new_source = _m(e.source_component_uid) if e.source_component_uid is not None else None
+        new_deferred = tuple(
+            w.model_copy(update={"component_uid": _m(w.component_uid)})
+            if _m(w.component_uid) != w.component_uid
+            else w
+            for w in e.deferred_writes
+        )
+        deferred_changed = any(a is not b for a, b in zip(new_deferred, e.deferred_writes, strict=True))
+        if (
+            new_target == e.target_component_uid
+            and new_source == e.source_component_uid
+            and not deferred_changed
+        ):
+            remapped_events.append(e)
+            continue
+
+        update_fields: dict[str, Any] = {
+            "target_component_uid": new_target,
+            "source_component_uid": new_source,
+        }
+        if deferred_changed:
+            update_fields["deferred_writes"] = new_deferred
+
+        old_default_id = deterministic_event_id(
+            internal_kind=e.internal_kind,
+            event_type=e.event_type,
+            target_component_uid=e.target_component_uid,
+            source_component_uid=e.source_component_uid,
+            rule_id=e.rule_id,
+            occurred_at_ms=e.occurred_at_ms,
+            delay_ms=e.delay_ms,
+            duration_ms=e.duration_ms,
+            occurrence_index=e.occurrence_index,
+            parent_event_id=e.parent_event_id,
+            payload=e.payload,
+        )
+        if e.event_id == old_default_id:
+            update_fields["event_id"] = deterministic_event_id(
+                internal_kind=e.internal_kind,
+                event_type=e.event_type,
+                target_component_uid=new_target,
+                source_component_uid=new_source,
+                rule_id=e.rule_id,
+                occurred_at_ms=e.occurred_at_ms,
+                delay_ms=e.delay_ms,
+                duration_ms=e.duration_ms,
+                occurrence_index=e.occurrence_index,
+                parent_event_id=e.parent_event_id,
+                payload=e.payload,
+            )
+        remapped_events.append(e.model_copy(update=update_fields))
+
+    return triggers, dep_groups, failovers, domains, rules, tuple(remapped_events)
 
 
 def _execution_summary_view(row: SimulationExecution) -> dict[str, Any]:
@@ -352,8 +460,8 @@ def execute_project_simulation(
         if twin is None or twin.project_id != project_id:
             raise HTTPException(status_code=404, detail="Twin not found")
         types, catalog_digest = _load_lightweight_catalog(db)
-        domain_model = read_model(db, twin.id)
         try:
+            domain_model = read_model(db, twin.id)
             world, node_uid_map = world_and_uid_map_from_domain_model(domain_model, types)
         except (ValidationError, ValueError, RelationshipContractError, SimEngineError, QuantitySemanticError) as exc:
             raise HTTPException(status_code=422, detail=f"Invalid twin model for simulation: {exc}") from exc
@@ -371,7 +479,7 @@ def execute_project_simulation(
     db.close()
 
     try:
-        triggers, dep_groups, failovers, domains, init_events = _remap_request_uids(body, uid_map)
+        triggers, dep_groups, failovers, domains, remapped_rules, init_events = _remap_request_uids(body, uid_map)
         compute_req = ComputeExecutionRequest(
             mode=body.mode,
             world=world,
@@ -383,7 +491,7 @@ def execute_project_simulation(
             failed_domain_ids=body.failed_domain_ids,
             rule_trigger_event_type=body.rule_trigger_event_type,
             simulation_mode=body.simulation_mode,
-            transition_rules=body.transition_rules,
+            transition_rules=remapped_rules,
             initial_events=init_events,
             unknown_data_policy=body.unknown_data_policy,
             conflict_policy=body.conflict_policy,
@@ -437,12 +545,12 @@ def execute_project_simulation(
                 "limits": body.limits.model_dump(mode="json"),
             }
         else:
-            # Content-addressed deduplication within the same project_id (REV-13)
+            # Content-addressed deduplication keyed on indexed (project_id, cache_key) so limits & metadata always match (NEW-03)
             existing_rows = persist_db.scalars(
                 select(SimulationExecution)
                 .where(
                     SimulationExecution.project_id == project_id,
-                    SimulationExecution.input_digest == result.input_digest,
+                    SimulationExecution.cache_key == cache_key,
                 )
                 .order_by(SimulationExecution.created_at.asc())
                 .limit(10)
@@ -455,6 +563,7 @@ def execute_project_simulation(
                 persisted_request_json = {
                     "_storage": "dedup_ref",
                     "ref_execution_id": dedup_source.id,
+                    "cache_key": cache_key,
                     "input_digest": result.input_digest,
                 }
             else:
@@ -638,6 +747,9 @@ def replay_project_simulation_execution(
         stored_req = ComputeExecutionRequest.model_validate(raw_req)
     except (ValidationError, ValueError, RelationshipContractError, SimEngineError, QuantitySemanticError) as exc:
         raise HTTPException(status_code=422, detail=f"Stored execution request is invalid: {exc}") from exc
+
+    # Enforce current server-side sync resource caps on /replay as well (NEW-09)
+    _validate_sync_limits(stored_req.limits)
 
     replayed = _RUNTIME.execute(stored_req)
 

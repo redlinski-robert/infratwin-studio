@@ -818,7 +818,7 @@ def test_pg17_write_model_renames_swaps_and_neo4j_monotonic_projection_e2e(
     assert graph_after_stale.json()["projected_revision"] == 3
     assert [e["id"] for e in graph_after_stale.json()["edges"]] == ["r1"]
 
-    # 5. Live Neo4j empty TrustBoundary projection (0 members) must succeed cleanly
+    # 5. Live Neo4j empty TrustBoundary projection (0 members) + NEW-04 write-locked stale guard & zero _lock residue
     empty_tb = SimpleNamespace(
         id="tb-empty-1",
         code="TB-EMPTY",
@@ -827,11 +827,19 @@ def test_pg17_write_model_renames_swaps_and_neo4j_monotonic_projection_e2e(
         member_component_ids=[],
     )
     assert project_security(neo4j_drv, twin_id, [empty_tb], [], [], revision=3) is True
+    assert project_security(neo4j_drv, twin_id, [], [], [], revision=1) is False
     tb_cnt_recs, _, _ = neo4j_drv.execute_query(
         "MATCH (tb:TrustBoundary {twin_id: $twin, boundary_id: 'tb-empty-1'}) RETURN count(tb) AS cnt",
         twin=twin_id,
     )
     assert int(tb_cnt_recs[0]["cnt"]) == 1
+    lock_recs, _, _ = neo4j_drv.execute_query(
+        "MATCH (p:TwinProjection {twin_id: $twin}) RETURN p._lock AS lock_val, p.revision AS rev",
+        twin=twin_id,
+    )
+    assert len(lock_recs) == 1
+    assert lock_recs[0]["lock_val"] is None
+    assert int(lock_recs[0]["rev"]) == 3
 
     # Cleanup
     api_client.delete(f"/api/v1/projects/{project_id}")

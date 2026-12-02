@@ -129,8 +129,8 @@ class FailoverContract(SemanticStrictModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
-    primary_uid: str = Field(min_length=1, max_length=64)
-    standby_uid: str = Field(min_length=1, max_length=64)
+    primary_uid: str = Field(min_length=1, max_length=80)
+    standby_uid: str = Field(min_length=1, max_length=80)
     failover_mode: Literal["automatic", "manual"] | None = None
     allow_manual_failover: bool = False
     failover_mechanism_works: bool | None = True
@@ -203,7 +203,7 @@ class DependencyGroupSpec(SemanticStrictModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     group_id: SemanticId
-    consumer_uid: str = Field(min_length=1, max_length=64)
+    consumer_uid: str = Field(min_length=1, max_length=80)
     operator: DependencyOperator
     member_uids: tuple[str, ...] = Field(min_length=1)
     pattern: ResiliencePattern | None = None

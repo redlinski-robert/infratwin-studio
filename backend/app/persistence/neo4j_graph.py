@@ -430,15 +430,31 @@ def project_security(
     sync_marker = uuid4().hex
 
     def txfn(tx) -> bool:
-        if revision is not None:
+        has_security_rows = bool(boundaries or findings or controls)
+        if revision is not None or has_security_rows:
+            # Acquire exclusive Neo4j write-lock on TwinProjection before checking revision or mutating security nodes (NEW-04).
             rev_res = tx.run(
-                "OPTIONAL MATCH (p:TwinProjection {twin_id: $twin}) RETURN p.revision AS prev_rev",
+                "MERGE (p:TwinProjection {twin_id: $twin}) "
+                "SET p._lock = $sync_marker "
+                "RETURN p.revision AS prev_rev",
                 twin=twin_id,
+                sync_marker=sync_marker,
             )
             rev_rec = rev_res.single() if hasattr(rev_res, "single") else None
             prev_rev = rev_rec["prev_rev"] if rev_rec is not None else None
-            if prev_rev is not None and int(prev_rev) > int(revision):
+            if revision is not None and prev_rev is not None and int(prev_rev) > int(revision):
+                tx.run(
+                    "MATCH (p:TwinProjection {twin_id: $twin}) REMOVE p._lock",
+                    twin=twin_id,
+                ).consume()
                 return False
+        else:
+            # Deletion cleanup path (revision=None, empty lists): lock only if TwinProjection still exists (no orphan creation).
+            tx.run(
+                "MATCH (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker",
+                twin=twin_id,
+                sync_marker=sync_marker,
+            ).consume()
         b_rows = [
             {
                 "id": b.id,
@@ -609,6 +625,10 @@ def project_security(
             ).consume()
         else:
             tx.run("MATCH (n:SecurityControl {twin_id: $twin}) DETACH DELETE n", twin=twin_id).consume()
+        tx.run(
+            "MATCH (p:TwinProjection {twin_id: $twin}) REMOVE p._lock",
+            twin=twin_id,
+        ).consume()
         return True
 
     with drv.session() as session:
@@ -616,13 +636,19 @@ def project_security(
         return True if result is None else bool(result)
 
 
-def project_security_safe(twin_id: str, boundaries: list, findings: list, controls: list) -> bool:
+def project_security_safe(
+    twin_id: str,
+    boundaries: list,
+    findings: list,
+    controls: list,
+    *,
+    revision: int | None = None,
+) -> bool:
     """Safe wrapper that projects security nodes only when NEO4J_PASSWORD is configured."""
     if not os.environ.get("NEO4J_PASSWORD"):
         return False
     try:
         drv = get_shared_driver()
-        project_security(drv, twin_id, boundaries, findings, controls)
-        return True
+        return bool(project_security(drv, twin_id, boundaries, findings, controls, revision=revision))
     except Exception:
         return False

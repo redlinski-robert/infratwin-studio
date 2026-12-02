@@ -1432,7 +1432,7 @@ def test_rev05_rev06_rev13_limits_tracemalloc_preflight_db_release_and_dedup(cli
 
     def _advancing_mono() -> float:
         ticks["n"] += 1
-        return orig_mono() + (100.0 if ticks["n"] > 1 else 0.0)
+        return orig_mono() + (ticks["n"] * 100.0)
 
     monkeypatch.setattr(runtime_mod.time, "monotonic", _advancing_mono)
     wt_res = rt.execute(
@@ -1722,3 +1722,369 @@ def test_rev11_rev12_rev16_rev17_rev20_world_copy_metric_envelope_policies_and_v
     assert v1 is v2
     assert _build_cached_validator.cache_info().currsize == 1
     assert _build_cached_field_validator.cache_info().currsize == 0
+
+
+@pytest.mark.regression
+def test_new01_rule_fingerprint_cyclic_gc_no_deadlock_and_type_parity():
+    """NEW-01 (P0) & REV-15: lock-free weakref eviction never deadlocks under cyclic GC; 9/9 types stay distinct."""
+    import gc
+    import threading
+    from app.domain.sim_engine.rule_ir import (
+        _RULE_FP_BY_ID,
+        canonical_typed_sha256,
+        compute_rule_fingerprint,
+    )
+
+    # 1. Verify all 9 canonical types produce strictly distinct digests
+    nine_values: list[Any] = [
+        Decimal("10"),
+        Decimal("10.0"),
+        "10",
+        10,
+        True,
+        1,
+        10.0,
+        AvailabilityState.OPERATIONAL,
+        ["Decimal", "10"],
+    ]
+    digests = [canonical_typed_sha256(v) for v in nine_values]
+    assert len(set(digests)) == len(nine_values), "Expected 9/9 distinct type-preserving digests"
+
+    # Nested dict key-order invariance & set order invariance
+    assert canonical_typed_sha256({"b": 1, "a": {"y": 2, "x": 3}}) == canonical_typed_sha256(
+        {"a": {"x": 3, "y": 2}, "b": 1}
+    )
+    assert canonical_typed_sha256({1, 2, 3}) == canonical_typed_sha256({3, 1, 2})
+
+    # 2. Deterministic cyclic-GC stress test (would deadlock CPython 3.12 with non-reentrant _RULE_FP_LOCK)
+    clear_rule_ir_cache()
+    assert len(_RULE_FP_BY_ID) == 0
+    errors: list[BaseException] = []
+    old_thresh = gc.get_threshold()
+
+    def _stress_worker(worker_id: int) -> None:
+        try:
+            for i in range(80):
+                rule = TransitionRule(
+                    rule_id=f"gc-stress-{worker_id}-{i}",
+                    version="1.0.0",
+                    name="GC Stress",
+                    trigger_event_types=("tick",),
+                    direct_effects=(SetPropertyEffect(property_key="v", expression=LiteralScalarExpr(value=i)),),
+                )
+                # Build reference cycle referencing rule so cyclic GC (not refcount=0) frees it and fires _evict
+                cycle: list[Any] = [rule]
+                cycle.append(cycle)
+                fp = compute_rule_fingerprint(rule)
+                assert len(fp) == 64
+                del rule, cycle
+                if i % 4 == 0:
+                    gc.collect()
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    gc.set_threshold(1, 1, 1)
+    try:
+        threads = [threading.Thread(target=_stress_worker, args=(tid,), daemon=True) for tid in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15.0)
+            assert not t.is_alive(), "Deadlock detected in compute_rule_fingerprint under cyclic GC!"
+    finally:
+        gc.set_threshold(*old_thresh)
+        gc.collect()
+
+    assert not errors, f"Worker error during GC stress: {errors}"
+
+    # Trigger eviction drain via a fresh rule, then verify clear_rule_ir_cache() resets _RULE_FP_BY_ID (REV-15)
+    probe = TransitionRule(
+        rule_id="gc-probe",
+        version="1.0.0",
+        name="Probe",
+        trigger_event_types=("tick",),
+        direct_effects=(SetPropertyEffect(property_key="ok", expression=LiteralScalarExpr(value=1)),),
+    )
+    assert len(compute_rule_fingerprint(probe)) == 64
+    assert len(_RULE_FP_BY_ID) >= 1
+    clear_rule_ir_cache()
+    assert len(_RULE_FP_BY_ID) == 0
+
+
+@pytest.mark.regression
+def test_new02_new03_new05_new06_new07_new09_new10_remediation_regressions(client, monkeypatch):
+    """Regressions for NEW-02, NEW-03, NEW-05, NEW-06, NEW-07, NEW-09, and NEW-10."""
+    from types import MappingProxyType
+    from app.api.v1 import simulations as sim_routes
+    from app.domain.sim_engine.ast_dsl import EvaluationContext
+    from app.domain.sim_engine.resilience import (
+        DependencyGroupSpec,
+        DependencyOperator,
+        FailoverContract,
+        FailureDomainKind,
+        FailureDomainSpec,
+    )
+    from app.domain.sim_engine.rules import ConditionalEffect, RuleApplicability, SecondaryEventTemplate
+    from app.persistence.models import SimulationExecution
+    from sqlalchemy import select
+
+    # --- NEW-05: compute_result_digest distinguishes delta applied_at_ms timestamps ---
+    rt = SimulationRuntime()
+    w_ts = SimulationWorldState.from_components([_snap("a")])
+    r_set = TransitionRule(
+        rule_id="set-ts",
+        version="1.0.0",
+        name="Set prop",
+        trigger_event_types=("apply",),
+        direct_effects=(SetPropertyEffect(property_key="p", expression=LiteralScalarExpr(value=42)),),
+    )
+    ev_t100 = (
+        SimulationEvent(event_type="apply", target_component_uid="a", occurred_at_ms=Decimal("100")),
+        SimulationEvent(event_type="noop", target_component_uid="a", occurred_at_ms=Decimal("500")),
+    )
+    ev_t200 = (
+        SimulationEvent(event_type="apply", target_component_uid="a", occurred_at_ms=Decimal("200")),
+        SimulationEvent(event_type="noop", target_component_uid="a", occurred_at_ms=Decimal("500")),
+    )
+    res_t100 = rt.execute(
+        ComputeExecutionRequest(mode="discrete_events", world=w_ts, transition_rules=(r_set,), initial_events=ev_t100)
+    )
+    res_t200 = rt.execute(
+        ComputeExecutionRequest(mode="discrete_events", world=w_ts, transition_rules=(r_set,), initial_events=ev_t200)
+    )
+    assert res_t100.result_digest != res_t200.result_digest
+
+    # --- NEW-06: EvaluationContext with read-only cached views supports JSON, model_dump, and deepcopy ---
+    w_ctx = SimulationWorldState.from_components(
+        [_snap("a"), _snap("b")],
+        relationships=[
+            RelationshipSnapshot(
+                relationship_id="e1",
+                source_uid="a",
+                target_uid="b",
+                type_key="REQUIRES",
+                properties={"nested": {"k": "v"}, "tags": ["x"]},
+            )
+        ],
+    )
+    ctx = w_ctx.build_eval_context("a")
+    with pytest.raises(TypeError):
+        ctx.outgoing_relationships[0]["type_key"] = "TAMPERED"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        ctx.outgoing_relationships[0]["properties"]["nested"]["k"] = "TAMPERED"
+    dumped_ctx = ctx.model_dump(mode="json")
+    assert dumped_ctx["outgoing_relationships"][0]["type_key"] == "REQUIRES"
+    assert json.loads(ctx.model_dump_json())["outgoing_relationships"][0]["properties"]["nested"]["k"] == "v"
+    assert json.loads(json.dumps(ctx.outgoing_relationships))[0]["target_uid"] == "b"
+    deep_ctx = copy.deepcopy(ctx)
+    deep_ctx.outgoing_relationships[0]["type_key"] = "MUTATED_COPY"  # type: ignore[index]
+    assert ctx.outgoing_relationships[0]["type_key"] == "REQUIRES"
+
+    # Even manually constructed EvaluationContext with MappingProxyType serializes & deep-copies cleanly
+    proxy_ctx = EvaluationContext(
+        component_state=_snap("a").state,
+        active_relationship=MappingProxyType({"type_key": "REQUIRES", "nested": MappingProxyType({"x": 1})}),
+        outgoing_relationships=(MappingProxyType({"id": "e1"}),),
+    )
+    assert proxy_ctx.model_dump(mode="json")["active_relationship"]["nested"]["x"] == 1
+    assert json.loads(proxy_ctx.model_dump_json())["outgoing_relationships"][0]["id"] == "e1"
+    assert copy.deepcopy(proxy_ctx).active_relationship["type_key"] == "REQUIRES"  # type: ignore[index]
+
+    # --- Setup project, twin, snapshot with 75-char Node.ids (>36 and >64, <=80) ---
+    long_db = "db-" + ("d" * 72)  # 75 chars
+    long_api = "api-" + ("a" * 71)  # 75 chars
+    long_web = "web-" + ("w" * 71)  # 75 chars
+    assert len(long_db) == 75 and len(long_api) == 75 and len(long_web) == 75
+
+    p = client.post("/api/v1/projects", json={"name": "NewFindingsProj"}).json()
+    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
+    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "LongIdTwin"}).json()
+    assert (
+        client.put(
+            f"/api/v1/twins/{t['id']}/model",
+            json={
+                "schema_version": "0.1",
+                "expected_revision": 0,
+                "components": [
+                    {"id": long_web, "name": "Web75", "type_key": "nginx", "type_version": 1, "properties": {}},
+                    {"id": long_api, "name": "Api75", "type_key": "fastapi", "type_version": 1, "properties": {}},
+                    {"id": long_db, "name": "Db75", "type_key": "postgresql", "type_version": 1, "properties": {}},
+                ],
+                "relationships": [
+                    {"id": "r-wa", "source": long_web, "target": long_api, "type_key": "ROUTES_TO", "properties": {}},
+                    {"id": "r-ad", "source": long_api, "target": long_db, "type_key": "REQUIRES", "properties": {}},
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    snap_id = client.post(f"/api/v1/twins/{t['id']}/snapshots", json={"name": "snap-75"}).json()["id"]
+
+    # --- NEW-02 & NEW-07: explicit_domains + dependency_groups + failover_contracts with 75-char Node.id ---
+    dom_payload = FailureDomainSpec(
+        domain_id="fd.rack.01",
+        name="Shared Rack",
+        kind=FailureDomainKind.RACK,
+        member_component_uids=(long_db, long_api),
+    ).model_dump(mode="json")
+    dep_payload = DependencyGroupSpec(
+        group_id="dg.web",
+        consumer_uid=long_web,
+        operator=DependencyOperator.ALL,
+        member_uids=(long_api,),
+    ).model_dump(mode="json")
+    fo_payload = FailoverContract(
+        primary_uid=long_api,
+        standby_uid=long_web,
+        failover_mechanism_works=False,
+    ).model_dump(mode="json")
+
+    for src_field in ({"twin_id": t["id"]}, {"snapshot_id": snap_id}):
+        dom_res = client.post(
+            f"/api/v1/projects/{p['id']}/simulations/execute",
+            json={
+                **src_field,
+                "mode": "propagation",
+                "initial_trigger_uids": [long_db],
+                "explicit_domains": [dom_payload],
+                "dependency_groups": [dep_payload],
+                "failover_contracts": [fo_payload],
+            },
+        )
+        assert dom_res.status_code == 201, dom_res.text
+        dom_body = dom_res.json()
+        assert dom_body["status"] == "COMPLETED"
+        assert len(dom_body["affected_component_uids"]) >= 2
+
+    # --- NEW-07: transition_rules & initial_events with 75-char Node.ids remap & fire properly ---
+    rule_long = TransitionRule(
+        rule_id="rule-long-75",
+        version="1.0.0",
+        name="Long UID rule",
+        trigger_event_types=("trigger_long",),
+        applicability=RuleApplicability(component_uids=(long_db,)),
+        direct_effects=(
+            SetPropertyEffect(
+                property_key="hit_direct",
+                expression=LiteralScalarExpr(value=True),
+                target_component_uid=long_api,
+            ),
+        ),
+        conditional_effects=(
+            ConditionalEffect(
+                condition=ConstCondition(value=TriState.TRUE),
+                effects=(
+                    SetPropertyEffect(
+                        property_key="hit_cond",
+                        expression=LiteralScalarExpr(value=1),
+                        target_component_uid=long_web,
+                    ),
+                ),
+            ),
+        ),
+        secondary_events=(
+            SecondaryEventTemplate(
+                event_type="followup_long",
+                target_mode="explicit",
+                target_component_uid=long_web,
+            ),
+        ),
+    )
+    ev_long = SimulationEvent(
+        event_type="trigger_long",
+        target_component_uid=long_db,
+        source_component_uid=long_api,
+        occurred_at_ms=Decimal("0"),
+    )
+    ev_exec = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={
+            "twin_id": t["id"],
+            "mode": "discrete_events",
+            "transition_rules": [rule_long.model_dump(mode="json")],
+            "initial_events": [ev_long.model_dump(mode="json")],
+        },
+    )
+    assert ev_exec.status_code == 201, ev_exec.text
+    ev_body = ev_exec.json()
+    assert ev_body["status"] == "COMPLETED"
+    assert ev_body["deltas_count"] == 2
+    assert len(ev_body["affected_component_uids"]) == 2
+
+    # Verify default event_id was recomputed to canonical UID (not raw 75-char Node.id)
+    with SessionLocal() as db:
+        ev_row = db.scalar(select(SimulationExecution).where(SimulationExecution.id == ev_body["execution_id"]))
+        assert ev_row is not None
+        persisted_ev = ev_row.request_json["initial_events"][0]
+        assert len(persisted_ev["target_component_uid"]) <= 36
+        assert persisted_ev["event_id"] != ev_long.event_id
+
+    # --- NEW-03: dedup_ref keyed by (project_id, cache_key) preserves differing ResourceLimits on /replay ---
+    run_lim50 = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={
+            "twin_id": t["id"],
+            "mode": "propagation",
+            "initial_trigger_uids": [long_db],
+            "limits": {"max_steps": 50},
+        },
+    )
+    assert run_lim50.status_code == 201, run_lim50.text
+    assert run_lim50.json()["status"] == "COMPLETED"
+
+    run_lim1 = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={
+            "twin_id": t["id"],
+            "mode": "propagation",
+            "initial_trigger_uids": [long_db],
+            "limits": {"max_steps": 1},
+        },
+    )
+    assert run_lim1.status_code == 201, run_lim1.text
+    lim1_body = run_lim1.json()
+    assert lim1_body["status"] == "PARTIAL_LIMIT_EXCEEDED"
+    assert lim1_body["cache_key"] != run_lim50.json()["cache_key"]
+
+    replay_lim1 = client.post(f"/api/v1/projects/{p['id']}/simulations/executions/{lim1_body['execution_id']}/replay")
+    assert replay_lim1.status_code == 200, replay_lim1.text
+    assert replay_lim1.json()["reproducible"] is True
+    assert replay_lim1.json()["result"]["status"] == "PARTIAL_LIMIT_EXCEEDED"
+
+    # Identical repeat of max_steps=1 DOES deduplicate via dedup_ref and replays reproducibly
+    run_lim1_dup = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={
+            "twin_id": t["id"],
+            "mode": "propagation",
+            "initial_trigger_uids": [long_db],
+            "limits": {"max_steps": 1},
+        },
+    )
+    assert run_lim1_dup.status_code == 201
+    dup_id = run_lim1_dup.json()["execution_id"]
+    with SessionLocal() as db:
+        dup_row = db.scalar(select(SimulationExecution).where(SimulationExecution.id == dup_id))
+        assert dup_row is not None
+        assert dup_row.request_json.get("_storage") == "dedup_ref"
+        assert dup_row.request_json.get("ref_execution_id") == lim1_body["execution_id"]
+    replay_dup = client.post(f"/api/v1/projects/{p['id']}/simulations/executions/{dup_id}/replay")
+    assert replay_dup.status_code == 200 and replay_dup.json()["reproducible"] is True
+
+    # --- NEW-09: /replay enforces current server-side sync caps ---
+    monkeypatch.setenv("INFRATWIN_SIM_SYNC_MAX_STEPS", "10")
+    replay_capped = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/executions/{run_lim50.json()['execution_id']}/replay"
+    )
+    assert replay_capped.status_code == 422
+    assert "max_steps" in replay_capped.json()["detail"]
+    monkeypatch.delenv("INFRATWIN_SIM_SYNC_MAX_STEPS", raising=False)
+
+    # --- NEW-10: read_model ValidationError / ValueError inside twin execute converts cleanly to 422 ---
+    monkeypatch.setattr(sim_routes, "read_model", lambda _db, _tid: (_ for _ in ()).throw(ValueError("corrupt row")))
+    corrupt_res = client.post(
+        f"/api/v1/projects/{p['id']}/simulations/execute",
+        json={"twin_id": t["id"], "mode": "propagation"},
+    )
+    assert corrupt_res.status_code == 422
+    assert "corrupt row" in corrupt_res.json()["detail"]

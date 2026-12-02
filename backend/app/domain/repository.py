@@ -9,7 +9,7 @@ from app.domain.identity import (
     refresh_project_shared_flags,
 )
 from app.domain.schemas import Model
-from app.domain.validation import validate_model
+from app.domain.validation import json_values_strictly_equal, validate_model
 from app.persistence.models import Component, Outbox, Relationship, Twin
 
 _DELETE_BATCH_SIZE = 500
@@ -284,7 +284,7 @@ def write_model(
         if old_comp.parent_id != n.parent_id:
             old_comp.parent_id = n.parent_id
             updated_any_comp = True
-        if old_comp.properties != n.properties:
+        if not json_values_strictly_equal(old_comp.properties, n.properties):
             old_comp.properties = dict(n.properties)
             updated_any_comp = True
         if old_comp.layout != layout_dict:
@@ -313,7 +313,7 @@ def write_model(
         else:
             if old_rel.relationship_uid != rel_uid:
                 old_rel.relationship_uid = rel_uid
-            if old_rel.properties != e.properties:
+            if not json_values_strictly_equal(old_rel.properties, e.properties):
                 old_rel.properties = dict(e.properties)
 
     if new_rel_objs:

@@ -199,8 +199,10 @@ class RequestBodySizeLimitMiddleware:
             return
 
         max_bytes = get_max_request_body_bytes()
+        has_transfer_encoding = False
         for raw_name, raw_val in scope.get("headers") or ():
-            if raw_name.lower() == b"content-length":
+            lname = raw_name.lower()
+            if lname == b"content-length":
                 try:
                     if int(raw_val.decode("latin-1").strip()) > max_bytes:
                         resp = JSONResponse(
@@ -211,7 +213,48 @@ class RequestBodySizeLimitMiddleware:
                         return
                 except ValueError:
                     pass
-                break
+            elif lname == b"transfer-encoding":
+                if raw_val.strip():
+                    has_transfer_encoding = True
+
+        # Enforce body size limit on chunked / Transfer-Encoding requests even for GET/DELETE or routes that never read body (NEW-08).
+        if has_transfer_encoding:
+            buffered_chunks: list[bytes] = []
+            received_bytes = 0
+            while True:
+                message = await receive()
+                msg_type = message.get("type")
+                if msg_type == "http.disconnect":
+                    break
+                if msg_type == "http.request":
+                    chunk = message.get("body", b"")
+                    if chunk:
+                        received_bytes += len(chunk)
+                        if received_bytes > max_bytes:
+                            resp = JSONResponse(
+                                status_code=413,
+                                content={
+                                    "detail": f"Request payload exceeds maximum allowed size ({max_bytes} bytes)."
+                                },
+                            )
+                            await resp(scope, receive, send)
+                            return
+                        buffered_chunks.append(chunk)
+                    if not message.get("more_body", False):
+                        break
+
+            buffered_body = b"".join(buffered_chunks)
+            body_sent = False
+
+            async def replay_receive():
+                nonlocal body_sent
+                if not body_sent:
+                    body_sent = True
+                    return {"type": "http.request", "body": buffered_body, "more_body": False}
+                return await receive()
+
+            await self.app(scope, replay_receive, send)
+            return
 
         received_bytes = 0
         response_started = False

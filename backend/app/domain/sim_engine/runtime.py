@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
-import json
 import os
 import sys
 import threading
@@ -73,7 +72,7 @@ from app.domain.sim_engine.propagation import (
     PropagationEngine,
     TerminationStatus,
 )
-from app.domain.sim_engine.rule_ir import _canonical_typed_encode
+from app.domain.sim_engine.rule_ir import _append_canonical_typed
 from app.domain.sim_engine.rules import TransitionRule
 
 _HUNDRED = Decimal("100")
@@ -403,77 +402,108 @@ def compute_result_digest(
     error_detail: str | None = None,
     final_sim_time_ms: Decimal | None = None,
 ) -> str:
-    """Compute a deterministic, type-preserving SHA-256 digest over complete simulation outcomes (REV-09)."""
-    payload: dict[str, Any] = {
-        "mode": mode,
-        "status": status,
-        "termination_status": termination_status.value if termination_status is not None else None,
-        "completeness_status": completeness_status,
-        "limit_reason": limit_reason,
-        "error_detail": error_detail,
-        "steps_executed": steps_executed,
-        "events_processed": events_processed,
-        "final_sim_time_ms": str(final_sim_time_ms) if final_sim_time_ms is not None else None,
-        "affected_component_uids": list(affected_component_uids),
-        "final_component_states": {
-            uid: final_component_states[uid].model_dump(mode="json")
-            for uid in sorted(final_component_states.keys())
-        },
-        "final_component_properties": (
-            {
-                uid: _canonical_typed_encode(final_component_properties[uid])
-                for uid in sorted(final_component_properties.keys())
-            }
-            if final_component_properties is not None
-            else None
+    """Compute a deterministic, type-preserving SHA-256 digest over complete simulation outcomes (REV-09/NEW-05)."""
+    parts: list[str] = []
+    append = parts.append
+
+    term_val = termination_status.value if termination_status is not None else None
+    sim_time_s = str(final_sim_time_ms) if final_sim_time_ms is not None else None
+    _append_canonical_typed(
+        append,
+        (
+            "result_digest_v2",
+            mode,
+            status,
+            term_val,
+            completeness_status,
+            limit_reason,
+            error_detail,
+            steps_executed,
+            events_processed,
+            sim_time_s,
+            tuple(affected_component_uids),
         ),
-        "final_component_quantities": (
-            {
-                uid: {
-                    qk: (
-                        qv.model_dump(mode="json")
-                        if hasattr(qv, "model_dump")
-                        else _canonical_typed_encode(qv)
-                    )
-                    for qk, qv in sorted(final_component_quantities[uid].items())
-                }
-                for uid in sorted(final_component_quantities.keys())
-            }
-            if final_component_quantities is not None
-            else None
-        ),
-        "deltas": [
-            _canonical_typed_encode(
-                {
-                    "component_uid": getattr(d, "component_uid", None),
-                    "target_kind": getattr(d, "target_kind", None),
-                    "target_name": getattr(d, "target_name", None),
-                    "before_value": getattr(d, "before_value", None),
-                    "after_value": getattr(d, "after_value", None),
-                    "was_changed": getattr(d, "was_changed", None),
-                    "rule_id": getattr(d, "rule_id", None),
-                    "occurred_at_ms": getattr(d, "occurred_at_ms", None),
-                }
-            )
-            for d in deltas
-        ],
-        "conflicts": [
-            _canonical_typed_encode(
-                c.model_dump(mode="python") if hasattr(c, "model_dump") else c
-            )
-            for c in conflicts
-        ],
-        "metrics": {
-            k: {
-                "presence": metrics[k].presence.value,
-                "value": str(metrics[k].value) if metrics[k].value is not None else None,
-                "unit": metrics[k].unit,
-            }
-            for k in sorted(metrics.keys())
-        },
-    }
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    )
+
+    # Fast specialized encoding for 9-dim ComponentState (avoids model_dump and per-field reflection)
+    append(f"CS{len(final_component_states)}:")
+    for uid in sorted(final_component_states.keys()):
+        st = final_component_states[uid]
+        caps = st.capabilities.statuses
+        if caps:
+            cap_str = ",".join(f"{len(ck)}:{ck}={caps[ck].value}" for ck in sorted(caps))
+        else:
+            cap_str = ""
+        append(
+            f"{len(uid)}:{uid}|{len(st.type_key)}:{st.type_key}|"
+            f"{st.availability.value}|{st.confidentiality.value}|{st.integrity.value}|"
+            f"{st.execution.value}|{st.security.value}|{st.connectivity.value}|"
+            f"{st.data.value}|{st.replication.value}|{st.recovery.value}|"
+            f"{len(cap_str)}:{cap_str};"
+        )
+    append(";")
+
+    if final_component_properties is None:
+        append("CPN;")
+    else:
+        append(f"CP{len(final_component_properties)}:")
+        for uid in sorted(final_component_properties.keys()):
+            props = final_component_properties[uid]
+            if not props:
+                append(f"{len(uid)}:{uid}=M0;")
+                continue
+            append(f"{len(uid)}:{uid}=")
+            _append_canonical_typed(append, props)
+        append(";")
+
+    if final_component_quantities is None:
+        append("CQN;")
+    else:
+        append(f"CQ{len(final_component_quantities)}:")
+        for uid in sorted(final_component_quantities.keys()):
+            qtys = final_component_quantities[uid]
+            if not qtys:
+                append(f"{len(uid)}:{uid}=M0;")
+                continue
+            append(f"{len(uid)}:{uid}=")
+            _append_canonical_typed(append, qtys)
+        append(";")
+
+    append(f"DL{len(deltas)}:")
+    for d in deltas:
+        d_uid = getattr(d, "component_uid", None)
+        d_kind = getattr(d, "target_kind", None)
+        d_name = getattr(d, "target_name", None)
+        d_rule = getattr(d, "rule_id", None)
+        d_ams = getattr(d, "applied_at_ms", None)
+        d_wc = getattr(d, "was_changed", None)
+        ams_tok = "N" if d_ams is None else f"D{len(str(d_ams))}:{d_ams}"
+        wc_tok = "1" if d_wc is True else ("0" if d_wc is False else "N")
+        uid_tok = "N" if d_uid is None else f"{len(d_uid)}:{d_uid}"
+        name_tok = "N" if d_name is None else f"{len(d_name)}:{d_name}"
+        rule_tok = "N" if d_rule is None else f"{len(d_rule)}:{d_rule}"
+        append(f"{uid_tok}|{d_kind}|{name_tok}|{wc_tok}|{rule_tok}|{ams_tok}|")
+        _append_canonical_typed(append, getattr(d, "before_value", None))
+        _append_canonical_typed(append, getattr(d, "after_value", None))
+        append(";")
+    append(";")
+
+    if not conflicts:
+        append("CF0;")
+    else:
+        append(f"CF{len(conflicts)}:")
+        for c in conflicts:
+            _append_canonical_typed(append, c)
+        append(";")
+
+    append(f"MT{len(metrics)}:")
+    for k in sorted(metrics.keys()):
+        env = metrics[k]
+        val_s = "N" if env.value is None else f"{len(str(env.value))}:{env.value}"
+        unit_s = "N" if env.unit is None else f"{len(env.unit)}:{env.unit}"
+        append(f"{len(k)}:{k}|{env.presence.value}|{val_s}|{unit_s};")
+    append(";")
+    return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
 
 def _truncate_reason(text: str | None, max_len: int = 300) -> str | None:

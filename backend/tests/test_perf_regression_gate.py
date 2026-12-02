@@ -504,6 +504,50 @@ def test_perf_gate_sql_query_budgets_and_incremental_write_edge_cases(client) ->
         assert by_id_inv["a_node"].parent_id is None and by_id_inv["a_node"].name == "X"
         assert by_id_inv["z_node"].parent_id == "a_node" and by_id_inv["z_node"].name == "X"
 
+        # 6. NEW-10: type-strict property diff (int 1 vs bool True) & validator cache tag invalidation
+        from app.domain.validation import get_cached_schema_validator, json_values_strictly_equal
+        from app.persistence.models import Component
+
+        assert json_values_strictly_equal({"x": 1}, {"x": True}) is False
+        assert json_values_strictly_equal({"x": [0]}, {"x": [False]}) is False
+        assert json_values_strictly_equal({"x": 1, "y": [True]}, {"x": 1, "y": [True]}) is True
+
+        bool_int_m1 = Model(
+            components=[
+                Node(
+                    id="bt1",
+                    name="BoolIntNode",
+                    type_key="physical_server",
+                    type_version=1,
+                    properties={"cpu_cores": 1},
+                    layout=Position(x=0, y=0),
+                )
+            ],
+            relationships=[],
+        )
+        write_model(db, twin, bool_int_m1)
+        db.commit()
+        # Simulate pre-existing bool value in JSON properties where Python dict.__eq__ would treat {True} == {1}
+        comp_row = db.get(Component, (twin.id, "bt1"))
+        assert comp_row is not None
+        comp_row.properties = {"cpu_cores": True}
+        db.commit()
+
+        write_model(db, twin, bool_int_m1)
+        db.commit()
+        reloaded_bt = read_model(db, twin.id).components[0]
+        assert type(reloaded_bt.properties["cpu_cores"]) is int and reloaded_bt.properties["cpu_cores"] == 1
+
+        v_int = get_cached_schema_validator(
+            {"type": "object", "properties": {"x": {"const": 1}}},
+            cache_tag=("comp", "_bool_int_test", 1),
+        )
+        v_bool = get_cached_schema_validator(
+            {"type": "object", "properties": {"x": {"const": True}}},
+            cache_tag=("comp", "_bool_int_test", 1),
+        )
+        assert v_int is not v_bool
+
 
 @pytest.mark.perf_gate
 def test_perf_gate_request_body_limit_413(client, monkeypatch) -> None:
@@ -538,6 +582,32 @@ def test_perf_gate_request_body_limit_413(client, monkeypatch) -> None:
         )
         assert resp.status_code == 413, f"Chunked {ctype} bypassed 413 guard (got {resp.status_code})"
         assert "maximum allowed size" in resp.json()["detail"].lower()
+        assert resp.headers.get("x-content-type-options") == "nosniff"
+
+    # NEW-08: Valid small chunked JSON POST still succeeds with 201
+    small_chunked = client.post(
+        "/api/v1/projects",
+        content=_chunk_gen(json.dumps({"name": "SmallChunkedProj", "description": "ok"}).encode("utf-8")),
+        headers={"Content-Type": "application/json"},
+    )
+    assert small_chunked.status_code == 201, small_chunked.text
+    proj_id = small_chunked.json()["id"]
+
+    # NEW-08: Oversized chunked body on GET, DELETE, and bodyless POST routes (/replay) MUST also return 413 + sec headers
+    for method, url, ctype in (
+        ("GET", "/api/v1/projects", "application/octet-stream"),
+        ("GET", "/api/v1/projects", "application/json"),
+        ("DELETE", f"/api/v1/projects/{proj_id}", "application/octet-stream"),
+        ("POST", f"/api/v1/projects/{proj_id}/simulations/executions/nonexistent/replay", "application/octet-stream"),
+    ):
+        resp_edge = client.request(
+            method,
+            url,
+            content=_chunk_gen(b"Z" * 3000),
+            headers={"Content-Type": ctype},
+        )
+        assert resp_edge.status_code == 413, f"Chunked {method} {url} ({ctype}) returned {resp_edge.status_code}"
+        assert resp_edge.headers.get("x-content-type-options") == "nosniff"
 
 
 @pytest.mark.perf_gate
@@ -596,6 +666,28 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
     applied_stale = neo4j_graph.project(_FakeDriver(), "twin-inc-1", model, project_id="proj-1", revision=5)
     assert applied_stale is False
     assert not any("MERGE (n:Component" in q for q in executed_queries)
+
+    # NEW-04: project_security() MUST acquire write-lock (MERGE + SET p._lock) on TwinProjection & reject stale revisions
+    executed_queries.clear()
+    sec_stale = neo4j_graph.project_security(_FakeDriver(), "twin-inc-1", [], [], [], revision=5)
+    assert sec_stale is False
+    assert any("MERGE (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker" in q for q in executed_queries)
+    assert any("REMOVE p._lock" in q for q in executed_queries)
+    assert not any("TrustBoundary" in q for q in executed_queries)
+
+    executed_queries.clear()
+    fake_prev_rev["value"] = 6
+    sec_ok = neo4j_graph.project_security(_FakeDriver(), "twin-inc-1", [], [], [], revision=6)
+    assert sec_ok is True
+    assert any("MERGE (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker" in q for q in executed_queries)
+    assert any("REMOVE p._lock" in q for q in executed_queries)
+
+    # Deletion cleanup path (revision=None, empty security lists) uses MATCH (no orphan TwinProjection MERGE)
+    executed_queries.clear()
+    sec_del = neo4j_graph.project_security(_FakeDriver(), "twin-inc-1", [], [], [], revision=None)
+    assert sec_del is True
+    assert not any("MERGE (p:TwinProjection" in q for q in executed_queries)
+    assert any("MATCH (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker" in q for q in executed_queries)
     fake_prev_rev["value"] = None
 
     # Verify decoupled graph_worker does not hold PG row locks across Neo4j writes and invalidates _TYPE_META_CACHE on edits
@@ -651,6 +743,59 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
             ct.presentation_scope = orig_scope
             db.commit()
             graph_worker.clear_type_meta_cache()
+
+    # NEW-10: Failed pg_advisory_unlock MUST invalidate pg_lock_conn so session lock never leaks into pool
+    invalidated = {"called": False, "closed": False}
+
+    class _FakePgLockConn:
+        def execution_options(self, **_kw):
+            return self
+
+        def execute(self, stmt, _params=None):
+            if "pg_advisory_unlock" in str(stmt):
+                raise RuntimeError("simulated unlock drop")
+
+            class _Res:
+                def scalar(self):
+                    return True
+
+            return _Res()
+
+        def invalidate(self) -> None:
+            invalidated["called"] = True
+
+        def close(self) -> None:
+            invalidated["closed"] = True
+
+    class _FakePgBind:
+        class dialect:
+            name = "postgresql"
+
+        def connect(self):
+            return _FakePgLockConn()
+
+    class _FakeSessionCtx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def get_bind(self):
+            return _FakePgBind()
+
+        def scalars(self, _stmt):
+            return [twin["id"]]
+
+        def connection(self, **_kw):
+            return None
+
+        def scalar(self, _stmt):
+            return None
+
+    monkeypatch.setattr(graph_worker, "SessionLocal", lambda: _FakeSessionCtx())
+    assert graph_worker.process_one(_FakeDriver()) is False
+    assert invalidated["called"] is True and invalidated["closed"] is True
 
 
 @pytest.mark.perf_gate

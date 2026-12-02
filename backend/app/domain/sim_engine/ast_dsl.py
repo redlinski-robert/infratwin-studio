@@ -12,6 +12,7 @@ Security and correctness guarantees:
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Mapping
@@ -19,7 +20,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol, Union
 
 import yaml
-from pydantic import ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, field_serializer, model_validator
 
 from app.domain.semantics.component_state import (
     ALL_STATE_DIMENSIONS,
@@ -634,6 +635,17 @@ class RelationshipView(Protocol):
     properties: dict[str, Any]
 
 
+def _unfreeze_mapping(obj: Any) -> Any:
+    """Recursively convert read-only Mapping/MappingProxyType views into plain JSON-serializable dicts (NEW-06)."""
+    if isinstance(obj, Mapping):
+        return {k: _unfreeze_mapping(v) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return [_unfreeze_mapping(v) for v in obj]
+    if isinstance(obj, list):
+        return [_unfreeze_mapping(v) for v in obj]
+    return obj
+
+
 class EvaluationContext(SemanticStrictModel):
     """Read-only evaluation context passed to AST evaluators (guarantees zero state mutation)."""
 
@@ -664,6 +676,30 @@ class EvaluationContext(SemanticStrictModel):
     component_type_by_uid: dict[str, str] = Field(default_factory=dict)
 
     context: dict[str, Any] = Field(default_factory=dict)
+
+    @field_serializer("active_relationship")
+    def _serialize_active_relationship(self, value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return _unfreeze_mapping(value)
+
+    @field_serializer("outgoing_relationships", "incoming_relationships")
+    def _serialize_relationship_views(self, value: tuple[Mapping[str, Any], ...]) -> list[dict[str, Any]]:
+        return [_unfreeze_mapping(item) for item in value]
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "EvaluationContext":
+        copied_fields: dict[str, Any] = {}
+        for fname in type(self).model_fields:
+            val = getattr(self, fname)
+            if fname == "active_relationship" and val is not None:
+                copied_fields[fname] = copy.deepcopy(_unfreeze_mapping(val), memo)
+            elif fname in ("outgoing_relationships", "incoming_relationships"):
+                copied_fields[fname] = tuple(copy.deepcopy(_unfreeze_mapping(item), memo) for item in val)
+            else:
+                copied_fields[fname] = copy.deepcopy(val, memo)
+        res = type(self).model_construct(**copied_fields)
+        memo[id(self)] = res
+        return res
 
 
 class ValueEvalResult(SemanticStrictModel):

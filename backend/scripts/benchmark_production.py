@@ -669,6 +669,7 @@ def _run_benchmarks_inner(*, proj_id: str, env_id: str, warm_twin_id: str, quick
     sim_engine = SimulationEngine(max_events=5000)
 
     def _reset_events_caches() -> None:
+        # Clears both _COMPILED_RULE_CACHE and _RULE_FP_BY_ID so cold runs include full fingerprinting (REV-15).
         clear_rule_ir_cache()
         world_ev._cached_index = None
 

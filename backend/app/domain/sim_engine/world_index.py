@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+import copy
 from dataclasses import dataclass, field
 import threading
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Iterable
 
 if TYPE_CHECKING:
@@ -18,13 +18,58 @@ if TYPE_CHECKING:
     from app.domain.sim_engine.resilience import FailureDomainSpec
 
 
+class ReadOnlyDict(dict[str, Any]):
+    """Read-only dict subclass preventing cache poisoning while preserving JSON/Pydantic/deepcopy compatibility (NEW-06)."""
+
+    __slots__ = ()
+
+    def _readonly(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise TypeError("'ReadOnlyDict' object does not support item mutation")
+
+    __setitem__ = _readonly
+    __delitem__ = _readonly
+    pop = _readonly
+    popitem = _readonly
+    clear = _readonly
+    update = _readonly
+    setdefault = _readonly
+    __ior__ = _readonly
+
+    def copy(self) -> dict[str, Any]:
+        return dict(self)
+
+    def __copy__(self) -> dict[str, Any]:
+        return dict(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, Any]:
+        return {copy.deepcopy(k, memo): copy.deepcopy(v, memo) for k, v in self.items()}
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (dict, (dict(self),))
+
+
 def _freeze_read_only(obj: Any) -> Any:
-    """Recursively wrap dicts/lists into read-only MappingProxyType/tuple views to prevent cache poisoning (REV-11)."""
-    if isinstance(obj, dict):
-        return MappingProxyType({k: _freeze_read_only(v) for k, v in obj.items()})
+    """Recursively wrap dicts/lists into read-only ReadOnlyDict/tuple views to prevent cache poisoning (REV-11/NEW-06)."""
+    if isinstance(obj, ReadOnlyDict):
+        return obj
+    if isinstance(obj, Mapping):
+        return ReadOnlyDict({k: _freeze_read_only(v) for k, v in obj.items()})
     if isinstance(obj, list):
         return tuple(_freeze_read_only(v) for v in obj)
     return obj
+
+
+def _build_frozen_rel_eval_dict(rel: RelationshipSnapshot) -> ReadOnlyDict:
+    return ReadOnlyDict(
+        {
+            "id": rel.relationship_id,
+            "relationship_id": rel.relationship_id,
+            "source_uid": rel.source_uid,
+            "target_uid": rel.target_uid,
+            "type_key": rel.type_key,
+            "properties": _freeze_read_only(rel.properties),
+        }
+    )
 
 
 @dataclass(slots=True, frozen=True)
@@ -64,7 +109,7 @@ class PreparedWorldIndex:
         if cached is not None:
             return cached
         rels = self.outgoing_by_uid.get(component_uid, ())
-        built = tuple(_freeze_read_only(r.to_eval_dict()) for r in rels) if rels else ()
+        built = tuple(_build_frozen_rel_eval_dict(r) for r in rels) if rels else ()
         with self._eval_cache_lock:
             existing = self._outgoing_eval_cache.get(component_uid)
             if existing is not None:
@@ -77,7 +122,7 @@ class PreparedWorldIndex:
         if cached is not None:
             return cached
         rels = self.incoming_by_uid.get(component_uid, ())
-        built = tuple(_freeze_read_only(r.to_eval_dict()) for r in rels) if rels else ()
+        built = tuple(_build_frozen_rel_eval_dict(r) for r in rels) if rels else ()
         with self._eval_cache_lock:
             existing = self._incoming_eval_cache.get(component_uid)
             if existing is not None:

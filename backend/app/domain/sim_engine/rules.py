@@ -181,7 +181,7 @@ class SecondaryEventTemplate(SemanticStrictModel):
         "outgoing_neighbors",
         "incoming_neighbors",
     ] = "same_component"
-    target_component_uid: str | None = Field(default=None, min_length=1, max_length=64)
+    target_component_uid: str | None = Field(default=None, min_length=1, max_length=80)
     relationship_types: tuple[str, ...] = Field(default=(), max_length=MAX_COLLECTION_SIZE)
     delay: QuantityValue | None = None
     duration: QuantityValue | None = None

@@ -10,12 +10,14 @@ import hashlib
 import json
 import threading
 import weakref
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Callable, Iterable, Literal
+
+from pydantic import BaseModel
 
 from app.domain.semantics.component_state import CapabilityStatus, StateDimension
 from app.domain.semantics.quantities import QuantityValue
@@ -712,19 +714,32 @@ def _compile_effect(
     raise EffectApplicationError(f"Unsupported StateEffect type: {type(eff).__name__}")
 
 
-# Identity cache for immutable frozen TransitionRule fingerprints with weakref identity guard & safe eviction
+# Identity cache for immutable frozen TransitionRule fingerprints with lock-free GC eviction queue (NEW-01)
 _RULE_FP_BY_ID: dict[int, tuple[weakref.ReferenceType[TransitionRule], str]] = {}
-_RULE_FP_LOCK = threading.Lock()
+_RULE_FP_PENDING_EVICTIONS: deque[tuple[int, weakref.ReferenceType[TransitionRule]]] = deque()
+_RULE_FP_LOCK = threading.RLock()
+_MODEL_FIELD_HEADERS: dict[type[BaseModel], tuple[str, tuple[tuple[str, str], ...]]] = {}
+_MODEL_FIELD_HEADERS_LOCK = threading.Lock()
 
 
 def _make_rule_fp_evict_cb(obj_id: int) -> Callable[[weakref.ReferenceType[TransitionRule]], None]:
     def _evict(dead_ref: weakref.ReferenceType[TransitionRule]) -> None:
-        with _RULE_FP_LOCK:
-            current = _RULE_FP_BY_ID.get(obj_id)
-            if current is not None and current[0] is dead_ref:
-                _RULE_FP_BY_ID.pop(obj_id, None)
+        # Lock-free C deque.append(): NEVER acquire _RULE_FP_LOCK inside a cyclic-GC weakref callback (NEW-01).
+        _RULE_FP_PENDING_EVICTIONS.append((obj_id, dead_ref))
 
     return _evict
+
+
+def _drain_rule_fp_evictions_locked() -> None:
+    """Apply queued weakref evictions while caller holds _RULE_FP_LOCK."""
+    while True:
+        try:
+            dead_obj_id, dead_ref = _RULE_FP_PENDING_EVICTIONS.popleft()
+        except IndexError:
+            break
+        current = _RULE_FP_BY_ID.get(dead_obj_id)
+        if current is not None and current[0] is dead_ref:
+            _RULE_FP_BY_ID.pop(dead_obj_id, None)
 
 
 def _canonical_typed_encode(obj: Any) -> Any:
@@ -745,7 +760,7 @@ def _canonical_typed_encode(obj: Any) -> Any:
         return ["str", obj]
     if isinstance(obj, bytes):
         return ["bytes", obj.hex()]
-    if isinstance(obj, dict):
+    if isinstance(obj, Mapping):
         return [
             "dict",
             [
@@ -764,6 +779,140 @@ def _canonical_typed_encode(obj: Any) -> Any:
     return [type(obj).__qualname__, str(obj)]
 
 
+def _get_model_field_headers(cls: type[BaseModel]) -> tuple[str, tuple[tuple[str, str], ...]]:
+    cached = _MODEL_FIELD_HEADERS.get(cls)
+    if cached is not None:
+        return cached
+    cls_name = cls.__qualname__
+    sorted_names = sorted(cls.model_fields.keys())
+    header = f"P{len(cls_name)}:{cls_name}:{len(sorted_names)}:"
+    field_headers = tuple((fname, f"{len(fname)}:{fname}=") for fname in sorted_names)
+    entry = (header, field_headers)
+    with _MODEL_FIELD_HEADERS_LOCK:
+        _MODEL_FIELD_HEADERS.setdefault(cls, entry)
+    return entry
+
+
+def _append_canonical_typed(append: Callable[[str], None], obj: Any) -> None:
+    """Append lossless, prefix-free, type-preserving canonical tokens into a string buffer."""
+    if obj is None:
+        append("N;")
+        return
+    t = type(obj)
+    if t is str:
+        append(f"S{len(obj)}:{obj};")
+        return
+    if t is bool:
+        append("B1;" if obj else "B0;")
+        return
+    if t is int:
+        s = str(obj)
+        append(f"I{len(s)}:{s};")
+        return
+    if t is Decimal:
+        s = str(obj)
+        append(f"D{len(s)}:{s};")
+        return
+    if t is float:
+        s = repr(obj)
+        append(f"F{len(s)}:{s};")
+        return
+    if t is tuple:
+        append(f"T{len(obj)}:")
+        for x in obj:
+            _append_canonical_typed(append, x)
+        append(";")
+        return
+    if t is list:
+        append(f"L{len(obj)}:")
+        for x in obj:
+            _append_canonical_typed(append, x)
+        append(";")
+        return
+    if t is dict or isinstance(obj, Mapping):
+        n = len(obj)
+        if n == 0:
+            append("M0;")
+            return
+        append(f"M{n}:")
+        if n == 1:
+            k, v = next(iter(obj.items()))
+            _append_canonical_typed(append, k)
+            _append_canonical_typed(append, v)
+            append(";")
+            return
+        if all(type(k) is str for k in obj):
+            items = sorted(obj.items())
+        else:
+            items = sorted(obj.items(), key=lambda kv: (type(kv[0]).__qualname__, str(kv[0])))
+        for k, v in items:
+            _append_canonical_typed(append, k)
+            _append_canonical_typed(append, v)
+        append(";")
+        return
+    if isinstance(obj, Enum):
+        qn = t.__qualname__
+        append(f"E{len(qn)}:{qn}:")
+        _append_canonical_typed(append, obj.value)
+        append(";")
+        return
+    if isinstance(obj, BaseModel):
+        header, field_headers = _get_model_field_headers(t)
+        append(header)
+        for fname, fhdr in field_headers:
+            append(fhdr)
+            _append_canonical_typed(append, getattr(obj, fname))
+        if obj.model_extra:
+            append("+")
+            _append_canonical_typed(append, obj.model_extra)
+        append(";")
+        return
+    if isinstance(obj, bytes):
+        hx = obj.hex()
+        append(f"Y{len(hx)}:{hx};")
+        return
+    if isinstance(obj, (set, frozenset)):
+        elem_tokens: list[str] = []
+        for x in obj:
+            sub: list[str] = []
+            _append_canonical_typed(sub.append, x)
+            elem_tokens.append("".join(sub))
+        elem_tokens.sort()
+        append(f"U{t.__name__}:{len(elem_tokens)}:")
+        for tok in elem_tokens:
+            append(tok)
+        append(";")
+        return
+    if isinstance(obj, bool):
+        append("B1;" if obj else "B0;")
+        return
+    if isinstance(obj, int):
+        s = str(obj)
+        append(f"I{len(s)}:{s};")
+        return
+    if isinstance(obj, Decimal):
+        s = str(obj)
+        append(f"D{len(s)}:{s};")
+        return
+    if isinstance(obj, float):
+        s = repr(obj)
+        append(f"F{len(s)}:{s};")
+        return
+    if isinstance(obj, str):
+        append(f"S{len(obj)}:{obj};")
+        return
+    qn = t.__qualname__
+    s = str(obj)
+    append(f"O{len(qn)}:{qn}:{len(s)}:{s};")
+
+
+def canonical_typed_sha256(obj: Any) -> str:
+    """Compute a deterministic, type-preserving SHA-256 hex digest with single-pass string buffering."""
+    parts: list[str] = []
+    _append_canonical_typed(parts.append, obj)
+    return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
+
+
 def _bound_synthetic_event_id(raw_id: str) -> str:
     """Keep synthetic evaluation event_id within ProposedSlotWrite.event_id max_length=128."""
     if len(raw_id) <= 128:
@@ -776,19 +925,22 @@ def compute_rule_fingerprint(rule: TransitionRule) -> str:
     """Compute a deterministic, type-preserving SHA-256 fingerprint for selective IR cache invalidation."""
     obj_id = id(rule)
     with _RULE_FP_LOCK:
+        if _RULE_FP_PENDING_EVICTIONS:
+            _drain_rule_fp_evictions_locked()
         entry = _RULE_FP_BY_ID.get(obj_id)
         if entry is not None and entry[0]() is rule:
             return entry[1]
-    typed_payload = _canonical_typed_encode(rule.model_dump(mode="python"))
-    raw = json.dumps(typed_payload, separators=(",", ":"))
-    fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    fp = canonical_typed_sha256(rule)
     try:
         ref = weakref.ref(rule, _make_rule_fp_evict_cb(obj_id))
+        pair = (ref, fp)
         with _RULE_FP_LOCK:
+            if _RULE_FP_PENDING_EVICTIONS:
+                _drain_rule_fp_evictions_locked()
             existing = _RULE_FP_BY_ID.get(obj_id)
             if existing is not None and existing[0]() is rule:
                 return existing[1]
-            _RULE_FP_BY_ID[obj_id] = (ref, fp)
+            _RULE_FP_BY_ID[obj_id] = pair
     except TypeError:
         return fp
     return fp
@@ -801,9 +953,12 @@ _MAX_COMPILED_RULE_CACHE = 2048
 
 
 def clear_rule_ir_cache() -> None:
-    """Clear all cached CompiledRule entries."""
+    """Clear all cached CompiledRule entries and rule fingerprint identity entries (REV-15)."""
     with _COMPILED_RULE_CACHE_LOCK:
         _COMPILED_RULE_CACHE.clear()
+    with _RULE_FP_LOCK:
+        _RULE_FP_BY_ID.clear()
+        _RULE_FP_PENDING_EVICTIONS.clear()
 
 
 def invalidate_rule_ir_cache(rule_id: str) -> int:

@@ -139,7 +139,7 @@ class ProposedSlotWrite(SemanticStrictModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
 
-    component_uid: str = Field(min_length=1, max_length=64)
+    component_uid: str = Field(min_length=1, max_length=80)
     target_kind: EffectTargetKind
     target_name: str = Field(min_length=1, max_length=100)
     new_value: Any

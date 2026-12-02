@@ -175,6 +175,24 @@ _TAGGED_VALIDATOR_CACHE: dict[tuple[Any, ...], tuple[dict, Draft202012Validator]
 _MAX_TAGGED_VALIDATOR_CACHE = 512
 
 
+def json_values_strictly_equal(a: Any, b: Any) -> bool:
+    """Compare JSON-like Python structures with strict bool/int/float type distinction (1 != True, 0 != False) (NEW-10)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        if len(a) != len(b):
+            return False
+        for k, va in a.items():
+            if k not in b or not json_values_strictly_equal(va, b[k]):
+                return False
+        return True
+    if isinstance(a, (list, tuple)):
+        if len(a) != len(b):
+            return False
+        return all(json_values_strictly_equal(xa, xb) for xa, xb in zip(a, b, strict=True))
+    return a == b
+
+
 def get_cached_schema_validator(
     schema: dict,
     *,
@@ -182,13 +200,13 @@ def get_cached_schema_validator(
 ) -> Draft202012Validator:
     """Return a bounded LRU-cached Draft202012Validator for component/relationship schemas (INFRA-378 / REV-20).
 
-    When `cache_tag` (e.g., ('comp', type_key, type_version)) is supplied, verifies dict equality before
+    When `cache_tag` (e.g., ('comp', type_key, type_version)) is supplied, verifies type-strict dict equality before
     avoiding repeated json.dumps(schema, sort_keys=True) calls while still catching in-place edits immediately.
     """
     if cache_tag is not None:
         with _TAGGED_VALIDATOR_LOCK:
             tagged = _TAGGED_VALIDATOR_CACHE.get(cache_tag)
-            if tagged is not None and tagged[0] == schema:
+            if tagged is not None and json_values_strictly_equal(tagged[0], schema):
                 return tagged[1]
     canonical = json.dumps(schema, sort_keys=True, separators=(",", ":"))
     validator = _build_cached_validator(canonical)

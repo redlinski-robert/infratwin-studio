@@ -265,6 +265,10 @@ def process_one(drv) -> bool:
                     pg_lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": pg_lock_key})
             except Exception as unlock_exc:
                 log.debug("Failed releasing PG advisory lock %s: %s", pg_lock_key, unlock_exc)
+                try:
+                    pg_lock_conn.invalidate()
+                except Exception as inv_exc:
+                    log.debug("Failed invalidating PG advisory lock connection %s: %s", pg_lock_key, inv_exc)
             finally:
                 pg_lock_conn.close()
         if in_proc_lock is not None:
