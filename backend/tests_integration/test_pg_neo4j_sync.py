@@ -1,0 +1,710 @@
+"""Real PostgreSQL 17 + Neo4j 5.26 integration tests (INFRA-10 / IT-SYNC-001).
+
+Covers:
+1. Clean Alembic schema recreation from 0001 to 0008 and `alembic check` on PostgreSQL 17.
+2. Outbox -> graph_worker -> Neo4j 5.26 projection lifecycle (IT-SYNC-001):
+   - Model save while worker is paused (409 on /graph, postgresql fallback on /impact).
+   - Worker catch-up without duplicate nodes, /impact switching to source=neo4j.
+   - Transient Neo4j unavailability: PG write stays unblocked, outbox row is preserved,
+     API falls back safely, and replay succeeds once Neo4j recovers.
+   - Stale / out-of-order outbox events never regress Neo4j to an older revision.
+   - Full rebuild replay after Neo4j graph loss restores exact nodes and edges.
+   - Twin deletion removes projected nodes from Neo4j.
+"""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from neo4j import GraphDatabase
+from neo4j.exceptions import ServiceUnavailable
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.engine import make_url
+
+from app.persistence.db import SessionLocal
+from app.persistence.models import Outbox, Twin
+from app.workers.graph_worker import process_one
+
+
+def _sample_components_rev1() -> list[dict]:
+    return [
+        {
+            "id": "vm-01",
+            "name": "App Host VM",
+            "type_key": "virtual_machine",
+            "type_version": 1,
+            "properties": {"cpu_cores": 8, "memory_gb": 32, "storage_gb": 500},
+            "layout": {"x": 80, "y": 100},
+        },
+        {
+            "id": "api-01",
+            "name": "Orders API",
+            "type_key": "fastapi",
+            "type_version": 1,
+            "properties": {"cpu_cores": 2, "memory_gb": 4},
+            "layout": {"x": 360, "y": 100},
+        },
+        {
+            "id": "db-01",
+            "name": "Orders PostgreSQL",
+            "type_key": "postgresql",
+            "type_version": 1,
+            "properties": {"cpu_cores": 4, "memory_gb": 16, "storage_gb": 200},
+            "layout": {"x": 640, "y": 100},
+        },
+    ]
+
+
+def _sample_relationships_rev1() -> list[dict]:
+    return [
+        {
+            "id": "rel-host-api",
+            "source": "api-01",
+            "target": "vm-01",
+            "type_key": "HOSTED_ON",
+            "properties": {},
+        },
+        {
+            "id": "rel-host-db",
+            "source": "db-01",
+            "target": "vm-01",
+            "type_key": "HOSTED_ON",
+            "properties": {},
+        },
+        {
+            "id": "rel-api-db",
+            "source": "api-01",
+            "target": "db-01",
+            "type_key": "REQUIRES",
+            "properties": {"protocol": "TCP", "port": 5432, "failure_impact": "unavailable"},
+        },
+    ]
+
+
+def _create_test_twin(api_client, tracked_twin_ids: list[str], prefix: str) -> tuple[str, str]:
+    suffix = uuid.uuid4().hex[:8]
+    p = api_client.post(
+        "/api/v1/projects",
+        json={"name": f"{prefix}-proj-{suffix}", "description": "PG+Neo4j integration test"},
+    )
+    assert p.status_code == 201, p.text
+    project_id = p.json()["id"]
+
+    e = api_client.post(f"/api/v1/projects/{project_id}/environments", json={"name": "TEST"})
+    assert e.status_code == 201, e.text
+    env_id = e.json()["id"]
+
+    t = api_client.post(f"/api/v1/environments/{env_id}/twins", json={"name": "SyncBaseline"})
+    assert t.status_code == 201, t.text
+    twin_id = t.json()["id"]
+    tracked_twin_ids.append(twin_id)
+    return project_id, twin_id
+
+
+def _drain_outbox(neo4j_drv, max_steps: int = 20) -> int:
+    processed = 0
+    for _ in range(max_steps):
+        if not process_one(neo4j_drv):
+            break
+        processed += 1
+    return processed
+
+
+def _count_neo4j_components(neo4j_drv, twin_id: str) -> int:
+    records, _, _ = neo4j_drv.execute_query(
+        "MATCH (n:Component {twin_id: $twin}) RETURN count(n) AS cnt",
+        twin=twin_id,
+    )
+    return int(records[0]["cnt"])
+
+
+def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alembic):
+    """Recreates schema from scratch (0001 -> 0008) on a blank PostgreSQL 17 DB and runs alembic check."""
+    fresh_db = f"infratwin_mig_{uuid.uuid4().hex[:10]}"
+    fresh_url = make_url(pg_admin_url).set(database=fresh_db).render_as_string(hide_password=False)
+
+    admin_engine = create_engine(pg_admin_url, isolation_level="AUTOCOMMIT")
+    try:
+        with admin_engine.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{fresh_db}"'))
+
+        # Verify server is real PostgreSQL 17
+        fresh_engine = create_engine(fresh_url)
+        try:
+            with fresh_engine.connect() as conn:
+                pg_ver = conn.execute(text("SHOW server_version")).scalar_one()
+                assert pg_ver.startswith("17."), f"Expected PostgreSQL 17.x, got {pg_ver}"
+        finally:
+            fresh_engine.dispose()
+
+        # Walk migrations from base through 0001..0011
+        hist = run_alembic(fresh_url, "history")
+        assert hist.returncode == 0, hist.stderr
+        for rev in ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"):
+            assert rev in hist.stdout, f"Missing migration {rev} in alembic history"
+
+        up = run_alembic(fresh_url, "upgrade", "head")
+        assert up.returncode == 0, f"alembic upgrade head failed:\n{up.stdout}\n{up.stderr}"
+
+        cur = run_alembic(fresh_url, "current")
+        assert cur.returncode == 0, cur.stderr
+        assert "0011 (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
+
+        chk = run_alembic(fresh_url, "check")
+        assert chk.returncode == 0, f"alembic check detected drift:\n{chk.stdout}\n{chk.stderr}"
+
+        # Confirm critical tables created exclusively via Alembic (AUTO_CREATE_SCHEMA=0)
+        verify_engine = create_engine(fresh_url)
+        try:
+            tables = set(inspect(verify_engine).get_table_names())
+        finally:
+            verify_engine.dispose()
+        required_tables = {
+            "alembic_version",
+            "projects",
+            "environments",
+            "digital_twins",
+            "project_components",
+            "components",
+            "relationships",
+            "outbox_events",
+            "secrets",
+            "audit_logs",
+            "audit_checkpoints",
+            "structured_events",
+            "users",
+            "user_sessions",
+            "project_memberships",
+            "proxmox_observations",
+        }
+        assert required_tables.issubset(tables), f"Missing tables: {required_tables - tables}"
+    finally:
+        with admin_engine.connect() as conn:
+            conn.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = :db_name AND pid <> pg_backend_pid()"
+                ),
+                {"db_name": fresh_db},
+            )
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{fresh_db}"'))
+        admin_engine.dispose()
+
+
+def test_it_sync_001_outbox_worker_pause_catchup_and_deletion(
+    api_client, neo4j_drv, tracked_twin_ids
+):
+    """IT-SYNC-001: verifies rev 1 sync, worker stop + rev 2 save, 409/PG fallback, catch-up, and delete."""
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "it-sync-001")
+    _drain_outbox(neo4j_drv)
+
+    # Step 1: Save revision 1 and project into Neo4j
+    save1 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 0,
+        },
+    )
+    assert save1.status_code == 200, save1.text
+    assert save1.json()["revision"] == 1
+
+    # Before worker runs, /graph must return 409 and /impact must fall back to PostgreSQL
+    graph_before = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_before.status_code == 409
+    impact_pg = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
+    assert impact_pg.status_code == 200
+    assert impact_pg.json()["source"] == "postgresql"
+    assert any(c["id"] == "api-01" for c in impact_pg.json()["affected_components"])
+
+    # Run graph-worker to project revision 1
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 3
+
+    graph_rev1 = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_rev1.status_code == 200, graph_rev1.text
+    assert graph_rev1.json()["revision"] == 1
+    assert len(graph_rev1.json()["nodes"]) == 3
+    assert len(graph_rev1.json()["edges"]) == 3
+
+    impact_neo1 = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
+    assert impact_neo1.status_code == 200
+    assert impact_neo1.json()["source"] == "neo4j"
+    assert any(c["id"] == "api-01" for c in impact_neo1.json()["affected_components"])
+
+    # Step 2: Worker paused -> save revision 2 (add cache-01 + REQUIRES edge)
+    comps_rev2 = _sample_components_rev1() + [
+        {
+            "id": "cache-01",
+            "name": "Session Redis",
+            "type_key": "redis",
+            "type_version": 1,
+            "properties": {"cpu_cores": 1, "memory_gb": 2},
+            "layout": {"x": 640, "y": 260},
+        }
+    ]
+    rels_rev2 = _sample_relationships_rev1() + [
+        {
+            "id": "rel-api-cache",
+            "source": "api-01",
+            "target": "cache-01",
+            "type_key": "REQUIRES",
+            "properties": {"protocol": "TCP", "port": 6379},
+        }
+    ]
+    save2 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": comps_rev2,
+            "relationships": rels_rev2,
+            "expected_revision": 1,
+        },
+    )
+    assert save2.status_code == 200, save2.text
+    assert save2.json()["revision"] == 2
+
+    # Step 3: While worker is paused, /graph returns 409 and /impact falls back to PostgreSQL
+    assert api_client.get(f"/api/v1/twins/{twin_id}/graph").status_code == 409
+    impact_pg2 = api_client.get(f"/api/v1/twins/{twin_id}/components/cache-01/impact")
+    assert impact_pg2.status_code == 200
+    assert impact_pg2.json()["source"] == "postgresql"
+    assert any(c["id"] == "api-01" for c in impact_pg2.json()["affected_components"])
+
+    # Step 4: Resume worker -> Neo4j catches up to revision 2 with zero duplicates
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 4
+
+    graph_rev2 = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_rev2.status_code == 200
+    assert graph_rev2.json()["revision"] == 2
+    assert len(graph_rev2.json()["nodes"]) == 4
+    assert len(graph_rev2.json()["edges"]) == 4
+
+    impact_neo2 = api_client.get(f"/api/v1/twins/{twin_id}/components/cache-01/impact")
+    assert impact_neo2.status_code == 200
+    assert impact_neo2.json()["source"] == "neo4j"
+    assert any(c["id"] == "api-01" for c in impact_neo2.json()["affected_components"])
+
+    # Step 5: Delete project -> outbox removes projected Neo4j nodes
+    del_res = api_client.delete(f"/api/v1/projects/{project_id}")
+    assert del_res.status_code == 204
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 0
+
+
+def test_neo4j_transient_outage_preserves_outbox_and_recovers(
+    api_client, neo4j_drv, tracked_twin_ids, monkeypatch
+):
+    """Simulates Neo4j unavailability: PG writes succeed, outbox is retained, replay recovers."""
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "it-sync-outage")
+    _drain_outbox(neo4j_drv)
+
+    save1 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 0,
+        },
+    )
+    assert save1.status_code == 200, save1.text
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 3
+
+    def unavailable_driver():
+        return GraphDatabase.driver(
+            "bolt://127.0.0.1:1", connection_timeout=1, max_transaction_retry_time=0
+        )
+
+    # Use the real driver against a closed local port and disable its backoff for this test.
+    with monkeypatch.context() as outage:
+        outage.setattr("app.persistence.neo4j_graph.driver", unavailable_driver)
+        g_down = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+        assert g_down.status_code == 503
+        imp_fallback = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
+        assert imp_fallback.status_code == 200
+        assert imp_fallback.json()["source"] == "postgresql"
+
+        # The API still commits revision 2 to PostgreSQL during the outage.
+        save2 = api_client.put(
+            f"/api/v1/twins/{twin_id}/model",
+            json={
+                "schema_version": "0.1",
+                "components": _sample_components_rev1()[:2],
+                "relationships": [_sample_relationships_rev1()[0]],
+                "expected_revision": 1,
+            },
+        )
+        assert save2.status_code == 200, save2.text
+        assert save2.json()["revision"] == 2
+
+        with unavailable_driver() as down_driver, pytest.raises(ServiceUnavailable):
+            process_one(down_driver)
+
+    # Outbox event must still exist in PostgreSQL and graph_revision must remain 1
+    with SessionLocal() as db:
+        pending = list(db.scalars(select(Outbox).where(Outbox.twin_id == twin_id)))
+        twin = db.get(Twin, twin_id)
+        assert len(pending) >= 1
+        assert twin is not None
+        assert twin.graph_revision == 1
+
+    # Once Neo4j recovers, worker replays outbox and converges to revision 2 (2 components)
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 2
+
+    graph_recovered = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_recovered.status_code == 200
+    assert graph_recovered.json()["revision"] == 2
+    assert len(graph_recovered.json()["nodes"]) == 2
+
+    api_client.delete(f"/api/v1/projects/{project_id}")
+    _drain_outbox(neo4j_drv)
+
+
+def test_stale_outbox_events_and_full_replay_rebuild(
+    api_client, neo4j_drv, tracked_twin_ids
+):
+    """Stale/late outbox rows never regress Neo4j, and rebuild replay recovers dropped graph data."""
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "it-sync-replay")
+    _drain_outbox(neo4j_drv)
+
+    save1 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 0,
+        },
+    )
+    assert save1.status_code == 200, save1.text
+    comps_rev2 = _sample_components_rev1() + [
+        {
+            "id": "mq-01",
+            "name": "Event Broker",
+            "type_key": "rabbitmq",
+            "type_version": 1,
+            "properties": {"cpu_cores": 2, "memory_gb": 4},
+            "layout": {"x": 640, "y": 280},
+        }
+    ]
+    save2 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": comps_rev2,
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 1,
+        },
+    )
+    assert save2.status_code == 200, save2.text
+    assert save2.json()["revision"] == 2
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 4
+
+    # Inject a late/stale outbox event for revision 1 and ensure projection stays at revision 2
+    with SessionLocal.begin() as db:
+        db.add(Outbox(twin_id=twin_id, revision=1))
+
+    assert _drain_outbox(neo4j_drv) >= 1
+    with SessionLocal() as db:
+        twin = db.get(Twin, twin_id)
+        remaining = list(db.scalars(select(Outbox).where(Outbox.twin_id == twin_id)))
+        assert twin is not None
+        assert twin.graph_revision == 2
+        assert remaining == []
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 4
+
+    # Simulate Neo4j data loss for this twin and enqueue full replay (as rebuild_graph.py does)
+    neo4j_drv.execute_query(
+        "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n",
+        twin=twin_id,
+    )
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 0
+
+    with SessionLocal.begin() as db:
+        twin = db.get(Twin, twin_id)
+        assert twin is not None
+        twin.graph_revision = -1
+        db.add(Outbox(twin_id=twin.id, revision=twin.revision))
+
+    assert api_client.get(f"/api/v1/twins/{twin_id}/graph").status_code == 409
+    assert _drain_outbox(neo4j_drv) >= 1
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 4
+
+    graph_rebuilt = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_rebuilt.status_code == 200
+    graph = graph_rebuilt.json()
+    assert graph["revision"] == 2
+    assert sorted(node["id"] for node in graph["nodes"]) == sorted(node["id"] for node in comps_rev2)
+    assert sorted((edge["source"], edge["target"], edge["type_key"]) for edge in graph["edges"]) == sorted(
+        (edge["source"], edge["target"], edge["type_key"]) for edge in _sample_relationships_rev1()
+    )
+
+    api_client.delete(f"/api/v1/projects/{project_id}")
+
+
+def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, neo4j_drv, tracked_twin_ids):
+    """LOG-01 PostgreSQL 17 integration: TIMESTAMPTZ UTC storage, indexes, filters, and retention."""
+    from datetime import datetime, timedelta, timezone
+    from app.core.structured_logging import (
+        emit_event,
+        prune_structured_events,
+        query_structured_events,
+    )
+    from app.persistence.models import StructuredEvent
+
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "log01-pg")
+    _drain_outbox(neo4j_drv)
+
+    save = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 0,
+        },
+    )
+    assert save.status_code == 200, save.text
+    assert _drain_outbox(neo4j_drv) >= 1
+
+    # Emit an explicit event and verify PostgreSQL TIMESTAMPTZ + indexes + filters
+    emit_event(
+        module="infratwin.pg-test",
+        source="api",
+        action="pg.integration.ping",
+        category="DATABASE",
+        level="INFO",
+        outcome="success",
+        duration_ms=4.25,
+        project_id=project_id,
+        details={"status_code": 200},
+    )
+
+    with SessionLocal() as db:
+        idx_names = {idx["name"] for idx in inspect(db.bind).get_indexes("structured_events")}
+        assert "ix_structured_events_ts_category" in idx_names
+        assert "ix_structured_events_project_ts" in idx_names
+
+        db_events = query_structured_events(db, category="DATABASE", project_id=project_id)
+        assert len(db_events) >= 1
+        assert db_events[0]["timestamp"].endswith("Z")
+        assert db_events[0]["duration_ms"] == 4.25
+
+        graph_events = query_structured_events(
+            db, category="GRAPH", action="graph.projection.completed", project_id=project_id
+        )
+        assert len(graph_events) >= 1
+
+        # Insert an aged event (40 days old) and verify retention deletes it cleanly on PostgreSQL 17
+        aged_id = str(uuid.uuid4())
+        db.add(
+            StructuredEvent(
+                event_id=aged_id,
+                schema_version="1.0",
+                timestamp=datetime.now(timezone.utc) - timedelta(days=40),
+                category="SYSTEM",
+                level="INFO",
+                module="infratwin.pg-retention",
+                source="system",
+                action="pg.old.event",
+                outcome="success",
+                project_id=project_id,
+                details={},
+            )
+        )
+        db.commit()
+
+        pruned = prune_structured_events(db, retention_days=30, max_rows=50000)
+        assert pruned >= 1
+        still_there = db.scalar(select(StructuredEvent).where(StructuredEvent.event_id == aged_id))
+        assert still_there is None
+
+    api_client.delete(f"/api/v1/projects/{project_id}")
+    _drain_outbox(neo4j_drv)
+
+
+def test_log02_aud01_postgres_concurrency_immutability_trigger_and_correlation(
+    api_client, neo4j_drv, tracked_twin_ids
+):
+    """LOG-02 & AUD-01 PostgreSQL 17 integration: concurrent serialized hash-chain, DB append-only trigger, rollback, retention, and PG->Neo4j correlation."""
+    from concurrent.futures import ThreadPoolExecutor
+    from sqlalchemy.exc import DBAPIError
+    from app.core.audit import (
+        archive_and_prune_audit_logs,
+        record_audit,
+        verify_audit_chain,
+    )
+    from app.core.correlation import new_span_id, new_trace_id
+    from app.core.structured_logging import query_structured_events
+    from app.persistence.models import AuditLog
+
+    project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "aud01-pg")
+    _drain_outbox(neo4j_drv)
+
+    # 1. End-to-end correlation: API -> AuditLog -> Outbox -> graph_worker -> Neo4j 5.26
+    corr_id = f"pg-corr-{uuid.uuid4().hex[:12]}"
+    trace_id = new_trace_id()
+    save = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        headers={
+            "X-Correlation-Id": corr_id,
+            "traceparent": f"00-{trace_id}-{new_span_id()}-01",
+        },
+        json={
+            "schema_version": "0.1",
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+            "expected_revision": 0,
+        },
+    )
+    assert save.status_code == 200, save.text
+    assert save.headers["X-Correlation-Id"] == corr_id
+    assert _drain_outbox(neo4j_drv) >= 1
+
+    with SessionLocal() as db:
+        evs = query_structured_events(db, correlation_id=corr_id)
+        actions = {e["action"] for e in evs}
+        assert {"http.access", "graph.projection.completed"}.issubset(actions)
+        audit_row = db.scalar(
+            select(AuditLog).where(AuditLog.action == "model.save", AuditLog.correlation_id == corr_id)
+        )
+        assert audit_row is not None
+        graph_ev = next(e for e in evs if e["action"] == "graph.projection.completed")
+        assert graph_ev["trace_id"] == trace_id
+        assert graph_ev["parent_event_id"] == audit_row.event_id
+
+    # 2. Concurrent PostgreSQL 17 hash-chain inserts via pg_advisory_xact_lock (ZERO forks/gaps)
+    def _concurrent_insert(idx: int) -> int:
+        with SessionLocal() as sess:
+            row = record_audit(
+                sess,
+                actor_id="pg-worker",
+                actor_name="pg-worker",
+                actor_role="admin",
+                action="pg.concurrent.write",
+                resource_type="project",
+                resource_id=project_id,
+                project_id=project_id,
+                details={"worker_index": idx},
+            )
+            sess.commit()
+            return row.chain_seq
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        seqs = list(pool.map(_concurrent_insert, range(10)))
+    assert len(set(seqs)) == 10
+
+    # 3. Rollback leaves zero orphan & preserves continuity
+    with SessionLocal() as db:
+        record_audit(
+            db,
+            actor_id="pg-worker",
+            actor_name="pg-worker",
+            actor_role="admin",
+            action="pg.rollback.test",
+            resource_type="project",
+            project_id=project_id,
+        )
+        db.rollback()
+        assert verify_audit_chain(db)["valid"] is True
+
+    # 4. PostgreSQL engine trigger blocks raw SQL UPDATE and unauthorized raw SQL DELETE
+    with SessionLocal() as db:
+        first_row = db.scalar(select(AuditLog).order_by(AuditLog.chain_seq.asc()).limit(1))
+        assert first_row is not None
+
+        with pytest.raises(DBAPIError, match="append-only"):
+            db.execute(
+                text("UPDATE audit_logs SET action = 'hacked' WHERE id = :rid"),
+                {"rid": first_row.id},
+            )
+        db.rollback()
+
+        with pytest.raises(DBAPIError, match="append-only"):
+            db.execute(
+                text("DELETE FROM audit_logs WHERE id = :rid"),
+                {"rid": first_row.id},
+            )
+        db.rollback()
+
+        # 5. Authorized archival retention succeeds via SET LOCAL and keeps chain verifiable
+        rows = list(db.scalars(select(AuditLog).order_by(AuditLog.chain_seq.asc())))
+        assert len(rows) >= 5
+        cutoff = rows[3].timestamp
+        archived = archive_and_prune_audit_logs(db, before_timestamp=cutoff, created_by="pg-auditor")
+        assert archived["archived_count"] >= 1
+        assert archived["checkpoint"]["reason"] == "retention_archive"
+        assert verify_audit_chain(db)["valid"] is True
+
+    api_client.delete(f"/api/v1/projects/{project_id}")
+    _drain_outbox(neo4j_drv)
+
+
+def test_dom04_dom05_pg_neo4j_direct_project_twin_identity_and_stale_projection(
+    api_client, neo4j_drv, tracked_twin_ids
+):
+    """DOM-04/DOM-05 (Scenario AB): direct Project->Twin syncs project_id & component_uid to Neo4j and detects stale TwinProjection."""
+    suffix = uuid.uuid4().hex[:8]
+    proj = api_client.post(
+        "/api/v1/projects",
+        json={"name": f"dom05-pg-proj-{suffix}", "description": "Direct project twin PG/Neo4j test"},
+    )
+    assert proj.status_code == 201, proj.text
+    project_id = proj.json()["id"]
+
+    twin_res = api_client.post(f"/api/v1/projects/{project_id}/twins", json={"name": "DirectBaseline"})
+    assert twin_res.status_code == 201, twin_res.text
+    twin = twin_res.json()
+    twin_id = twin["id"]
+    tracked_twin_ids.append(twin_id)
+    assert twin["project_id"] == project_id
+    assert twin["environment_id"] is None
+
+    save = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 0,
+            "components": _sample_components_rev1(),
+            "relationships": _sample_relationships_rev1(),
+        },
+    )
+    assert save.status_code == 200, save.text
+
+    # Before worker runs: /graph returns 409 and /impact falls back to PostgreSQL with projection_stale=True
+    assert api_client.get(f"/api/v1/twins/{twin_id}/graph").status_code == 409
+    imp_pg = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
+    assert imp_pg.status_code == 200
+    assert imp_pg.json()["source"] == "postgresql"
+    assert imp_pg.json()["projection_stale"] is True
+
+    # Worker projects direct twin to Neo4j with project_id, component_uid, and TwinProjection revision=1
+    assert _drain_outbox(neo4j_drv) >= 1
+    graph_res = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert graph_res.status_code == 200, graph_res.text
+    graph_data = graph_res.json()
+    assert graph_data["project_id"] == project_id
+    assert graph_data["projected_revision"] == 1
+    assert len(graph_data["nodes"]) == 3
+    assert all(n["component_uid"] for n in graph_data["nodes"])
+    assert all(n["project_id"] == project_id for n in graph_data["nodes"])
+
+    # Simulate out-of-band Neo4j projection lag -> /graph MUST reject stale Neo4j projection with 409
+    neo4j_drv.execute_query(
+        "MATCH (p:TwinProjection {twin_id: $twin}) SET p.revision = 0",
+        twin=twin_id,
+    )
+    stale_graph = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert stale_graph.status_code == 409
+
+    # Cleanup
+    api_client.delete(f"/api/v1/projects/{project_id}")
+    _drain_outbox(neo4j_drv)
+    assert _count_neo4j_components(neo4j_drv, twin_id) == 0

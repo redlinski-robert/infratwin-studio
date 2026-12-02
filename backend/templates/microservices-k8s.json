@@ -1,0 +1,98 @@
+{
+  "key": "microservices-k8s",
+  "name": "Architektura Mikroserwisowa (K8s + API Gateway + SSO + Kafka)",
+  "category": "Cloud Native",
+  "description": "Nowoczesna platforma mikroserwisowa na Managed Kubernetes: Kong API Gateway, Keycloak SSO, 2 mikroserwisy (Go + Spring Boot), Apache Kafka, PostgreSQL i Redis.",
+  "model": {
+    "schema_version": "0.1",
+    "components": [
+      {
+        "id": "k8s-prod",
+        "name": "eks-prod-cluster",
+        "type_key": "managed_k8s",
+        "type_version": 1,
+        "properties": { "version": "1.32", "location": "eu-central-1", "cpu_cores": 48, "memory_gb": 192, "storage_gb": 2000, "node_count": 6, "monthly_cost_pln": 4600 },
+        "layout": { "x": 40, "y": 40 }
+      },
+      {
+        "id": "kong-gw",
+        "name": "kong-gateway",
+        "type_key": "kong_gateway",
+        "type_version": 1,
+        "properties": { "version": "3.8.0", "cpu_cores": 4, "memory_gb": 8, "bandwidth_mbps": 5000, "tls_enabled": true, "exposed_public": true, "waf_protected": true, "network_zone": "public_dmz" },
+        "layout": { "x": 360, "y": 40 }
+      },
+      {
+        "id": "kc-sso",
+        "name": "keycloak-sso",
+        "type_key": "keycloak",
+        "type_version": 1,
+        "properties": { "version": "24.0.4", "cpu_cores": 4, "memory_gb": 8, "replica_count": 2, "tls_enabled": true, "mfa_enabled": true, "network_zone": "app_internal" },
+        "layout": { "x": 680, "y": 40 }
+      },
+      {
+        "id": "svc-orders",
+        "name": "orders-go-svc",
+        "type_key": "golang_service",
+        "type_version": 1,
+        "properties": { "version": "Go 1.23", "cpu_cores": 4, "memory_gb": 4, "replica_count": 3, "requests_per_second": 1200, "downtime_cost_per_hour_pln": 5000 },
+        "layout": { "x": 220, "y": 230 }
+      },
+      {
+        "id": "svc-billing",
+        "name": "billing-spring-svc",
+        "type_key": "spring_boot",
+        "type_version": 1,
+        "properties": { "version": "2.7.18", "cpu_cores": 4, "memory_gb": 8, "replica_count": 2, "patch_level": "eol", "downtime_cost_per_hour_pln": 6500 },
+        "layout": { "x": 540, "y": 230 }
+      },
+      {
+        "id": "kafka-bus",
+        "name": "kafka-events",
+        "type_key": "kafka",
+        "type_version": 1,
+        "properties": { "version": "3.9.0", "cpu_cores": 8, "memory_gb": 16, "storage_gb": 500, "replica_count": 3 },
+        "layout": { "x": 780, "y": 230 }
+      },
+      {
+        "id": "rds-main",
+        "name": "rds-postgres-ha",
+        "type_key": "aws_rds",
+        "type_version": 1,
+        "properties": {
+          "version": "PG 17 Multi-AZ",
+          "cpu_cores": 8,
+          "memory_gb": 32,
+          "storage_gb": 1000,
+          "data_size_gb": 320,
+          "monthly_growth_gb": 25,
+          "backup_enabled": true,
+          "rpo_minutes": 5,
+          "rto_minutes": 10,
+          "replica_count": 2,
+          "encryption_at_rest": true,
+          "data_classification": "financial_pci",
+          "records_count": 250000,
+          "regulatory_regime": "dora",
+          "annual_revenue_pln": 60000000,
+          "monthly_cost_pln": 2600
+        },
+        "layout": { "x": 380, "y": 420 }
+      }
+    ],
+    "relationships": [
+      { "id": "ms-1", "source": "kong-gw", "target": "k8s-prod", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "ms-2", "source": "kc-sso", "target": "k8s-prod", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "ms-3", "source": "svc-orders", "target": "k8s-prod", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "ms-4", "source": "svc-billing", "target": "k8s-prod", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "ms-5", "source": "kafka-bus", "target": "k8s-prod", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "ms-6", "source": "kong-gw", "target": "kc-sso", "type_key": "REQUIRES", "properties": { "protocol": "HTTPS", "port": 443 } },
+      { "id": "ms-7", "source": "kong-gw", "target": "svc-orders", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTP", "port": 8080 } },
+      { "id": "ms-8", "source": "kong-gw", "target": "svc-billing", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTP", "port": 8081 } },
+      { "id": "ms-9", "source": "svc-orders", "target": "kafka-bus", "type_key": "WRITES_TO", "properties": { "protocol": "TCP", "port": 9092 } },
+      { "id": "ms-10", "source": "svc-billing", "target": "kafka-bus", "type_key": "READS_FROM", "properties": { "protocol": "TCP", "port": 9092 } },
+      { "id": "ms-11", "source": "svc-orders", "target": "rds-main", "type_key": "WRITES_TO", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } },
+      { "id": "ms-12", "source": "svc-billing", "target": "rds-main", "type_key": "WRITES_TO", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } }
+    ]
+  }
+}

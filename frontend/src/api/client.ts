@@ -1,0 +1,883 @@
+import { loadManualSourceOrder } from '../utils/manualSources';
+import type {
+  AccessStatus,
+  AiAssistRequest,
+  AiAssistResult,
+  AiResolveManualRequest,
+  AiResolveManualResult,
+  AnalysisReport,
+  ApplicationEnvironmentView,
+  ApplicationItem,
+  ApplyManualAiUpdates,
+  AttackSimulationRequest,
+  AttackSimulationResult,
+  AuditChainVerifyReport,
+  AuditLogEntry,
+  BuiltinLayersRegistryResponse,
+  BuiltinOverlaysRegistryResponse,
+  BuiltinPresetsRegistryResponse,
+  SimulationBoundaryPolicy,
+  SimulationScopeMode,
+  SimulationVisualizeResponse,
+  BulkManualAiResolveResponse,
+  ComponentSubtreeResponse,
+  ComponentTypeDef,
+  DeploymentItem,
+  DeploymentStageItem,
+  DiffResult,
+  DimensionMembershipItem,
+  DiscoveryInput,
+  DiscoveryInventoryChange,
+  DiscoveryInventoryRelationshipChange,
+  DiscoveryProbeRequest,
+  DiscoveryProbeResult,
+  EnvironmentDiffResult,
+  EventCorrelationResponse,
+  EventExplorerItem,
+  EventExplorerMeta,
+  EventExplorerQueryParams,
+  EventExplorerResponse,
+  FailureSimulationRequest,
+  FailureSimulationResult,
+  HierarchyProjectTree,
+  IacExportFormat,
+  IacExportResult,
+  IacImportFormat,
+  IacImportResult,
+  ImpactResult,
+  InfraModel,
+  LayerDefinitionItem,
+  LocationItem,
+  ManualHealthCheckResponse,
+  ManualListResponse,
+  ManualRecordItem,
+  MisconfigCatalogItem,
+  MisconfigurationCreatePayload,
+  MisconfigurationListResponse,
+  MisconfigurationRecord,
+  MisconfigurationUpdatePayload,
+  ModelVulnerabilityMatchResponse,
+  NamedEntity,
+  OverlayDefinitionItem,
+  Position,
+  ProjectMember,
+  ProjectRole,
+  ProjectedGraph,
+  ProxmoxComparison,
+  ProxmoxInventoryLink,
+  ProxmoxObservation,
+  RelationshipTypeDef,
+  ResourceGroupItem,
+  SecretMeta,
+  SecurityCatalogResponse,
+  SecurityControlInstanceItem,
+  SecurityDiffResponse,
+  SecurityEvidenceItem,
+  SecurityReportItem,
+  SecurityVerificationTestItem,
+  SecurityZoneItem,
+  SnapshotSummary,
+  SystemItem,
+  TemplateFull,
+  TemplateSummary,
+  ThreatAssessmentDetail,
+  ThreatAssessmentHeader,
+  ThreatDiagramPayload,
+  TrustBoundaryItem,
+  TwinEntity,
+  TwinSecurityContextResponse,
+  UserAccount,
+  UserViewPreferenceItem,
+  ViewDefinitionItem,
+  ViewLayoutEntryItem,
+  VulnerabilityCreatePayload,
+  VulnerabilityItem,
+  VulnerabilityListResponse,
+  VulnerabilitySyncPayload,
+  VulnerabilitySyncRun,
+  WhatIfSimulationResponse,
+} from '../types/infratwin';
+
+const SESSION_TOKEN_KEY = 'infratwin_session_token';
+
+export function getStoredSessionToken(): string | null {
+  try {
+    return sessionStorage.getItem(SESSION_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSessionToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function authHeaders(withJson: boolean): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (withJson) headers['Content-Type'] = 'application/json';
+  const token = getStoredSessionToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
+function proxmoxObservationsPath(twinId: string, scopeId: string) {
+  return `/discovery/twins/${encodeURIComponent(twinId)}/proxmox/${encodeURIComponent(scopeId)}/observations`;
+}
+
+export class ApiRequestError extends Error {
+  status: number;
+  retryAfterSeconds?: number;
+
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+async function request<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  options?: AbortSignal | { signal?: AbortSignal; keepalive?: boolean }
+): Promise<T> {
+  const signal = options instanceof AbortSignal ? options : options?.signal;
+  const keepalive = options instanceof AbortSignal ? undefined : options?.keepalive;
+  const res = await fetch('/api/v1' + path, {
+    method,
+    headers: authHeaders(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+    keepalive,
+  });
+  if (!res.ok) {
+    let errData: { detail?: unknown } = { detail: res.statusText };
+    try {
+      errData = await res.json();
+    } catch {
+      // ignore non-JSON error
+    }
+    const detail = errData.detail;
+    const retryHeader = res.headers.get('Retry-After');
+    const parsedRetry = retryHeader ? Number(retryHeader) : NaN;
+    const retryAfterSeconds = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : undefined;
+    throw new ApiRequestError(
+      typeof detail === 'string' ? detail : JSON.stringify(detail),
+      res.status,
+      retryAfterSeconds
+    );
+  }
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
+
+async function requestText(path: string, method = 'GET', body?: unknown): Promise<string> {
+  const res = await fetch('/api/v1' + path, {
+    method,
+    headers: authHeaders(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  return await res.text();
+}
+
+export const api = {
+  // Hierarchy
+  getHierarchyTree: () => request<HierarchyProjectTree[]>('/hierarchy/tree'),
+  listProjects: () => request<NamedEntity[]>('/projects'),
+  createProject: (name: string, description = '') =>
+    request<NamedEntity>('/projects', 'POST', { name, description }),
+  updateProject: (id: string, name: string, description = '') =>
+    request<NamedEntity>(`/projects/${id}`, 'PUT', { name, description }),
+  deleteProject: (id: string) => request<void>(`/projects/${id}`, 'DELETE'),
+
+  listProjectTwins: (projectId: string) =>
+    request<TwinEntity[]>(`/projects/${projectId}/twins`),
+  createProjectTwin: (projectId: string, name: string) =>
+    request<TwinEntity>(`/projects/${projectId}/twins`, 'POST', { name }),
+
+  listProjectIdentities: (projectId: string) =>
+    request<unknown[]>(`/projects/${projectId}/identities`),
+  checkIdentityCollisions: (
+    projectId: string,
+    payload: { target_twin_id?: string | null; model: InfraModel }
+  ) => request<unknown>(`/projects/${projectId}/identities/check-collisions`, 'POST', payload),
+  getProjectMigrationDryRun: (projectId: string) =>
+    request<unknown>(`/projects/${projectId}/migration/dry-run`),
+  runProjectMigrationBackfill: (projectId: string) =>
+    request<unknown>(`/projects/${projectId}/migration/backfill`, 'POST'),
+
+  listEnvironments: (projectId: string) =>
+    request<NamedEntity[]>(`/projects/${projectId}/environments`),
+  createEnvironment: (projectId: string, name: string) =>
+    request<NamedEntity>(`/projects/${projectId}/environments`, 'POST', { name }),
+  renameEnvironment: (id: string, name: string) =>
+    request<NamedEntity>(`/environments/${id}`, 'PUT', { name }),
+  deleteEnvironment: (id: string) => request<void>(`/environments/${id}`, 'DELETE'),
+
+  listTwins: (envId: string) => request<TwinEntity[]>(`/environments/${envId}/twins`),
+  createTwin: (envId: string, name: string) =>
+    request<TwinEntity>(`/environments/${envId}/twins`, 'POST', { name }),
+  renameTwin: (id: string, name: string) =>
+    request<TwinEntity>(`/twins/${id}`, 'PUT', { name }),
+  deleteTwin: (id: string) => request<void>(`/twins/${id}`, 'DELETE'),
+
+  // Registry
+  listComponentTypes: () => request<ComponentTypeDef[]>('/registry/components'),
+  registerComponentType: (payload: unknown) =>
+    request<ComponentTypeDef>('/registry/components', 'POST', payload),
+  listRelationshipTypes: () => request<RelationshipTypeDef[]>('/registry/relationships'),
+  listTypeMisconfigs: (typeKey: string) =>
+    request<MisconfigCatalogItem[]>(`/registry/misconfigs/${encodeURIComponent(typeKey)}`),
+
+  // Model & Serialization
+  getModel: (twinId: string) =>
+    request<TwinEntity & { model: InfraModel }>(`/twins/${twinId}/model`),
+  saveModel: (twinId: string, model: InfraModel, expectedRevision: number) =>
+    request<TwinEntity>(`/twins/${twinId}/model`, 'PUT', {
+      ...model,
+      expected_revision: expectedRevision,
+    }),
+  exportModelYaml: (model: InfraModel) => requestText('/models/export-yaml', 'POST', model),
+  parseYamlModel: (yaml: string) => request<InfraModel>('/models/parse-yaml', 'POST', { yaml }),
+
+  // Clone, Snapshots, Diff
+  cloneTwin: (twinId: string, name: string) =>
+    request<TwinEntity>(`/twins/${twinId}/clone`, 'POST', { name }),
+  listSnapshots: (twinId: string) => request<SnapshotSummary[]>(`/twins/${twinId}/snapshots`),
+  createSnapshot: (twinId: string, name: string) =>
+    request<SnapshotSummary>(`/twins/${twinId}/snapshots`, 'POST', { name }),
+  getSnapshot: (twinId: string, snapshotId: string) =>
+    request<InfraModel>(`/twins/${twinId}/snapshots/${snapshotId}`),
+  diffModels: (base: InfraModel, target: InfraModel) =>
+    request<DiffResult>('/models/diff', 'POST', { base, target }),
+  diffEnvironments: (baseEnvId: string, targetEnvId: string) =>
+    request<EnvironmentDiffResult>(
+      `/environments/${encodeURIComponent(baseEnvId)}/diff/${encodeURIComponent(targetEnvId)}`
+    ),
+
+  // Analysis & Graph
+  analyzeModel: (model: InfraModel) => request<AnalysisReport>('/analysis', 'POST', model),
+  getProjectedGraph: (twinId: string) => request<ProjectedGraph>(`/twins/${twinId}/graph`),
+  getComponentImpact: (twinId: string, componentId: string, maxDepth = 6) =>
+    request<ImpactResult>(
+      `/twins/${twinId}/components/${encodeURIComponent(componentId)}/impact?max_depth=${maxDepth}`
+    ),
+  getComponentSubtree: (twinId: string, componentId: string) =>
+    request<ComponentSubtreeResponse>(
+      `/twins/${twinId}/components/${encodeURIComponent(componentId)}/subtree`
+    ),
+  migrateTwinBlueprints: (twinId: string) =>
+    request<
+      TwinEntity & {
+        migration: {
+          parents_migrated: number;
+          components_created: number;
+          relationships_created: number;
+        };
+        model: InfraModel;
+      }
+    >(`/twins/${twinId}/migrate-blueprints`, 'POST'),
+
+  // Templates
+  listTemplates: () => request<TemplateSummary[]>('/templates'),
+  getTemplate: (key: string) => request<TemplateFull>(`/templates/${key}`),
+
+  // Vulnerability Database & Model Scanner
+  listVulnerabilities: (params?: {
+    product_key?: string;
+    severity?: string;
+    cisa_kev?: boolean;
+    q?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.product_key) qs.set('product_key', params.product_key);
+    if (params?.severity) qs.set('severity', params.severity);
+    if (params?.cisa_kev !== undefined) qs.set('cisa_kev', String(params.cisa_kev));
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<VulnerabilityListResponse>(`/vulnerabilities${suffix}`);
+  },
+  addVulnerability: (payload: VulnerabilityCreatePayload) =>
+    request<VulnerabilityItem>('/vulnerabilities', 'POST', payload),
+  deleteVulnerability: (cveId: string) =>
+    request<void>(`/vulnerabilities/${encodeURIComponent(cveId)}`, 'DELETE'),
+  syncVulnerabilities: (payload: VulnerabilitySyncPayload) =>
+    request<VulnerabilitySyncRun>('/vulnerabilities/sync', 'POST', payload),
+  matchModelVulnerabilities: (model: InfraModel) =>
+    request<ModelVulnerabilityMatchResponse>('/vulnerabilities/match', 'POST', model),
+
+  // Attack & Failure Simulations
+  runAttackSimulation: (payload: AttackSimulationRequest) =>
+    request<AttackSimulationResult>('/simulations/attack', 'POST', payload),
+  runFailureSimulation: (payload: FailureSimulationRequest) =>
+    request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
+
+  // IaC Import & Export (Docker Compose, Kubernetes, Terraform, Native Component Config)
+  importIac: (payload: { format: IacImportFormat; content: string; include_networks?: boolean }) =>
+    request<IacImportResult>('/iac/import', 'POST', payload),
+  exportIac: (payload: { model: InfraModel; format: IacExportFormat; component_id?: string | null }) =>
+    request<IacExportResult>('/iac/export', 'POST', payload),
+
+  // System Discovery & Non-Destructive Sync
+  probeDiscovery: (payload: DiscoveryProbeRequest) =>
+    request<DiscoveryProbeResult>('/discovery/probe', 'POST', payload),
+  captureProxmoxObservation: (twinId: string, scopeId: string, input: DiscoveryInput) =>
+    request<ProxmoxObservation>(proxmoxObservationsPath(twinId, scopeId), 'POST', input),
+  getProxmoxObservations: (twinId: string, scopeId: string, observationId?: string) => {
+    const path = proxmoxObservationsPath(twinId, scopeId);
+    return request<ProxmoxComparison>(observationId ? `${path}?observation_id=${encodeURIComponent(observationId)}` : path);
+  },
+  applyDiscoveryInventory: (
+    componentId: string,
+    model: InfraModel,
+    changes: DiscoveryInventoryChange[],
+    relationshipChanges: DiscoveryInventoryRelationshipChange[] = [],
+    proxmoxLinks: ProxmoxInventoryLink[] = [],
+  ) =>
+    request<InfraModel>('/discovery/apply-inventory', 'POST', {
+      component_id: componentId,
+      model,
+      changes,
+      relationship_changes: relationshipChanges,
+      proxmox_links: proxmoxLinks,
+    }),
+
+  // AI Infrastructure Architect Assistant
+  runAiAssist: (payload: AiAssistRequest) =>
+    request<AiAssistResult>('/ai/assist', 'POST', payload),
+  resolveManualWithAi: (payload: AiResolveManualRequest) =>
+    request<AiResolveManualResult>('/ai/resolve-manual', 'POST', { ...payload, source_order: loadManualSourceOrder() }),
+
+  // Misconfigurations Database
+  listMisconfigurations: (params?: {
+    product_key?: string;
+    severity?: string;
+    area?: string;
+    only_custom?: boolean;
+    q?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.product_key) qs.set('product_key', params.product_key);
+    if (params?.severity) qs.set('severity', params.severity);
+    if (params?.area) qs.set('area', params.area);
+    if (params?.only_custom) qs.set('only_custom', 'true');
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const qstr = qs.toString();
+    return request<MisconfigurationListResponse>(`/misconfigurations${qstr ? `?${qstr}` : ''}`);
+  },
+  createMisconfiguration: (payload: MisconfigurationCreatePayload) =>
+    request<MisconfigurationRecord>('/misconfigurations', 'POST', payload),
+  updateMisconfiguration: (code: string, payload: MisconfigurationUpdatePayload) =>
+    request<MisconfigurationRecord>(`/misconfigurations/${encodeURIComponent(code)}`, 'PUT', payload),
+  resetMisconfiguration: (code: string) =>
+    request<MisconfigurationRecord>(`/misconfigurations/${encodeURIComponent(code)}/reset`, 'POST'),
+  deleteMisconfiguration: (code: string) =>
+    request<void>(`/misconfigurations/${encodeURIComponent(code)}`, 'DELETE'),
+
+  // Security & Threat Modeling
+  getSecurityCatalog: (params?: { stride?: string; scope_kind?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.stride) qs.set('stride', params.stride);
+    if (params?.scope_kind) qs.set('scope_kind', params.scope_kind);
+    const qstr = qs.toString();
+    return request<SecurityCatalogResponse>(`/security/catalog${qstr ? `?${qstr}` : ''}`);
+  },
+  reloadSecurityCatalog: () =>
+    request<{ catalog_version: string; checksum_sha256: string; threats: number; controls: number; rules: number }>(
+      '/security/catalog/reload',
+      'POST'
+    ),
+  createCustomThreat: (payload: Record<string, unknown>) =>
+    request<{ id: string }>('/security/catalog/threats', 'POST', payload),
+  listThreatAssessments: (twinId: string) =>
+    request<ThreatAssessmentHeader[]>(`/twins/${twinId}/security/assessments`),
+  runThreatAssessment: (
+    twinId: string,
+    payload?: {
+      snapshot_id?: string | null;
+      include_internal_resources?: boolean;
+      component_ids?: string[] | null;
+      boundary_id?: string | null;
+      created_by?: string;
+    }
+  ) => request<ThreatAssessmentDetail>(`/twins/${twinId}/security/assessments`, 'POST', payload ?? {}),
+  getThreatAssessment: (twinId: string, assessmentId: string) =>
+    request<ThreatAssessmentDetail>(`/twins/${twinId}/security/assessments/${assessmentId}`),
+  getThreatDiagram: (twinId: string, assessmentId: string, includeInternal = true) =>
+    request<ThreatDiagramPayload>(
+      `/twins/${twinId}/security/assessments/${assessmentId}/diagram?include_internal_resources=${includeInternal ? 'true' : 'false'}`
+    ),
+  diffThreatAssessments: (twinId: string, baseId: string, targetId: string) =>
+    request<SecurityDiffResponse>(`/twins/${twinId}/security/assessments/${baseId}/diff/${targetId}`),
+  simulateSecurityControls: (
+    twinId: string,
+    assessmentId: string,
+    overrides: { control_id: string; scope_kind: string; target_id?: string | null; status?: string; effectiveness?: number }[]
+  ) =>
+    request<WhatIfSimulationResponse>(`/twins/${twinId}/security/assessments/${assessmentId}/simulate-controls`, 'POST', {
+      overrides,
+    }),
+  createManualThreatFinding: (twinId: string, payload: Record<string, unknown>) =>
+    request<{ id: string; code: string; assessment_id: string }>(`/twins/${twinId}/security/findings`, 'POST', payload),
+  triageThreatFinding: (
+    twinId: string,
+    findingId: string,
+    payload: { status: string; likelihood?: number; impact?: number; triage_note?: string; updated_by?: string }
+  ) => request<Record<string, unknown>>(`/twins/${twinId}/security/findings/${findingId}`, 'PUT', payload),
+  deleteThreatFinding: (twinId: string, findingId: string) =>
+    request<void>(`/twins/${twinId}/security/findings/${findingId}`, 'DELETE'),
+  aiExplainFinding: (
+    twinId: string,
+    findingId: string,
+    payload?: { provider?: string; api_key?: string | null; base_url?: string | null; llm_model?: string | null }
+  ) =>
+    request<{ finding_id: string; code: string; provider: string; interpretation: string; advisory_only: boolean }>(
+      `/twins/${twinId}/security/findings/${findingId}/ai-explain`,
+      'POST',
+      payload ?? { provider: 'local' }
+    ),
+  listTrustBoundaries: (twinId: string) =>
+    request<TrustBoundaryItem[]>(`/twins/${twinId}/security/boundaries`),
+  createTrustBoundary: (twinId: string, payload: Record<string, unknown>) =>
+    request<TrustBoundaryItem>(`/twins/${twinId}/security/boundaries`, 'POST', payload),
+  deleteTrustBoundary: (twinId: string, boundaryId: string) =>
+    request<void>(`/twins/${twinId}/security/boundaries/${boundaryId}`, 'DELETE'),
+  listSecurityControls: (twinId: string) =>
+    request<SecurityControlInstanceItem[]>(`/twins/${twinId}/security/controls`),
+  createSecurityControl: (twinId: string, payload: Record<string, unknown>) =>
+    request<{ id: string; code: string }>(`/twins/${twinId}/security/controls`, 'POST', payload),
+  updateSecurityControl: (twinId: string, instanceId: string, payload: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/twins/${twinId}/security/controls/${instanceId}`, 'PUT', payload),
+  deleteSecurityControl: (twinId: string, instanceId: string) =>
+    request<void>(`/twins/${twinId}/security/controls/${instanceId}`, 'DELETE'),
+  updateSecurityRecommendation: (twinId: string, recId: string, payload: { status: string; priority?: string }) =>
+    request<Record<string, unknown>>(`/twins/${twinId}/security/recommendations/${recId}`, 'PUT', payload),
+  createSecurityEvidence: (twinId: string, payload: Record<string, unknown>) =>
+    request<SecurityEvidenceItem>(`/twins/${twinId}/security/evidences`, 'POST', payload),
+  deleteSecurityEvidence: (twinId: string, evidenceId: string) =>
+    request<void>(`/twins/${twinId}/security/evidences/${evidenceId}`, 'DELETE'),
+  createVerificationTest: (twinId: string, payload: Record<string, unknown>) =>
+    request<SecurityVerificationTestItem>(`/twins/${twinId}/security/verification-tests`, 'POST', payload),
+  updateVerificationTest: (
+    twinId: string,
+    testId: string,
+    payload: { status: string; result_notes?: string; executed_by?: string }
+  ) => request<SecurityVerificationTestItem>(`/twins/${twinId}/security/verification-tests/${testId}`, 'PUT', payload),
+  deleteVerificationTest: (twinId: string, testId: string) =>
+    request<void>(`/twins/${twinId}/security/verification-tests/${testId}`, 'DELETE'),
+  listSecurityReports: (twinId: string) =>
+    request<SecurityReportItem[]>(`/twins/${twinId}/security/reports`),
+  generateSecurityReport: (twinId: string, payload: Record<string, unknown>) =>
+    request<SecurityReportItem>(`/twins/${twinId}/security/reports`, 'POST', payload),
+  getSecurityReport: (twinId: string, reportId: string) =>
+    request<SecurityReportItem>(`/twins/${twinId}/security/reports/${reportId}`),
+  deleteSecurityReport: (twinId: string, reportId: string) =>
+    request<void>(`/twins/${twinId}/security/reports/${reportId}`, 'DELETE'),
+
+  // Documentation Manuals Database (Baza manuali)
+  listManuals: (params?: {
+    target_kind?: string;
+    category?: string;
+    health_status?: string;
+    only_custom?: boolean;
+    q?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.target_kind && params.target_kind !== 'all') qs.set('target_kind', params.target_kind);
+    if (params?.category && params.category !== 'all') qs.set('category', params.category);
+    if (params?.health_status && params.health_status !== 'all') qs.set('health_status', params.health_status);
+    if (params?.only_custom) qs.set('only_custom', 'true');
+    if (params?.q) qs.set('q', params.q);
+    const qstr = qs.toString();
+    return request<ManualListResponse>(`/manuals${qstr ? `?${qstr}` : ''}`);
+  },
+  syncManualsCatalog: () =>
+    request<{ inserted: number; updated_defaults: number }>('/manuals/sync-catalog', 'POST'),
+  updateManual: (manualId: string, docUrl: string, notes?: string) =>
+    request<ManualRecordItem>(`/manuals/${encodeURIComponent(manualId)}`, 'PUT', {
+      doc_url: docUrl,
+      notes,
+    }),
+  resetManual: (manualId: string) =>
+    request<ManualRecordItem>(`/manuals/${encodeURIComponent(manualId)}/reset`, 'POST'),
+  checkManualsHealth: (payload: { manual_ids?: string[] | null; limit?: number }) =>
+    request<ManualHealthCheckResponse>('/manuals/check-health', 'POST', payload),
+  bulkResolveManualsWithAi: (payload: {
+    manual_ids?: string[] | null;
+    higher_priority_only?: boolean;
+    provider: string;
+    api_key?: string | null;
+    base_url?: string | null;
+    llm_model?: string | null;
+    dry_run?: boolean;
+    limit?: number;
+  }) => request<BulkManualAiResolveResponse>('/manuals/bulk-ai-resolve', 'POST', { ...payload, source_order: loadManualSourceOrder() }),
+  applyManualAiUpdates: (payload: ApplyManualAiUpdates) =>
+    request<BulkManualAiResolveResponse>('/manuals/apply-ai-updates', 'POST', payload),
+
+  // SEC-01: Access, Auth, Secrets Vault, Audit Log & Secret-safe Export
+  exportModelJson: (twinId: string) => request<InfraModel>(`/twins/${twinId}/model/export-json`),
+  getAccessStatus: (projectId?: string) =>
+    request<AccessStatus>(
+      projectId ? `/access/status?project_id=${encodeURIComponent(projectId)}` : '/access/status'
+    ),
+  login: (username: string, password: string) =>
+    request<{ access_token: string; token_type: string; expires_at: string; user: AccessStatus['actor'] }>(
+      '/auth/login',
+      'POST',
+      { username, password }
+    ),
+  logout: () => request<{ status: string }>('/auth/logout', 'POST'),
+  listUsers: () => request<UserAccount[]>('/auth/users'),
+  createUser: (payload: { username: string; display_name: string; password: string; global_role: 'admin' | 'member' }) =>
+    request<UserAccount>('/auth/users', 'POST', payload),
+  listProjectMembers: (projectId: string) =>
+    request<ProjectMember[]>(`/projects/${projectId}/members`),
+  upsertProjectMember: (projectId: string, userId: string, role: ProjectRole) =>
+    request<ProjectMember>(`/projects/${projectId}/members`, 'PUT', { user_id: userId, role }),
+  removeProjectMember: (projectId: string, userId: string) =>
+    request<void>(`/projects/${projectId}/members/${userId}`, 'DELETE'),
+  listSecrets: (projectId?: string) =>
+    request<SecretMeta[]>(projectId ? `/secrets?project_id=${encodeURIComponent(projectId)}` : '/secrets'),
+  createSecret: (payload: {
+    name: string;
+    kind: SecretMeta['kind'];
+    project_id: string | null;
+    description: string;
+    value: string;
+  }) => request<SecretMeta>('/secrets', 'POST', payload),
+  rotateSecret: (secretId: string, value: string, description?: string) =>
+    request<SecretMeta>(`/secrets/${secretId}/rotate`, 'PUT', { value, description }),
+  deleteSecret: (secretId: string) => request<void>(`/secrets/${secretId}`, 'DELETE'),
+  listAuditLogs: (params?: { project_id?: string; action?: string; outcome?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set('project_id', params.project_id);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.outcome) qs.set('outcome', params.outcome);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const qstr = qs.toString();
+    return request<AuditLogEntry[]>(`/audit-logs${qstr ? `?${qstr}` : ''}`);
+  },
+  verifyAuditChain: () => request<AuditChainVerifyReport>('/audit-logs/verify'),
+
+  // LOG-03 (INFRA-29): Event Explorer (Technical, Security, Audit)
+  getEventExplorerMeta: () => request<EventExplorerMeta>('/events/meta'),
+  listEvents: (params?: EventExplorerQueryParams, options?: { signal?: AbortSignal }) => {
+    const qs = new URLSearchParams();
+    if (params?.tab) qs.set('tab', params.tab);
+    if (params?.from_time) qs.set('from_time', params.from_time);
+    if (params?.to_time) qs.set('to_time', params.to_time);
+    if (params?.level) qs.set('level', params.level);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.outcome) qs.set('outcome', params.outcome);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.actor_id) qs.set('actor_id', params.actor_id);
+    if (params?.actor_type) qs.set('actor_type', params.actor_type);
+    if (params?.project_id) qs.set('project_id', params.project_id);
+    if (params?.component_id) qs.set('component_id', params.component_id);
+    if (params?.snapshot_id) qs.set('snapshot_id', params.snapshot_id);
+    if (params?.change_id) qs.set('change_id', params.change_id);
+    if (params?.correlation_id) qs.set('correlation_id', params.correlation_id);
+    if (params?.q) qs.set('q', params.q);
+    if (params?.order) qs.set('order', params.order);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    const qstr = qs.toString();
+    return request<EventExplorerResponse>(`/events${qstr ? `?${qstr}` : ''}`, 'GET', undefined, options?.signal);
+  },
+  getEventDetail: (eventId: string, options?: { signal?: AbortSignal }) =>
+    request<EventExplorerItem>(`/events/${encodeURIComponent(eventId)}`, 'GET', undefined, options?.signal),
+  getCorrelatedEvents: (correlationId: string, limit = 200, options?: { signal?: AbortSignal }) =>
+    request<EventCorrelationResponse>(
+      `/events/correlations/${encodeURIComponent(correlationId)}?limit=${encodeURIComponent(String(limit))}`,
+      'GET',
+      undefined,
+      options?.signal
+    ),
+  exportEvents: (format: 'json' | 'csv', params?: EventExplorerQueryParams) => {
+    const qs = new URLSearchParams();
+    qs.set('format', format);
+    if (params?.tab) qs.set('tab', params.tab);
+    if (params?.from_time) qs.set('from_time', params.from_time);
+    if (params?.to_time) qs.set('to_time', params.to_time);
+    if (params?.level) qs.set('level', params.level);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.outcome) qs.set('outcome', params.outcome);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.actor_id) qs.set('actor_id', params.actor_id);
+    if (params?.actor_type) qs.set('actor_type', params.actor_type);
+    if (params?.project_id) qs.set('project_id', params.project_id);
+    if (params?.component_id) qs.set('component_id', params.component_id);
+    if (params?.snapshot_id) qs.set('snapshot_id', params.snapshot_id);
+    if (params?.change_id) qs.set('change_id', params.change_id);
+    if (params?.correlation_id) qs.set('correlation_id', params.correlation_id);
+    if (params?.q) qs.set('q', params.q);
+    if (params?.order) qs.set('order', params.order);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return requestText(`/events/export?${qs.toString()}`);
+  },
+
+  // DOM-02 & DOM-03: Logical Organization, Dimensions & 3-valued SecurityContext
+  listDeploymentStages: (projectId: string, includeDefaults = false) =>
+    request<DeploymentStageItem[]>(
+      `/projects/${projectId}/deployment-stages${includeDefaults ? '?include_defaults=true' : ''}`
+    ),
+  seedDeploymentStages: (projectId: string) =>
+    request<DeploymentStageItem[]>(`/projects/${projectId}/deployment-stages/seed-defaults`, 'POST'),
+  listSystems: (projectId: string) => request<SystemItem[]>(`/projects/${projectId}/systems`),
+  listApplications: (projectId: string) => request<ApplicationItem[]>(`/projects/${projectId}/applications`),
+  listDeployments: (projectId: string) => request<DeploymentItem[]>(`/projects/${projectId}/deployments`),
+  listApplicationEnvironments: (projectId: string) =>
+    request<ApplicationEnvironmentView[]>(`/projects/${projectId}/application-environments`),
+  listLocations: (projectId: string) => request<LocationItem[]>(`/projects/${projectId}/locations`),
+  listResourceGroups: (projectId: string) => request<ResourceGroupItem[]>(`/projects/${projectId}/resource-groups`),
+  listSecurityZones: (projectId: string) => request<SecurityZoneItem[]>(`/projects/${projectId}/security-zones`),
+  listDimensionMemberships: (projectId: string) =>
+    request<DimensionMembershipItem[]>(`/projects/${projectId}/dimension-memberships`),
+  getTwinSecurityContext: (twinId: string) =>
+    request<TwinSecurityContextResponse>(`/twins/${twinId}/security-context`),
+
+  // VIEW-MS-A: Presentation Layout (revision-free) & View/Layer/Overlay/Preference APIs
+  saveTwinLayout: (
+    twinId: string,
+    positions: Record<string, Position>,
+    options?: { keepalive?: boolean }
+  ) =>
+    request<{ twin_id: string; project_id: string; revision: number; updated_count: number }>(
+      `/twins/${twinId}/layout`,
+      'PUT',
+      { positions },
+      options
+    ),
+  listLayers: (projectId: string) => request<LayerDefinitionItem[]>(`/projects/${projectId}/layers`),
+  listLayerMemberships: (projectId: string, layerId: string) =>
+    request<{ id: string; layer_id: string; component_uid: string; mode: 'include' | 'exclude' }[]>(
+      `/projects/${projectId}/layers/${layerId}/memberships`
+    ),
+  listOverlays: (projectId: string) => request<OverlayDefinitionItem[]>(`/projects/${projectId}/overlays`),
+  listViews: (projectId: string) => request<ViewDefinitionItem[]>(`/projects/${projectId}/views`),
+  getViewDetail: (projectId: string, viewId: string) =>
+    request<ViewDefinitionItem>(`/projects/${projectId}/views/${viewId}`),
+  createView: (
+    projectId: string,
+    payload: {
+      key: string;
+      name: string;
+      twin_id?: string | null;
+      view_mode?: 'live' | 'snapshot' | 'simulation' | 'comparison';
+      perspective?:
+        | 'architecture'
+        | 'environment'
+        | 'location'
+        | 'security'
+        | 'cloud'
+        | 'business'
+        | 'ownership'
+        | 'custom';
+      scope?: 'private' | 'project' | 'org';
+      snapshot_id?: string | null;
+      simulation_run_id?: string | null;
+      description?: string;
+      config?: Record<string, unknown>;
+      is_default?: boolean;
+    }
+  ) => request<ViewDefinitionItem>(`/projects/${projectId}/views`, 'POST', payload),
+  updateView: (
+    projectId: string,
+    viewId: string,
+    payload: {
+      expected_view_version: number;
+      name: string;
+      view_mode?: 'live' | 'snapshot' | 'simulation' | 'comparison';
+      perspective?:
+        | 'architecture'
+        | 'environment'
+        | 'location'
+        | 'security'
+        | 'cloud'
+        | 'business'
+        | 'ownership'
+        | 'custom';
+      scope?: 'private' | 'project' | 'org' | null;
+      snapshot_id?: string | null;
+      simulation_run_id?: string | null;
+      description?: string;
+      config?: Record<string, unknown>;
+      is_default?: boolean;
+    }
+  ) => request<ViewDefinitionItem>(`/projects/${projectId}/views/${viewId}`, 'PUT', payload),
+  deleteView: (projectId: string, viewId: string) =>
+    request<void>(`/projects/${projectId}/views/${viewId}`, 'DELETE'),
+  duplicateView: (
+    projectId: string,
+    viewId: string,
+    payload: { key?: string; name?: string; scope?: 'private' | 'project' | 'org' } = {}
+  ) =>
+    request<ViewDefinitionItem>(
+      `/projects/${projectId}/views/${viewId}/duplicate`,
+      'POST',
+      payload
+    ),
+  shareView: (
+    projectId: string,
+    viewId: string,
+    payload: { expected_view_version: number; scope: 'private' | 'project' | 'org' }
+  ) =>
+    request<ViewDefinitionItem>(
+      `/projects/${projectId}/views/${viewId}/share`,
+      'POST',
+      payload
+    ),
+  setDefaultView: (projectId: string, viewId: string) =>
+    request<UserViewPreferenceItem>(
+      `/projects/${projectId}/views/${viewId}/set-default`,
+      'POST'
+    ),
+  exportView: (projectId: string, viewId: string) =>
+    request<{
+      schema_version: string;
+      view?: Record<string, unknown>;
+      views: Record<string, unknown>[];
+      layers: Record<string, unknown>[];
+      overlays: Record<string, unknown>[];
+    }>(`/projects/${projectId}/views/${viewId}/export`),
+  importViewBundle: (
+    projectId: string,
+    payload: {
+      schema_version: '1.0';
+      views: Record<string, unknown>[];
+      layers?: Record<string, unknown>[];
+      overlays?: Record<string, unknown>[];
+    }
+  ) =>
+    request<{
+      layers_created: number;
+      overlays_created: number;
+      views_created: number;
+    }>(`/projects/${projectId}/views/import`, 'POST', payload),
+  getViewLayout: (projectId: string, viewId: string) =>
+    request<import('../types/infratwin').ViewLayoutResponse>(
+      `/projects/${projectId}/views/${viewId}/layout`
+    ),
+  saveViewLayout: (projectId: string, viewId: string, entries: ViewLayoutEntryItem[]) =>
+    request<import('../types/infratwin').ViewLayoutResponse>(
+      `/projects/${projectId}/views/${viewId}/layout`,
+      'PUT',
+      { entries }
+    ),
+  patchViewLayout: (
+    projectId: string,
+    viewId: string,
+    payload: {
+      entries?: {
+        component_uid: string;
+        x?: number;
+        y?: number;
+        width?: number | null;
+        height?: number | null;
+        collapsed?: boolean;
+        locked?: boolean;
+        expected_layout_version?: number;
+      }[];
+      remove_component_uids?: string[];
+      camera?: { x: number; y: number; zoom: number };
+      layout_algorithm?: import('../types/infratwin').LayoutAlgorithm;
+    }
+  ) =>
+    request<import('../types/infratwin').ViewLayoutResponse>(
+      `/projects/${projectId}/views/${viewId}/layout`,
+      'PATCH',
+      payload
+    ),
+  resetViewLayout: (projectId: string, viewId: string) =>
+    request<void>(`/projects/${projectId}/views/${viewId}/layout`, 'DELETE'),
+  getViewPreferences: (projectId: string) =>
+    request<UserViewPreferenceItem>(`/projects/${projectId}/view-preferences`),
+  saveViewPreferences: (projectId: string, payload: Omit<UserViewPreferenceItem, 'id' | 'project_id' | 'user_id'>) =>
+    request<UserViewPreferenceItem>(`/projects/${projectId}/view-preferences`, 'PUT', payload),
+
+  // VIEW-MS-B: Built-in 11 Layers Registry, Clone & Server-side Visibility Resolver
+  getBuiltinLayers: () => request<BuiltinLayersRegistryResponse>('/views/builtin-layers'),
+  cloneBuiltinLayer: (
+    projectId: string,
+    builtinKey: string,
+    payload: { key?: string; name?: string; scope?: 'private' | 'project' | 'org' } = {}
+  ) => request<LayerDefinitionItem>(`/projects/${projectId}/layers/clone-builtin/${encodeURIComponent(builtinKey)}`, 'POST', payload),
+  resolveTwinVisibility: (projectId: string, twinId: string, payload: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/projects/${projectId}/twins/${twinId}/visibility/resolve`, 'POST', payload),
+
+  // VIEW-MS-C1: Built-in 21 Analytical Overlays Registry, Clone & Server-side Evaluator
+  getBuiltinOverlays: () => request<BuiltinOverlaysRegistryResponse>('/views/builtin-overlays'),
+  cloneBuiltinOverlay: (
+    projectId: string,
+    builtinKey: string,
+    payload: { key?: string; name?: string; scope?: 'private' | 'project' | 'org' } = {}
+  ) =>
+    request<OverlayDefinitionItem>(
+      `/projects/${projectId}/overlays/clone-builtin/${encodeURIComponent(builtinKey)}`,
+      'POST',
+      payload
+    ),
+  evaluateTwinOverlay: (projectId: string, twinId: string, overlayKey: string) =>
+    request<Record<string, unknown>>(`/projects/${projectId}/twins/${twinId}/overlays/evaluate`, 'POST', {
+      overlay_key: overlayKey,
+    }),
+
+  // VIEW-MS-C2: Built-in 11 View Presets & Multidimensional Simulation Visualization Contract
+  getBuiltinPresets: () => request<BuiltinPresetsRegistryResponse>('/views/builtin-presets'),
+  cloneBuiltinPreset: (
+    projectId: string,
+    builtinKey: string,
+    payload: { key?: string; name?: string; twin_id?: string | null; scope?: 'private' | 'project' | 'org' } = {}
+  ) =>
+    request<ViewDefinitionItem>(
+      `/projects/${projectId}/views/clone-builtin/${encodeURIComponent(builtinKey)}`,
+      'POST',
+      payload
+    ),
+  visualizeTwinSimulation: (
+    projectId: string,
+    twinId: string,
+    payload: {
+      simulation_kind: 'attack' | 'failure';
+      scope_mode?: SimulationScopeMode;
+      confirmed_view_scope?: boolean;
+      boundary_policy?: SimulationBoundaryPolicy;
+      visible_component_ids?: string[];
+      visibility_by_component_id?: Record<string, 'visible' | 'ghost' | 'hidden'>;
+      snapshot_id?: string | null;
+      expected_revision?: number | null;
+      expected_snapshot_id?: string | null;
+      include_raw_result?: boolean;
+      entry_component_ids?: string[];
+      attack_profile?: 'opportunistic' | 'ransomware' | 'apt_data_exfiltration' | 'supply_chain_insider';
+      attacker_skill?: 'low' | 'medium' | 'high' | 'nation_state';
+      failed_component_ids?: string[];
+      failure_mode?: 'crash_outage' | 'hardware_destruction' | 'degradation_50pct' | 'network_partition' | 'data_corruption';
+      duration_hours?: number | null;
+      ha_works?: boolean | null;
+      failover_works?: boolean;
+      replication_works?: boolean | null;
+    }
+  ) =>
+    request<SimulationVisualizeResponse>(
+      `/projects/${projectId}/twins/${twinId}/simulations/visualize`,
+      'POST',
+      payload
+    ),
+};

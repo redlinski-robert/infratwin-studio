@@ -1,0 +1,27 @@
+meta {
+  name: 04 Create Environment
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/projects/{{projectId}}/environments
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "name": "TEST"
+  }
+}
+
+script:post-response {
+  if (res.status === 201 && res.body && res.body.id) {
+    bru.setVar("envId", res.body.id);
+  }
+}
+
+assert {
+  res.status: eq 201
+}

@@ -1,0 +1,1331 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  Cpu,
+  Crosshair,
+  GitBranch,
+  History,
+  Lock,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Wand2,
+  X,
+} from 'lucide-react';
+import type {
+  BlueprintEditorTab,
+  ComponentNode,
+  ComponentPropValue,
+  ComponentTypeDef,
+  ComponentVersionSpec,
+  CustomPortConfig,
+  EdgePropValue,
+  EventExplorerPreset,
+  ImpactResult,
+  InfraModel,
+  JsonSchema,
+  LogicalBlueprint,
+  ModelVulnerabilityMatchResponse,
+  PropValue,
+  RelationshipEdge,
+  RelationshipFunctionItem,
+  RelationshipTypeDef,
+  RuntimeStackItem,
+  Selection,
+  SnapshotSummary,
+} from '../types/infratwin';
+import {
+  CATEGORY_COLORS,
+  EDGE_STYLES,
+  ENUM_LABELS,
+  PROFILE_META,
+  ROLE_LABELS,
+  formatCvss,
+  formatPln,
+} from '../utils/format';
+import {
+  extractCustomPorts,
+  getComponentPorts,
+  getPortCapability,
+  type PortPreset,
+} from '../utils/ports';
+import { ComponentEventsPanel } from './ComponentEventsPanel';
+import { ManualLinkControl } from './ManualLinkControl';
+import {
+  REL_FUNC_CATEGORY_META,
+  RELATIONSHIP_FUNCTION_CATALOG,
+  getCompatibleFunctions,
+  instantiateRelFunction,
+  suggestEdgeDefaults,
+} from '../utils/relationshipFunctions';
+
+function DynamicFields<T extends Record<string, ComponentPropValue | EdgePropValue>>({
+  schema,
+  values,
+  onChange,
+  focusField,
+}: {
+  schema: JsonSchema;
+  values: T;
+  onChange: (next: T) => void;
+  focusField?: { fieldKey?: string; profile?: string; nonce: number } | null;
+}) {
+  const [collapsedProfiles, setCollapsedProfiles] = useState<Record<string, boolean>>({});
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusField) return;
+    const fKey = focusField.fieldKey;
+    const profFromSchema = fKey ? schema.properties[fKey]?.['x-profile'] || 'other' : undefined;
+    const targetProfile = focusField.profile || profFromSchema;
+    if (targetProfile) {
+      setCollapsedProfiles((prev) => ({ ...prev, [targetProfile]: false }));
+    }
+    if (fKey) {
+      setHighlightedKey(fKey);
+      const scrollTimer = setTimeout(() => {
+        const el = rootRef.current?.querySelector<HTMLElement>(`[data-field-key="${fKey}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const input = el.querySelector<HTMLElement>('input, select');
+          input?.focus();
+        }
+      }, 60);
+      const clearTimer = setTimeout(() => setHighlightedKey(null), 2600);
+      return () => {
+        clearTimeout(scrollTimer);
+        clearTimeout(clearTimer);
+      };
+    }
+  }, [focusField?.nonce, focusField?.fieldKey, focusField?.profile, schema]);
+
+  const update = (key: string, value: PropValue | undefined) => {
+    const next = { ...values } as Record<string, ComponentPropValue | EdgePropValue>;
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    onChange(next as T);
+  };
+
+  // Group fields by x-profile
+  const entries = Object.entries(schema.properties).filter(([, field]) => field.type !== 'array');
+  const grouped = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const profile = entry[1]['x-profile'] || 'other';
+    const list = grouped.get(profile) ?? [];
+    list.push(entry);
+    grouped.set(profile, list);
+  }
+
+  const orderedProfiles = PROFILE_META.filter((p) => grouped.has(p.key));
+  for (const key of grouped.keys()) {
+    if (!orderedProfiles.some((p) => p.key === key)) {
+      orderedProfiles.push({ key, label: key });
+    }
+  }
+
+  const renderField = ([k, f]: [string, JsonSchema['properties'][string]]) => {
+    const isReq = schema.required?.includes(k);
+    const val = values[k];
+    const isHighlighted = highlightedKey === k;
+    return (
+      <label
+        className={`prop-field${isHighlighted ? ' prop-field-highlight' : ''}`}
+        data-field-key={k}
+        key={k}
+      >
+        <div className="prop-field-label">
+          <span>
+            {f.title || k}
+            {isReq ? ' *' : ''}
+          </span>
+          {f['x-unit'] && <span className="unit-tag">{f['x-unit']}</span>}
+        </div>
+        {f.enum ? (
+          <select
+            value={val === undefined ? '' : JSON.stringify(val)}
+            onChange={(e) =>
+              update(k, e.target.value ? JSON.parse(e.target.value) : undefined)
+            }
+          >
+            <option value="">Nieznane</option>
+            {f.enum.map((opt) => (
+              <option key={String(opt)} value={JSON.stringify(opt)}>
+                {ENUM_LABELS[String(opt)] ?? String(opt)}
+              </option>
+            ))}
+          </select>
+        ) : f.type === 'boolean' ? (
+          <select
+            value={val === undefined ? '' : String(val)}
+            onChange={(e) =>
+              update(k, e.target.value === '' ? undefined : e.target.value === 'true')
+            }
+          >
+            <option value="">Nieznane</option>
+            <option value="true">Tak</option>
+            <option value="false">Nie</option>
+          </select>
+        ) : (
+          <input
+            type={['integer', 'number'].includes(f.type) ? 'number' : 'text'}
+            min={f.minimum}
+            max={f.maximum}
+            step={f.type === 'integer' ? 1 : 'any'}
+            value={val === undefined ? '' : String(val)}
+            placeholder="Nieznane"
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (raw === '') {
+                update(k, undefined);
+              } else if (['integer', 'number'].includes(f.type)) {
+                const parsed = Number(raw);
+                if (!Number.isNaN(parsed)) update(k, parsed);
+              } else {
+                update(k, raw);
+              }
+            }}
+          />
+        )}
+        {f.description && <small className="field-hint">{f.description}</small>}
+      </label>
+    );
+  };
+
+  if (orderedProfiles.length <= 1) {
+    return (
+      <div className="prop-fields" ref={rootRef}>
+        {entries.map(renderField)}
+      </div>
+    );
+  }
+
+  return (
+    <div className="profile-sections" ref={rootRef}>
+      {orderedProfiles.map((prof) => {
+        const fields = grouped.get(prof.key) ?? [];
+        const filledCount = fields.filter(([k]) => values[k] !== undefined).length;
+        const isCollapsed = collapsedProfiles[prof.key];
+        return (
+          <div className="profile-section" key={prof.key}>
+            <button
+              type="button"
+              className="profile-section-head"
+              onClick={() =>
+                setCollapsedProfiles((prev) => ({ ...prev, [prof.key]: !prev[prof.key] }))
+              }
+            >
+              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+              <span>{prof.label}</span>
+              <small>
+                {filledCount}/{fields.length}
+              </small>
+            </button>
+            {!isCollapsed && <div className="prop-fields">{fields.map(renderField)}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+interface PropertiesPanelProps {
+  model: InfraModel;
+  types: ComponentTypeDef[];
+  rtypes: RelationshipTypeDef[];
+  selection: Selection;
+  snapshots: SnapshotSummary[];
+  hasTwin: boolean;
+  busy: boolean;
+  dirty: boolean;
+  activeImpact: ImpactResult | null;
+  vulnMatch?: ModelVulnerabilityMatchResponse | null;
+  focusField?: { componentId: string; fieldKey?: string; profile?: string; nonce: number } | null;
+  onSelect: (sel: Selection) => void;
+  onPatchNode: (patch: Partial<ComponentNode>) => void;
+  onPatchEdge: (patch: Partial<RelationshipEdge>) => void;
+  onDeleteSelected: () => void;
+  onHighlightImpact: (componentId: string) => void;
+  onClearImpact: () => void;
+  onCloneTwin: () => void;
+  onCreateSnapshot: () => void;
+  onLoadSnapshot: (snapshotId: string) => void;
+  onOpenBlueprint: (componentId: string, tab: BlueprintEditorTab) => void;
+  projectId?: string;
+  onOpenEventExplorer?: (preset: EventExplorerPreset) => void;
+  viewEditLocked?: boolean;
+  viewEditLockedByLayers?: string[];
+  onUnlockViewEdit?: () => void;
+}
+
+export function PropertiesPanel({
+  model,
+  types,
+  rtypes,
+  selection,
+  snapshots,
+  hasTwin,
+  busy,
+  dirty,
+  activeImpact,
+  vulnMatch,
+  focusField,
+  onSelect,
+  onPatchNode,
+  onPatchEdge,
+  onDeleteSelected,
+  onHighlightImpact,
+  onClearImpact,
+  onCloneTwin,
+  onCreateSnapshot,
+  onLoadSnapshot,
+  onOpenBlueprint,
+  projectId,
+  onOpenEventExplorer,
+  viewEditLocked = false,
+  viewEditLockedByLayers = [],
+  onUnlockViewEdit,
+}: PropertiesPanelProps) {
+  const [autoApplyVersionReqs, setAutoApplyVersionReqs] = useState(true);
+  const safePatchNode = (patch: Partial<ComponentNode>) => {
+    if (viewEditLocked) return;
+    onPatchNode(patch);
+  };
+  const safePatchEdge = (patch: Partial<RelationshipEdge>) => {
+    if (viewEditLocked) return;
+    onPatchEdge(patch);
+  };
+  const safeDeleteSelected = () => {
+    if ((selection?.kind === 'node' || selection?.kind === 'edge') && viewEditLocked) return;
+    onDeleteSelected();
+  };
+
+  const selectedNode =
+    selection?.kind === 'node'
+      ? model.components.find((n) => n.id === selection.id)
+      : undefined;
+  const selectedEdge =
+    selection?.kind === 'edge'
+      ? model.relationships.find((e) => e.id === selection.id)
+      : undefined;
+  const selectedType = selectedNode
+    ? types.find(
+        (t) => t.key === selectedNode.type_key && t.version === selectedNode.type_version
+      )
+    : undefined;
+  const selectedRtype = selectedEdge
+    ? rtypes.find((r) => r.key === selectedEdge.type_key)
+    : undefined;
+
+  const availableVersions = selectedType?.versions ?? [];
+  const currentVersionStr =
+    typeof selectedNode?.properties.version === 'string' ? selectedNode.properties.version : '';
+  const matchedVersionSpec: ComponentVersionSpec | undefined = availableVersions.find(
+    (v) => v.version.toLowerCase() === currentVersionStr.trim().toLowerCase()
+  );
+  const selectedNodeVuln = selectedNode
+    ? vulnMatch?.components.find((c) => c.component_id === selectedNode.id)
+    : undefined;
+
+  const applyVersionSpec = (spec: ComponentVersionSpec, overwriteResources: boolean) => {
+    if (!selectedNode || !selectedType) return;
+    const allowedKeys = new Set(Object.keys(selectedType.schema.properties));
+    const nextProps: Record<string, ComponentPropValue> = {
+      ...selectedNode.properties,
+      version: spec.version,
+    };
+    if (allowedKeys.has('patch_level')) {
+      nextProps.patch_level = spec.patch_level;
+    }
+    if (spec.eol_date && allowedKeys.has('eol_date')) {
+      nextProps.eol_date = spec.eol_date;
+    }
+    if (overwriteResources) {
+      for (const [k, v] of Object.entries(spec.requirements)) {
+        if (allowedKeys.has(k)) {
+          nextProps[k] = v;
+        }
+      }
+    }
+    safePatchNode({ properties: nextProps });
+  };
+
+  const totalMonthlyCost = model.components.reduce(
+    (acc, n) => acc + (typeof n.properties.monthly_cost_pln === 'number' ? n.properties.monthly_cost_pln : 0),
+    0
+  );
+
+  return (
+    <aside className="dock-right">
+      <div className="dock-title-row">
+        <h2>
+          {selectedNode
+            ? 'Inspektor komponentu'
+            : selectedEdge
+            ? 'Inspektor zależności'
+            : 'Podsumowanie modelu'}
+        </h2>
+        {selection && (
+          <button className="icon-btn" onClick={() => onSelect(null)} title="Odznacz">
+            <X size={14} />
+          </button>
+        )}
+      </div>
+
+      {(selectedNode || selectedEdge) && viewEditLocked && (
+        <div
+          className="layer-lock-rbac-note"
+          style={{ margin: '0 10px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}
+          data-testid="view-edit-lock-banner"
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <Lock size={12} />{' '}
+            <strong>
+              Edycja zablokowana w widoku
+              {viewEditLockedByLayers.length > 0 ? ` (${viewEditLockedByLayers.join(', ')})` : ' (Solo Read-Only)'}
+            </strong>
+          </span>
+          <span>
+            Chroni przed przypadkowa modyfikacja elementu w biezacym widoku; nie zastepuje RBAC backendu.
+          </span>
+          {onUnlockViewEdit && (
+            <button type="button" className="btn-xs" onClick={onUnlockViewEdit}>
+              Odblokuj edycje w widoku
+            </button>
+          )}
+        </div>
+      )}
+
+      <fieldset
+        className="inspector-fieldset"
+        disabled={busy || Boolean((selectedNode || selectedEdge) && viewEditLocked)}
+      >
+        {selectedNode ? (
+          <>
+            <div
+              className="selected-banner"
+              style={{
+                borderLeftColor: CATEGORY_COLORS[selectedType?.category ?? ''] ?? '#60a5fa',
+              }}
+            >
+              <div>
+                <strong>{selectedType?.label ?? selectedNode.type_key}</strong>
+                <small>
+                  {selectedType?.category} · {ROLE_LABELS[selectedType?.resource_role ?? 'consumer']} · v
+                  {selectedNode.type_version}
+                </small>
+                {selectedType && (
+                  <div className="node-ports-legend">
+                    {getComponentPorts(selectedType.resource_role, selectedType.category, selectedType.key).map((p) => (
+                      <span key={p.id} className="port-mini-chip" title={p.hint}>
+                        <span className="rel-dot" style={{ background: p.color }} />
+                        {p.type === 'target' ? 'IN:' : 'OUT:'} {p.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <ManualLinkControl
+              targetKind="component"
+              typeKey={selectedNode.type_key}
+              label={selectedType?.label ?? selectedNode.name}
+              category={selectedType?.category}
+              version={currentVersionStr || undefined}
+              defaultUrl={selectedType?.doc_url}
+              customUrl={
+                typeof selectedNode.properties.manual_url === 'string'
+                  ? selectedNode.properties.manual_url
+                  : undefined
+              }
+              onChangeUrl={(nextUrl) => {
+                const nextProps = { ...selectedNode.properties };
+                if (nextUrl) nextProps.manual_url = nextUrl;
+                else delete nextProps.manual_url;
+                safePatchNode({ properties: nextProps });
+              }}
+            />
+
+            {selectedType?.category !== 'Business' && (
+              <div className="inspector-bp-launcher">
+                <div className="prop-field-label">
+                  <strong>Konfiguracja zaawansowana</strong>
+                </div>
+                <div className="inspector-bp-btns">
+                  <button
+                    type="button"
+                    className="bp-launch-btn bp-launch-stack"
+                    onClick={() => onOpenBlueprint(selectedNode.id, 'stack')}
+                  >
+                    <span className="bp-launch-icon bp-icon-stack">
+                      <Cpu size={14} />
+                    </span>
+                    <div className="bp-launch-text">
+                      <strong>Stos wykonawczy</strong>
+                      <small>
+                        {Array.isArray(selectedNode.properties.runtime_stack)
+                          ? `${(selectedNode.properties.runtime_stack as RuntimeStackItem[]).filter((s) => s.enabled !== false).length} aktywnych silników / CVE`
+                          : 'Runtime, silniki, pluginy i CVE'}
+                      </small>
+                    </div>
+                    <ChevronRight size={13} className="bp-launch-arrow" />
+                  </button>
+                  <button
+                    type="button"
+                    className="bp-launch-btn bp-launch-logical"
+                    onClick={() => onOpenBlueprint(selectedNode.id, 'logical')}
+                  >
+                    <span className="bp-launch-icon bp-icon-logical">
+                      <GitBranch size={14} />
+                    </span>
+                    <div className="bp-launch-text">
+                      <strong>Obiekty logiczne</strong>
+                      <small>
+                        {selectedNode.properties.logical_blueprint &&
+                        typeof selectedNode.properties.logical_blueprint === 'object' &&
+                        !Array.isArray(selectedNode.properties.logical_blueprint)
+                          ? `${(selectedNode.properties.logical_blueprint as LogicalBlueprint).nodes.length} obiektów · ${(selectedNode.properties.logical_blueprint as LogicalBlueprint).groups.length} grup`
+                          : 'Topologia wewnętrzna, zasoby i polityki'}
+                      </small>
+                    </div>
+                    <ChevronRight size={13} className="bp-launch-arrow" />
+                  </button>
+                  <button
+                    type="button"
+                    className="bp-launch-btn bp-launch-misconfigs"
+                    onClick={() => onOpenBlueprint(selectedNode.id, 'misconfigs')}
+                  >
+                    <span className="bp-launch-icon bp-icon-misconfigs">
+                      <AlertTriangle size={14} />
+                    </span>
+                    <div className="bp-launch-text">
+                      <strong>Błędy konfiguracyjne</strong>
+                      <small>
+                        {Array.isArray(selectedNode.properties.active_misconfigs) &&
+                        selectedNode.properties.active_misconfigs.length > 0
+                          ? `Aktywnych błędów: ${selectedNode.properties.active_misconfigs.length} (wpływ na ataki)`
+                          : 'Katalog hardeningu CIS / OWASP'}
+                      </small>
+                    </div>
+                    <ChevronRight size={13} className="bp-launch-arrow" />
+                  </button>
+                  <button
+                    type="button"
+                    className="bp-launch-btn bp-launch-iac"
+                    onClick={() => onOpenBlueprint(selectedNode.id, 'iac')}
+                  >
+                    <span className="bp-launch-icon bp-icon-iac">
+                      <Code2 size={14} />
+                    </span>
+                    <div className="bp-launch-text">
+                      <strong>Kod IaC i konfiguracja</strong>
+                      <small>Docker Compose, K8s, Terraform</small>
+                    </div>
+                    <ChevronRight size={13} className="bp-launch-arrow" />
+                  </button>
+                  <button
+                    type="button"
+                    className="bp-launch-btn bp-launch-sync"
+                    onClick={() => onOpenBlueprint(selectedNode.id, 'sync')}
+                  >
+                    <span className="bp-launch-icon bp-icon-sync">
+                      <RefreshCw size={14} />
+                    </span>
+                    <div className="bp-launch-text">
+                      <strong>Synchronizacja / Discovery</strong>
+                      <small>Ansible, API systemów + checklista</small>
+                    </div>
+                    <ChevronRight size={13} className="bp-launch-arrow" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>Nazwa instancji *</span>
+                <span className="unit-tag">ID: {selectedNode.id.slice(0, 10)}</span>
+              </div>
+              <input
+                value={selectedNode.name}
+                onChange={(e) => safePatchNode({ name: e.target.value })}
+              />
+            </label>
+
+            {availableVersions.length > 0 && (
+              <div className="version-picker-card">
+                <div className="prop-field-label">
+                  <strong>Wersja i profil wymagań</strong>
+                  {matchedVersionSpec && (
+                    <span className={`sev-pill lifecycle-${matchedVersionSpec.lifecycle}`}>
+                      {matchedVersionSpec.lifecycle === 'latest'
+                        ? 'NAJNOWSZA'
+                        : matchedVersionSpec.lifecycle === 'supported'
+                        ? 'WSPIERANA'
+                        : matchedVersionSpec.lifecycle === 'outdated'
+                        ? 'NIEAKTUALNA'
+                        : 'EOL'}
+                    </span>
+                  )}
+                </div>
+
+                <select
+                  value={matchedVersionSpec ? matchedVersionSpec.version : '__custom__'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__custom__') return;
+                    const spec = availableVersions.find((v) => v.version === val);
+                    if (spec) applyVersionSpec(spec, autoApplyVersionReqs);
+                  }}
+                >
+                  <option value="__custom__">
+                    {currentVersionStr ? `Własna: ${currentVersionStr}` : 'Wybierz wersję z katalogu...'}
+                  </option>
+                  {availableVersions.map((v) => (
+                    <option key={v.version} value={v.version}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+
+                <label className="check-box-row" style={{ fontSize: 11 }}>
+                  <input
+                    type="checkbox"
+                    checked={autoApplyVersionReqs}
+                    onChange={(e) => setAutoApplyVersionReqs(e.target.checked)}
+                  />
+                  <span>Automatycznie ustaw wymagania zasobów dla wersji</span>
+                </label>
+
+                {matchedVersionSpec && (
+                  <div className="version-spec-details">
+                    {Object.keys(matchedVersionSpec.requirements).length > 0 && (
+                      <div className="chip-row-mini">
+                        {matchedVersionSpec.requirements.cpu_cores !== undefined && (
+                          <span className="chip">
+                            Zalec.: {String(matchedVersionSpec.requirements.cpu_cores)} vCPU
+                          </span>
+                        )}
+                        {matchedVersionSpec.requirements.memory_gb !== undefined && (
+                          <span className="chip">
+                            {String(matchedVersionSpec.requirements.memory_gb)} GB RAM
+                          </span>
+                        )}
+                        {matchedVersionSpec.requirements.storage_gb !== undefined && (
+                          <span className="chip">
+                            {String(matchedVersionSpec.requirements.storage_gb)} GB dysk
+                          </span>
+                        )}
+                        {matchedVersionSpec.eol_date && (
+                          <span className="chip">EOL: {matchedVersionSpec.eol_date}</span>
+                        )}
+                      </div>
+                    )}
+                    {matchedVersionSpec.notes && (
+                      <small className="field-hint">{matchedVersionSpec.notes}</small>
+                    )}
+                    {Object.keys(matchedVersionSpec.requirements).length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={() => applyVersionSpec(matchedVersionSpec, true)}
+                      >
+                        <Sparkles size={11} /> Zastosuj wymagania wersji
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {selectedNodeVuln && (
+                  <div
+                    className={`version-cve-strip ${
+                      selectedNodeVuln.vulnerability_count > 0 ? 'has-cves' : 'no-cves'
+                    }`}
+                  >
+                    {selectedNodeVuln.vulnerability_count > 0 ? (
+                      <>
+                        <ShieldAlert size={13} />
+                        <span>
+                          Dopasowane podatności: <strong>{selectedNodeVuln.vulnerability_count} CVE</strong> (max CVSS{' '}
+                          {formatCvss(selectedNodeVuln.max_cvss)})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck size={13} />
+                        <span>Brak dopasowanych CVE dla tej wersji</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="impact-actions">
+              <button
+                type="button"
+                className={
+                  activeImpact?.component_id === selectedNode.id ? 'btn-active' : 'btn-outline-full'
+                }
+                disabled={dirty || busy}
+                title={
+                  dirty
+                    ? 'Zapisz model, aby uruchomić analizę Blast Radius'
+                    : 'Podświetl wszystkie zależne komponenty (Blast Radius)'
+                }
+                onClick={() =>
+                  activeImpact?.component_id === selectedNode.id
+                    ? onClearImpact()
+                    : onHighlightImpact(selectedNode.id)
+                }
+              >
+                <Crosshair size={13} />
+                {activeImpact?.component_id === selectedNode.id
+                  ? 'Ukryj Blast Radius'
+                  : 'Podświetl Blast Radius'}
+              </button>
+            </div>
+
+            {activeImpact?.component_id === selectedNode.id && (
+              <div className="impact-mini-card">
+                <div className="impact-mini-head">
+                  <span>Źródło: {activeImpact.source.toUpperCase()}</span>
+                  <button type="button" className="icon-btn" onClick={onClearImpact}>
+                    <X size={12} />
+                  </button>
+                </div>
+                <p>
+                  <strong className="text-crit">
+                    Wpływ awarii ({activeImpact.affected_components.length}):
+                  </strong>{' '}
+                  {activeImpact.affected_components.length
+                    ? activeImpact.affected_components.map((x) => x.name).join(', ')
+                    : 'brak zależnych usług'}
+                </p>
+                <p>
+                  <strong className="text-info">
+                    Zależy od ({activeImpact.dependencies.length}):
+                  </strong>{' '}
+                  {activeImpact.dependencies.length
+                    ? activeImpact.dependencies.map((x) => x.name).join(', ')
+                    : 'brak'}
+                </p>
+              </div>
+            )}
+
+            {selectedType && (() => {
+              const role = selectedType.resource_role ?? 'consumer';
+              const customPorts = extractCustomPorts(selectedNode.properties);
+              const allPorts = getComponentPorts(role, selectedType.category, selectedNode.type_key, customPorts);
+              const portCap = getPortCapability(role, selectedType.category, selectedNode.type_key);
+
+              const updateCustomPorts = (nextPorts: CustomPortConfig[]) => {
+                const nextProps = { ...selectedNode.properties };
+                if (nextPorts.length > 0) nextProps.custom_ports = nextPorts;
+                else delete nextProps.custom_ports;
+                safePatchNode({ properties: nextProps });
+              };
+
+              const addPortFromPreset = (preset: PortPreset) => {
+                if (customPorts.length >= portCap.maxExtraPorts) return;
+                const num = customPorts.length + 1;
+                const next: CustomPortConfig = {
+                  id: `custom-${preset.type}-${Date.now().toString(36)}-${num}`,
+                  type: preset.type,
+                  position: preset.position,
+                  label: `${preset.label} #${num}`,
+                  color: preset.color,
+                  preferredRelTypes: preset.preferredRelTypes,
+                };
+                updateCustomPorts([...customPorts, next]);
+              };
+
+              const posLabel: Record<string, string> = {
+                top: 'Góra',
+                bottom: 'Dół',
+                left: 'Lewo',
+                right: 'Prawo',
+              };
+
+              return (
+                <details className="ports-editor-card">
+                  <summary className="ports-editor-summary">
+                    <span>
+                      <strong>Gniazda / Porty</strong> ({allPorts.length}
+                      {customPorts.length > 0 ? ` · +${customPorts.length} własnych` : ''})
+                    </span>
+                    <small className="muted-text">WE / WY</small>
+                  </summary>
+                  <div className="ports-editor-body">
+                    <div className="ports-list-compact">
+                      {allPorts.map((p) => {
+                        const cp = customPorts.find((x) => x.id === p.id);
+                        return (
+                          <div key={p.id} className="port-item-row">
+                            <span
+                              className="port-dot"
+                              style={{ background: p.color }}
+                              title={p.hint}
+                            />
+                            <span
+                              className={`port-dir-badge ${
+                                p.type === 'target' ? 'port-dir-in' : 'port-dir-out'
+                              }`}
+                            >
+                              {p.type === 'target' ? 'WE' : 'WY'}
+                            </span>
+                            {cp ? (
+                              <>
+                                <input
+                                  className="port-label-input"
+                                  value={cp.label}
+                                  onChange={(e) =>
+                                    updateCustomPorts(
+                                      customPorts.map((x) =>
+                                        x.id === cp.id ? { ...x, label: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                />
+                                <select
+                                  className="port-pos-select"
+                                  value={cp.position}
+                                  title="Krawędź komponentu"
+                                  onChange={(e) =>
+                                    updateCustomPorts(
+                                      customPorts.map((x) =>
+                                        x.id === cp.id
+                                          ? {
+                                              ...x,
+                                              position: e.target.value as CustomPortConfig['position'],
+                                            }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                >
+                                  <option value="top">Góra</option>
+                                  <option value="bottom">Dół</option>
+                                  <option value="left">Lewo</option>
+                                  <option value="right">Prawo</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  className="btn-xs icon-btn-danger"
+                                  title="Usuń dodatkowe gniazdo"
+                                  onClick={() =>
+                                    updateCustomPorts(customPorts.filter((x) => x.id !== cp.id))
+                                  }
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <span className="port-item-label" title={p.hint}>
+                                  {p.label}
+                                </span>
+                                <span className="port-pos-tag">
+                                  {posLabel[String(p.position).toLowerCase()] ?? String(p.position)}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {portCap.configurable ? (
+                      <div className="ports-add-bar">
+                        <small className="muted-text">
+                          Dodaj dodatkowe gniazdo ({customPorts.length}/{portCap.maxExtraPorts}):
+                        </small>
+                        <div className="ports-preset-btns">
+                          {portCap.presets.map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              className="btn-xs"
+                              disabled={customPorts.length >= portCap.maxExtraPorts}
+                              onClick={() => addPortFromPreset(preset)}
+                            >
+                              <Plus size={11} /> {preset.label}
+                            </button>
+                          ))}
+                          {customPorts.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              onClick={() => updateCustomPorts([])}
+                              title="Usuń wszystkie dodatkowe gniazda"
+                            >
+                              Przywróć domyślne
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <small className="muted-text">{portCap.reasonIfFixed}</small>
+                    )}
+                  </div>
+                </details>
+              );
+            })()}
+
+            {selectedType && (
+              <DynamicFields
+                schema={selectedType.schema}
+                values={selectedNode.properties}
+                onChange={(properties) => safePatchNode({ properties })}
+                focusField={
+                  focusField && focusField.componentId === selectedNode.id ? focusField : null
+                }
+              />
+            )}
+
+            {projectId && onOpenEventExplorer && (
+              <ComponentEventsPanel
+                projectId={projectId}
+                componentId={selectedNode.id}
+                onOpenEventExplorer={onOpenEventExplorer}
+              />
+            )}
+
+            <button
+              type="button"
+              className="btn-danger-full"
+              onClick={safeDeleteSelected}
+            >
+              <Trash2 size={13} /> Usuń komponent
+            </button>
+          </>
+        ) : selectedEdge ? (
+          <>
+            <div
+              className="selected-banner"
+              style={{
+                borderLeftColor: EDGE_STYLES[selectedEdge.type_key]?.color ?? '#38bdf8',
+              }}
+            >
+              <div>
+                <strong>{selectedEdge.type_key}</strong>
+                <small>{EDGE_STYLES[selectedEdge.type_key]?.category ?? 'Zależność'}</small>
+              </div>
+            </div>
+
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>Źródło (Source)</span>
+              </div>
+              <select
+                value={selectedEdge.source}
+                onChange={(e) => safePatchEdge({ source: e.target.value })}
+              >
+                {model.components.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>Cel (Target)</span>
+              </div>
+              <select
+                value={selectedEdge.target}
+                onChange={(e) => safePatchEdge({ target: e.target.value })}
+              >
+                {model.components.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>Typ zależności</span>
+              </div>
+              <select
+                value={selectedEdge.type_key}
+                onChange={(e) =>
+                  safePatchEdge({ type_key: e.target.value, properties: {} })
+                }
+              >
+                {rtypes.map((r) => (
+                  <option key={r.key} value={r.key}>
+                    {r.key}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {(() => {
+              const srcNode = model.components.find((c) => c.id === selectedEdge.source);
+              const tgtNode = model.components.find((c) => c.id === selectedEdge.target);
+              const srcType = srcNode
+                ? types.find((t) => t.key === srcNode.type_key && t.version === srcNode.type_version)
+                : undefined;
+              const tgtType = tgtNode
+                ? types.find((t) => t.key === tgtNode.type_key && t.version === tgtNode.type_version)
+                : undefined;
+              const compatibleFns = getCompatibleFunctions(selectedEdge.type_key, srcType, tgtType);
+              const activeFns: RelationshipFunctionItem[] = Array.isArray(selectedEdge.properties.functions)
+                ? (selectedEdge.properties.functions as RelationshipFunctionItem[])
+                : [];
+
+              const setEdgeFns = (nextFns: RelationshipFunctionItem[]) => {
+                const nextProps: Record<string, EdgePropValue> = { ...selectedEdge.properties };
+                if (nextFns.length === 0) delete nextProps.functions;
+                else nextProps.functions = nextFns;
+                safePatchEdge({ properties: nextProps });
+              };
+
+              const handleApplySuggestedDefaults = () => {
+                const suggested = suggestEdgeDefaults(
+                  selectedEdge.type_key,
+                  srcNode,
+                  tgtNode,
+                  tgtType
+                );
+                const allowed = new Set(Object.keys(selectedRtype?.schema.properties ?? {}));
+                const filtered: Record<string, EdgePropValue> = { ...selectedEdge.properties };
+                for (const [k, v] of Object.entries(suggested)) {
+                  if (allowed.has(k)) filtered[k] = v;
+                }
+                safePatchEdge({ properties: filtered });
+              };
+
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="btn-xs rel-defaults-btn"
+                    onClick={handleApplySuggestedDefaults}
+                    title="Uzupełnij sensowny protokół, port, szyfrowanie i parametry dopasowane do tej pary komponentów"
+                  >
+                    <Wand2 size={12} /> Uzupełnij sensowne domyślne ({srcNode?.name ?? '?'} →{' '}
+                    {tgtNode?.name ?? '?'})
+                  </button>
+
+                  <div className="rel-fn-section">
+                    <div className="rel-fn-header">
+                      <span>
+                        <SlidersHorizontal size={12} /> Funkcje i reguły na połączeniu
+                      </span>
+                      <span className="unit-tag">
+                        {activeFns.filter((f) => f.enabled).length}/{activeFns.length} akt.
+                      </span>
+                    </div>
+                    <small className="field-hint">
+                      Dodaj operatory działające na tej relacji (np. mTLS, Circuit Breaker, Retry, Rate Limit, WORM). Mają realny wpływ na symulacje ataków i awarii.
+                    </small>
+
+                    {activeFns.length > 0 && (
+                      <div className="rel-fn-pipeline">
+                        {activeFns.map((fn, idx) => {
+                          const tpl = RELATIONSHIP_FUNCTION_CATALOG.find((t) => t.key === fn.key);
+                          const catMeta = REL_FUNC_CATEGORY_META[fn.category] ?? {
+                            label: fn.category,
+                            color: '#60a5fa',
+                          };
+                          return (
+                            <div
+                              key={fn.id}
+                              className={`rel-fn-card${fn.enabled ? '' : ' is-disabled'}`}
+                              style={{ borderLeftColor: catMeta.color }}
+                            >
+                              <div className="rel-fn-card-head">
+                                <label className="rel-fn-toggle">
+                                  <input
+                                    type="checkbox"
+                                    checked={fn.enabled}
+                                    onChange={(e) =>
+                                      setEdgeFns(
+                                        activeFns.map((item) =>
+                                          item.id === fn.id
+                                            ? { ...item, enabled: e.target.checked }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                  />
+                                  <strong>{fn.name}</strong>
+                                </label>
+                                <div className="rel-fn-card-actions">
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    disabled={idx === 0}
+                                    title="Przesuń wyżej"
+                                    onClick={() => {
+                                      const copy = [...activeFns];
+                                      [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                      setEdgeFns(copy);
+                                    }}
+                                  >
+                                    <ArrowUp size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    disabled={idx === activeFns.length - 1}
+                                    title="Przesuń niżej"
+                                    onClick={() => {
+                                      const copy = [...activeFns];
+                                      [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
+                                      setEdgeFns(copy);
+                                    }}
+                                  >
+                                    <ArrowDown size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    title="Usuń funkcję"
+                                    onClick={() =>
+                                      setEdgeFns(activeFns.filter((item) => item.id !== fn.id))
+                                    }
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="rel-fn-meta-row">
+                                <span
+                                  className="rel-fn-cat-pill"
+                                  style={{ color: catMeta.color, borderColor: `${catMeta.color}55` }}
+                                >
+                                  {catMeta.label}
+                                </span>
+                                {tpl?.impactTag && (
+                                  <span className="rel-fn-impact-pill">{tpl.impactTag}</span>
+                                )}
+                              </div>
+
+                              {tpl && tpl.paramDefs.length > 0 && fn.enabled && (
+                                <div className="rel-fn-params">
+                                  {tpl.paramDefs.map((pdef) => {
+                                    const curVal = fn.params[pdef.key];
+                                    const updateParam = (val: PropValue) =>
+                                      setEdgeFns(
+                                        activeFns.map((item) =>
+                                          item.id === fn.id
+                                            ? { ...item, params: { ...item.params, [pdef.key]: val } }
+                                            : item
+                                        )
+                                      );
+                                    return (
+                                      <label key={pdef.key} className="rel-fn-param-row">
+                                        <span>
+                                          {pdef.label}
+                                          {pdef.unit ? ` (${pdef.unit})` : ''}
+                                        </span>
+                                        {pdef.type === 'boolean' ? (
+                                          <input
+                                            type="checkbox"
+                                            checked={Boolean(curVal)}
+                                            onChange={(e) => updateParam(e.target.checked)}
+                                          />
+                                        ) : pdef.type === 'select' ? (
+                                          <select
+                                            value={String(curVal ?? '')}
+                                            onChange={(e) => updateParam(e.target.value)}
+                                          >
+                                            {(pdef.options ?? []).map((opt) => (
+                                              <option key={opt.value} value={opt.value}>
+                                                {opt.label}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        ) : pdef.type === 'number' ? (
+                                          <input
+                                            type="number"
+                                            min={pdef.min}
+                                            max={pdef.max}
+                                            value={curVal === undefined ? '' : Number(curVal)}
+                                            onChange={(e) => {
+                                              const n = Number(e.target.value);
+                                              if (!Number.isNaN(n)) updateParam(n);
+                                            }}
+                                          />
+                                        ) : (
+                                          <input
+                                            type="text"
+                                            value={String(curVal ?? '')}
+                                            onChange={(e) => updateParam(e.target.value)}
+                                          />
+                                        )}
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="rel-fn-add-row">
+                      <Plus size={12} />
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const tpl = compatibleFns.find((f) => f.key === e.target.value);
+                          if (tpl) setEdgeFns([...activeFns, instantiateRelFunction(tpl)]);
+                        }}
+                      >
+                        <option value="">
+                          Dodaj funkcję dopasowaną do {selectedEdge.type_key} ({compatibleFns.length})...
+                        </option>
+                        {compatibleFns.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            [{REL_FUNC_CATEGORY_META[f.category].label}] {f.name} - {f.impactTag}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+
+            {selectedRtype && (
+              <DynamicFields
+                schema={selectedRtype.schema}
+                values={selectedEdge.properties}
+                onChange={(properties) => safePatchEdge({ properties })}
+              />
+            )}
+
+            <button
+              type="button"
+              className="btn-danger-full"
+              onClick={safeDeleteSelected}
+            >
+              <Trash2 size={13} /> Usuń zależność
+            </button>
+          </>
+        ) : (
+          <div className="overview-box">
+            <div className="mini-kpis">
+              <div className="mini-kpi">
+                <span>Komponenty</span>
+                <strong>{model.components.length}</strong>
+              </div>
+              <div className="mini-kpi">
+                <span>Relacje</span>
+                <strong>{model.relationships.length}</strong>
+              </div>
+              <div className="mini-kpi mini-kpi-wide">
+                <span>Deklarowany koszt mies.</span>
+                <strong>{formatPln(totalMonthlyCost)}</strong>
+              </div>
+            </div>
+            <p className="muted-text">
+              Kliknij węzeł lub połączenie na grafie, aby edytować jego profile właściwości. Puste pole
+              oznacza wartość nieznaną (nie zero).
+            </p>
+          </div>
+        )}
+      </fieldset>
+
+      <section className="dock-section">
+        <div className="dock-title-row">
+          <h3>
+            <GitBranch size={13} /> Relacje modelu
+          </h3>
+          <span className="count-pill">{model.relationships.length}</span>
+        </div>
+        <div className="relationship-list">
+          {model.relationships.length === 0 ? (
+            <p className="muted-text">Brak zdefiniowanych relacji.</p>
+          ) : (
+            model.relationships.map((e) => {
+              const src = model.components.find((n) => n.id === e.source)?.name ?? e.source;
+              const tgt = model.components.find((n) => n.id === e.target)?.name ?? e.target;
+              const edgeColor = EDGE_STYLES[e.type_key]?.color ?? '#38bdf8';
+              return (
+                <button
+                  key={e.id}
+                  className={selectedEdge?.id === e.id ? 'rel-row active' : 'rel-row'}
+                  onClick={() => onSelect({ kind: 'edge', id: e.id })}
+                >
+                  <span className="rel-dot" style={{ background: edgeColor }} />
+                  <div className="rel-row-text">
+                    <strong>
+                      {src} → {tgt}
+                    </strong>
+                    <small>
+                      {e.type_key}
+                      {e.properties.port ? ` :${e.properties.port}` : ''}
+                    </small>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      <section className="dock-section">
+        <div className="dock-title-row">
+          <h3>
+            <History size={13} /> Warianty i snapshoty
+          </h3>
+          <span className="count-pill">{snapshots.length}</span>
+        </div>
+        <div className="btn-row">
+          <button
+            disabled={!hasTwin || busy || dirty}
+            onClick={onCloneTwin}
+            title="Utwórz wariant do eksperymentów what-if"
+          >
+            <Copy size={13} /> Klonuj
+          </button>
+          <button
+            disabled={!hasTwin || busy || dirty}
+            onClick={onCreateSnapshot}
+            title="Zapisz niezmienny snapshot bieżącej rewizji"
+          >
+            <Camera size={13} /> Snapshot
+          </button>
+        </div>
+        {snapshots.length > 0 && (
+          <div className="snapshot-list">
+            {snapshots.map((s) => (
+              <button
+                key={s.id}
+                className="snapshot-row"
+                disabled={busy}
+                onClick={() => onLoadSnapshot(s.id)}
+                title="Wczytaj ten snapshot do edytora"
+              >
+                <strong>{s.name}</strong>
+                <small>rew. {s.revision}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </aside>
+  );
+}

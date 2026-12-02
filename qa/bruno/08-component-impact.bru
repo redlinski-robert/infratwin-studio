@@ -1,0 +1,23 @@
+meta {
+  name: 08 Component Impact
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/twins/{{twinId}}/components/db-01/impact
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.component_id: eq db-01
+}
+
+tests {
+  test("db-01 failure impacts api-01", function () {
+    const ids = (res.body.affected_components || []).map((x) => x.id);
+    expect(ids).to.include("api-01");
+  });
+}

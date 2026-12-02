@@ -1,0 +1,112 @@
+name: infratwin-test
+
+# Isolated TEST environment for automated and manual QA.
+# Separate Compose project, networks, volumes, credentials, and loopback port (127.0.0.1:18081).
+# Does NOT share any data or volumes with the DEV stack.
+
+x-backend-test: &backend-test
+  build: ./backend
+  labels:
+    com.infratwin.env: test
+    com.infratwin.managed-by: qa
+  environment:
+    DATABASE_URL: postgresql+psycopg://infratwin_test:${INFRATWIN_TEST_POSTGRES_PASSWORD:-TestPgPass2026LocalSafe}@postgres-test:5432/infratwin_test
+    NEO4J_URI: bolt://neo4j-test:7687
+    NEO4J_USER: neo4j
+    NEO4J_PASSWORD: ${INFRATWIN_TEST_NEO4J_PASSWORD:-TestNeoPass2026LocalSafe}
+    AUTO_CREATE_SCHEMA: '0'
+    INFRATWIN_ENV: ${INFRATWIN_TEST_ENV:-qa}
+    INFRATWIN_AUTH_MODE: ${INFRATWIN_TEST_AUTH_MODE:-single_user}
+    INFRATWIN_SECRETS_KEY: ${INFRATWIN_TEST_SECRETS_KEY:-TestSecretsMasterKey2026LocalSafe}
+    CORS_ORIGINS: http://127.0.0.1:${INFRATWIN_TEST_PORT:-18081},http://localhost:${INFRATWIN_TEST_PORT:-18081}
+  networks:
+    - test-net
+
+services:
+  postgres-test:
+    image: postgres:17-alpine
+    labels:
+      com.infratwin.env: test
+    environment:
+      POSTGRES_DB: infratwin_test
+      POSTGRES_USER: infratwin_test
+      POSTGRES_PASSWORD: ${INFRATWIN_TEST_POSTGRES_PASSWORD:-TestPgPass2026LocalSafe}
+    volumes:
+      - pgdata_test:/var/lib/postgresql/data
+    networks:
+      - test-net
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U infratwin_test -d infratwin_test']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  neo4j-test:
+    image: neo4j:5.26-community
+    labels:
+      com.infratwin.env: test
+    environment:
+      NEO4J_AUTH: neo4j/${INFRATWIN_TEST_NEO4J_PASSWORD:-TestNeoPass2026LocalSafe}
+      NEO4J_server_memory_heap_initial__size: 192m
+      NEO4J_server_memory_heap_max__size: 384m
+      NEO4J_server_memory_pagecache_size: 128m
+    volumes:
+      - neodata_test:/data
+    networks:
+      - test-net
+    healthcheck:
+      test: [CMD-SHELL, 'cypher-shell -u neo4j -p "$${NEO4J_AUTH#*/}" "RETURN 1" >/dev/null 2>&1']
+      interval: 10s
+      timeout: 8s
+      retries: 30
+      start_period: 25s
+
+  migrate-test:
+    <<: *backend-test
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+
+  api:
+    <<: *backend-test
+    depends_on:
+      migrate-test:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  graph-worker-test:
+    <<: *backend-test
+    command: [python, -m, app.worker]
+    depends_on:
+      api:
+        condition: service_healthy
+      neo4j-test:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend-test:
+    build: ./frontend
+    labels:
+      com.infratwin.env: test
+    ports:
+      - '127.0.0.1:${INFRATWIN_TEST_PORT:-18081}:80'
+    networks:
+      - test-net
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  test-net:
+    driver: bridge
+
+volumes:
+  pgdata_test:
+  neodata_test:

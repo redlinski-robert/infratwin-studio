@@ -1,0 +1,111 @@
+# Analityka, Wyszukiwanie, Object Storage i AI/LLM
+- key: elasticsearch
+  version: 1
+  label: Elasticsearch / OpenSearch
+  category: AI & Analytics
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM (JVM + OS), minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń indeksów, minimum: 0, x-unit: GB, x-profile: resource }
+      data_size_gb: { type: number, title: Rozmiar indeksów, minimum: 0, x-unit: GB, x-profile: workload }
+      monthly_growth_gb: { type: number, title: Przyrost/miesiąc, minimum: 0, x-unit: GB/mies., x-profile: workload }
+      replica_count: { type: integer, title: Liczba węzłów, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: clickhouse
+  version: 1
+  label: ClickHouse (OLAP)
+  category: AI & Analytics
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń kolumnowa, minimum: 0, x-unit: GB, x-profile: resource }
+      data_size_gb: { type: number, title: Rozmiar danych, minimum: 0, x-unit: GB, x-profile: workload }
+      monthly_growth_gb: { type: number, title: Przyrost/miesiąc, minimum: 0, x-unit: GB/mies., x-profile: workload }
+      replica_count: { type: integer, title: Liczba replik, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: minio
+  version: 1
+  label: MinIO (Self-Hosted S3)
+  category: Storage
+  resource_role: provider
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Pojemność S3, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: qdrant
+  version: 1
+  label: Qdrant (Vector DB / RAG)
+  category: AI & Analytics
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM (wektory), minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń dyskowa, minimum: 0, x-unit: GB, x-profile: resource }
+      data_size_gb: { type: number, title: Rozmiar kolekcji, minimum: 0, x-unit: GB, x-profile: workload }
+      replica_count: { type: integer, title: Liczba replik, minimum: 0, default: 1, x-profile: availability }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: vllm_inference
+  version: 1
+  label: LLM Inference (vLLM / Ollama)
+  category: AI & Analytics
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Silnik / Wersja, x-profile: identity }
+      description: { type: string, title: Model LLM i opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM / VRAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Wagi modeli, minimum: 0, x-unit: GB, x-profile: resource }
+      requests_per_second: { type: number, title: Zapytania LLM/s, minimum: 0, x-unit: req/s, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: airflow
+  version: 1
+  label: Apache Airflow (ETL / Pipelines)
+  category: AI & Analytics
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Logi i DAGi, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

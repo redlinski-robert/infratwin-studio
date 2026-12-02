@@ -1,0 +1,98 @@
+{
+  "key": "corporate-onprem-ad",
+  "name": "Infrastruktura Korporacyjna On-Prem (FortiGate + AD + Exchange + ERP + Veeam)",
+  "category": "Enterprise",
+  "description": "Klasyczna sieć firmowa On-Premises do analizy ryzyka ransomware i NIS2: FortiGate NGFW, Active Directory, Exchange Server, Odoo ERP, PostgreSQL, Proxmox VE oraz Veeam Backup.",
+  "model": {
+    "schema_version": "0.1",
+    "components": [
+      {
+        "id": "pve-01",
+        "name": "proxmox-cluster-01",
+        "type_key": "proxmox",
+        "type_version": 1,
+        "properties": { "version": "8.3", "location": "Serwerownia-HQ", "cpu_cores": 64, "memory_gb": 256, "storage_gb": 8000, "monthly_cost_pln": 1200, "replacement_cost_pln": 45000, "mttr_hours": 12 },
+        "layout": { "x": 40, "y": 40 }
+      },
+      {
+        "id": "fg-edge",
+        "name": "fortigate-edge",
+        "type_key": "fortigate",
+        "type_version": 1,
+        "properties": { "version": "7.0.12", "cpu_cores": 4, "memory_gb": 8, "bandwidth_mbps": 5000, "exposed_public": true, "tls_enabled": true, "patch_level": "outdated", "network_zone": "public_dmz", "monthly_cost_pln": 950 },
+        "layout": { "x": 360, "y": 40 }
+      },
+      {
+        "id": "ad-dc1",
+        "name": "ad-dc-01",
+        "type_key": "active_directory",
+        "type_version": 1,
+        "properties": { "version": "2016", "cpu_cores": 4, "memory_gb": 8, "storage_gb": 100, "patch_level": "outdated", "mfa_enabled": false, "downtime_cost_per_hour_pln": 4000 },
+        "layout": { "x": 160, "y": 230 }
+      },
+      {
+        "id": "exch-01",
+        "name": "exchange-mail",
+        "type_key": "exchange_server",
+        "type_version": 1,
+        "properties": { "version": "2019 CU13", "cpu_cores": 8, "memory_gb": 32, "storage_gb": 1000, "exposed_public": true, "patch_level": "outdated", "data_classification": "confidential", "records_count": 180000, "downtime_cost_per_hour_pln": 2500 },
+        "layout": { "x": 480, "y": 230 }
+      },
+      {
+        "id": "erp-01",
+        "name": "odoo-erp",
+        "type_key": "odoo_erp",
+        "type_version": 1,
+        "properties": { "version": "18.0", "cpu_cores": 4, "memory_gb": 16, "downtime_cost_per_hour_pln": 6000 },
+        "layout": { "x": 760, "y": 230 }
+      },
+      {
+        "id": "erp-db",
+        "name": "erp-postgres",
+        "type_key": "postgresql",
+        "type_version": 1,
+        "properties": {
+          "version": "16.4",
+          "cpu_cores": 6,
+          "memory_gb": 24,
+          "storage_gb": 500,
+          "data_size_gb": 210,
+          "monthly_growth_gb": 15,
+          "backup_enabled": true,
+          "rpo_minutes": 60,
+          "rto_minutes": 120,
+          "encryption_at_rest": false,
+          "data_classification": "pii_rodo",
+          "records_count": 310000,
+          "cost_per_leaked_record_pln": 22,
+          "incident_response_cost_pln": 90000,
+          "reputational_loss_pln": 350000,
+          "regulatory_regime": "rodo_nis2",
+          "annual_revenue_pln": 85000000
+        },
+        "layout": { "x": 480, "y": 420 }
+      },
+      {
+        "id": "veeam-01",
+        "name": "veeam-backup-srv",
+        "type_key": "veeam_backup",
+        "type_version": 1,
+        "properties": { "version": "12.1", "cpu_cores": 4, "memory_gb": 16, "storage_gb": 4000, "retention_days": 30, "patch_level": "outdated", "monthly_cost_pln": 850 },
+        "layout": { "x": 160, "y": 420 }
+      }
+    ],
+    "relationships": [
+      { "id": "co-1", "source": "ad-dc1", "target": "pve-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "co-2", "source": "exch-01", "target": "pve-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "co-3", "source": "erp-01", "target": "pve-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "co-4", "source": "erp-db", "target": "pve-01", "type_key": "HOSTED_ON", "properties": {} },
+      { "id": "co-5", "source": "fg-edge", "target": "exch-01", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTPS", "port": 443 } },
+      { "id": "co-6", "source": "fg-edge", "target": "ad-dc1", "type_key": "CONNECTS_TO", "properties": { "protocol": "LDAP", "port": 389 } },
+      { "id": "co-7", "source": "exch-01", "target": "ad-dc1", "type_key": "REQUIRES", "properties": { "failure_impact": "unavailable" } },
+      { "id": "co-8", "source": "erp-01", "target": "ad-dc1", "type_key": "REQUIRES", "properties": { "failure_impact": "unavailable" } },
+      { "id": "co-9", "source": "erp-01", "target": "erp-db", "type_key": "WRITES_TO", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } },
+      { "id": "co-10", "source": "erp-db", "target": "veeam-01", "type_key": "BACKED_UP_BY", "properties": {} },
+      { "id": "co-11", "source": "ad-dc1", "target": "veeam-01", "type_key": "BACKED_UP_BY", "properties": {} }
+    ]
+  }
+}

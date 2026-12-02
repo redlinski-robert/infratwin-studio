@@ -1,0 +1,24 @@
+meta {
+  name: 07 Optimistic Lock Conflict 409
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/api/v1/twins/{{twinId}}/model
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "schema_version": "0.1",
+    "expected_revision": 0,
+    "components": [],
+    "relationships": []
+  }
+}
+
+assert {
+  res.status: eq 409
+}

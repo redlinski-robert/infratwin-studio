@@ -1,0 +1,312 @@
+# Typowe procesy biznesowe (warstwa Business) - z parametrami SLA, RTO/RPO, przychodów, zespołu i obciążenia
+- key: bp_ecommerce_sales
+  version: 1
+  label: Sprzedaż online / E-Commerce
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Dyrektor E-Commerce, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: critical, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Przychód generowany na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business, description: Utracony przychód na godzinę przestoju (używany automatycznie, jeśli koszt przestoju nie jest podany osobno) }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.95, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 30, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 5, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 4, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu / sezonowości, minimum: 1, default: 2.5, x-profile: workload, description: Np. Black Friday, promocje - skaluje zapotrzebowanie na ruch i straty w szczycie }
+      transactions_per_hour: { type: number, title: Transakcje / zamówienia na godzinę, minimum: 0, default: 1800, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar danych na transakcję, minimum: 0, default: 24, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zależny zespół (osoby), minimum: 0, default: 15, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 110, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_payments_billing
+  version: 1
+  label: Płatności i Rozliczenia (Billing / PSP)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Dział Finansów i Płatności, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: critical, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Przychód / wolumen opłat na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.99, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 15, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 1, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 1, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu / sezonowości, minimum: 1, default: 3.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Transakcje płatnicze na godzinę, minimum: 0, default: 3600, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar rekordu rozliczenia, minimum: 0, default: 16, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zależny zespół (osoby), minimum: 0, default: 8, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 140, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_invoicing_ksef
+  version: 1
+  label: Fakturowanie, KSeF i Księgowość
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Księgowość / CFO, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: high, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość fakturowana / opóźnienie gotówki, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.5, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 120, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 15, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 12, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: business_hours_8x5, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu (zamknięcie miesiąca), minimum: 1, default: 4.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Faktury / dokumenty na godzinę, minimum: 0, default: 400, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar faktury XML/PDF, minimum: 0, default: 120, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zależny zespół księgowy (osoby), minimum: 0, default: 12, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 120, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_customer_support
+  version: 1
+  label: Obsługa Klienta (CRM / Helpdesk)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Customer Care / BOK, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: high, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość utrzymania / sprzedaży BOK, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.5, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 60, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 30, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 8, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: extended_16x6, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu zgłoszeń, minimum: 1, default: 2.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Zgłoszenia / interakcje na godzinę, minimum: 0, default: 600, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar zgłoszenia z załącznikami, minimum: 0, default: 250, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Konsultanci BOK (osoby), minimum: 0, default: 35, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny konsultanta, minimum: 0, default: 85, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_hr_payroll
+  version: 1
+  label: Kadry, Płace i HR (Payroll)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Dział HR i Płac, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: medium, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Koszt opóźnienia operacyjnego HR, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.0, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 240, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 60, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 24, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: business_hours_8x5, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu (okres wypłat), minimum: 1, default: 3.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Operacje kadrowe na godzinę, minimum: 0, default: 120, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar dokumentu HR, minimum: 0, default: 180, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zależny zespół HR (osoby), minimum: 0, default: 10, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 115, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_logistics_wms
+  version: 1
+  label: Logistyka, Magazyn i Wysyłki (WMS)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Łańcuch Dostaw / Magazyn, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: critical, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość wysyłek na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.9, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 30, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 10, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 4, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: extended_16x6, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu wysyłek, minimum: 1, default: 2.5, x-profile: workload }
+      transactions_per_hour: { type: number, title: Skanowania / paczki na godzinę, minimum: 0, default: 2400, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar etykiety / dokumentu WZ, minimum: 0, default: 64, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Pracownicy magazynu (osoby), minimum: 0, default: 50, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 75, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_manufacturing_ot
+  version: 1
+  label: Produkcja i Sterowanie (MES / OT)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Dyrektor Produkcji / UR, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: critical, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość produkcji linii na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.95, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 15, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 5, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 2, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu zmianowego, minimum: 1, default: 1.5, x-profile: workload }
+      transactions_per_hour: { type: number, title: Zdarzenia telemetryczne / zlecenia/h, minimum: 0, default: 12000, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar rekordu telemetrycznego, minimum: 0, default: 8, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Operatorzy na zmianie (osoby), minimum: 0, default: 80, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny operatora, minimum: 0, default: 90, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_banking_core
+  version: 1
+  label: Bankowość Elektroniczna i Transakcje
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Pion Bankowości Cyfrowej, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: critical, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Przychód prowizyjny / operacyjny na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.99, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 10, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 0, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 1, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu sesji rozliczeniowych, minimum: 1, default: 3.5, x-profile: workload }
+      transactions_per_hour: { type: number, title: Operacje bankowe na godzinę, minimum: 0, default: 18000, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar zapisu transakcji, minimum: 0, default: 12, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zależny zespół operacyjny (osoby), minimum: 0, default: 25, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 160, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_healthcare_his
+  version: 1
+  label: Obsługa Pacjenta i EDM (Zdrowie / HIS)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Dyrekcja Medyczna, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: critical, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość świadczeń medycznych na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.95, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 20, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 5, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 2, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu przyjęć, minimum: 1, default: 2.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Wizyty / wpisy EDM na godzinę, minimum: 0, default: 900, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar dokumentacji / badań, minimum: 0, default: 512, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Personel medyczny i rejestracja (osoby), minimum: 0, default: 60, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny personelu, minimum: 0, default: 150, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_b2b_api_portal
+  version: 1
+  label: Portal Partnerski i Integracje B2B (API)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Sprzedaż B2B / Partnerstwa, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: high, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Przychód z kanału B2B na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA umowne, minimum: 0, maximum: 100, default: 99.9, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 45, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 15, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 6, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu wywołań B2B, minimum: 1, default: 2.5, x-profile: workload }
+      transactions_per_hour: { type: number, title: Wywołania API partnerskiego/h, minimum: 0, default: 14400, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar zdarzenia API, minimum: 0, default: 18, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zespół obsługi partnerów (osoby), minimum: 0, default: 10, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 130, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_bi_reporting
+  version: 1
+  label: Raportowanie Zarządcze, BI i Analityka
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Controlling / Data & BI, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: medium, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość decyzji / opóźnień raportowych, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 98.5, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 480, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 1440, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 48, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: batch_periodic, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu (ETL / raport miesięczny), minimum: 1, default: 4.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Zdarzenia analityczne / zapytania/h, minimum: 0, default: 50000, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar rekordu w hurtowni, minimum: 0, default: 4, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Analitycy i menedżerowie (osoby), minimum: 0, default: 20, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny analityka, minimum: 0, default: 145, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: bp_onboarding_kyc
+  version: 1
+  label: Onboarding Klienta i Weryfikacja (KYC / AML)
+  category: Business
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis procesu, x-profile: identity }
+      business_owner: { type: string, title: Właściciel biznesowy / Dział, default: Compliance / Sprzedaż, x-profile: business }
+      criticality: { type: string, title: Krytyczność biznesowa, enum: [low, medium, high, critical], default: high, x-profile: business }
+      revenue_per_hour_pln: { type: number, title: Wartość nowych klientów na godzinę, minimum: 0, x-unit: PLN/h, x-profile: business }
+      sla_target_pct: { type: number, title: Docelowe SLA, minimum: 0, maximum: 100, default: 99.5, x-unit: "%", x-profile: business }
+      rto_target_minutes: { type: integer, title: Wymagane RTO biznesowe, minimum: 0, default: 60, x-unit: min, x-profile: business }
+      rpo_target_minutes: { type: integer, title: Wymagane RPO biznesowe, minimum: 0, default: 15, x-unit: min, x-profile: business }
+      max_tolerable_downtime_hours: { type: number, title: Maks. dopuszczalny przestój (MTD), minimum: 0, default: 8, x-unit: h, x-profile: business }
+      operating_window: { type: string, title: Okno działania, enum: [24x7, extended_16x6, business_hours_8x5, batch_periodic], default: 24x7, x-profile: business }
+      peak_multiplier: { type: number, title: Mnożnik szczytu kampanii, minimum: 1, default: 3.0, x-profile: workload }
+      transactions_per_hour: { type: number, title: Wnioski KYC na godzinę, minimum: 0, default: 300, x-unit: tx/h, x-profile: workload }
+      avg_record_kb: { type: number, title: Śr. rozmiar pakietu dokumentów KYC, minimum: 0, default: 2048, x-unit: KB, x-profile: workload }
+      team_size_dependent: { type: integer, title: Zespół Compliance / KYC (osoby), minimum: 0, default: 14, x-profile: business }
+      avg_employee_hourly_cost_pln: { type: number, title: Koszt roboczogodziny pracownika, minimum: 0, default: 135, x-unit: PLN/h, x-profile: economic }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny procesu, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

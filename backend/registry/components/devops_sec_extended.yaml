@@ -1,0 +1,167 @@
+# DevOps, GitOps, Logowanie, SIEM/EDR, Bastion i Endpointy
+- key: argocd
+  version: 1
+  label: Argo CD (GitOps)
+  category: DevOps & CI/CD
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: sonarqube
+  version: 1
+  label: SonarQube (SAST / Code Quality)
+  category: DevOps & CI/CD
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: nexus_artifactory
+  version: 1
+  label: Sonatype Nexus / Artifactory
+  category: DevOps & CI/CD
+  resource_role: consumer
+  presentation_scope: main_graph
+  blueprint_domain: artifactory
+  hierarchy_rules:
+    allowed_child_types:
+      - artifactory_repo_local
+      - artifactory_repo_remote
+      - artifactory_repo_virtual
+    group_field: package_type
+    default_group: docker
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Repozytorium pakietów, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: loki_logging
+  version: 1
+  label: Grafana Loki (Log Aggregator)
+  category: Observability
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Retencja logów, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: splunk
+  version: 1
+  label: Splunk Enterprise SIEM
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Splunk, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Indeksy logów, minimum: 0, x-unit: GB, x-profile: resource }
+      events_per_second: { type: number, title: Zdarzenia/s, minimum: 0, x-unit: EPS, x-profile: workload }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: crowdstrike_edr
+  version: 1
+  label: EDR / XDR (CrowdStrike / Defender)
+  category: Security
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja / Plan, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: okta_entra_id
+  version: 1
+  label: Microsoft Entra ID / Okta (Cloud IAM)
+  category: Identity & IAM
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Licencja / Plan, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: teleport_bastion
+  version: 1
+  label: Bastion / PAM Jump Host (Teleport)
+  category: Security
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: workstation_fleet
+  version: 1
+  label: Stacje robocze / Endpointy (Flota)
+  category: Endpoints & OT
+  resource_role: logical
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: OS / Profil floty, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: iot_gateway
+  version: 1
+  label: Brama IoT / OT / SCADA PLC
+  category: Endpoints & OT
+  resource_role: consumer
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Firmware / Wersja, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }

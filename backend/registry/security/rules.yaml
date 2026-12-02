@@ -1,0 +1,853 @@
+catalog_version: "1.1.0"
+notes: "Deterministyczny zestaw reguł analitycznych STRIDE dla 5 zakresów (component, relationship, data_flow, trust_boundary, architecture_fragment) z rygorystyczną obsługą brakujących danych (needs_verification)."
+rules:
+  # ==================== 1. COMPONENT RULES ====================
+  - id: RUL-CMP-PUB-WAF
+    version: 1
+    threat_id: THR-T-002
+    scope_kind: component
+    title: "Ekspozycja publiczna bez potwierdzonej ochrony WAF"
+    description: "Komponent dostępny z Internetu (exposed_public=true lub strefa public_dmz) wymaga aktywnej ochrony WAF."
+    enabled: true
+    target_selector:
+      include_internal: true
+      exclude_categories: ["Business", "Observability"]
+      exclude_type_keys: ["waf", "waf_basic", "cloudflare_waf", "firewall", "firewall_basic", "fortigate", "paloalto_panos", "pfsense", "cisco_asa"]
+      context_requires:
+        exposed_public: true
+    required_inputs:
+      - field: waf_protected
+        label: "Status ochrony WAF (waf_protected)"
+    trigger_conditions:
+      kind: property_check
+      field: waf_protected
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-WAF-EDGE"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Wdróż lub zweryfikuj ochronę WAF przed publicznym punktem wejścia"
+      rationale: "Publicznie dostępne usługi stanowią pierwszy cel automatycznych skanerów i ataków warstwy aplikacyjnej (OWASP Top 10)."
+      remediation_steps:
+        - "Skieruj ruch przychodzący przez WAF (np. ModSecurity/OWASP CRS lub Cloudflare WAF) w trybie blokowania."
+        - "Zablokuj bezpośredni dostęp z Internetu do backendu z pominięciem WAF."
+        - "Ustaw właściwość waf_protected=true lub utwórz relację PROTECTED_BY z komponentem WAF."
+      recommended_control_id: CTL-WAF-EDGE
+      expected_effect: "Redukcja ryzyka ataków SQLi/XSS/SSRF oraz skanowania na warstwie brzegowej o ok. 45%."
+
+  - id: RUL-CMP-TLS
+    version: 1
+    threat_id: THR-T-001
+    scope_kind: component
+    title: "Brak lub niezweryfikowane szyfrowanie transportowe TLS"
+    description: "Komponent sieciowy, aplikacyjny, bazodanowy lub kolejkowo-integracyjny powinien wymuszać szyfrowanie TLS."
+    enabled: true
+    target_selector:
+      include_internal: true
+      categories: ["Network", "Application", "Database", "Messaging", "Identity & IAM", "Storage", "Enterprise Apps", "DevOps & CI/CD", "Blueprint Resource"]
+      type_keys_if_internal: ["k8s_service"]
+    required_inputs:
+      - field: tls_enabled
+        label: "Szyfrowanie transportowe (tls_enabled)"
+    trigger_conditions:
+      kind: property_check
+      field: tls_enabled
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-TLS-TRANSIT", "CTL-MTLS-INTERNAL"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Wymuś szyfrowanie TLS 1.2+/1.3 na punkcie końcowym komponentu"
+      rationale: "Brak TLS umożliwia podsłuch i modyfikację ruchu w tranzycie (MITM)."
+      remediation_steps:
+        - "Włącz TLS 1.2+/1.3 z nowoczesnymi szyframi AEAD i zaufanym certyfikatem."
+        - "Wyłącz nieszyfrowane porty (HTTP/AMQP/plain SQL) lub wymuś przekierowanie na TLS."
+        - "Potwierdź konfigurację w modelu (tls_enabled=true) i dodaj dowód audytowy."
+      recommended_control_id: CTL-TLS-TRANSIT
+      expected_effect: "Ochrona poufności i integralności danych przesyłanych do komponentu."
+
+  - id: RUL-CMP-AUTH
+    version: 1
+    threat_id: THR-S-001
+    scope_kind: component
+    title: "Brak lub niezweryfikowane wymuszanie uwierzytelniania"
+    description: "Dostęp do komponentów aplikacyjnych, baz danych, pamięci podręcznych, kolejek i repozytoriów musi wymagać uwierzytelniania."
+    enabled: true
+    target_selector:
+      include_internal: true
+      categories: ["Application", "Database", "Cache", "Messaging", "Storage", "DevOps & CI/CD", "Enterprise Apps", "AI & Analytics"]
+    required_inputs:
+      - field: auth_required
+        label: "Wymagane uwierzytelnianie (auth_required)"
+    trigger_conditions:
+      kind: property_check
+      field: auth_required
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-AUTH-STRONG", "CTL-CENTRAL-IAM"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Wymuś uwierzytelnianie oraz kontrolę dostępu (RBAC)"
+      rationale: "Brak uwierzytelniania umożliwia bezpośrednie przejęcie zasobu przez każdego aktora mającego łączność sieciową."
+      remediation_steps:
+        - "Wyłącz dostęp anonimowy i wymuś uwierzytelnianie oparte o OIDC/JWT, certyfikaty lub silne konta serwisowe."
+        - "Zastosuj zasadę najmniejszych uprawnień (RBAC)."
+        - "Zaktualizuj auth_required=true po weryfikacji konfiguracji."
+      recommended_control_id: CTL-AUTH-STRONG
+      expected_effect: "Eliminacja nieautoryzowanego dostępu i podszywania się pod użytkowników."
+
+  - id: RUL-CMP-MFA
+    version: 1
+    threat_id: THR-S-002
+    scope_kind: component
+    title: "Brak lub niezweryfikowane MFA dla warstwy tożsamości, dostępu zdalnego i zarządzania"
+    description: "Komponenty IAM, VPN, panele CI/CD oraz publicznie wystawione usługi uwierzytelniające wymagają MFA."
+    enabled: true
+    target_selector:
+      include_internal: false
+      categories: ["Identity & IAM", "DevOps & CI/CD", "Security"]
+      type_keys_extra: ["vpn", "vpn_basic", "wireguard", "proxmox", "vmware_esxi", "artifactory", "gitlab", "jenkins", "argocd"]
+    required_inputs:
+      - field: mfa_enabled
+        label: "Uwierzytelnianie wieloskładnikowe (mfa_enabled)"
+    trigger_conditions:
+      kind: property_check
+      field: mfa_enabled
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-MFA-ADMIN", "CTL-CENTRAL-IAM"]
+    likelihood_base: 4
+    impact_base: 5
+    recommendation_template:
+      title: "Włącz obowiązkowe MFA (FIDO2/TOTP) dla dostępu administracyjnego i zdalnego"
+      rationale: "Przejęcie pojedynczego hasła do IAM, VPN lub CI/CD często prowadzi do kompromitacji całej infrastruktury."
+      remediation_steps:
+        - "Wymuś MFA w politykach dostępu dla wszystkich ról administracyjnych i kont deweloperskich."
+        - "Wyłącz starsze protokoły bez wsparcia MFA."
+      recommended_control_id: CTL-MFA-ADMIN
+      expected_effect: "Znaczące ograniczenie ryzyka przejęcia kont (Credential Stuffing / Phishing)."
+
+  - id: RUL-CMP-ENC-REST
+    version: 1
+    threat_id: THR-I-001
+    scope_kind: component
+    title: "Brak lub niezweryfikowane szyfrowanie danych w spoczynku (Encryption-at-Rest)"
+    description: "Bazy danych, magazyny obiektów/plików, tabele wrażliwe oraz komponenty przetwarzające dane PII/PCI wymagają szyfrowania w spoczynku."
+    enabled: true
+    target_selector:
+      include_internal: true
+      categories: ["Database", "Storage", "Blueprint Resource"]
+      type_keys_if_internal: ["pg_database"]
+      or_sensitive_data: true
+    required_inputs:
+      - field: encryption_at_rest
+        label: "Szyfrowanie w spoczynku (encryption_at_rest)"
+    trigger_conditions:
+      kind: property_check
+      field: encryption_at_rest
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-ENC-AT-REST", "CTL-SECRETS-VAULT"]
+    likelihood_base: 3
+    impact_base: 5
+    recommendation_template:
+      title: "Włącz szyfrowanie danych w spoczynku z zarządzaniem kluczami w KMS/Vault"
+      rationale: "Chroni dane wrażliwe przed odczytem w razie przejęcia dysków, snapshotów lub kopii zapasowych."
+      remediation_steps:
+        - "Aktywuj szyfrowanie wolumenów/tablespace (AES-256) oraz szyfrowanie kopii zapasowych."
+        - "Zarządzaj kluczami w dedykowanym KMS lub HashiCorp Vault z rotacją."
+      recommended_control_id: CTL-ENC-AT-REST
+      expected_effect: "Ochrona poufności danych wrażliwych i zgodność z RODO/PCI-DSS/NIS2."
+
+  - id: RUL-CMP-PUB-DATA
+    version: 1
+    threat_id: THR-I-003
+    scope_kind: component
+    title: "Krytyczny komponent danych, brokera lub pamięci podręcznej wystawiony publicznie"
+    description: "Bazy danych, Redis/Memcached, RabbitMQ/Kafka oraz magazyny danych nie powinny być bezpośrednio wystawione w strefie publicznej."
+    enabled: true
+    target_selector:
+      include_internal: true
+      categories: ["Database", "Cache", "Messaging", "Storage"]
+      context_requires:
+        exposed_public: true
+    required_inputs:
+      - field: exposed_public
+        label: "Ekspozycja publiczna (exposed_public)"
+      - field: network_zone
+        label: "Strefa sieciowa (network_zone)"
+    trigger_conditions:
+      kind: always_when_selected
+      status: confirmed
+    mitigating_control_ids: ["CTL-NET-SEGMENTATION", "CTL-EDGE-GATEWAY"]
+    likelihood_base: 5
+    impact_base: 5
+    recommendation_template:
+      title: "Natychmiast usuń bezpośrednią ekspozycję publiczną warstwy danych"
+      rationale: "Publicznie dostępne bazy danych i brokery są masowo atakowane i stanowią bezpośrednią drogę do wycieku danych oraz ransomware."
+      remediation_steps:
+        - "Przenieś komponent do izolowanej strefy data_restricted lub app_internal (exposed_public=false)."
+        - "Dostęp realizuj wyłącznie przez zaporę sieciową i warstwę aplikacji / VPN."
+      recommended_control_id: CTL-NET-SEGMENTATION
+      expected_effect: "Usunięcie bezpośredniego wektora ataku z Internetu na warstwę danych."
+
+  - id: RUL-CMP-CVE-ACTIVE
+    version: 1
+    threat_id: THR-E-001
+    scope_kind: component
+    title: "Potwierdzone znane podatności CVE dopasowane do komponentu"
+    description: "Analiza bazy podatności wykazała aktywne CVE (w tym ewentualne CISA KEV) pasujące do wersji komponentu lub stosu wykonawczego."
+    enabled: true
+    target_selector:
+      include_internal: true
+    required_inputs:
+      - field: version
+        label: "Wersja oprogramowania (version)"
+    trigger_conditions:
+      kind: cve_present
+      min_cvss: 7.0
+    mitigating_control_ids: ["CTL-PATCH-MGMT", "CTL-WAF-EDGE"]
+    likelihood_base: 4
+    impact_base: 5
+    recommendation_template:
+      title: "Zaktualizuj komponent i stos wykonawczy w celu usunięcia krytycznych CVE"
+      rationale: "Znane podatności (szczególnie CISA KEV) umożliwiają zautomatyzowaną eksploatację i zdalne wykonanie kodu."
+      remediation_steps:
+        - "Zainstaluj zalecaną poprawkę bezpieczeństwa lub podnieś wersję komponentu."
+        - "Jeśli natychmiastowa aktualizacja nie jest możliwa, wdróż reguły kompensujące WAF/IPS i izolację sieciową."
+      recommended_control_id: CTL-PATCH-MGMT
+      expected_effect: "Bezpośrednie usunięcie podatności z powierzchni ataku."
+
+  - id: RUL-CMP-EOL-OUTDATED
+    version: 1
+    threat_id: THR-E-002
+    scope_kind: component
+    title: "Nieaktualna lub niewspierana (EOL) wersja oprogramowania"
+    description: "Komponent posiada status patch_level równy outdated/eol lub nie ma zadeklarowanej wersji ani poziomu łatek do weryfikacji."
+    enabled: true
+    target_selector:
+      include_internal: false
+      exclude_categories: ["Business"]
+    required_inputs:
+      - field: patch_level
+        label: "Poziom aktualizacji (patch_level)"
+    trigger_conditions:
+      kind: property_in
+      field: patch_level
+      unsafe_values: ["eol", "outdated"]
+      missing_status: needs_verification
+      safe_values: ["up_to_date"]
+    mitigating_control_ids: ["CTL-PATCH-MGMT"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Zaplanuj aktualizację wersji i wdróż cykliczny proces Patch Management"
+      rationale: "Oprogramowanie EOL nie otrzymuje łatek bezpieczeństwa, przez co każda nowa luka pozostaje otwarta."
+      remediation_steps:
+        - "Zaktualizuj komponent do wspieranej wersji LTS."
+        - "Uzupełnij dokładną wersję i status patch_level (np. przez discovery lub inwentaryzację)."
+      recommended_control_id: CTL-PATCH-MGMT
+      expected_effect: "Redukcja ryzyka wykorzystania znanych luk bezpieczeństwa."
+
+  - id: RUL-CMP-MISCONFIG
+    version: 1
+    threat_id: THR-T-004
+    scope_kind: component
+    title: "Wykryte błędy konfiguracyjne zagrażające integralności i poufności"
+    description: "Skaner błędów konfiguracyjnych (CIS/OWASP/Vendor) zidentyfikował aktywne nieprawidłowości na komponencie."
+    enabled: true
+    target_selector:
+      include_internal: true
+    required_inputs: []
+    trigger_conditions:
+      kind: misconfig_present
+    mitigating_control_ids: ["CTL-CONFIG-HARDENING"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Usuń zidentyfikowane błędy konfiguracyjne zgodnie z baseline CIS/OWASP"
+      rationale: "Błędy konfiguracyjne często pozwalają na ominięcie zabezpieczeń nawet w zaktualizowanym oprogramowaniu."
+      remediation_steps:
+        - "Przejrzyj listę aktywnych błędów konfiguracyjnych komponentu i zastosuj kroki naprawcze z dokumentacji."
+        - "Zautomatyzuj walidację konfiguracji w potokach IaC / Ansible."
+      recommended_control_id: CTL-CONFIG-HARDENING
+      expected_effect: "Zamknięcie znanych luk konfiguracyjnych i poprawa higieny bezpieczeństwa."
+
+  - id: RUL-CMP-PUB-DOS
+    version: 1
+    threat_id: THR-D-001
+    scope_kind: component
+    title: "Zagrożenie DoS/DDoS na publicznie dostępnym punkcie końcowym"
+    description: "Każdy komponent dostępny z Internetu jest narażony na przeciążenie ruchem i wyczerpanie zasobów."
+    enabled: true
+    target_selector:
+      include_internal: true
+      exclude_categories: ["Business"]
+      context_requires:
+        exposed_public: true
+    required_inputs: []
+    trigger_conditions:
+      kind: potential_unless_mitigated
+      default_status: potential
+    mitigating_control_ids: ["CTL-RATE-LIMIT", "CTL-WAF-EDGE", "CTL-HA-REDUNDANCY"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Wdróż Rate Limiting oraz ochronę anty-DDoS na krawędzi"
+      rationale: "Brak limitowania żądań pozwala pojedynczemu źródłu zablokować dostępność usługi."
+      remediation_steps:
+        - "Skonfiguruj limity zapytań (rate_limiter) na reverse proxy / API Gateway / WAF."
+        - "Zapewnij autoskalowanie lub ochronę wolumetryczną DDoS u dostawcy brzegowego."
+      recommended_control_id: CTL-RATE-LIMIT
+      expected_effect: "Utrzymanie dostępności usługi podczas skoków ruchu i ataków DoS."
+
+  - id: RUL-CMP-SPOF
+    version: 1
+    threat_id: THR-D-002
+    scope_kind: component
+    title: "Brak redundancji (SPOF) na komponencie infrastruktury"
+    description: "Komponent działający w pojedynczej instancji (replica_count=1) może spowodować przerwę w działaniu usług."
+    enabled: true
+    target_selector:
+      include_internal: false
+      categories: ["Database", "Network", "Identity & IAM", "Messaging", "Platform", "Application"]
+    required_inputs:
+      - field: replica_count
+        label: "Liczba replik/instancji (replica_count)"
+    trigger_conditions:
+      kind: numeric_lt
+      field: replica_count
+      threshold: 2
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-HA-REDUNDANCY"]
+    likelihood_base: 3
+    impact_base: 4
+    recommendation_template:
+      title: "Zwiększ redundancję komponentu do co najmniej 2 instancji (HA)"
+      rationale: "Pojedyncza instancja jest podatna na awarie sprzętowe, błędy aktualizacji oraz ukierunkowane ataki DoS."
+      remediation_steps:
+        - "Skonfiguruj klaster Active-Active lub Active-Passive (replica_count >= 2) z automatycznym failover."
+        - "Przetestuj procedurę przełączenia awaryjnego."
+      recommended_control_id: CTL-HA-REDUNDANCY
+      expected_effect: "Eliminacja pojedynczego punktu awarii i wzrost dostępności SLA."
+
+  - id: RUL-CMP-BACKUP
+    version: 1
+    threat_id: THR-D-003
+    scope_kind: component
+    title: "Brak potwierdzonej strategii kopii zapasowych (Backup)"
+    description: "Komponenty przechowujące stan i dane biznesowe wymagają potwierdzonych kopii zapasowych z ochroną przed ransomware."
+    enabled: true
+    target_selector:
+      include_internal: true
+      categories: ["Database", "Storage", "Blueprint Resource"]
+      type_keys_if_internal: ["pg_database"]
+    required_inputs:
+      - field: backup_enabled
+        label: "Włączone kopie zapasowe (backup_enabled)"
+    trigger_conditions:
+      kind: property_check
+      field: backup_enabled
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-BACKUP-IMMUTABLE"]
+    likelihood_base: 3
+    impact_base: 5
+    recommendation_template:
+      title: "Wdróż niezmienne kopie zapasowe 3-2-1 i harmonogram testów odtwarzania"
+      rationale: "Bez zweryfikowanego backupu atak ransomware lub błąd operatora prowadzi do trwałej utraty danych."
+      remediation_steps:
+        - "Podłącz komponent relacją BACKED_UP_BY do systemu kopii zapasowych lub skonfiguruj automatyczne backupy (backup_enabled=true)."
+        - "Włącz immutability (Object Lock / WORM) i cyklicznie weryfikuj odtwarzanie."
+      recommended_control_id: CTL-BACKUP-IMMUTABLE
+      expected_effect: "Zdolność odtworzenia danych po incydencie ransomware lub awarii nośnika."
+
+  - id: RUL-CMP-LOGGING
+    version: 1
+    threat_id: THR-R-001
+    scope_kind: component
+    title: "Brak potwierdzonego monitorowania i wysyłki logów do SIEM"
+    description: "Komponent nie jest powiązany relacją MONITORED_BY z systemem SIEM/Observability."
+    enabled: true
+    target_selector:
+      include_internal: false
+      categories: ["Network", "Security", "Identity & IAM", "Database", "Application", "Platform", "Messaging"]
+    required_inputs: []
+    trigger_conditions:
+      kind: missing_neighbor_rel
+      rel_types: ["MONITORED_BY"]
+      missing_status: needs_verification
+    mitigating_control_ids: ["CTL-SIEM-LOGGING"]
+    likelihood_base: 3
+    impact_base: 3
+    recommendation_template:
+      title: "Podłącz komponent do centralnego systemu SIEM / logowania audytowego"
+      rationale: "Bez centralnych logów detekcja nadużyć oraz analiza powłamaniowa są znacząco utrudnione."
+      remediation_steps:
+        - "Skonfiguruj agenta/eksportera logów (syslog/OTLP/Filebeat) kierującego zdarzenia do SIEM."
+        - "Dodaj w modelu relację MONITORED_BY do komponentu Observability/SIEM."
+      recommended_control_id: CTL-SIEM-LOGGING
+      expected_effect: "Zapewnienie niezaprzeczalności i skrócenie czasu wykrywania incydentów (MTTD)."
+
+  # ==================== 1B. INTERNAL BLUEPRINT RESOURCE RULES ====================
+  - id: RUL-BP-K8S-PRIV
+    version: 1
+    threat_id: THR-E-003
+    scope_kind: component
+    title: "Zasób wewnętrzny Kubernetes uruchomiony w trybie privileged lub z hostPath"
+    description: "Pod lub Deployment w blueprincie Kubernetes bez ograniczeń Pod Security stwarza ryzyko eskalacji na węzeł klastra."
+    enabled: true
+    target_selector:
+      include_internal: true
+      only_internal: true
+      type_keys: ["k8s_pod", "k8s_deployment"]
+    required_inputs:
+      - field: privileged
+        label: "Tryb uprzywilejowany kontenera (privileged)"
+    trigger_conditions:
+      kind: property_check
+      field: privileged
+      unsafe_equals: true
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-K8S-PSS-RESTRICTED", "CTL-CONFIG-HARDENING"]
+    likelihood_base: 4
+    impact_base: 5
+    recommendation_template:
+      title: "Wymuś profil Pod Security Standards (Restricted) dla zasobów Kubernetes"
+      rationale: "Uprzywilejowane kontenery mogą przejąć cały host i sąsiednie przestrzenie nazw klastra."
+      remediation_steps:
+        - "Wyłącz flagę privileged (privileged=false) i usuń montowania hostPath."
+        - "Ustaw securityContext: runAsNonRoot=true, allowPrivilegeEscalation=false, capabilities.drop=['ALL']."
+      recommended_control_id: CTL-K8S-PSS-RESTRICTED
+      expected_effect: "Izolacja obciążeń kontenerowych i zapobieganie ucieczce z kontenera."
+
+  - id: RUL-BP-PG-SUPERUSER
+    version: 1
+    threat_id: THR-E-004
+    scope_kind: component
+    title: "Rola wewnętrzna PostgreSQL z uprawnieniami SUPERUSER"
+    description: "Rola w blueprincie PostgreSQL posiada uprawnienia superuser lub brak informacji o jej zakresie uprawnień."
+    enabled: true
+    target_selector:
+      include_internal: true
+      only_internal: true
+      type_keys: ["pg_role"]
+    required_inputs:
+      - field: superuser
+        label: "Uprawnienia SUPERUSER roli (superuser)"
+    trigger_conditions:
+      kind: property_check
+      field: superuser
+      unsafe_equals: true
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-PG-LEAST-PRIVILEGE"]
+    likelihood_base: 4
+    impact_base: 5
+    recommendation_template:
+      title: "Odbierz uprawnienia SUPERUSER rolom aplikacyjnym PostgreSQL"
+      rationale: "Kompromitacja aplikacji korzystającej z konta superuser oznacza pełne przejęcie serwera bazodanowego i możliwość wykonania kodu OS."
+      remediation_steps:
+        - "Zmień rolę na NOSUPERUSER i nadaj wyłącznie minimalne granty SELECT/INSERT/UPDATE na wymaganych schematach."
+        - "Włącz pgaudit dla operacji administracyjnych."
+      recommended_control_id: CTL-PG-LEAST-PRIVILEGE
+      expected_effect: "Ograniczenie promienia rażenia (Blast Radius) po kompromitacji aplikacji."
+
+  - id: RUL-BP-PG-AUDIT
+    version: 1
+    threat_id: THR-R-002
+    scope_kind: component
+    title: "Brak potwierdzonej ochrony Row-Level Security (RLS) w zasobach PostgreSQL"
+    description: "Schematy i tabele w blueprincie PostgreSQL wymagają weryfikacji ochrony dostępu na poziomie wierszy (row_level_security)."
+    enabled: true
+    target_selector:
+      include_internal: true
+      only_internal: true
+      type_keys: ["pg_schema", "pg_table"]
+    required_inputs:
+      - field: row_level_security
+        label: "Row-Level Security (row_level_security)"
+    trigger_conditions:
+      kind: property_check
+      field: row_level_security
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-PG-LEAST-PRIVILEGE", "CTL-DB-AUDIT"]
+    likelihood_base: 3
+    impact_base: 4
+    recommendation_template:
+      title: "Włącz Row-Level Security (RLS) oraz audyt pgaudit dla wrażliwych tabel i schematów"
+      rationale: "Brak RLS i audytu zwiększa ryzyko nieautoryzowanego dostępu do rekordów oraz utrudnia rozliczalność."
+      remediation_steps:
+        - "Włącz row_level_security=true i zdefiniuj polityki dostępu dla tabel wrażliwych."
+        - "Aktywuj pgaudit dla operacji DDL, ROLE oraz dostępu do tabel."
+      recommended_control_id: CTL-DB-AUDIT
+      expected_effect: "Granularna kontrola dostępu i rozliczalność operacji bazodanowych."
+
+  - id: RUL-BP-RMQ-GUEST-ISOLATION
+    version: 1
+    threat_id: THR-S-004
+    scope_kind: component
+    title: "Słaba izolacja Virtual Hosta w RabbitMQ"
+    description: "Virtual Host RabbitMQ z wyłączoną ścisłą izolacją uprawnień umożliwia nieautoryzowany dostęp między usługami."
+    enabled: true
+    target_selector:
+      include_internal: true
+      only_internal: true
+      type_keys: ["rabbitmq_vhost"]
+    required_inputs:
+      - field: strict_isolation
+        label: "Ścisła izolacja uprawnień vhosta (strict_isolation)"
+    trigger_conditions:
+      kind: property_check
+      field: strict_isolation
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-RMQ-VHOST-HARDENING", "CTL-AUTH-STRONG"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Włącz ścisłą izolację vhostów i usuń domyślne poświadczenia RabbitMQ"
+      rationale: "Współdzielone uprawnienia między vhostami pozwalają skompromitowanej usłudze podsłuchiwać lub wstrzykiwać zdarzenia innych domen."
+      remediation_steps:
+        - "Usuń konto guest i utwórz dedykowane poświadczenia per usługa oraz vhost."
+        - "Ustaw strict_isolation=true po zweryfikowaniu uprawnień configure/write/read."
+      recommended_control_id: CTL-RMQ-VHOST-HARDENING
+      expected_effect: "Izolacja kanałów komunikatów między domenami biznesowymi."
+
+  - id: RUL-BP-RMQ-DLX
+    version: 1
+    threat_id: THR-D-004
+    scope_kind: component
+    title: "Kolejka RabbitMQ bez potwierdzonej ochrony DLX / odporności na poison-pill"
+    description: "Kolejka w blueprincie RabbitMQ bez skonfigurowanego Dead-Letter Exchange jest podatna na blokadę przetwarzania i utratę komunikatów."
+    enabled: true
+    target_selector:
+      include_internal: true
+      only_internal: true
+      type_keys: ["rabbitmq_queue"]
+    required_inputs:
+      - field: dead_letter_exchange
+        label: "Dead-Letter Exchange (dead_letter_exchange)"
+    trigger_conditions:
+      kind: property_nonempty
+      field: dead_letter_exchange
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-RMQ-VHOST-HARDENING"]
+    likelihood_base: 3
+    impact_base: 3
+    recommendation_template:
+      title: "Skonfiguruj Dead-Letter Exchange (DLX) oraz typ kolejki quorum"
+      rationale: "Zapobiega utracie komunikatów i zapętleniu konsumentów przy uszkodzonych zdarzeniach."
+      remediation_steps:
+        - "Ustaw argument x-dead-letter-exchange dla kolejki i monitoruj kolejkę DLQ."
+        - "Dla krytycznych przepływów używaj kolejek typu quorum."
+      recommended_control_id: CTL-RMQ-VHOST-HARDENING
+      expected_effect: "Odporność przetwarzania asynchronicznego na błędy i przeciążenia."
+
+  - id: RUL-BP-ARTIFACT-SUPPLY
+    version: 1
+    threat_id: THR-T-003
+    scope_kind: component
+    title: "Repozytorium artefaktów bez skanowania bezpieczeństwa (Xray/SCA) lub weryfikacji TLS"
+    description: "Wewnętrzne repozytorium Artifactory (lokalne lub zdalne) bez skanowania paczek Xray grozi atakiem na łańcuch dostaw."
+    enabled: true
+    target_selector:
+      include_internal: true
+      only_internal: true
+      type_keys: ["artifactory_repo_local", "artifactory_repo_remote"]
+    required_inputs:
+      - field: xray_scan_enabled
+        label: "Skanowanie podatności paczek (xray_scan_enabled)"
+    trigger_conditions:
+      kind: property_check
+      field: xray_scan_enabled
+      unsafe_equals: false
+      missing_status: needs_verification
+      safe_status: mitigated
+    mitigating_control_ids: ["CTL-ARTIFACT-SCANNING", "CTL-SUPPLY-CHAIN-TLS"]
+    likelihood_base: 3
+    impact_base: 5
+    recommendation_template:
+      title: "Włącz skanowanie SCA/Xray oraz walidację TLS upstream w repozytoriach Artifactory"
+      rationale: "Repozytoria artefaktów dystrybuują kod i obrazy do wszystkich środowisk - ich zatrucie kompromituje cały łańcuch CI/CD."
+      remediation_steps:
+        - "Aktywuj skanowanie podatności (xray_scan_enabled=true) i politykę blokowania krytycznych CVE."
+        - "Dla repozytoriów zdalnych wymuś verify_tls=true i blokadę dostępu anonimowego."
+      recommended_control_id: CTL-ARTIFACT-SCANNING
+      expected_effect: "Ochrona łańcucha dostaw oprogramowania przed złośliwymi i podatnymi zależnościami."
+
+  # ==================== 2. RELATIONSHIP RULES ====================
+  - id: RUL-REL-NO-TLS
+    version: 1
+    threat_id: THR-T-001
+    scope_kind: relationship
+    title: "Połączenie między komponentami bez potwierdzonego szyfrowania TLS/mTLS"
+    description: "Relacja komunikacyjna (CALLS_API, ROUTES_TO, READS_WRITES, WRITES_TO, READS_FROM, AUTHENTICATES_VIA, REPLICATES_TO) nie ma potwierdzonego szyfrowania."
+    enabled: true
+    target_selector:
+      rel_types: ["CALLS_API", "ROUTES_TO", "READS_WRITES", "WRITES_TO", "READS_FROM", "AUTHENTICATES_VIA", "REPLICATES_TO"]
+    required_inputs:
+      - field: encryption_in_transit
+        label: "Szyfrowanie połączenia (rel.properties.encryption_in_transit / target.tls_enabled)"
+    trigger_conditions:
+      kind: rel_encryption_check
+    mitigating_control_ids: ["CTL-TLS-TRANSIT", "CTL-MTLS-INTERNAL"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Zabezpiecz komunikację między komponentami za pomocą TLS 1.3 lub mTLS"
+      rationale: "Nieszyfrowane łącza wewnętrzne umożliwiają przechwytywanie poświadczeń i modyfikację zapytań po przejęciu pojedynczego hosta."
+      remediation_steps:
+        - "Włącz TLS/mTLS na połączeniu (właściwość relacji encryption_in_transit=tls_1_3/mtls lub funkcja mtls_enforcer)."
+        - "Wymuś weryfikację certyfikatu serwera po stronie klienta."
+      recommended_control_id: CTL-TLS-TRANSIT
+      expected_effect: "Ochrona integralności i poufności ruchu na połączeniu."
+
+  - id: RUL-REL-NO-SERVICE-AUTH
+    version: 1
+    threat_id: THR-S-003
+    scope_kind: relationship
+    title: "Brak potwierdzonego uwierzytelniania usługi na połączeniu międzykomponentowym"
+    description: "Wywołanie API lub dostęp do danych między usługami bez jawnej funkcji uwierzytelniania (mTLS / JWT / OAuth) i przy niezweryfikowanym auth po stronie celu."
+    enabled: true
+    target_selector:
+      rel_types: ["CALLS_API", "READS_WRITES", "WRITES_TO", "READS_FROM"]
+    required_inputs:
+      - field: auth_mechanism
+        label: "Mechanizm uwierzytelniania relacji (auth_mechanism / mtls_enforcer / jwt_validator / target.auth_required)"
+    trigger_conditions:
+      kind: rel_auth_check
+    mitigating_control_ids: ["CTL-MTLS-INTERNAL", "CTL-AUTH-STRONG"]
+    likelihood_base: 3
+    impact_base: 4
+    recommendation_template:
+      title: "Wdróż wzajemne uwierzytelnianie (mTLS) lub walidację tokenów JWT na połączeniu"
+      rationale: "Zapobiega podszywaniu się nieuprawnionych usług w sieci wewnętrznej."
+      remediation_steps:
+        - "Dodaj funkcję mtls_enforcer lub jwt_validator do połączenia i zweryfikuj auth_required=true na komponencie docelowym."
+      recommended_control_id: CTL-MTLS-INTERNAL
+      expected_effect: "Model Zero Trust dla komunikacji service-to-service."
+
+  - id: RUL-REL-INGRESS-NO-WAF
+    version: 1
+    threat_id: THR-T-002
+    scope_kind: relationship
+    title: "Przekierowanie ruchu ze strefy publicznej bez inspekcji WAF / Rate Limiting"
+    description: "Relacja ROUTES_TO lub CALLS_API wychodząca ze strefy public_dmz do warstwy wewnętrznej bez funkcji filtrującej (owasp_waf_filter / rate_limiter)."
+    enabled: true
+    target_selector:
+      rel_types: ["ROUTES_TO", "CALLS_API"]
+      requires_public_source: true
+    required_inputs:
+      - field: functions
+        label: "Funkcje ochronne na krawędzi (owasp_waf_filter / rate_limiter)"
+    trigger_conditions:
+      kind: rel_edge_protection_check
+    mitigating_control_ids: ["CTL-WAF-EDGE", "CTL-RATE-LIMIT"]
+    likelihood_base: 4
+    impact_base: 4
+    recommendation_template:
+      title: "Dodaj inspekcję WAF i ograniczanie żądań na trasie ze strefy publicznej"
+      rationale: "Niefiltrowany ruch z DMZ bezpośrednio obciąża i atakuje warstwę aplikacyjną."
+      remediation_steps:
+        - "Aktywuj funkcje owasp_waf_filter oraz rate_limiter na relacji brzegowej lub wstaw dedykowany komponent WAF."
+      recommended_control_id: CTL-WAF-EDGE
+      expected_effect: "Blokowanie złośliwych żądań przed dotarciem do logiki biznesowej."
+
+  # ==================== 3. DATA FLOW RULES ====================
+  - id: RUL-DF-CROSS-BOUNDARY-SENSITIVE
+    version: 1
+    threat_id: THR-I-002
+    scope_kind: data_flow
+    title: "Przepływ danych przekraczający granicę zaufania bez potwierdzonej ochrony"
+    description: "Przepływ danych między komponentami należącymi do różnych granic zaufania (trust boundaries) wymaga silnego szyfrowania i kontroli dostępu."
+    enabled: true
+    target_selector:
+      crosses_trust_boundary: true
+      rel_types: ["CALLS_API", "ROUTES_TO", "READS_WRITES", "WRITES_TO", "READS_FROM", "REPLICATES_TO", "AUTHENTICATES_VIA"]
+    required_inputs:
+      - field: encryption_in_transit
+        label: "Szyfrowanie przepływu przez granicę zaufania (encryption_in_transit)"
+      - field: data_classification
+        label: "Klasyfikacja przetwarzanych danych"
+    trigger_conditions:
+      kind: data_flow_boundary_check
+    mitigating_control_ids: ["CTL-TLS-TRANSIT", "CTL-MTLS-INTERNAL", "CTL-NET-SEGMENTATION"]
+    likelihood_base: 4
+    impact_base: 5
+    recommendation_template:
+      title: "Zabezpiecz przepływ danych na granicy stref zaufania (TLS/mTLS + reguły egress)"
+      rationale: "Przekroczenie granicy zaufania to kluczowy punkt narażenia w modelu DFD."
+      remediation_steps:
+        - "Wymuś TLS 1.3 lub mTLS na połączeniu przekraczającym granicę zaufania."
+        - "Ogranicz ruch na zaporze/NetworkPolicy wyłącznie do wymaganych portów i adresów."
+      recommended_control_id: CTL-MTLS-INTERNAL
+      expected_effect: "Ochrona poufności i integralności danych przekraczających granice stref."
+
+  - id: RUL-DF-CROSS-BLUEPRINT-DATA
+    version: 1
+    threat_id: THR-I-004
+    scope_kind: data_flow
+    title: "Przepływ danych między zasobami różnych blueprintów bez potwierdzonej kontroli dostępu"
+    description: "Bezpośrednia zależność między zasobem wewnętrznym jednego blueprintu (np. K8s Pod) a zasobem danych innego blueprintu (np. tabela PostgreSQL lub kolejka RabbitMQ)."
+    enabled: true
+    target_selector:
+      cross_blueprint: true
+      rel_types: ["READS_WRITES", "WRITES_TO", "READS_FROM", "CALLS_API"]
+    required_inputs:
+      - field: encryption_in_transit
+        label: "Szyfrowanie przepływu cross-blueprint (encryption_in_transit)"
+      - field: auth_mechanism
+        label: "Uwierzytelnianie dostępu do zasobu wewnętrznego (auth_mechanism / target.auth_required)"
+    trigger_conditions:
+      kind: cross_blueprint_flow_check
+    mitigating_control_ids: ["CTL-MTLS-INTERNAL", "CTL-PG-LEAST-PRIVILEGE", "CTL-NET-SEGMENTATION"]
+    likelihood_base: 4
+    impact_base: 5
+    recommendation_template:
+      title: "Utwardź przepływ cross-blueprint (dedykowana rola, TLS/mTLS, NetworkPolicy)"
+      rationale: "Bezpośrednie połączenia między zasobami wewnętrznymi różnych technologii (np. Pod K8s -> tabela PostgreSQL) są często pomijane w przeglądach sieciowych."
+      remediation_steps:
+        - "Użyj dedykowanej roli z minimalnymi uprawnieniami dla zasobu docelowego."
+        - "Wymuś TLS/mTLS oraz politykę NetworkPolicy ograniczającą ruch egress."
+      recommended_control_id: CTL-PG-LEAST-PRIVILEGE
+      expected_effect: "Kontrola dostępu na poziomie zasobów wewnętrznych i ograniczenie ryzyka eksfiltracji."
+
+  # ==================== 4. TRUST BOUNDARY RULES ====================
+  - id: RUL-TB-DMZ-TO-DATA
+    version: 1
+    threat_id: THR-E-005
+    scope_kind: trust_boundary
+    title: "Bezpośrednie połączenie ze strefy publicznej DMZ do strefy danych (brak izolacji warstw)"
+    description: "Wykryto relację łączącą granicę zaufania public_dmz bezpośrednio z granicą data_restricted bez pośrednictwa warstwy aplikacyjnej lub zapory."
+    enabled: true
+    target_selector:
+      boundary_types: ["internet_dmz", "data_restricted"]
+    required_inputs: []
+    trigger_conditions:
+      kind: boundary_dmz_to_data_direct
+    mitigating_control_ids: ["CTL-NET-SEGMENTATION"]
+    likelihood_base: 5
+    impact_base: 5
+    recommendation_template:
+      title: "Rozdziel strefę DMZ od strefy danych warstwą aplikacyjną i zaporą sieciową"
+      rationale: "Bezpośrednia ścieżka DMZ -> Data skraca drogę ataku do jednego przeskoku."
+      remediation_steps:
+        - "Usuń bezpośrednie połączenia ze strefy publicznej do zasobów strefy danych."
+        - "Wprowadź pośrednią strefę aplikacyjną (app_internal) i reguły filtrujące firewall/NetworkPolicy."
+      recommended_control_id: CTL-NET-SEGMENTATION
+      expected_effect: "Obrona w głąb (Defense in Depth) i zatrzymanie ruchu bocznego."
+
+  - id: RUL-TB-UNSEGMENTED-ZONE
+    version: 1
+    threat_id: THR-E-005
+    scope_kind: trust_boundary
+    title: "Granica zaufania z publiczną ekspozycją bez potwierdzonej zapory / segmentacji"
+    description: "Granica zaufania zawierająca komponenty z ekspozycją publiczną lub wrażliwymi danymi nie ma przypisanej zapory/segmentacji sieciowej."
+    enabled: true
+    target_selector:
+      boundary_types: ["internet_dmz", "data_restricted", "app_internal"]
+    required_inputs: []
+    trigger_conditions:
+      kind: boundary_missing_firewall
+    mitigating_control_ids: ["CTL-NET-SEGMENTATION", "CTL-WAF-EDGE"]
+    likelihood_base: 3
+    impact_base: 4
+    recommendation_template:
+      title: "Wprowadź jawną kontrolę graniczną (Firewall / NetworkPolicy) na styku stref zaufania"
+      rationale: "Granica zaufania bez aktywnego mechanizmu egzekwowania polityki jest jedynie podziałem logicznym."
+      remediation_steps:
+        - "Przypisz kontrolę CTL-NET-SEGMENTATION lub dodaj zaporę sieciową (PROTECTED_BY) chroniącą komponenty w tej granicy."
+      recommended_control_id: CTL-NET-SEGMENTATION
+      expected_effect: "Egzekwowanie segmentacji sieciowej i ograniczenie ruchu bocznego."
+
+  # ==================== 5. ARCHITECTURE FRAGMENT RULES ====================
+  - id: RUL-ARCH-NO-SIEM
+    version: 1
+    threat_id: THR-R-001
+    scope_kind: architecture_fragment
+    title: "Brak centralnej warstwy detekcji i logowania (SIEM / Observability) w architekturze"
+    description: "Architektura zawierająca wiele komponentów technicznych nie posiada komponentu SIEM ani systemu centralnego gromadzenia logów."
+    enabled: true
+    target_selector:
+      min_components: 3
+    required_inputs: []
+    trigger_conditions:
+      kind: arch_missing_category
+      required_categories: ["Observability"]
+      required_type_keys: ["siem", "siem_basic", "wazuh", "splunk", "loki_logging", "prometheus", "grafana", "elasticsearch"]
+    mitigating_control_ids: ["CTL-SIEM-LOGGING"]
+    likelihood_base: 3
+    impact_base: 4
+    recommendation_template:
+      title: "Dodaj centralny komponent SIEM / Observability i podepnij kluczowe systemy"
+      rationale: "Bez centralnej widoczności ataki mogą trwać miesiącami bez wykrycia."
+      remediation_steps:
+        - "Dodaj komponent SIEM (np. Wazuh, Splunk lub Loki+Grafana) do modelu architektury."
+        - "Połącz krytyczne komponenty relacjami MONITORED_BY."
+      recommended_control_id: CTL-SIEM-LOGGING
+      expected_effect: "Wykrywanie incydentów, korelacja alertów i gotowość audytowa."
+
+  - id: RUL-ARCH-NO-IAM
+    version: 1
+    threat_id: THR-E-006
+    scope_kind: architecture_fragment
+    title: "Brak centralnego dostawcy tożsamości (IAM / SSO) w architekturze wielousługowej"
+    description: "Środowisko posiada wiele usług aplikacyjnych lub bazodanowych bez centralnego komponentu Identity & IAM."
+    enabled: true
+    target_selector:
+      min_components: 4
+    required_inputs: []
+    trigger_conditions:
+      kind: arch_missing_category
+      required_categories: ["Identity & IAM"]
+      required_type_keys: ["keycloak", "active_directory", "okta_entra_id", "iam_basic"]
+    mitigating_control_ids: ["CTL-CENTRAL-IAM", "CTL-MFA-ADMIN"]
+    likelihood_base: 3
+    impact_base: 4
+    recommendation_template:
+      title: "Zintegruj architekturę z centralnym systemem IAM/SSO (np. Keycloak / Entra ID)"
+      rationale: "Centralny IAM upraszcza egzekwowanie MFA, rotację uprawnień i wyłączanie dostępu."
+      remediation_steps:
+        - "Wprowadź centralny IdP w architekturze i połącz aplikacje relacją AUTHENTICATES_VIA."
+      recommended_control_id: CTL-CENTRAL-IAM
+      expected_effect: "Jednolite zarządzanie tożsamością i mniejsze ryzyko osieroconych kont."
+
+  - id: RUL-ARCH-NO-BACKUP-TIER
+    version: 1
+    threat_id: THR-D-003
+    scope_kind: architecture_fragment
+    title: "Brak dedykowanej warstwy kopii zapasowych dla komponentów bazodanowych/storage"
+    description: "Architektura zawiera bazy danych lub magazyny danych bez podłączonego komponentu kopii zapasowych (Backup)."
+    enabled: true
+    target_selector:
+      min_components: 2
+      requires_any_category: ["Database", "Storage"]
+    required_inputs: []
+    trigger_conditions:
+      kind: arch_missing_backup
+    mitigating_control_ids: ["CTL-BACKUP-IMMUTABLE"]
+    likelihood_base: 3
+    impact_base: 5
+    recommendation_template:
+      title: "Zaprojektuj wydzieloną warstwę kopii zapasowych (Backup Storage / Veeam)"
+      rationale: "W razie ataku ransomware lub awarii klastra danych wymagana jest niezależna, niezmienna kopia."
+      remediation_steps:
+        - "Dodaj komponent kopii zapasowych w izolowanej strefie i podepnij bazy danych relacją BACKED_UP_BY."
+      recommended_control_id: CTL-BACKUP-IMMUTABLE
+      expected_effect: "Gwarancja odtwarzalności biznesowej (RPO/RTO) po poważnym incydencie."

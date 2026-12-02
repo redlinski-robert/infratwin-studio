@@ -1,0 +1,346 @@
+"""Regression tests for consolidated Alembic migration chain 0001..0015 and ADR numbering (INFRA-368, INFRA-370)."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app import models as _models  # noqa: F401 - register all SQLAlchemy tables on Base.metadata
+from app.persistence.db import Base
+from app.persistence.models import (
+    InfrastructureObservation,
+    Misconfiguration,
+    MisconfigurationInstance,
+    Project,
+    ProjectComponentIdentity,
+    Vulnerability,
+    VulnerabilityInstance,
+)
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_ROOT.parent
+
+
+def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "DATABASE_URL": db_url}
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=str(BACKEND_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_alembic_single_linear_head_0014():
+    """Verify zero colliding revision IDs, single head == 0015, and strict linear chain 0011->0012->0013->0014->0015."""
+    cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
+    script = ScriptDirectory.from_config(cfg)
+
+    heads = script.get_heads()
+    assert heads == ["0015"], f"Expected single Alembic head ['0015'], got {heads}"
+
+    revisions = list(script.walk_revisions(base="base", head="heads"))
+    rev_ids = [r.revision for r in revisions]
+    assert len(rev_ids) == len(set(rev_ids)), f"Duplicate revision IDs detected: {rev_ids}"
+
+    rev_map = {r.revision: r for r in revisions}
+    assert rev_map["0012"].down_revision == "0011"
+    assert rev_map["0013"].down_revision == "0012"
+    assert rev_map["0014"].down_revision == "0013"
+    assert rev_map["0015"].down_revision == "0014"
+    assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
+    assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
+    assert "0014_sim_sem" in Path(rev_map["0014"].path).name
+    assert "0015_sim_vuln_nullable_cvss" in Path(rev_map["0015"].path).name
+
+
+def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
+    """Verify 0014_sim_sem upgrades cleanly on top of 0013, downgrades cleanly back to 0013, and re-upgrades on SQLite."""
+    db_file = tmp_path / "migration_0014_sqlite.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    sim_sem_tables = [
+        "misconfiguration_instances",
+        "vulnerability_instances",
+        "infrastructure_observations",
+    ]
+    engine = sa.create_engine(db_url)
+    try:
+        # Bootstrap schema through 0013 (0004 uses PG-only ALTER CONSTRAINT, tested on PG17 below)
+        Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            for tbl in sim_sem_tables:
+                conn.execute(sa.text(f"DROP TABLE {tbl}"))
+    finally:
+        engine.dispose()
+
+    stamp = _run_alembic(db_url, "stamp", "0013")
+    assert stamp.returncode == 0, stamp.stderr + stamp.stdout
+
+    up1 = _run_alembic(db_url, "upgrade", "head")
+    assert up1.returncode == 0, up1.stderr + up1.stdout
+
+    down = _run_alembic(db_url, "downgrade", "0013")
+    assert down.returncode == 0, down.stderr + down.stdout
+
+    engine = sa.create_engine(db_url)
+    try:
+        tables_at_0013 = set(sa.inspect(engine).get_table_names())
+        for tbl in sim_sem_tables:
+            assert tbl not in tables_at_0013
+    finally:
+        engine.dispose()
+
+    up2 = _run_alembic(db_url, "upgrade", "head")
+    assert up2.returncode == 0, up2.stderr + up2.stdout
+
+    engine = sa.create_engine(db_url)
+    try:
+        tables = set(sa.inspect(engine).get_table_names())
+        missing = set(Base.metadata.tables.keys()) - tables
+        assert not missing, f"Tables missing after alembic upgrade head: {sorted(missing)}"
+        with engine.connect() as conn:
+            ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
+            assert ver == "0015"
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
+    """Real PostgreSQL 17 check: base -> 0015 -> alembic check -> 0014/0015 data/FK/unique checks -> downgrade 0011 -> upgrade head -> alembic check."""
+    db_url = os.getenv("PG_MIGRATION_TEST_DATABASE_URL", "").strip()
+    if not db_url or not db_url.startswith("postgresql"):
+        pytest.skip("Set PG_MIGRATION_TEST_DATABASE_URL to a PostgreSQL 17 database to run full PG17 chain test.")
+
+    up1 = _run_alembic(db_url, "upgrade", "head")
+    assert up1.returncode == 0, up1.stderr + up1.stdout
+
+    chk1 = _run_alembic(db_url, "check")
+    assert chk1.returncode == 0, chk1.stderr + chk1.stdout
+
+    sim_sem_tables = {
+        "infrastructure_observations",
+        "vulnerability_instances",
+        "misconfiguration_instances",
+    }
+    engine = sa.create_engine(db_url)
+    try:
+        tables_at_0014 = set(sa.inspect(engine).get_table_names())
+        assert sim_sem_tables.issubset(tables_at_0014)
+
+        now = datetime.now(timezone.utc)
+        proj_id = str(uuid4())
+        comp_uid = str(uuid4())
+        obs_id = str(uuid4())
+        vuln_inst_id = str(uuid4())
+        mis_inst_id = str(uuid4())
+
+        # Insert realistic rows into all 3 tables created by 0014 and verify constraints + ON DELETE SET NULL
+        with Session(engine) as sess:
+            sess.add(Project(id=proj_id, name="PG17Chain0014", description=""))
+            sess.add(
+                ProjectComponentIdentity(
+                    uid=comp_uid,
+                    project_id=proj_id,
+                    canonical_key="db-0014",
+                    type_key="postgresql",
+                    name="DB 0014",
+                    is_shared=False,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            sess.add(
+                Vulnerability(
+                    cve_id="CVE-2099-0014",
+                    sources=["test"],
+                    title="PG17 Migration Test CVE",
+                    description="Test",
+                    product_key="postgresql",
+                    vendor="PostgreSQL",
+                    product_name="PostgreSQL",
+                    affected_versions="<=17",
+                    cvss_score=None,
+                    severity="UNKNOWN",
+                    attack_vector="NETWORK",
+                    exploit_maturity="poc",
+                    cisa_kev=False,
+                    ransomware_use=False,
+                    impact_types=["confidentiality"],
+                    remediation="Patch",
+                    references=[],
+                    updated_at=now,
+                )
+            )
+            sess.add(
+                Misconfiguration(
+                    code="MIS-PG17-0014",
+                    product_key="postgresql",
+                    title="PG17 Migration Test Misconfig",
+                    severity="medium",
+                    area="config",
+                    source_ref="CIS",
+                    detail="Test",
+                    remediation="Fix",
+                    exploit_bonus=0.1,
+                    impact_types=["integrity"],
+                    doc_url="https://example.invalid/cis",
+                    is_custom=False,
+                    updated_at=now,
+                )
+            )
+            sess.flush()
+
+            obs = InfrastructureObservation(
+                id=obs_id,
+                project_id=proj_id,
+                component_uid=comp_uid,
+                observation_kind="vulnerability_scan",
+                subject_definition_id="CVE-2099-0014",
+                source="pg17-migration-test",
+                observed_at=now,
+                scope_json={"scope": "component"},
+                evidence_json={"matched": True},
+                freshness_status="fresh",
+                verification_status="verified",
+                uncertainty_level="low",
+                uncertainty_notes="",
+                created_at=now,
+            )
+            sess.add(obs)
+            sess.flush()
+
+            sess.add(
+                VulnerabilityInstance(
+                    id=vuln_inst_id,
+                    project_id=proj_id,
+                    component_uid=comp_uid,
+                    cve_id="CVE-2099-0014",
+                    status="detected",
+                    source_observation_id=obs_id,
+                    evidence_ref="obs://pg17",
+                    notes="",
+                    detected_at=now,
+                    updated_at=now,
+                )
+            )
+            sess.add(
+                MisconfigurationInstance(
+                    id=mis_inst_id,
+                    project_id=proj_id,
+                    component_uid=comp_uid,
+                    misconfiguration_code="MIS-PG17-0014",
+                    status="detected",
+                    source_observation_id=obs_id,
+                    evidence_ref="obs://pg17",
+                    notes="",
+                    detected_at=now,
+                    updated_at=now,
+                )
+            )
+            sess.commit()
+
+        # Verify unique constraints uq_vuln_instances_proj_comp_cve and uq_misconfig_instances_proj_comp_code
+        with pytest.raises(IntegrityError):
+            with Session(engine) as sess:
+                sess.add(
+                    VulnerabilityInstance(
+                        id=str(uuid4()),
+                        project_id=proj_id,
+                        component_uid=comp_uid,
+                        cve_id="CVE-2099-0014",
+                        status="detected",
+                        evidence_ref="",
+                        notes="",
+                        detected_at=now,
+                        updated_at=now,
+                    )
+                )
+                sess.commit()
+
+        with pytest.raises(IntegrityError):
+            with Session(engine) as sess:
+                sess.add(
+                    MisconfigurationInstance(
+                        id=str(uuid4()),
+                        project_id=proj_id,
+                        component_uid=comp_uid,
+                        misconfiguration_code="MIS-PG17-0014",
+                        status="detected",
+                        evidence_ref="",
+                        notes="",
+                        detected_at=now,
+                        updated_at=now,
+                    )
+                )
+                sess.commit()
+
+        # Verify FK ON DELETE SET NULL on source_observation_id
+        with engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM infrastructure_observations WHERE id = :oid"), {"oid": obs_id})
+            v_src = conn.execute(
+                sa.text("SELECT source_observation_id FROM vulnerability_instances WHERE id = :vid"),
+                {"vid": vuln_inst_id},
+            ).scalar_one()
+            m_src = conn.execute(
+                sa.text("SELECT source_observation_id FROM misconfiguration_instances WHERE id = :mid"),
+                {"mid": mis_inst_id},
+            ).scalar_one()
+            assert v_src is None
+            assert m_src is None
+    finally:
+        engine.dispose()
+
+    down = _run_alembic(db_url, "downgrade", "0011")
+    assert down.returncode == 0, down.stderr + down.stdout
+
+    engine = sa.create_engine(db_url)
+    try:
+        tables_at_0011 = set(sa.inspect(engine).get_table_names())
+        assert not (sim_sem_tables & tables_at_0011), f"0014 tables left after downgrade 0011: {sim_sem_tables & tables_at_0011}"
+        assert "view_definitions" not in tables_at_0011
+        assert "systems" not in tables_at_0011
+    finally:
+        engine.dispose()
+
+    up2 = _run_alembic(db_url, "upgrade", "head")
+    assert up2.returncode == 0, up2.stderr + up2.stdout
+
+    engine = sa.create_engine(db_url)
+    try:
+        tables_after_reup = set(sa.inspect(engine).get_table_names())
+        assert sim_sem_tables.issubset(tables_after_reup)
+        with engine.connect() as conn:
+            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0015"
+            cols = {c["name"]: c for c in sa.inspect(engine).get_columns("vulnerabilities")}
+            assert cols["cvss_score"]["nullable"] is True
+    finally:
+        engine.dispose()
+
+    chk2 = _run_alembic(db_url, "check")
+    assert chk2.returncode == 0, chk2.stderr + chk2.stdout
+
+
+def test_architecture_adr_numbering_is_unique_and_sequential():
+    """Verify docs/ARCHITECTURE.md resolves ADR-006 collision with unique sequential ADR-001..ADR-008."""
+    arch_text = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    adr_headings = re.findall(r"^## (ADR-\d+):", arch_text, flags=re.MULTILINE)
+    assert adr_headings == [f"ADR-{i:03d}" for i in range(1, 9)], f"Unexpected ADR sequence: {adr_headings}"
+    assert "ADR-006-simulation-semantics-domain-model.md" in arch_text
+    assert "## ADR-007: rozdzielenie 4 obszarow odpowiedzialnosci" in arch_text
+    assert "## ADR-008: audyt renderera @xyflow/react" in arch_text

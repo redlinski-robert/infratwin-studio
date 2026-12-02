@@ -1,0 +1,158 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "host-web-1",
+      "name": "vm-prod-01",
+      "type_key": "virtual_machine",
+      "type_version": 1,
+      "properties": {
+        "version": "KVM / Ubuntu 24.04",
+        "location": "DC-Warsaw-1",
+        "cpu_cores": 16,
+        "memory_gb": 64,
+        "storage_gb": 1000,
+        "monthly_cost_pln": 600,
+        "replacement_cost_pln": 15000,
+        "mttr_hours": 4
+      },
+      "layout": { "x": 40, "y": 40 }
+    },
+    {
+      "id": "mod-proxy",
+      "name": "nginx-proxy",
+      "type_key": "nginx",
+      "type_version": 1,
+      "properties": {
+        "version": "1.27.0",
+        "cpu_cores": 2,
+        "memory_gb": 2,
+        "bandwidth_mbps": 1000,
+        "tls_enabled": true,
+        "exposed_public": true,
+        "waf_protected": false,
+        "network_zone": "public_dmz",
+        "patch_level": "minor_lag"
+      },
+      "layout": { "x": 340, "y": 40 }
+    },
+    {
+      "id": "mod-fe",
+      "name": "frontend-react",
+      "type_key": "react",
+      "type_version": 1,
+      "properties": {
+        "version": "18.3",
+        "cpu_cores": 1,
+        "memory_gb": 2,
+        "replica_count": 2,
+        "tls_enabled": true
+      },
+      "layout": { "x": 160, "y": 210 }
+    },
+    {
+      "id": "mod-be",
+      "name": "backend-api",
+      "type_key": "fastapi",
+      "type_version": 1,
+      "properties": {
+        "version": "0.115",
+        "cpu_cores": 4,
+        "memory_gb": 8,
+        "requests_per_second": 300,
+        "replica_count": 2,
+        "tls_enabled": true,
+        "auth_required": true,
+        "mfa_enabled": false,
+        "downtime_cost_per_hour_pln": 1800
+      },
+      "layout": { "x": 480, "y": 210 }
+    },
+    {
+      "id": "mod-db",
+      "name": "db-postgres",
+      "type_key": "postgresql",
+      "type_version": 1,
+      "properties": {
+        "version": "17.2",
+        "cpu_cores": 6,
+        "memory_gb": 24,
+        "storage_gb": 500,
+        "data_size_gb": 120,
+        "monthly_growth_gb": 10,
+        "backup_enabled": true,
+        "rpo_minutes": 15,
+        "rto_minutes": 30,
+        "tls_enabled": true,
+        "auth_required": true,
+        "encryption_at_rest": false,
+        "data_classification": "pii_rodo",
+        "records_count": 85000,
+        "cost_per_leaked_record_pln": 20,
+        "downtime_cost_per_hour_pln": 3000,
+        "incident_response_cost_pln": 35000,
+        "reputational_loss_pln": 120000,
+        "regulatory_regime": "rodo_gdpr",
+        "annual_revenue_pln": 18000000
+      },
+      "layout": { "x": 280, "y": 400 }
+    },
+    {
+      "id": "mod-cache",
+      "name": "redis-cache",
+      "type_key": "redis",
+      "type_version": 1,
+      "properties": {
+        "version": "7.4",
+        "cpu_cores": 2,
+        "memory_gb": 4,
+        "max_memory_gb": 3,
+        "auth_required": false,
+        "tls_enabled": false
+      },
+      "layout": { "x": 620, "y": 400 }
+    },
+    {
+      "id": "mod-bkp",
+      "name": "backup-s3",
+      "type_key": "backup_storage",
+      "type_version": 1,
+      "properties": {
+        "storage_gb": 1000,
+        "retention_days": 30,
+        "monthly_cost_pln": 95
+      },
+      "layout": { "x": 40, "y": 400 }
+    },
+    {
+      "id": "mod-biz",
+      "name": "portal-klienta",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Główny portal klientów i obsługa zamówień",
+        "downtime_cost_per_hour_pln": 4500,
+        "sla_penalty_per_hour_pln": 800,
+        "criticality": "high",
+        "sla_target_pct": 99.9,
+        "regulatory_regime": "rodo_gdpr",
+        "annual_revenue_pln": 18000000
+      },
+      "layout": { "x": 680, "y": 40 }
+    }
+  ],
+  "relationships": [
+    { "id": "mw-1", "source": "mod-proxy", "target": "host-web-1", "type_key": "HOSTED_ON", "properties": {} },
+    { "id": "mw-2", "source": "mod-fe", "target": "host-web-1", "type_key": "HOSTED_ON", "properties": {} },
+    { "id": "mw-3", "source": "mod-be", "target": "host-web-1", "type_key": "HOSTED_ON", "properties": {} },
+    { "id": "mw-4", "source": "mod-db", "target": "host-web-1", "type_key": "HOSTED_ON", "properties": {} },
+    { "id": "mw-5", "source": "mod-cache", "target": "host-web-1", "type_key": "HOSTED_ON", "properties": {} },
+    { "id": "mw-6", "source": "mod-proxy", "target": "mod-fe", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTP", "port": 3000 } },
+    { "id": "mw-7", "source": "mod-proxy", "target": "mod-be", "type_key": "ROUTES_TO", "properties": { "protocol": "HTTP", "port": 8000 } },
+    { "id": "mw-8", "source": "mod-fe", "target": "mod-be", "type_key": "CALLS_API", "properties": { "protocol": "HTTPS", "port": 443 } },
+    { "id": "mw-9", "source": "mod-be", "target": "mod-db", "type_key": "REQUIRES", "properties": { "protocol": "TCP", "port": 5432, "failure_impact": "unavailable" } },
+    { "id": "mw-10", "source": "mod-be", "target": "mod-cache", "type_key": "OPTIONAL", "properties": { "protocol": "RESP", "port": 6379, "failure_impact": "degraded" } },
+    { "id": "mw-11", "source": "mod-db", "target": "mod-bkp", "type_key": "BACKED_UP_BY", "properties": { "protocol": "HTTPS" } },
+    { "id": "mw-12", "source": "mod-biz", "target": "mod-proxy", "type_key": "REQUIRES", "properties": { "failure_impact": "unavailable" } }
+  ]
+}
