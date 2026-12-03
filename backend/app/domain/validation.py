@@ -177,19 +177,38 @@ _MAX_TAGGED_VALIDATOR_CACHE = 512
 
 def json_values_strictly_equal(a: Any, b: Any) -> bool:
     """Compare JSON-like Python structures with strict bool/int/float type distinction (1 != True, 0 != False) (NEW-10)."""
-    if type(a) is not type(b):
+    if a is b:
+        return True
+    ta = type(a)
+    if ta is not type(b):
         return False
+    if ta is dict:
+        if len(a) != len(b):
+            return False
+        for k, va in a.items():
+            if k not in b:
+                return False
+            vb = b[k]
+            if va is not vb and not json_values_strictly_equal(va, vb):
+                return False
+        return True
+    if ta is list or ta is tuple:
+        if len(a) != len(b):
+            return False
+        for xa, xb in zip(a, b, strict=True):
+            if xa is not xb and not json_values_strictly_equal(xa, xb):
+                return False
+        return True
     if isinstance(a, dict):
         if len(a) != len(b):
             return False
         for k, va in a.items():
-            if k not in b or not json_values_strictly_equal(va, b[k]):
+            if k not in b:
+                return False
+            vb = b[k]
+            if va is not vb and not json_values_strictly_equal(va, vb):
                 return False
         return True
-    if isinstance(a, (list, tuple)):
-        if len(a) != len(b):
-            return False
-        return all(json_values_strictly_equal(xa, xb) for xa, xb in zip(a, b, strict=True))
     return a == b
 
 

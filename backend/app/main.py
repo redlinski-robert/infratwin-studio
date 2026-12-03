@@ -225,12 +225,15 @@ class RequestBodySizeLimitMiddleware:
                 message = await receive()
                 msg_type = message.get("type")
                 if msg_type == "http.disconnect":
-                    break
+                    # Client disconnected mid-stream: abort without dispatching a truncated body downstream.
+                    buffered_chunks.clear()
+                    return
                 if msg_type == "http.request":
                     chunk = message.get("body", b"")
                     if chunk:
                         received_bytes += len(chunk)
                         if received_bytes > max_bytes:
+                            buffered_chunks.clear()
                             resp = JSONResponse(
                                 status_code=413,
                                 content={
@@ -243,7 +246,8 @@ class RequestBodySizeLimitMiddleware:
                     if not message.get("more_body", False):
                         break
 
-            buffered_body = b"".join(buffered_chunks)
+            buffered_body = buffered_chunks[0] if len(buffered_chunks) == 1 else b"".join(buffered_chunks)
+            buffered_chunks.clear()
             body_sent = False
 
             async def replay_receive():

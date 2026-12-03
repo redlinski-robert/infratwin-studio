@@ -2088,3 +2088,66 @@ def test_new02_new03_new05_new06_new07_new09_new10_remediation_regressions(clien
     )
     assert corrupt_res.status_code == 422
     assert "corrupt row" in corrupt_res.json()["detail"]
+
+
+@pytest.mark.regression
+def test_final_review_p2_p3_strict_affected_lossless_input_digest_and_tuple_freeze():
+    """Verify P2/P3 final-review fixes: bool/int affected_component_uids, lossless input_digest, tuple freeze."""
+    from app.domain.sim_engine.compute_contracts import prepare_execution_plan
+
+    # 1. P2: affected_component_uids strictly distinguishes bool True vs int 1 in component properties
+    w_bool_int = SimulationWorldState.from_components([_snap("a", props={"flag": 1})])
+    r_bool = TransitionRule(
+        rule_id="set-flag-bool",
+        version="1.0.0",
+        name="Set bool flag",
+        trigger_event_types=("flip",),
+        direct_effects=(SetPropertyEffect(property_key="flag", expression=LiteralScalarExpr(value=True)),),
+    )
+    ev_flip = (SimulationEvent(event_type="flip", target_component_uid="a", occurred_at_ms=Decimal("0")),)
+    rt = SimulationRuntime()
+    res_flip = rt.execute(
+        ComputeExecutionRequest(
+            mode="discrete_events",
+            world=w_bool_int,
+            transition_rules=(r_bool,),
+            initial_events=ev_flip,
+        )
+    )
+    assert res_flip.status == "COMPLETED"
+    assert res_flip.deltas_count == 1
+    assert res_flip.affected_component_uids == ("a",)
+    assert res_flip.metrics["affected_components"].value == Decimal("1")
+
+    # 2. P2: prepare_execution_plan input_digest & cache_key preserve exact types (Decimal vs str vs int vs bool vs float)
+    typed_worlds = [
+        SimulationWorldState.from_components([_snap("a", props={"v": val})])
+        for val in (Decimal("10"), Decimal("10.0"), "10", 10, True, 1, 10.0)
+    ]
+    input_digests = []
+    cache_keys = []
+    for tw in typed_worlds:
+        req = ComputeExecutionRequest(mode="propagation", world=tw, initial_trigger_uids=("a",))
+        plan = prepare_execution_plan(req)
+        input_digests.append(plan.input_digest)
+        cache_keys.append(rt.execute(plan).manifest.cache_key())
+    assert len(set(input_digests)) == len(typed_worlds), "input_digest collided across distinct Python types"
+    assert len(set(cache_keys)) == len(typed_worlds), "cache_key collided across distinct Python types"
+
+    # 3. P3: _freeze_read_only recursively freezes dicts nested inside tuples on RelationshipSnapshot
+    w_tup = SimulationWorldState.from_components(
+        [_snap("a"), _snap("b")],
+        relationships=[
+            RelationshipSnapshot(
+                relationship_id="e-tup",
+                source_uid="a",
+                target_uid="b",
+                type_key="REQUIRES",
+                properties={"items": ({"nested": "ok"},)},
+            )
+        ],
+    )
+    rel_view = w_tup.get_index().outgoing_eval_dicts("a")[0]
+    assert isinstance(rel_view["properties"]["items"], tuple)
+    with pytest.raises(TypeError):
+        rel_view["properties"]["items"][0]["nested"] = "TAMPERED"

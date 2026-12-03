@@ -31,7 +31,11 @@ from app.domain.sim_engine.resilience import (
     FailoverContract,
     FailureDomainSpec,
 )
-from app.domain.sim_engine.rule_ir import PreparedRuleSet, prepare_rule_set
+from app.domain.sim_engine.rule_ir import (
+    PreparedRuleSet,
+    _append_canonical_typed,
+    prepare_rule_set,
+)
 from app.domain.sim_engine.rules import TransitionRule
 from app.domain.sim_engine.world_index import (
     FailureDomainIndex,
@@ -263,34 +267,87 @@ class PreparedExecutionPlan:
     input_digest: str
 
 
-def _canonical_sorted_dumps(items: tuple[Any, ...]) -> list[dict[str, Any]]:
-    dumped = [item.model_dump(mode="json") for item in items]
-    dumped.sort(key=lambda d: json.dumps(d, sort_keys=True, separators=(",", ":"), default=str))
-    return dumped
+def _canonical_sorted_tokens(items: tuple[Any, ...]) -> tuple[str, ...]:
+    if not items:
+        return ()
+    tokens: list[str] = []
+    for item in items:
+        sub: list[str] = []
+        _append_canonical_typed(sub.append, item)
+        tokens.append("".join(sub))
+    if len(tokens) > 1:
+        tokens.sort()
+    return tuple(tokens)
+
+
+def _append_canonical_world(append: Any, world: SimulationWorldState) -> None:
+    """Lossless, type-preserving single-pass encoding of SimulationWorldState (no Pydantic model_dump)."""
+    append(f"W2:{world.unit_convention.value}|")
+    _append_canonical_typed(append, world.actor)
+    _append_canonical_typed(append, world.context)
+
+    comps = world.components
+    append(f"CM{len(comps)}:")
+    for uid in sorted(comps.keys()):
+        snap = comps[uid]
+        st = snap.state
+        caps = st.capabilities.statuses
+        if caps:
+            cap_str = ",".join(f"{len(ck)}:{ck}={caps[ck].value}" for ck in sorted(caps))
+        else:
+            cap_str = ""
+        append(
+            f"{len(uid)}:{uid}|{len(st.type_key)}:{st.type_key}|"
+            f"{st.availability.value}|{st.confidentiality.value}|{st.integrity.value}|"
+            f"{st.execution.value}|{st.security.value}|{st.connectivity.value}|"
+            f"{st.data.value}|{st.replication.value}|{st.recovery.value}|"
+            f"{len(cap_str)}:{cap_str}|{len(snap.category)}:{snap.category}|"
+        )
+        _append_canonical_typed(append, snap.tags)
+        _append_canonical_typed(append, snap.properties)
+        _append_canonical_typed(append, snap.quantities)
+        _append_canonical_typed(append, snap.controls)
+        append(";")
+    append(";")
+
+    rels = world.relationships
+    append(f"RL{len(rels)}:")
+    for rel in rels:
+        append(
+            f"{len(rel.relationship_id)}:{rel.relationship_id}|"
+            f"{len(rel.source_uid)}:{rel.source_uid}|"
+            f"{len(rel.target_uid)}:{rel.target_uid}|"
+            f"{len(rel.type_key)}:{rel.type_key}|"
+        )
+        _append_canonical_typed(append, rel.properties)
+        append(";")
+    append(";")
 
 
 def compute_request_parameters_digest(request: ComputeExecutionRequest) -> str:
-    """Compute canonical, order-independent SHA-256 digest of execution parameters & determinism config."""
-    params_payload = {
-        "mode": request.mode,
-        "event_class": request.event_class.value,
-        "initial_trigger_uids": sorted(set(request.initial_trigger_uids)),
-        "dependency_groups": _canonical_sorted_dumps(request.dependency_groups),
-        "failover_contracts": _canonical_sorted_dumps(request.failover_contracts),
-        "explicit_domains": _canonical_sorted_dumps(request.explicit_domains),
-        "failed_domain_ids": sorted(set(request.failed_domain_ids)),
-        "rule_trigger_event_type": request.rule_trigger_event_type,
-        "simulation_mode": request.simulation_mode.value,
-        "unknown_data_policy": request.unknown_data_policy.value,
-        "conflict_policy": request.conflict_policy.value,
-        "determinism": request.determinism.model_dump(mode="json"),
-        "initial_events": [
-            e.model_dump(mode="json") for e in sorted(request.initial_events, key=event_sort_key)
-        ],
-    }
-    return hashlib.sha256(
-        json.dumps(params_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+    """Compute canonical, order-independent, type-preserving SHA-256 digest of execution parameters."""
+    parts: list[str] = []
+    append = parts.append
+    _append_canonical_typed(
+        append,
+        (
+            "params_digest_v2",
+            request.mode,
+            request.event_class.value,
+            tuple(sorted(set(request.initial_trigger_uids))),
+            _canonical_sorted_tokens(request.dependency_groups),
+            _canonical_sorted_tokens(request.failover_contracts),
+            _canonical_sorted_tokens(request.explicit_domains),
+            tuple(sorted(set(request.failed_domain_ids))),
+            request.rule_trigger_event_type,
+            request.simulation_mode.value,
+            request.unknown_data_policy.value,
+            request.conflict_policy.value,
+            request.determinism,
+            tuple(sorted(request.initial_events, key=event_sort_key)),
+        ),
+    )
+    return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
 
 def prepare_execution_plan(request: ComputeExecutionRequest) -> PreparedExecutionPlan:
@@ -314,19 +371,11 @@ def prepare_execution_plan(request: ComputeExecutionRequest) -> PreparedExecutio
 
     params_digest = compute_request_parameters_digest(request)
 
-    world_payload = request.world.model_dump(mode="json")
-    input_digest = hashlib.sha256(
-        json.dumps(
-            {
-                "world": world_payload,
-                "params": params_digest,
-                "rules": prepared_rules.ruleset_fingerprint,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
+    parts: list[str] = ["input_digest_v2:"]
+    append = parts.append
+    _append_canonical_world(append, request.world)
+    append(f"|P{len(params_digest)}:{params_digest}|R{len(prepared_rules.ruleset_fingerprint)}:{prepared_rules.ruleset_fingerprint};")
+    input_digest = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
     return PreparedExecutionPlan(
         request=request,

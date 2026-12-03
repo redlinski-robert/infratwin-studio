@@ -506,6 +506,33 @@ def compute_result_digest(
     return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
 
+def _strict_values_equal(a: Any, b: Any) -> bool:
+    """Type-strict structural equality for component properties (distinguishes bool vs int, e.g. True != 1)."""
+    if a is b:
+        return True
+    ta = type(a)
+    if ta is not type(b):
+        return False
+    if ta is dict:
+        if len(a) != len(b):
+            return False
+        for k, va in a.items():
+            if k not in b:
+                return False
+            vb = b[k]
+            if va is not vb and not _strict_values_equal(va, vb):
+                return False
+        return True
+    if ta is list or ta is tuple:
+        if len(a) != len(b):
+            return False
+        for xa, xb in zip(a, b, strict=True):
+            if xa is not xb and not _strict_values_equal(xa, xb):
+                return False
+        return True
+    return bool(a == b)
+
+
 def _truncate_reason(text: str | None, max_len: int = 300) -> str | None:
     if text is None:
         return None
@@ -1064,9 +1091,12 @@ class SimulationRuntime:
             fin_comp = final_world.components[uid]
             if (
                 fin_comp.state != init_comp.state
-                or fin_comp.properties != init_comp.properties
-                or fin_comp.quantities != init_comp.quantities
-                or fin_comp.controls != init_comp.controls
+                or (
+                    fin_comp.properties is not init_comp.properties
+                    and not _strict_values_equal(fin_comp.properties, init_comp.properties)
+                )
+                or (fin_comp.quantities is not init_comp.quantities and fin_comp.quantities != init_comp.quantities)
+                or (fin_comp.controls is not init_comp.controls and fin_comp.controls != init_comp.controls)
             ):
                 affected_list.append(uid)
         affected = tuple(affected_list)

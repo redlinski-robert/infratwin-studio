@@ -609,6 +609,41 @@ def test_perf_gate_request_body_limit_413(client, monkeypatch) -> None:
         assert resp_edge.status_code == 413, f"Chunked {method} {url} ({ctype}) returned {resp_edge.status_code}"
         assert resp_edge.headers.get("x-content-type-options") == "nosniff"
 
+    # P1 regression: client http.disconnect mid-chunked-stream MUST abort without dispatching a truncated body
+    import asyncio
+    from app.main import RequestBodySizeLimitMiddleware
+
+    downstream_called = False
+    sent_messages: list[dict[str, Any]] = []
+
+    async def _fake_app(_scope, _receive, _send) -> None:
+        nonlocal downstream_called
+        downstream_called = True
+
+    mw = RequestBodySizeLimitMiddleware(_fake_app)
+    incoming = iter(
+        [
+            {"type": "http.request", "body": b'{"partial":', "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+
+    async def _recv() -> dict[str, Any]:
+        return next(incoming)
+
+    async def _send(msg: dict[str, Any]) -> None:
+        sent_messages.append(msg)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "headers": [(b"transfer-encoding", b"chunked"), (b"content-type", b"application/json")],
+    }
+    asyncio.run(mw(scope, _recv, _send))
+    assert downstream_called is False, "Middleware dispatched truncated request after http.disconnect"
+    assert sent_messages == []
+
 
 @pytest.mark.perf_gate
 def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeypatch) -> None:

@@ -49,12 +49,12 @@ class ReadOnlyDict(dict[str, Any]):
 
 
 def _freeze_read_only(obj: Any) -> Any:
-    """Recursively wrap dicts/lists into read-only ReadOnlyDict/tuple views to prevent cache poisoning (REV-11/NEW-06)."""
+    """Recursively wrap dicts/lists/tuples into read-only ReadOnlyDict/tuple views to prevent cache poisoning (REV-11/NEW-06)."""
     if isinstance(obj, ReadOnlyDict):
         return obj
     if isinstance(obj, Mapping):
         return ReadOnlyDict({k: _freeze_read_only(v) for k, v in obj.items()})
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         return tuple(_freeze_read_only(v) for v in obj)
     return obj
 

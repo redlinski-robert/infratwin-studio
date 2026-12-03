@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import threading
 import weakref
 from collections import defaultdict, deque
@@ -740,43 +739,6 @@ def _drain_rule_fp_evictions_locked() -> None:
         current = _RULE_FP_BY_ID.get(dead_obj_id)
         if current is not None and current[0] is dead_ref:
             _RULE_FP_BY_ID.pop(dead_obj_id, None)
-
-
-def _canonical_typed_encode(obj: Any) -> Any:
-    """Lossless, type-preserving canonical encoding for rule fingerprints (distinguishes Decimal vs str vs int vs bool)."""
-    if obj is None:
-        return None
-    if isinstance(obj, bool):
-        return ["bool", obj]
-    if isinstance(obj, Enum):
-        return ["Enum", type(obj).__qualname__, _canonical_typed_encode(obj.value)]
-    if isinstance(obj, int):
-        return ["int", obj]
-    if isinstance(obj, Decimal):
-        return ["Decimal", str(obj)]
-    if isinstance(obj, float):
-        return ["float", repr(obj)]
-    if isinstance(obj, str):
-        return ["str", obj]
-    if isinstance(obj, bytes):
-        return ["bytes", obj.hex()]
-    if isinstance(obj, Mapping):
-        return [
-            "dict",
-            [
-                [_canonical_typed_encode(k), _canonical_typed_encode(v)]
-                for k, v in sorted(obj.items(), key=lambda kv: (type(kv[0]).__qualname__, str(kv[0])))
-            ],
-        ]
-    if isinstance(obj, list):
-        return ["list", [_canonical_typed_encode(x) for x in obj]]
-    if isinstance(obj, tuple):
-        return ["tuple", [_canonical_typed_encode(x) for x in obj]]
-    if isinstance(obj, (set, frozenset)):
-        encoded = [_canonical_typed_encode(x) for x in obj]
-        encoded.sort(key=lambda e: json.dumps(e, separators=(",", ":")))
-        return [type(obj).__name__, encoded]
-    return [type(obj).__qualname__, str(obj)]
 
 
 def _get_model_field_headers(cls: type[BaseModel]) -> tuple[str, tuple[tuple[str, str], ...]]:
