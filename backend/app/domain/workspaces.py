@@ -1,7 +1,7 @@
 """INFRA-329 (WS-01..05): Role-Based Workspaces registry, 6-step default resolution, and RBAC separation.
 
 Invariants:
-- Professional Role & Workspace are purely ergonomic UI layers — NEVER authorization (RBAC in access.py remains authoritative).
+- Professional Role & Workspace are purely ergonomic UI layers - NEVER authorization (RBAC in access.py remains authoritative).
 - Switching workspaces NEVER mutates InfrastructureModel, Twin.revision, or Simulation Cache.
 - Changing preferred_professional_role NEVER overwrites explicitly chosen project/global workspace preferences.
 """

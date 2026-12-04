@@ -137,7 +137,7 @@ export function ProjectExplorer({
       const tp = typeMap.get(`${c.type_key}@${c.type_version}`);
       if (perspective === 'infrastructure') {
         const parent = c.parent_id ? nodesById.get(c.parent_id) : null;
-        // Skip direct children whose parent is also visible in filteredComponents — they render nested under parent
+        // Skip direct children whose parent is also visible in filteredComponents - they render nested under parent
         if (parent && filteredIds.has(parent.id)) continue;
         if (parent) {
           pushTo(`parent:${parent.id}`, `${parent.name} (${parent.type_key})`, c);

@@ -1,5 +1,5 @@
 /**
- * INFRA-17 (UI-01): Top Workspace Context Bar — Scope, Navigation History Breadcrumbs,
+ * INFRA-17 (UI-01): Top Workspace Context Bar - Scope, Navigation History Breadcrumbs,
  * Contextual Dependencies Counter, Quick Graph Search (Ctrl+K), and Fit View.
  */
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';

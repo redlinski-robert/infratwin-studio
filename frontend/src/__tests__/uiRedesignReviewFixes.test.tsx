@@ -104,7 +104,7 @@ function makeModel(): InfraModel {
   };
 }
 
-describe('UI Redesign Technical Review #2 — CSS Tokenization & UX Regression Suite', () => {
+describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Suite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     workspaceStore.setLocale('pl');
@@ -608,7 +608,7 @@ describe('UI Redesign Technical Review #2 — CSS Tokenization & UX Regression S
     const scrollBox = screen.getByRole('region', { name: 'Test list' });
     Object.defineProperty(scrollBox, 'scrollTop', { value: 4000, writable: true, configurable: true });
     fireEvent.scroll(scrollBox);
-    // Shrink to 3 items — rows 0..2 MUST remain visible instead of blank window
+    // Shrink to 3 items - rows 0..2 MUST remain visible instead of blank window
     rerender(
       <VirtualList
         items={bigItems.slice(0, 3)}

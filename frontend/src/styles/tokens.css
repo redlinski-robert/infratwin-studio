@@ -1,5 +1,5 @@
 /* ============================================================================
- * InfraTwin Studio — Semantic Design Tokens (INFRA-182 / WCAG AA & AAA)
+ * InfraTwin Studio - Semantic Design Tokens (INFRA-182 / WCAG AA & AAA)
  * Single source of truth for Dark, Light, High-Contrast, Okabe-Ito & Density.
  * All component rules in studio.css MUST reference these tokens instead of
  * hardcoded hex/rgba color literals.
@@ -399,7 +399,7 @@
 }
 
 /* ============================================================================
- * Compact UI Density (Token-driven — never overrides icon/search padding!)
+ * Compact UI Density (Token-driven - never overrides icon/search padding!)
  * ============================================================================ */
 :root[data-density='compact'] {
   --font-size-base: 12px;

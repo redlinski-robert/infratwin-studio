@@ -578,7 +578,7 @@ export function SettingsModal({
     const prevItems = items;
     const prevValue = item.effective_value;
 
-    // Optimistic update for crisp UX — strictly rolled back on API failure
+    // Optimistic update for crisp UX - strictly rolled back on API failure
     applySettingLocally(item.key, nextValue);
     setItems((prev) =>
       prev.map((it) =>

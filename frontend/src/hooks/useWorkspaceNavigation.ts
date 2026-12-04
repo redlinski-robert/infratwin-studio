@@ -66,7 +66,7 @@ export function useWorkspaceNavigation({
     });
   }, [themeMode, colorblindPalette, overlayReducedMotion, uiDensity, locale]);
 
-  // INFRA-329: Step 1 — Hydrate active ergonomic workspace preference for the selected project first
+  // INFRA-329: Step 1 - Hydrate active ergonomic workspace preference for the selected project first
   useEffect(() => {
     let cancelled = false;
     void api
@@ -87,7 +87,7 @@ export function useWorkspaceNavigation({
     };
   }, [pid]);
 
-  // INFRA-390: Step 2 — Hydrate central effective settings whenever project OR workspace changes
+  // INFRA-390: Step 2 - Hydrate central effective settings whenever project OR workspace changes
   // Applies all effective values (including `default`) so project/workspace overrides never leak across switches.
   useEffect(() => {
     if (prefsHydratedPid !== (pid || '__global__')) return;
@@ -158,8 +158,8 @@ export function useWorkspaceNavigation({
         .catch(() => undefined);
       setNotice(
         locale === 'pl'
-          ? `Przełączono przestrzeń roboczą na „${ws.name_pl}” (${ws.professional_role_pl}) — bez zmian w modelu i RBAC.`
-          : `Switched workspace to "${ws.name}" (${ws.professional_role}) — model and RBAC unchanged.`
+          ? `Przełączono przestrzeń roboczą na „${ws.name_pl}” (${ws.professional_role_pl}) - bez zmian w modelu i RBAC.`
+          : `Switched workspace to "${ws.name}" (${ws.professional_role}) - model and RBAC unchanged.`
       );
     },
     [pid, locale, setNotice]
