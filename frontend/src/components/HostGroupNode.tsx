@@ -1,6 +1,6 @@
 import { memo, useEffect } from 'react';
 import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { AlertTriangle, Cpu, GitBranch } from 'lucide-react';
+import { AlertTriangle, Cpu, GitBranch, Lock } from 'lucide-react';
 import { CATEGORY_COLORS } from '../utils/format';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
 import { CategoryIcon } from './CategoryIcon';
@@ -53,6 +53,18 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
           {d.ram !== undefined && (
             <span className={`chip${(d.ramUtilPct ?? 0) > 100 ? ' chip-crit' : ''}`}>
               {d.ram} GB{d.ramUtilPct != null ? ` (${d.ramUtilPct}%)` : ''}
+            </span>
+          )}
+          {(d.layoutLocked || d.editLocked) && (
+            <span
+              className="node-lock-badge"
+              title={
+                d.editLocked
+                  ? 'Zablokowany w tym widoku (Lock Layout / Edit - nie zastępuje RBAC)'
+                  : 'Zablokowana pozycja w tym widoku (Lock Layout)'
+              }
+            >
+              <Lock size={11} />
             </span>
           )}
           {d.hasWarning && (

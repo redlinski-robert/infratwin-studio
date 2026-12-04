@@ -1053,7 +1053,7 @@ function ThreatDiagramInner({
             proOptions={{ hideAttribution: true }}
           >
             <Background color="#1e293b" gap={20} />
-            <Controls showFitView={false}>
+            <Controls showFitView={false} showInteractive={false}>
               <ControlButton onClick={fitDiagram} title="Dopasuj diagram" aria-label="Dopasuj diagram">
                 <Maximize size={14} />
               </ControlButton>

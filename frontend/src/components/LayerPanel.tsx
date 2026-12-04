@@ -6,29 +6,18 @@
  */
 import { useState } from 'react';
 import {
-  Activity,
-  AppWindow,
-  Boxes,
-  Briefcase,
   ChevronDown,
   ChevronRight,
   Copy,
-  Cpu,
-  Database,
   Eye,
   EyeOff,
   Focus,
   Ghost,
-  Globe,
-  HardDriveDownload,
   HelpCircle,
   Layers,
   Link2,
   Lock,
-  Network,
   RotateCcw,
-  Server,
-  Shield,
   SlidersHorizontal,
   Unlock,
   X,
@@ -44,35 +33,7 @@ import type {
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK } from '../utils/builtinLayers';
 import { type I18nKey, useI18n } from '../i18n';
-
-function LayerIcon({ name, size = 13 }: { name: string; size?: number }) {
-  switch (name) {
-    case 'server':
-      return <Server size={size} />;
-    case 'network':
-      return <Network size={size} />;
-    case 'cpu':
-      return <Cpu size={size} />;
-    case 'boxes':
-      return <Boxes size={size} />;
-    case 'app-window':
-      return <AppWindow size={size} />;
-    case 'database':
-      return <Database size={size} />;
-    case 'shield':
-      return <Shield size={size} />;
-    case 'activity':
-      return <Activity size={size} />;
-    case 'hard-drive-download':
-      return <HardDriveDownload size={size} />;
-    case 'globe':
-      return <Globe size={size} />;
-    case 'briefcase':
-      return <Briefcase size={size} />;
-    default:
-      return <Layers size={size} />;
-  }
-}
+import { LayerIcon } from './LayerIcon';
 
 export interface LayerPanelProps {
   projectId?: string;
@@ -238,216 +199,245 @@ export function LayerPanel({
               {t('layers.emptyHint')}
             </div>
           ) : (
-            <ul className="layer-list">
-              {displayedLayers.map((layer) => {
-                const count = layerCounts.get(layer.key) ?? 0;
-                const mode = view.layerVisibility[layer.key] ?? 'visible';
-                const isSolo = view.soloLayerKeys.includes(layer.key);
-                const lock = view.layerLocks[layer.key] ?? {
-                  layout: false,
-                  config: false,
-                  edit: false,
-                };
-                const anyLock = lock.layout || lock.config || lock.edit;
-                const isExpanded = expandedLayerKey === layer.key;
-                const customOpacity = view.layerOpacity[layer.key];
-                const isStrict = Boolean(view.strictExcludeLayers[layer.key]);
+            <>
+              <div className="layer-legend-bar" data-testid="layer-actions-legend">
+                <span className="layer-legend-item">
+                  <Eye size={11} aria-hidden="true" /> {t('layers.legendVisible')}
+                </span>
+                <span className="layer-legend-item">
+                  <Ghost size={11} aria-hidden="true" /> {t('layers.legendGhost')}
+                </span>
+                <span className="layer-legend-item">
+                  <Focus size={11} aria-hidden="true" /> {t('layers.legendSolo')}
+                </span>
+                {view.uiMode === 'advanced' && (
+                  <span className="layer-legend-item">
+                    <Lock size={11} aria-hidden="true" /> {t('layers.legendLock')}
+                  </span>
+                )}
+              </div>
+              <ul className="layer-list">
+                {displayedLayers.map((layer) => {
+                  const count = layerCounts.get(layer.key) ?? 0;
+                  const mode = view.layerVisibility[layer.key] ?? 'visible';
+                  const isSolo = view.soloLayerKeys.includes(layer.key);
+                  const lock = view.layerLocks[layer.key] ?? {
+                    layout: false,
+                    config: false,
+                    edit: false,
+                  };
+                  const anyLock = lock.layout || lock.config || lock.edit;
+                  const isExpanded = expandedLayerKey === layer.key;
+                  const customOpacity = view.layerOpacity[layer.key];
+                  const isStrict = Boolean(view.strictExcludeLayers[layer.key]);
+                  const displayName = locale === 'pl' ? layer.name_pl : layer.name;
 
-                return (
-                  <li
-                    key={layer.key}
-                    className={`layer-row mode-${mode}${isSolo ? ' is-solo' : ''}${
-                      count === 0 ? ' is-empty' : ''
-                    }`}
-                    data-testid={`layer-row-${layer.key}`}
-                  >
-                    <div className="layer-row-main">
-                      <button
-                        type="button"
-                        className="layer-expand-btn"
-                        onClick={() => setExpandedLayerKey(isExpanded ? null : layer.key)}
-                        aria-label={`Szczegoly warstwy ${layer.name_pl}`}
-                        title="Rozwin opcje warstwy"
-                      >
-                        {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                      </button>
-
-                      <span className="layer-dot" style={{ color: layer.color }}>
-                        <LayerIcon name={layer.icon} size={13} />
-                      </span>
-
-                      <div className="layer-meta" title={`${layer.name} - ${layer.description}`}>
-                        <span className="layer-name">{locale === 'pl' ? layer.name_pl : layer.name}</span>
-                        <span className="layer-count">{count}</span>
-                      </div>
-
-                      <div className="layer-actions">
+                  return (
+                    <li
+                      key={layer.key}
+                      className={`layer-row mode-${mode}${isSolo ? ' is-solo' : ''}${
+                        count === 0 ? ' is-empty' : ''
+                      }`}
+                      data-testid={`layer-row-${layer.key}`}
+                    >
+                      <div className="layer-row-main">
                         <button
                           type="button"
-                          className={`layer-act-btn${mode === 'visible' ? ' is-on' : ''}${
-                            mode === 'hidden' ? ' is-hidden' : ''
-                          }`}
-                          disabled={lock.config}
-                          onClick={() =>
-                            workspaceStore.setLayerVisibility(
-                              layer.key,
-                              mode === 'hidden' ? 'visible' : 'hidden'
-                            )
-                          }
-                          title={
-                            lock.config
-                              ? 'Konfiguracja warstwy zablokowana'
-                              : mode === 'hidden'
-                              ? 'Pokaz warstwe (Visible)'
-                              : 'Ukryj warstwe (Hidden)'
-                          }
-                          aria-label={`Widocznosc ${layer.key}`}
+                          className="layer-expand-btn"
+                          onClick={() => setExpandedLayerKey(isExpanded ? null : layer.key)}
+                          aria-label={`Szczegóły warstwy ${layer.name_pl}`}
+                          title="Rozwiń opcje warstwy"
                         >
-                          {mode === 'hidden' ? <EyeOff size={12} /> : <Eye size={12} />}
+                          {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                         </button>
 
-                        <button
-                          type="button"
-                          className={`layer-act-btn${mode === 'ghost' ? ' is-ghost' : ''}`}
-                          disabled={lock.config}
-                          onClick={() =>
-                            workspaceStore.setLayerVisibility(
-                              layer.key,
-                              mode === 'ghost' ? 'visible' : 'ghost'
-                            )
-                          }
-                          title="Tryb Ghost (przygasi warstwe z zachowaniem kontekstu)"
-                          aria-label={`Ghost ${layer.key}`}
+                        <span
+                          className="layer-dot"
+                          style={{ color: layer.color }}
+                          data-testid={`layer-icon-${layer.key}`}
+                          data-layer-icon={layer.icon}
                         >
-                          <Ghost size={12} />
-                        </button>
+                          <LayerIcon name={layer.icon} size={14} />
+                        </span>
 
-                        <button
-                          type="button"
-                          className={`layer-act-btn${isSolo ? ' is-solo' : ''}`}
-                          onClick={() => workspaceStore.toggleSoloLayer(layer.key)}
-                          title="Tryb Solo (skup sie na tej warstwie)"
-                          aria-label={`Solo ${layer.key}`}
-                        >
-                          <Focus size={12} />
-                        </button>
+                        <div className="layer-meta" title={`${displayName} - ${layer.description}`}>
+                          <span className="layer-name">{displayName}</span>
+                          <span className="layer-count">{count}</span>
+                        </div>
 
-                        {view.uiMode === 'advanced' && (
+                        <div className="layer-actions">
                           <button
                             type="button"
-                            className={`layer-act-btn${anyLock ? ' is-locked' : ''}`}
+                            className={`layer-act-btn${mode === 'visible' ? ' is-on' : ''}${
+                              mode === 'hidden' ? ' is-hidden' : ''
+                            }`}
+                            disabled={lock.config}
                             onClick={() =>
-                              workspaceStore.setLayerLock(layer.key, { layout: !lock.layout })
+                              workspaceStore.setLayerVisibility(
+                                layer.key,
+                                mode === 'hidden' ? 'visible' : 'hidden'
+                              )
                             }
                             title={
-                              lock.layout
-                                ? 'Odblokuj przesuwanie wezlow tej warstwy'
-                                : 'Zablokuj uklad (Lock Layout) w tym widoku'
+                              lock.config
+                                ? 'Konfiguracja warstwy zablokowana'
+                                : mode === 'hidden'
+                                ? 'Pokaż warstwę (Visible)'
+                                : 'Ukryj warstwę (Hidden)'
                             }
-                            aria-label={`Blokada ${layer.key}`}
+                            aria-label={`Widoczność ${layer.key}`}
                           >
-                            {anyLock ? <Lock size={11} /> : <Unlock size={11} />}
+                            {mode === 'hidden' ? <EyeOff size={12} /> : <Eye size={12} />}
                           </button>
-                        )}
-                      </div>
-                    </div>
 
-                    {isExpanded && (
-                      <div className="layer-row-details">
-                        <p className="layer-desc">{layer.description}</p>
-                        {view.uiMode === 'basic' ? (
-                          <div className="layer-basic-disclosure-hint" data-testid="layer-basic-disclosure-hint">
-                            <span>{t('layers.basicHint')}</span>
+                          <button
+                            type="button"
+                            className={`layer-act-btn${mode === 'ghost' ? ' is-ghost' : ''}`}
+                            disabled={lock.config}
+                            onClick={() =>
+                              workspaceStore.setLayerVisibility(
+                                layer.key,
+                                mode === 'ghost' ? 'visible' : 'ghost'
+                              )
+                            }
+                            title="Tryb Ghost (przygasi warstwę z zachowaniem kontekstu)"
+                            aria-label={`Ghost ${layer.key}`}
+                          >
+                            <Ghost size={12} />
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`layer-act-btn${isSolo ? ' is-solo' : ''}`}
+                            onClick={() => workspaceStore.toggleSoloLayer(layer.key)}
+                            title="Tryb Solo (skup się na tej warstwie)"
+                            aria-label={`Solo ${layer.key}`}
+                          >
+                            <Focus size={12} />
+                          </button>
+
+                          {view.uiMode === 'advanced' && (
                             <button
                               type="button"
-                              className="btn-xs"
-                              onClick={() => workspaceStore.setUiMode('advanced')}
+                              className={`layer-act-btn${anyLock ? ' is-locked' : ''}`}
+                              onClick={() =>
+                                workspaceStore.setLayerLock(
+                                  layer.key,
+                                  anyLock
+                                    ? { layout: false, config: false, edit: false }
+                                    : { layout: true, edit: true }
+                                )
+                              }
+                              title={
+                                anyLock
+                                  ? 'Odblokuj warstwę (układ, konfigurację i edycję)'
+                                  : 'Zablokuj warstwę (układ i edycję w tym widoku)'
+                              }
+                              aria-label={`Blokada ${layer.key}`}
                             >
-                              {t('layers.switchAdvanced')}
+                              {anyLock ? <Lock size={11} /> : <Unlock size={11} />}
                             </button>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="layer-detail-control">
-                              <span>{t('layers.opacity')} ({Math.round((customOpacity ?? 1) * 100)}%)</span>
-                              <input
-                                type="range"
-                                min={0.1}
-                                max={1}
-                                step={0.05}
-                                disabled={lock.config}
-                                value={customOpacity ?? (mode === 'ghost' ? view.globalGhostOpacity : 1)}
-                                onChange={(e) =>
-                                  workspaceStore.setLayerOpacity(layer.key, Number(e.target.value))
-                                }
-                              />
-                            </div>
+                          )}
+                        </div>
+                      </div>
 
-                            <label className="layer-checkbox-row">
-                              <input
-                                type="checkbox"
-                                disabled={lock.config}
-                                checked={isStrict}
-                                onChange={(e) =>
-                                  workspaceStore.setLayerStrictExclude(layer.key, e.target.checked)
-                                }
-                              />
-                              <span>{t('layers.strictExclude')}</span>
-                            </label>
-
-                            <div className="layer-lock-grid">
-                              <label className="layer-checkbox-row">
-                                <input
-                                  type="checkbox"
-                                  checked={lock.layout}
-                                  onChange={(e) =>
-                                    workspaceStore.setLayerLock(layer.key, { layout: e.target.checked })
-                                  }
-                                />
-                                <span>Lock Layout (pozycje w widoku)</span>
-                              </label>
-                              <label className="layer-checkbox-row">
-                                <input
-                                  type="checkbox"
-                                  checked={lock.config}
-                                  onChange={(e) =>
-                                    workspaceStore.setLayerLock(layer.key, { config: e.target.checked })
-                                  }
-                                />
-                                <span>Lock Config (ustawienia warstwy)</span>
-                              </label>
-                              <label className="layer-checkbox-row">
-                                <input
-                                  type="checkbox"
-                                  checked={lock.edit}
-                                  onChange={(e) =>
-                                    workspaceStore.setLayerLock(layer.key, { edit: e.target.checked })
-                                  }
-                                />
-                                <span>Lock Edit (ochrona przed edycja w widoku)</span>
-                              </label>
-                            </div>
-
-                            {projectId && onCloneBuiltinLayer && (
+                      {isExpanded && (
+                        <div className="layer-row-details">
+                          <p className="layer-desc">{layer.description}</p>
+                          {view.uiMode === 'basic' ? (
+                            <div className="layer-basic-disclosure-hint" data-testid="layer-basic-disclosure-hint">
+                              <span>{t('layers.basicHint')}</span>
                               <button
                                 type="button"
                                 className="btn-xs"
-                                disabled={cloningKey === layer.key}
-                                onClick={() => handleClone(layer)}
-                                title="Wbudowane warstwy sa tylko do odczytu - skopiuj jako wlasny szablon"
+                                onClick={() => workspaceStore.setUiMode('advanced')}
                               >
-                                <Copy size={11} />{' '}
-                                {cloningKey === layer.key ? t('layers.cloning') : t('layers.cloneBtn')}
+                                {t('layers.switchAdvanced')}
                               </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="layer-detail-control">
+                                <span>{t('layers.opacity')} ({Math.round((customOpacity ?? 1) * 100)}%)</span>
+                                <input
+                                  type="range"
+                                  min={0.1}
+                                  max={1}
+                                  step={0.05}
+                                  disabled={lock.config}
+                                  value={customOpacity ?? (mode === 'ghost' ? view.globalGhostOpacity : 1)}
+                                  onChange={(e) =>
+                                    workspaceStore.setLayerOpacity(layer.key, Number(e.target.value))
+                                  }
+                                />
+                              </div>
+
+                              <label className="layer-checkbox-row">
+                                <input
+                                  type="checkbox"
+                                  disabled={lock.config}
+                                  checked={isStrict}
+                                  onChange={(e) =>
+                                    workspaceStore.setLayerStrictExclude(layer.key, e.target.checked)
+                                  }
+                                />
+                                <span>{t('layers.strictExclude')}</span>
+                              </label>
+
+                              <div className="layer-lock-grid">
+                                <label className="layer-checkbox-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={lock.layout}
+                                    onChange={(e) =>
+                                      workspaceStore.setLayerLock(layer.key, { layout: e.target.checked })
+                                    }
+                                  />
+                                  <span>Lock Layout (pozycje w widoku)</span>
+                                </label>
+                                <label className="layer-checkbox-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={lock.config}
+                                    onChange={(e) =>
+                                      workspaceStore.setLayerLock(layer.key, { config: e.target.checked })
+                                    }
+                                  />
+                                  <span>Lock Config (ustawienia warstwy)</span>
+                                </label>
+                                <label className="layer-checkbox-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={lock.edit}
+                                    onChange={(e) =>
+                                      workspaceStore.setLayerLock(layer.key, { edit: e.target.checked })
+                                    }
+                                  />
+                                  <span>Lock Edit (ochrona przed edycją w widoku)</span>
+                                </label>
+                              </div>
+
+                              {projectId && onCloneBuiltinLayer && (
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={cloningKey === layer.key}
+                                  onClick={() => handleClone(layer)}
+                                  title="Wbudowane warstwy są tylko do odczytu - skopiuj jako własny szablon"
+                                >
+                                  <Copy size={11} />{' '}
+                                  {cloningKey === layer.key ? t('layers.cloning') : t('layers.cloneBtn')}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </div>
 

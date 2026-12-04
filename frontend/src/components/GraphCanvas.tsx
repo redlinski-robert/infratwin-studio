@@ -21,6 +21,7 @@ import {
   Layers,
   LayoutGrid,
   Link2,
+  Lock,
   Map as MapIcon,
   Pin,
   PinOff,
@@ -30,6 +31,7 @@ import {
   RotateCcw,
   Sparkles,
   Undo2,
+  Unlock,
   X,
 } from 'lucide-react';
 import type {
@@ -271,6 +273,7 @@ export function GraphCanvas({
   const [activeHiddenDepsNodeId, setActiveHiddenDepsNodeId] = useState<string | null>(null);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<GraphContextMenuState | null>(null);
+  const [canvasLocked, setCanvasLocked] = useState(false);
   const [liveA11yAnnouncement, setLiveA11yAnnouncement] = useState('');
   const layoutMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -1027,7 +1030,7 @@ export function GraphCanvas({
       const width = dim?.width ?? fallbackWidth;
       const height = dim?.height ?? fallbackHeight;
       const nodeDraggable =
-        !busy && !groupByHost && !vis?.locks.layout_locked && !vis?.solo_readonly && !pinnedIdsSet.has(n.id);
+        !busy && !groupByHost && !canvasLocked && !vis?.locks.layout_locked && !vis?.solo_readonly && !pinnedIdsSet.has(n.id);
       const nodeType = isGroup ? 'hostGroup' : 'infra';
       const isSelected = selection?.kind === 'node' && selection.id === n.id;
 
@@ -1079,6 +1082,7 @@ export function GraphCanvas({
     visibilityByNode,
     groupLayout,
     groupByHost,
+    canvasLocked,
     busy,
     selection,
     measuredSizes,
@@ -1302,7 +1306,7 @@ export function GraphCanvas({
       });
     }
 
-    if (busy || groupByHost) return;
+    if (busy || groupByHost || canvasLocked) return;
     // INFRA-200: Send ONLY nodes whose position actually changed (not all rendered nodes),
     // while respecting per-view Lock Layer & Solo Read-Only guard.
     const map = new Map<string, { x: number; y: number }>();
@@ -1341,6 +1345,7 @@ export function GraphCanvas({
   };
 
   const handleConnectStart = (_evt: MouseEvent | TouchEvent, params: OnConnectStartParams) => {
+    if (canvasLocked) return;
     connectedThisDragRef.current = false;
     setConnectFeedback(null);
     if (!params.nodeId) return;
@@ -1363,6 +1368,16 @@ export function GraphCanvas({
   const handleValidatedConnect = (conn: Connection) => {
     connectedThisDragRef.current = true;
     setLiveDragBanner(null);
+    if (canvasLocked) {
+      setConnectFeedback({
+        diagnosis: {
+          valid: false,
+          reason: 'Płótno jest zablokowane.',
+          hint: 'Odblokuj płótno przyciskiem kłódki na pasku narzędzi lub w lewym dolnym rogu, aby dodawać połączenia.',
+        },
+      });
+      return;
+    }
     if (!conn.source || !conn.target) return;
     // INFRA-197: Enforce view-level Lock Edit / Solo Read-Only before creating connections
     const srcVis = visibilityByNode.get(conn.source);
@@ -1608,6 +1623,40 @@ export function GraphCanvas({
           </button>
         )}
 
+        <button
+          type="button"
+          className={`btn-xs${canvasLocked ? ' btn-lock-active' : ''}`}
+          disabled={!tid}
+          aria-pressed={canvasLocked}
+          data-testid="canvas-lock-btn"
+          title={
+            canvasLocked
+              ? 'Odblokuj płótno (zezwól na przesuwanie i łączenie komponentów)'
+              : 'Zablokuj płótno (blokuje przesuwanie i łączenie komponentów)'
+          }
+          onClick={() => {
+            setCanvasLocked((prev) => {
+              const next = !prev;
+              setLiveA11yAnnouncement(
+                next
+                  ? 'Zablokowano płótno - przesuwanie i łączenie komponentów jest wstrzymane.'
+                  : 'Odblokowano płótno - można przesuwać i łączyć komponenty.'
+              );
+              return next;
+            });
+          }}
+        >
+          {canvasLocked ? (
+            <>
+              <Lock size={12} /> Zablokowano
+            </>
+          ) : (
+            <>
+              <Unlock size={12} /> Zablokuj
+            </>
+          )}
+        </button>
+
         {onUndoView && onRedoView && (
           <div className="view-history-btns">
             <button
@@ -1766,7 +1815,9 @@ export function GraphCanvas({
         )}
 
         <span className="canvas-hint">
-          {groupByHost
+          {canvasLocked
+            ? 'Płótno zablokowane - odblokuj kłódką, aby przesuwać lub łączyć węzły'
+            : groupByHost
             ? 'Tryb zagnieżdżania hostów (wyłącz, aby swobodnie przeciągać węzły)'
             : 'Przeciągnij komponent z katalogu i połącz uchwyty węzłów'}
         </span>
@@ -1856,13 +1907,23 @@ export function GraphCanvas({
         </div>
       ) : (
         <div
-          className="flow-container"
+          className={`flow-container${canvasLocked ? ' is-canvas-locked' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
+            e.dataTransfer.dropEffect = canvasLocked ? 'none' : 'copy';
           }}
           onDrop={(e) => {
             e.preventDefault();
+            if (canvasLocked) {
+              setConnectFeedback({
+                diagnosis: {
+                  valid: false,
+                  reason: 'Płótno jest zablokowane.',
+                  hint: 'Odblokuj płótno przyciskiem kłódki na pasku narzędzi lub w lewym dolnym rogu, aby dodać komponent.',
+                },
+              });
+              return;
+            }
             try {
               const [key, version] = JSON.parse(
                 e.dataTransfer.getData('application/infratwin')
@@ -1881,12 +1942,13 @@ export function GraphCanvas({
             edgeTypes={EDGE_TYPES}
             onNodesChange={handleNodesChange}
             onNodeDragStart={(_, node) => {
+              if (canvasLocked) return;
               const vis = visibilityByNode.get(node.id);
               if (vis?.locks.layout_locked || vis?.solo_readonly || pinnedIdsSet.has(node.id)) return;
               workspaceStore.pushViewHistory('Przesuniecie wezla');
             }}
             onNodeDragStop={(_, node, nodes) => {
-              if (!onCommitNodePositions) return;
+              if (canvasLocked || !onCommitNodePositions) return;
               const moved = new Map<string, { x: number; y: number }>();
               const list = nodes && nodes.length > 0 ? nodes : [node];
               for (const item of list) {
@@ -2001,8 +2063,9 @@ export function GraphCanvas({
               workspaceStore.setCamera(nextCam);
               onCameraCommit?.(nextCam);
             }}
-            nodesDraggable={!busy && !groupByHost}
-            nodesConnectable={!busy}
+            nodesDraggable={!busy && !groupByHost && !canvasLocked}
+            nodesConnectable={!busy && !canvasLocked}
+            elementsSelectable={!canvasLocked}
             onlyRenderVisibleElements={flowNodes.length > 80}
             deleteKeyCode={null}
             fitView
@@ -2015,7 +2078,16 @@ export function GraphCanvas({
               size={1.2}
               color="var(--canvas-dot)"
             />
-            <Controls />
+            <Controls
+              onInteractiveChange={(interactive) => {
+                setCanvasLocked(!interactive);
+                setLiveA11yAnnouncement(
+                  interactive
+                    ? 'Odblokowano płótno - można przesuwać i łączyć komponenty.'
+                    : 'Zablokowano płótno - przesuwanie i łączenie komponentów jest wstrzymane.'
+                );
+              }}
+            />
             {viewState.showMiniMap && (
               <MiniMap
                 pannable

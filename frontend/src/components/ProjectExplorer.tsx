@@ -8,12 +8,16 @@ import { type ReactNode, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Boxes,
+  Briefcase,
   ChevronDown,
   ChevronRight,
   Crosshair,
   Filter,
   FolderTree,
+  MapPin,
   Search,
+  Server,
 } from 'lucide-react';
 import type {
   ComponentNode,
@@ -24,7 +28,10 @@ import type {
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK, resolveComponentBuiltinLayers } from '../utils/builtinLayers';
+import { CATEGORY_COLORS } from '../utils/format';
 import { useI18n } from '../i18n';
+import { CategoryIcon } from './CategoryIcon';
+import { LayerIcon } from './LayerIcon';
 
 export interface ProjectExplorerProps {
   model: InfraModel;
@@ -43,6 +50,11 @@ interface ExplorerGroup {
   key: string;
   label: string;
   items: ComponentNode[];
+  description?: string;
+  color?: string;
+  icon?: string;
+  category?: string;
+  order?: number;
 }
 
 const PERSPECTIVES: ExplorerPerspective[] = [
@@ -125,12 +137,28 @@ export function ProjectExplorer({
   }, [filteredComponents, perspective]);
 
   const groups: ExplorerGroup[] = useMemo(() => {
-    const bucket = new Map<string, { label: string; items: ComponentNode[] }>();
+    const bucket = new Map<
+      string,
+      {
+        label: string;
+        items: ComponentNode[];
+        description?: string;
+        color?: string;
+        icon?: string;
+        category?: string;
+        order?: number;
+      }
+    >();
     const filteredIds = new Set(filteredComponents.map((c) => c.id));
-    const pushTo = (key: string, label: string, node: ComponentNode) => {
+    const pushTo = (
+      key: string,
+      label: string,
+      node: ComponentNode,
+      meta?: Omit<ExplorerGroup, 'key' | 'label' | 'items'>
+    ) => {
       const existing = bucket.get(key);
       if (existing) existing.items.push(node);
-      else bucket.set(key, { label, items: [node] });
+      else bucket.set(key, { label, items: [node], ...meta });
     };
 
     for (const c of filteredComponents) {
@@ -140,7 +168,9 @@ export function ProjectExplorer({
         // Skip direct children whose parent is also visible in filteredComponents - they render nested under parent
         if (parent && filteredIds.has(parent.id)) continue;
         if (parent) {
-          pushTo(`parent:${parent.id}`, `${parent.name} (${parent.type_key})`, c);
+          pushTo(`parent:${parent.id}`, `${parent.name} (${parent.type_key})`, c, {
+            icon: 'server',
+          });
         } else {
           const role = tp?.resource_role === 'provider' ? 'providers' : 'workloads';
           pushTo(
@@ -152,12 +182,16 @@ export function ProjectExplorer({
               : locale === 'pl'
                 ? 'Usługi i komponenty główne'
                 : 'Root Services & Workloads',
-            c
+            c,
+            { icon: role === 'providers' ? 'server' : 'boxes' }
           );
         }
       } else if (perspective === 'types') {
         const cat = tp?.category || 'Custom';
-        pushTo(`cat:${cat}`, cat, c);
+        pushTo(`cat:${cat}`, cat, c, {
+          category: cat,
+          color: CATEGORY_COLORS[cat],
+        });
       } else if (perspective === 'layers') {
         const assigned = resolveComponentBuiltinLayers(c.type_key, tp?.category, c.properties, layersRegistry);
         const primary =
@@ -166,23 +200,33 @@ export function ProjectExplorer({
           'applications_services';
         const layerDef = layerDefsByKey.get(primary);
         const layerLabel = layerDef ? (locale === 'pl' ? layerDef.name_pl : layerDef.name) : primary;
-        pushTo(`layer:${primary}`, layerLabel, c);
+        pushTo(`layer:${primary}`, layerLabel, c, {
+          icon: layerDef?.icon ?? 'layers',
+          color: layerDef?.color,
+          description: layerDef?.description,
+          order: layerDef?.order ?? 999,
+        });
       } else if (perspective === 'locations_zones') {
         const zone =
           extractStringProp(c, ['security_zone', 'network_zone', 'location', 'region', 'datacenter', 'zone']) ||
           (locale === 'pl' ? 'Bez przypisanej strefy' : 'Unassigned Zone');
-        pushTo(`zone:${zone}`, zone, c);
+        pushTo(`zone:${zone}`, zone, c, { icon: 'map-pin' });
       } else {
         const sys =
           extractStringProp(c, ['system', 'application', 'resource_group', 'deployment', 'environment', 'owner_team']) ||
           (locale === 'pl' ? 'Wspólna infrastruktura' : 'Shared Infrastructure');
-        pushTo(`sys:${sys}`, sys, c);
+        pushTo(`sys:${sys}`, sys, c, { icon: 'briefcase' });
       }
     }
 
     return [...bucket.entries()]
-      .map(([key, v]) => ({ key, label: v.label, items: v.items }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+      .map(([key, v]) => ({ key, ...v }))
+      .sort((a, b) => {
+        if (perspective === 'layers') {
+          return (a.order ?? 999) - (b.order ?? 999) || a.label.localeCompare(b.label);
+        }
+        return a.label.localeCompare(b.label);
+      });
   }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, layerDefsByKey, locale]);
 
   const countGroupNodes = (items: ComponentNode[]): number => {
@@ -225,8 +269,17 @@ export function ProjectExplorer({
             }}
             title={`${node.name} (${node.type_key}) · ID: ${node.id}`}
           >
-            <span className="explorer-node-name">{node.name}</span>
-            <small className="explorer-node-type">{tp?.label ?? node.type_key}</small>
+            <span
+              className="explorer-node-icon"
+              style={tp?.category && CATEGORY_COLORS[tp.category] ? { color: CATEGORY_COLORS[tp.category] } : undefined}
+              aria-hidden="true"
+            >
+              <CategoryIcon category={tp?.category ?? 'Custom'} size={12} />
+            </span>
+            <span className="explorer-node-text">
+              <span className="explorer-node-name">{node.name}</span>
+              <small className="explorer-node-type">{tp?.label ?? node.type_key}</small>
+            </span>
           </button>
           <div className="explorer-node-actions">
             <button
@@ -342,6 +395,7 @@ export function ProjectExplorer({
                 <button
                   type="button"
                   className="explorer-group-btn"
+                  title={grp.description ? `${grp.label} - ${grp.description}` : grp.label}
                   onClick={() => toggleGroup(grp.key)}
                   onKeyDown={(e) => {
                     if (e.key === 'ArrowRight' && isCollapsed) {
@@ -354,6 +408,36 @@ export function ProjectExplorer({
                   }}
                 >
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  {perspective === 'layers' ? (
+                    <span
+                      className="explorer-layer-badge"
+                      style={grp.color ? { color: grp.color } : undefined}
+                      data-testid={`explorer-layer-icon-${grp.key.replace('layer:', '')}`}
+                      data-layer-icon={grp.icon ?? 'layers'}
+                    >
+                      <LayerIcon name={grp.icon ?? 'layers'} size={13} />
+                    </span>
+                  ) : perspective === 'types' ? (
+                    <span
+                      className="explorer-layer-badge"
+                      style={grp.color ? { color: grp.color } : undefined}
+                      aria-hidden="true"
+                    >
+                      <CategoryIcon category={grp.category ?? 'Custom'} size={13} />
+                    </span>
+                  ) : perspective === 'infrastructure' ? (
+                    <span className="explorer-layer-badge" aria-hidden="true">
+                      {grp.icon === 'server' ? <Server size={13} /> : <Boxes size={13} />}
+                    </span>
+                  ) : perspective === 'locations_zones' ? (
+                    <span className="explorer-layer-badge" aria-hidden="true">
+                      <MapPin size={13} />
+                    </span>
+                  ) : (
+                    <span className="explorer-layer-badge" aria-hidden="true">
+                      <Briefcase size={13} />
+                    </span>
+                  )}
                   <span className="explorer-group-label">{grp.label}</span>
                   <span className="explorer-group-count">{countGroupNodes(grp.items)}</span>
                 </button>

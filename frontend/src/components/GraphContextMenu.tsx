@@ -14,7 +14,6 @@ import {
   Focus,
   FolderTree,
   HelpCircle,
-  Layers,
   Maximize2,
   Pin,
   PinOff,
@@ -24,6 +23,7 @@ import {
 import { useI18n } from '../i18n';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK } from '../utils/builtinLayers';
+import { LayerIcon } from './LayerIcon';
 
 export type ContextMenuTarget =
   | { kind: 'node'; nodeId: string; nodeName: string; primaryLayerKey: string | null; pinned: boolean; canBlueprint: boolean }
@@ -139,9 +139,13 @@ export function GraphContextMenu({
     onClose();
   };
 
-  const resolveLayerDisplayName = (layerKey: string): string => {
+  const resolveLayerDef = (layerKey: string) => {
     const layers = layersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK;
-    const found = layers.find((l) => l.key === layerKey);
+    return layers.find((l) => l.key === layerKey);
+  };
+
+  const resolveLayerDisplayName = (layerKey: string): string => {
+    const found = resolveLayerDef(layerKey);
     if (!found) return layerKey;
     return locale === 'pl' ? found.name_pl : found.name;
   };
@@ -238,20 +242,26 @@ export function GraphContextMenu({
           >
             <HelpCircle size={13} /> {t('ctx.explainVisibility')}
           </button>
-          {menu.target.primaryLayerKey && (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="gcm-solo-layer"
-              onClick={() =>
-                runAction(() =>
-                  onSoloLayer(menu.target.kind === 'node' && menu.target.primaryLayerKey ? menu.target.primaryLayerKey : '')
-                )
-              }
-            >
-              <Layers size={13} /> {t('ctx.soloPrimaryLayer')} ({resolveLayerDisplayName(menu.target.primaryLayerKey)})
-            </button>
-          )}
+          {menu.target.primaryLayerKey && (() => {
+            const primaryLayerDef = resolveLayerDef(menu.target.primaryLayerKey);
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="gcm-solo-layer"
+                onClick={() =>
+                  runAction(() =>
+                    onSoloLayer(menu.target.kind === 'node' && menu.target.primaryLayerKey ? menu.target.primaryLayerKey : '')
+                  )
+                }
+              >
+                <span className="gcm-layer-icon" style={primaryLayerDef?.color ? { color: primaryLayerDef.color } : undefined}>
+                  <LayerIcon name={primaryLayerDef?.icon ?? 'layers'} size={13} />
+                </span>{' '}
+                {t('ctx.soloPrimaryLayer')} ({resolveLayerDisplayName(menu.target.primaryLayerKey)})
+              </button>
+            );
+          })()}
         </>
       )}
 
