@@ -417,7 +417,19 @@ export function App() {
 
   useKeyboardShortcuts({
     canSave: Boolean(tid && !busy),
-    canDelete: Boolean(selection && activeTab === 'editor' && !dialog && !blueprintModal && !settingsOpen),
+    canDelete: Boolean(
+      selection &&
+        activeTab === 'editor' &&
+        !dialog &&
+        !blueprintModal &&
+        !settingsOpen &&
+        !analysisOpen &&
+        !diffOpen &&
+        !templatesOpen &&
+        !graphExplorerOpen &&
+        !iacOpen &&
+        !accessModalOpen
+    ),
     onSave: () => {
       void lifecycle.saveCurrentModel();
     },

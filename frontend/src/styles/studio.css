@@ -6051,7 +6051,7 @@ textarea:focus {
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--bg-subtle-strong);
-  color: var(--muted);
+  color: var(--text-muted);
   cursor: pointer;
 }
 
@@ -7734,7 +7734,7 @@ textarea:focus {
   gap: 10px;
   padding: 14px 18px;
   overflow: auto;
-  background: var(--bg-main);
+  background: var(--bg-canvas);
 }
 
 .event-explorer-header {
@@ -8799,7 +8799,7 @@ textarea:focus {
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--text-muted);
   cursor: pointer;
 }
 
@@ -8825,14 +8825,14 @@ textarea:focus {
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--accent-bg);
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .overlay-status-msg {
   margin: 0;
   font-size: 11px;
   line-height: 1.35;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .overlay-status-msg.status-missing_data,
@@ -8921,7 +8921,7 @@ textarea:focus {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-muted);
   padding: 0 4px;
 }
 
@@ -8978,7 +8978,7 @@ textarea:focus {
 
 .overlay-row-desc {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -9084,7 +9084,7 @@ textarea:focus {
   align-items: center;
   gap: 4px;
   font-size: 10px;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 

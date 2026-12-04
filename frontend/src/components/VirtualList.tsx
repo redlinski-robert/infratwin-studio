@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 export interface VirtualListProps<T> {
   items: readonly T[];
@@ -30,13 +30,25 @@ export function VirtualList<T>({
 
   const totalHeight = items.length * rowHeight;
   const viewportHeight = Math.min(maxHeight, Math.max(rowHeight, totalHeight));
+  const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
+  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
+
+  // Clamp scroll offset whenever filtered item count shrinks so rows never disappear off-screen
+  useEffect(() => {
+    if (scrollTop > maxScrollTop) {
+      setScrollTop(maxScrollTop);
+      if (containerRef.current) {
+        containerRef.current.scrollTop = maxScrollTop;
+      }
+    }
+  }, [scrollTop, maxScrollTop]);
 
   const { startIndex, endIndex } = useMemo(() => {
-    const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
+    const start = Math.max(0, Math.floor(clampedScrollTop / rowHeight) - overscan);
     const visibleCount = Math.ceil(viewportHeight / rowHeight) + overscan * 2;
     const end = Math.min(items.length, start + visibleCount);
     return { startIndex: start, endIndex: end };
-  }, [scrollTop, rowHeight, viewportHeight, overscan, items.length]);
+  }, [clampedScrollTop, rowHeight, viewportHeight, overscan, items.length]);
 
   const visibleItems = items.slice(startIndex, endIndex);
 
@@ -64,7 +76,7 @@ export function VirtualList<T>({
               <div
                 key={getKey(item, idx)}
                 className="virtual-list-row"
-                style={{ minHeight: rowHeight }}
+                style={{ height: rowHeight, overflow: 'hidden' }}
               >
                 {renderRow(item, idx)}
               </div>

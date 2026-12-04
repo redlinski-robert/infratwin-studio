@@ -296,6 +296,8 @@ export const PL_MESSAGES = {
   // Common
   'common.loading': 'Ładowanie widoku...',
   'common.close': 'Zamknij',
+  'common.retry': 'Spróbuj ponownie',
+  'common.chunkErrorTitle': 'Nie udało się załadować modułu widoku.',
   'common.basicModeHint': 'Tryb podstawowy ukrywa suwaki przezroczystości, blokady i reguły. Przełącz na Zaawansowany, aby je zobaczyć.',
 } as const;
 
@@ -587,6 +589,8 @@ export const EN_MESSAGES: Record<I18nKey, string> = {
   // Common
   'common.loading': 'Loading view...',
   'common.close': 'Close',
+  'common.retry': 'Retry',
+  'common.chunkErrorTitle': 'Failed to load view module.',
   'common.basicModeHint': 'Basic Mode hides opacity sliders, locks, and rules. Switch to Advanced Mode to view them.',
 };
 

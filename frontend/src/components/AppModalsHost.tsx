@@ -1,6 +1,7 @@
 import { lazy, Suspense, type MutableRefObject } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { DialogModal, type DialogConfig } from './DialogModal';
+import { LazyErrorBoundary } from './LazyErrorBoundary';
 import type { BlueprintModalRequest } from './AppSecondaryTabsHost';
 import type { EditLockStatus } from '../hooks/useModelEditLock';
 import { generateUuid } from '../utils/uuid';
@@ -251,9 +252,10 @@ export function AppModalsHost({
   onAuthChanged,
 }: AppModalsHostProps) {
   const flow = useReactFlow();
+  const modalResetKey = `${Number(analysisOpen)}-${Number(diffOpen)}-${Number(templatesOpen)}-${Number(graphExplorerOpen)}-${Number(iacOpen)}-${Number(aiOpen)}-${Number(accessModalOpen)}-${Number(settingsOpen)}-${blueprintModal?.componentId ?? ''}`;
 
   return (
-    <>
+    <LazyErrorBoundary resetKey={modalResetKey}>
       {analysisOpen && (
         <Suspense fallback={null}>
           <AnalysisModal
@@ -509,6 +511,6 @@ export function AppModalsHost({
       )}
 
       <DialogModal dialog={dialog} onClose={onCloseDialog} />
-    </>
+    </LazyErrorBoundary>
   );
 }

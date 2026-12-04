@@ -1,5 +1,7 @@
 import { lazy, Suspense, type MutableRefObject } from 'react';
 import { api } from '../api/client';
+import { useI18n } from '../i18n';
+import { LazyErrorBoundary } from './LazyErrorBoundary';
 import {
   buildSimulationCacheKey,
   computeDomainSignature,
@@ -150,10 +152,13 @@ export function AppSecondaryTabsHost({
   onGuardUnsaved,
   onLoadSnapshotIntoEditor,
 }: AppSecondaryTabsHostProps) {
+  const { t } = useI18n();
+  const loadingFallback = <div className="tab-loading-fallback">{t('common.loading')}</div>;
+
   return (
-    <>
+    <LazyErrorBoundary resetKey={activeTab}>
       {activeTab === 'inventory' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie widoku...</div>}>
+        <Suspense fallback={loadingFallback}>
           <InventoryTab
             key={`inventory-${tid}`}
             twinId={tid}
@@ -187,7 +192,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'security_center' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie Security Center...</div>}>
+        <Suspense fallback={loadingFallback}>
           <SecurityCenterTab
             hasTwin={!!tid}
             twinId={tid}
@@ -208,7 +213,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'vulnerabilities' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie bazy podatności...</div>}>
+        <Suspense fallback={loadingFallback}>
           <VulnerabilitiesTab
             hasTwin={!!tid}
             model={model}
@@ -224,7 +229,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'misconfigurations' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie błędów konfiguracji...</div>}>
+        <Suspense fallback={loadingFallback}>
           <MisconfigurationsTab
             hasTwin={!!tid}
             model={model}
@@ -275,7 +280,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'attack' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie symulatora ataków...</div>}>
+        <Suspense fallback={loadingFallback}>
           <AttackSimulatorTab
             hasTwin={!!tid}
             twinId={tid}
@@ -307,7 +312,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'failure' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie symulatora uszkodzeń...</div>}>
+        <Suspense fallback={loadingFallback}>
           <FailureSimulatorTab
             hasTwin={!!tid}
             twinId={tid}
@@ -333,7 +338,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'events' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie Event Explorera...</div>}>
+        <Suspense fallback={loadingFallback}>
           <EventExplorerTab
             projects={projects}
             activeProjectId={pid}
@@ -398,7 +403,7 @@ export function AppSecondaryTabsHost({
       )}
 
       {activeTab === 'manuals' && (
-        <Suspense fallback={<div className="tab-loading-fallback">Ładowanie bazy manuali...</div>}>
+        <Suspense fallback={loadingFallback}>
           <ManualsTab
             onManualsChanged={() => {
               void api.listComponentTypes().then(onSetTypes).catch(onFail);
@@ -406,6 +411,6 @@ export function AppSecondaryTabsHost({
           />
         </Suspense>
       )}
-    </>
+    </LazyErrorBoundary>
   );
 }

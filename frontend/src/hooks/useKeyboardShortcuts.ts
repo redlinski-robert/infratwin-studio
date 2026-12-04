@@ -66,7 +66,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.key === 'Escape' && onEscape) {
+      if (e.key === 'Escape' && !e.defaultPrevented && onEscape) {
         onEscape();
         return;
       }

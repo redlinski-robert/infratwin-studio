@@ -3,10 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { AnalysisDrawer } from '../components/AnalysisDrawer';
 import { GraphContextMenu } from '../components/GraphContextMenu';
 import { LayerPanel } from '../components/LayerPanel';
+import { LazyErrorBoundary } from '../components/LazyErrorBoundary';
 import { OverlayPanel } from '../components/OverlayPanel';
 import { ProjectExplorer } from '../components/ProjectExplorer';
 import { SettingsModal } from '../components/SettingsModal';
+import { VirtualList } from '../components/VirtualList';
 import { WorkspaceContextBar } from '../components/WorkspaceContextBar';
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useWorkspaceNavigation } from '../hooks/useWorkspaceNavigation';
 import { workspaceStore } from '../state/workspaceStore';
 import type {
@@ -136,6 +139,16 @@ describe('UI Redesign Technical Review #2 — CSS Tokenization & UX Regression S
     const rgbMatches = studioCss.match(/rgba?\([^)]+\)/g) ?? [];
     expect(hexMatches).toEqual([]);
     expect(rgbMatches).toEqual([]);
+
+    // Guard against undefined CSS custom properties referenced via var(--*)
+    const definedTokens = new Set<string>(['--bp-accent', '--node-accent']);
+    for (const m of tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/g)) definedTokens.add(m[1]);
+    for (const m of studioCss.matchAll(/(--[a-z0-9-]+)\s*:/g)) definedTokens.add(m[1]);
+    const undefinedVars = new Set<string>();
+    for (const m of studioCss.matchAll(/var\(\s*(--[a-z0-9-]+)/g)) {
+      if (!definedTokens.has(m[1])) undefinedVars.add(m[1]);
+    }
+    expect([...undefinedVars]).toEqual([]);
 
     // Left sidebar must fit CSS Grid track cleanly and reset .dock-left border/flex
     expect(studioCss).toMatch(/\.left-sidebar-shell\s*\{[^}]*width:\s*100%/);
@@ -577,5 +590,78 @@ describe('UI Redesign Technical Review #2 — CSS Tokenization & UX Regression S
     expect(screen.getByTestId('explorer-node-host-1')).toBeTruthy();
     fireEvent.keyDown(groupBtn, { key: 'ArrowDown' });
     expect(document.activeElement?.textContent).toContain('App Host 01');
+  });
+
+  it('Review #3 MEDIUM fixes: VirtualList clamps scrollTop on filter shrink, LazyErrorBoundary recovers, and Escape respects defaultPrevented', () => {
+    // 1. VirtualList scroll clamping when items shrink after scrolling down
+    const bigItems = Array.from({ length: 200 }, (_, i) => ({ id: `row-${i}`, label: `Item ${i}` }));
+    const { rerender } = render(
+      <VirtualList
+        items={bigItems}
+        rowHeight={40}
+        maxHeight={200}
+        ariaLabel="Test list"
+        getKey={(it) => it.id}
+        renderRow={(it) => <div data-testid={it.id}>{it.label}</div>}
+      />
+    );
+    const scrollBox = screen.getByRole('region', { name: 'Test list' });
+    Object.defineProperty(scrollBox, 'scrollTop', { value: 4000, writable: true, configurable: true });
+    fireEvent.scroll(scrollBox);
+    // Shrink to 3 items — rows 0..2 MUST remain visible instead of blank window
+    rerender(
+      <VirtualList
+        items={bigItems.slice(0, 3)}
+        rowHeight={40}
+        maxHeight={200}
+        ariaLabel="Test list"
+        getKey={(it) => it.id}
+        renderRow={(it) => <div data-testid={it.id}>{it.label}</div>}
+      />
+    );
+    expect(screen.getByTestId('row-0')).toBeTruthy();
+    expect(screen.getByTestId('row-2')).toBeTruthy();
+
+    // 2. LazyErrorBoundary catches chunk/render failure and recovers on Retry
+    let shouldThrow = true;
+    function FlakyModule() {
+      if (shouldThrow) throw new Error('ChunkLoadError: failed chunk');
+      return <div data-testid="recovered-module">Loaded OK</div>;
+    }
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      render(
+        <LazyErrorBoundary>
+          <FlakyModule />
+        </LazyErrorBoundary>
+      );
+      expect(screen.getByTestId('lazy-error-fallback')).toBeTruthy();
+      shouldThrow = false;
+      fireEvent.click(screen.getByRole('button', { name: /Spróbuj ponownie|Retry/i }));
+      expect(screen.getByTestId('recovered-module')).toBeTruthy();
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    // 3. useKeyboardShortcuts ignores Escape when e.defaultPrevented is true
+    const onEscape = vi.fn();
+    function ShortcutHarness() {
+      useKeyboardShortcuts({
+        canSave: false,
+        canDelete: false,
+        onSave: vi.fn(),
+        onDelete: vi.fn(),
+        onEscape,
+      });
+      return null;
+    }
+    render(<ShortcutHarness />);
+    const preventedEvt = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    preventedEvt.preventDefault();
+    window.dispatchEvent(preventedEvt);
+    expect(onEscape).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
   });
 });
