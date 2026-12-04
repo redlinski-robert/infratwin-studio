@@ -27,6 +27,7 @@ import {
   OVERLAY_CATEGORY_LABELS,
   OVERLAY_CATEGORY_ORDER,
 } from '../utils/builtinOverlays';
+import { type I18nKey, useI18n } from '../i18n';
 
 interface OverlayPanelProps {
   projectId: string;
@@ -44,13 +45,13 @@ interface OverlayPanelProps {
 
 const AVAILABILITY_PILL: Record<
   BuiltinOverlayDef['availability_status'],
-  { label: string; cls: string }
+  { labelKey: I18nKey; cls: string }
 > = {
-  ready: { label: 'Gotowa', cls: 'ov-pill-ready' },
-  requires_analysis: { label: 'Analiza', cls: 'ov-pill-req' },
-  requires_simulation: { label: 'Symulacja', cls: 'ov-pill-sim' },
-  requires_security_assessment: { label: 'Security', cls: 'ov-pill-req' },
-  planned_model: { label: 'Planowane', cls: 'ov-pill-plan' },
+  ready: { labelKey: 'overlays.ready', cls: 'ov-pill-ready' },
+  requires_analysis: { labelKey: 'overlays.requiresAnalysis', cls: 'ov-pill-req' },
+  requires_simulation: { labelKey: 'overlays.requiresSimulation', cls: 'ov-pill-sim' },
+  requires_security_assessment: { labelKey: 'overlays.requiresSecurity', cls: 'ov-pill-req' },
+  planned_model: { labelKey: 'overlays.planned', cls: 'ov-pill-plan' },
 };
 
 export function OverlayPanel({
@@ -66,6 +67,7 @@ export function OverlayPanel({
   onTriggerQuickAction,
   onClose,
 }: OverlayPanelProps) {
+  const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
   const [categoryFilter, setCategoryFilter] = useState<BuiltinOverlayCategory | 'all'>('all');
   const [search, setSearch] = useState('');
@@ -102,29 +104,29 @@ export function OverlayPanel({
   const quickActionForOverlay = (ov: BuiltinOverlayDef): { label: string; target: 'analysis' | 'attack' | 'failure' | 'security_center' } | null => {
     if (ov.availability_status === 'planned_model') return null;
     if (ov.required_data_sources.includes('security_assessment')) {
-      return { label: 'Otworz Security Center', target: 'security_center' };
+      return { label: t('overlays.openSecurityCenter'), target: 'security_center' };
     }
     if (ov.key === 'sim_attack_paths') {
-      return { label: 'Otworz Symulacje atakow', target: 'attack' };
+      return { label: t('overlays.openAttackSim'), target: 'attack' };
     }
     if (ov.key === 'sim_failure_propagation') {
-      return { label: 'Otworz Symulacje uszkodzen', target: 'failure' };
+      return { label: t('overlays.openFailureSim'), target: 'failure' };
     }
     if (ov.key === 'model_validation' || ov.key === 'avail_redundancy_spof' || ov.key === 'perf_utilization') {
-      return { label: 'Uruchom Analize modelu', target: 'analysis' };
+      return { label: t('overlays.runAnalysis'), target: 'analysis' };
     }
     if (ov.key === 'sim_blast_radius' || ov.key === 'sim_scenario_comparison') {
-      return { label: 'Przejdz do Symulacji', target: 'attack' };
+      return { label: t('overlays.goToSimulation'), target: 'attack' };
     }
     return null;
   };
 
   return (
-    <aside className="overlay-panel" data-testid="overlay-panel" aria-label="Panel nakladek analitycznych">
+    <aside className="overlay-panel" data-testid="overlay-panel" aria-label={t('overlays.title')}>
       <div className="overlay-panel-head">
         <div className="overlay-panel-title">
           <Sparkles size={15} />
-          <strong>Nakladki analityczne</strong>
+          <strong>{t('overlays.title')}</strong>
           <span className="overlay-panel-count">{allOverlays.length}</span>
         </div>
         <div className="overlay-panel-head-actions">
@@ -135,10 +137,10 @@ export function OverlayPanel({
               data-testid="overlay-clear-btn"
               onClick={() => workspaceStore.setActiveOverlayKey(null)}
             >
-              Wylacz
+              {t('overlays.disable')}
             </button>
           )}
-          <button type="button" className="icon-btn" onClick={onClose} title="Zamknij panel nakladek">
+          <button type="button" className="icon-btn" onClick={onClose} title={t('overlays.closeTooltip')}>
             <X size={14} />
           </button>
         </div>
@@ -148,7 +150,7 @@ export function OverlayPanel({
         <input
           type="search"
           className="overlay-search-input"
-          placeholder="Szukaj nakladki (CVE, SPOF, FinOps, Drift...)"
+          placeholder={t('overlays.searchPlaceholder')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -158,42 +160,42 @@ export function OverlayPanel({
             className={`btn-xs${categoryFilter === 'all' ? ' active' : ''}`}
             onClick={() => setCategoryFilter('all')}
           >
-            Wszystkie
+            {t('overlays.all')}
           </button>
           <button
             type="button"
             className={`btn-xs${categoryFilter === 'security' ? ' active' : ''}`}
             onClick={() => setCategoryFilter('security')}
           >
-            <Shield size={11} /> Security
+            <Shield size={11} /> {t('overlays.security')}
           </button>
           <button
             type="button"
             className={`btn-xs${categoryFilter === 'availability_resilience' ? ' active' : ''}`}
             onClick={() => setCategoryFilter('availability_resilience')}
           >
-            <Activity size={11} /> Dostepnosc
+            <Activity size={11} /> {t('overlays.availability')}
           </button>
           <button
             type="button"
             className={`btn-xs${categoryFilter === 'simulation' ? ' active' : ''}`}
             onClick={() => setCategoryFilter('simulation')}
           >
-            <Play size={11} /> Symulacje
+            <Play size={11} /> {t('overlays.simulation')}
           </button>
           <button
             type="button"
             className={`btn-xs${categoryFilter === 'performance' ? ' active' : ''}`}
             onClick={() => setCategoryFilter('performance')}
           >
-            Wydajnosc
+            {t('overlays.performance')}
           </button>
           <button
             type="button"
             className={`btn-xs${categoryFilter === 'architecture_finops_dq' ? ' active' : ''}`}
             onClick={() => setCategoryFilter('architecture_finops_dq')}
           >
-            FinOps/DQ
+            {t('overlays.finopsDq')}
           </button>
         </div>
       </div>
@@ -206,7 +208,7 @@ export function OverlayPanel({
             checked={viewState.overlayReducedMotion}
             onChange={(e) => workspaceStore.setOverlayReducedMotion(e.target.checked)}
           />
-          <span>Ogranicz animacje przeplywu (Reduced Motion)</span>
+          <span>{t('overlays.reducedMotion')}</span>
         </label>
       </div>
 
@@ -214,7 +216,7 @@ export function OverlayPanel({
         <div className="overlay-active-card" data-testid="overlay-active-legend">
           <div className="overlay-active-head">
             <span className="overlay-dot" style={{ background: activeOverlayEval.overlay.color }} />
-            <strong>{activeOverlayEval.overlay.name_pl}</strong>
+            <strong>{locale === 'pl' ? activeOverlayEval.overlay.name_pl : activeOverlayEval.overlay.name}</strong>
             {activeOverlayEval.overlay.unit && (
               <span className="overlay-unit-tag">{activeOverlayEval.overlay.unit}</span>
             )}
@@ -261,7 +263,7 @@ export function OverlayPanel({
                   data-testid="pin-attack-baseline-btn"
                   onClick={onPinAttackBaseline}
                 >
-                  <GitCompare size={11} /> {hasBaselineAttack ? 'Aktualizuj Baze A (Atak)' : 'Przypnij Atak jako Baze A'}
+                  <GitCompare size={11} /> {hasBaselineAttack ? t('overlays.updateAttack') : t('overlays.pinAttack')}
                 </button>
               )}
               {hasFailureResult && onPinFailureBaseline && (
@@ -271,7 +273,7 @@ export function OverlayPanel({
                   data-testid="pin-failure-baseline-btn"
                   onClick={onPinFailureBaseline}
                 >
-                  <GitCompare size={11} /> {hasBaselineFailure ? 'Aktualizuj Baze A (Awaria)' : 'Przypnij Awarie jako Baze A'}
+                  <GitCompare size={11} /> {hasBaselineFailure ? t('overlays.updateFailure') : t('overlays.pinFailure')}
                 </button>
               )}
             </div>
@@ -312,12 +314,12 @@ export function OverlayPanel({
                   >
                     <span className="overlay-dot" style={{ background: ov.color }} />
                     <div className="overlay-row-text">
-                      <span className="overlay-row-name">{ov.name_pl}</span>
+                      <span className="overlay-row-name">{locale === 'pl' ? ov.name_pl : ov.name}</span>
                       <small className="overlay-row-desc">
                         {ov.planned_requirement ?? ov.description}
                       </small>
                     </div>
-                    <span className={`overlay-avail-pill ${pill.cls}`}>{pill.label}</span>
+                    <span className={`overlay-avail-pill ${pill.cls}`}>{t(pill.labelKey)}</span>
                   </button>
                   {viewState.uiMode === 'advanced' &&
                     projectId &&
@@ -326,8 +328,8 @@ export function OverlayPanel({
                     <button
                       type="button"
                       className="icon-btn overlay-clone-btn"
-                      title="Skopiuj jako wlasny szablon nakladki"
-                      aria-label={`Kopiuj nakladke ${ov.key}`}
+                      title={t('overlays.cloneTooltip')}
+                      aria-label={`${t('overlays.cloneTooltip')}: ${ov.key}`}
                       onClick={() => onCloneBuiltinOverlay(ov)}
                     >
                       <Copy size={12} />

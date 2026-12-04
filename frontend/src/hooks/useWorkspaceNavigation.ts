@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
@@ -40,7 +40,8 @@ export function useWorkspaceNavigation({
   setExplorerHighlightedNodeId,
 }: UseWorkspaceNavigationParams) {
   const flow = useReactFlow();
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
+  const [prefsHydratedPid, setPrefsHydratedPid] = useState<string | null>(null);
   const activeWorkspaceKey = useWorkspaceStore((s) => s.view.activeWorkspaceKey);
   const builtinWorkspacesRegistry = useWorkspaceStore((s) => s.view.builtinWorkspacesRegistry);
   const leftSidebarMode = useWorkspaceStore((s) => s.view.leftSidebarMode);
@@ -65,27 +66,40 @@ export function useWorkspaceNavigation({
     });
   }, [themeMode, colorblindPalette, overlayReducedMotion, uiDensity, locale]);
 
-  // INFRA-329 & INFRA-390: Hydrate user ergonomic workspace & central effective settings when project changes
+  // INFRA-329: Step 1 — Hydrate active ergonomic workspace preference for the selected project first
   useEffect(() => {
+    let cancelled = false;
     void api
       .getWorkspacePreferences(pid || undefined)
       .then((prefs) => {
+        if (cancelled) return;
         const key = prefs?.resolved?.workspace_key;
         if (typeof key === 'string' && key) {
           workspaceStore.setActiveWorkspaceKey(key);
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setPrefsHydratedPid(pid || '__global__');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pid]);
 
+  // INFRA-390: Step 2 — Hydrate central effective settings whenever project OR workspace changes
+  // Applies all effective values (including `default`) so project/workspace overrides never leak across switches.
+  useEffect(() => {
+    if (prefsHydratedPid !== (pid || '__global__')) return;
+    let cancelled = false;
     void api
       .getEffectiveSettings({
         project_id: pid || undefined,
-        workspace_key: workspaceStore.getState().view.activeWorkspaceKey || undefined,
+        workspace_key: activeWorkspaceKey || undefined,
       })
       .then((resp) => {
-        if (!resp || !Array.isArray(resp.items)) return;
+        if (cancelled || !resp || !Array.isArray(resp.items) || resp.items.length === 0) return;
         for (const item of resp.items) {
-          if (item.effective_scope === 'default') continue;
           if (item.key === 'general.language' && (item.effective_value === 'pl' || item.effective_value === 'en')) {
             workspaceStore.setLocale(item.effective_value as AppLocale);
           } else if (item.key === 'general.ui_mode' && (item.effective_value === 'basic' || item.effective_value === 'advanced')) {
@@ -100,13 +114,20 @@ export function useWorkspaceNavigation({
             workspaceStore.setDensity(item.effective_value as UiDensity);
           } else if (item.key === 'visualization.show_minimap' && typeof item.effective_value === 'boolean') {
             workspaceStore.setShowMiniMap(item.effective_value);
+          } else if (item.key === 'compute.resource_profile' && (item.effective_value === 'eco' || item.effective_value === 'balanced' || item.effective_value === 'performance' || item.effective_value === 'custom')) {
+            workspaceStore.setResourceProfile(item.effective_value);
+          } else if (item.key === 'compute.performance_profiler_enabled' && typeof item.effective_value === 'boolean') {
+            workspaceStore.setPerformanceProfilerEnabled(item.effective_value);
           } else if (item.key === 'economics.display_currency' && (item.effective_value === 'PLN' || item.effective_value === 'EUR' || item.effective_value === 'USD' || item.effective_value === 'GBP')) {
             workspaceStore.setDisplayCurrency(item.effective_value);
           }
         }
       })
       .catch(() => undefined);
-  }, [pid]);
+    return () => {
+      cancelled = true;
+    };
+  }, [pid, activeWorkspaceKey, prefsHydratedPid]);
 
   // INFRA-329: Role-Based Workspace switch handler (strictly presentation-only; NEVER mutates model/revision/cache)
   const handleSelectWorkspace = useCallback(
@@ -164,12 +185,12 @@ export function useWorkspaceNavigation({
 
       const labelPrefix =
         mode === 'isolate'
-          ? 'Isolate'
+          ? t('context.modeIsolate')
           : mode === 'dependencies'
-            ? 'Dependencies'
+            ? t('context.modeDependencies')
             : mode === 'dependents'
-              ? 'Dependents'
-              : 'Focus';
+              ? t('context.modeDependents')
+              : t('context.modeFocus');
 
       workspaceStore.clearNeighborhoodHighlight();
       workspaceStore.pushFocusScope({
@@ -189,7 +210,7 @@ export function useWorkspaceNavigation({
         }
       }, 40);
     },
-    [model.components, model.relationships, flow, setSelection, setActiveTab]
+    [model.components, model.relationships, flow, setSelection, setActiveTab, t]
   );
 
   const handleRevealInExplorer = useCallback(

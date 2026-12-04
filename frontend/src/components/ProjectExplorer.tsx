@@ -4,7 +4,7 @@
  * across 5 perspectives: Infrastructure hierarchy, Component Types, Built-in Layers,
  * Locations / Security Zones, and Systems / Applications.
  */
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -23,7 +23,7 @@ import type {
   Selection,
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
-import { resolveComponentBuiltinLayers } from '../utils/builtinLayers';
+import { BUILTIN_LAYERS_FALLBACK, resolveComponentBuiltinLayers } from '../utils/builtinLayers';
 import { useI18n } from '../i18n';
 
 export interface ProjectExplorerProps {
@@ -104,8 +104,29 @@ export function ProjectExplorer({
     return [...list].sort((a, b) => a.name.localeCompare(b.name));
   }, [model.components, search, typeMap]);
 
+  const layerDefsByKey = useMemo(() => {
+    const list = layersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK;
+    return new Map(list.map((l) => [l.key, l]));
+  }, [layersRegistry]);
+
+  // Nested children map for true parent -> children hierarchy in 'infrastructure' perspective
+  const childrenByParentId = useMemo(() => {
+    const map = new Map<string, ComponentNode[]>();
+    if (perspective !== 'infrastructure') return map;
+    const filteredIds = new Set(filteredComponents.map((c) => c.id));
+    for (const c of filteredComponents) {
+      if (c.parent_id && filteredIds.has(c.parent_id)) {
+        const list = map.get(c.parent_id);
+        if (list) list.push(c);
+        else map.set(c.parent_id, [c]);
+      }
+    }
+    return map;
+  }, [filteredComponents, perspective]);
+
   const groups: ExplorerGroup[] = useMemo(() => {
     const bucket = new Map<string, { label: string; items: ComponentNode[] }>();
+    const filteredIds = new Set(filteredComponents.map((c) => c.id));
     const pushTo = (key: string, label: string, node: ComponentNode) => {
       const existing = bucket.get(key);
       if (existing) existing.items.push(node);
@@ -116,6 +137,8 @@ export function ProjectExplorer({
       const tp = typeMap.get(`${c.type_key}@${c.type_version}`);
       if (perspective === 'infrastructure') {
         const parent = c.parent_id ? nodesById.get(c.parent_id) : null;
+        // Skip direct children whose parent is also visible in filteredComponents — they render nested under parent
+        if (parent && filteredIds.has(parent.id)) continue;
         if (parent) {
           pushTo(`parent:${parent.id}`, `${parent.name} (${parent.type_key})`, c);
         } else {
@@ -141,7 +164,9 @@ export function ProjectExplorer({
           assigned.find((a) => a.role === 'primary')?.layer_key ??
           assigned[0]?.layer_key ??
           'applications_services';
-        pushTo(`layer:${primary}`, primary, c);
+        const layerDef = layerDefsByKey.get(primary);
+        const layerLabel = layerDef ? (locale === 'pl' ? layerDef.name_pl : layerDef.name) : primary;
+        pushTo(`layer:${primary}`, layerLabel, c);
       } else if (perspective === 'locations_zones') {
         const zone =
           extractStringProp(c, ['security_zone', 'network_zone', 'location', 'region', 'datacenter', 'zone']) ||
@@ -158,7 +183,94 @@ export function ProjectExplorer({
     return [...bucket.entries()]
       .map(([key, v]) => ({ key, label: v.label, items: v.items }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, locale]);
+  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, layerDefsByKey, locale]);
+
+  const countGroupNodes = (items: ComponentNode[]): number => {
+    if (perspective !== 'infrastructure') return items.length;
+    const visit = (list: ComponentNode[], seen: Set<string>): number => {
+      let total = 0;
+      for (const n of list) {
+        if (seen.has(n.id)) continue;
+        seen.add(n.id);
+        total += 1;
+        const kids = childrenByParentId.get(n.id);
+        if (kids && kids.length > 0) total += visit(kids, seen);
+      }
+      return total;
+    };
+    return visit(items, new Set<string>());
+  };
+
+  const renderNodeBranch = (node: ComponentNode, depth = 0, visited = new Set<string>()): ReactNode => {
+    if (visited.has(node.id)) return null;
+    visited.add(node.id);
+    const isSel = selection?.kind === 'node' && selection.id === node.id;
+    const isHi = highlightedNodeId === node.id;
+    const tp = typeMap.get(`${node.type_key}@${node.type_version}`);
+    const children = perspective === 'infrastructure' ? childrenByParentId.get(node.id) ?? [] : [];
+
+    return (
+      <div key={node.id} role="treeitem" aria-selected={isSel}>
+        <div
+          className={`explorer-node-row${isSel ? ' is-selected' : ''}${isHi ? ' is-highlighted' : ''}`}
+          data-testid={`explorer-node-${node.id}`}
+        >
+          <button
+            type="button"
+            className="explorer-node-main"
+            onClick={() => onSelectNode(node.id)}
+            onDoubleClick={() => {
+              if (onOpenBlueprint && tp?.blueprint_domain) onOpenBlueprint(node.id);
+              else onFocusNode(node.id);
+            }}
+            title={`${node.name} (${node.type_key}) · ID: ${node.id}`}
+          >
+            <span className="explorer-node-name">{node.name}</span>
+            <small className="explorer-node-type">{tp?.label ?? node.type_key}</small>
+          </button>
+          <div className="explorer-node-actions">
+            <button
+              type="button"
+              title={t('explorer.focus')}
+              aria-label={`${t('explorer.focus')}: ${node.name}`}
+              onClick={() => onFocusNode(node.id)}
+            >
+              <Crosshair size={11} />
+            </button>
+            <button
+              type="button"
+              title={t('explorer.isolate')}
+              aria-label={`${t('explorer.isolate')}: ${node.name}`}
+              onClick={() => onIsolateNode(node.id)}
+            >
+              <Filter size={11} />
+            </button>
+            <button
+              type="button"
+              title={t('explorer.dependencies')}
+              aria-label={`${t('explorer.dependencies')}: ${node.name}`}
+              onClick={() => onShowDependencies(node.id)}
+            >
+              <ArrowUpRight size={11} />
+            </button>
+            <button
+              type="button"
+              title={t('explorer.dependents')}
+              aria-label={`${t('explorer.dependents')}: ${node.name}`}
+              onClick={() => onShowDependents(node.id)}
+            >
+              <ArrowDownLeft size={11} />
+            </button>
+          </div>
+        </div>
+        {children.length > 0 && depth < 6 && (
+          <div className="explorer-node-children" role="group">
+            {children.map((child) => renderNodeBranch(child, depth + 1, visited))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const toggleGroup = (key: string) => {
     setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -216,70 +328,11 @@ export function ProjectExplorer({
                 >
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   <span className="explorer-group-label">{grp.label}</span>
-                  <span className="explorer-group-count">{grp.items.length}</span>
+                  <span className="explorer-group-count">{countGroupNodes(grp.items)}</span>
                 </button>
                 {!isCollapsed && (
                   <div className="explorer-group-items" role="group">
-                    {grp.items.map((node) => {
-                      const isSel = selection?.kind === 'node' && selection.id === node.id;
-                      const isHi = highlightedNodeId === node.id;
-                      const tp = typeMap.get(`${node.type_key}@${node.type_version}`);
-                      return (
-                        <div
-                          key={node.id}
-                          className={`explorer-node-row${isSel ? ' is-selected' : ''}${isHi ? ' is-highlighted' : ''}`}
-                          data-testid={`explorer-node-${node.id}`}
-                        >
-                          <button
-                            type="button"
-                            className="explorer-node-main"
-                            onClick={() => onSelectNode(node.id)}
-                            onDoubleClick={() => {
-                              if (onOpenBlueprint && tp?.blueprint_domain) onOpenBlueprint(node.id);
-                              else onFocusNode(node.id);
-                            }}
-                            title={`${node.name} (${node.type_key}) · ID: ${node.id}`}
-                          >
-                            <span className="explorer-node-name">{node.name}</span>
-                            <small className="explorer-node-type">{tp?.label ?? node.type_key}</small>
-                          </button>
-                          <div className="explorer-node-actions">
-                            <button
-                              type="button"
-                              title={t('explorer.focus')}
-                              aria-label={`${t('explorer.focus')}: ${node.name}`}
-                              onClick={() => onFocusNode(node.id)}
-                            >
-                              <Crosshair size={11} />
-                            </button>
-                            <button
-                              type="button"
-                              title={t('explorer.isolate')}
-                              aria-label={`${t('explorer.isolate')}: ${node.name}`}
-                              onClick={() => onIsolateNode(node.id)}
-                            >
-                              <Filter size={11} />
-                            </button>
-                            <button
-                              type="button"
-                              title={t('explorer.dependencies')}
-                              aria-label={`${t('explorer.dependencies')}: ${node.name}`}
-                              onClick={() => onShowDependencies(node.id)}
-                            >
-                              <ArrowUpRight size={11} />
-                            </button>
-                            <button
-                              type="button"
-                              title={t('explorer.dependents')}
-                              aria-label={`${t('explorer.dependents')}: ${node.name}`}
-                              onClick={() => onShowDependents(node.id)}
-                            >
-                              <ArrowDownLeft size={11} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {grp.items.map((node) => renderNodeBranch(node))}
                   </div>
                 )}
               </div>

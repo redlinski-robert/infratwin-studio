@@ -112,8 +112,8 @@ describe('VIEW-MS-B: Built-in Layers, Visibility, Locks, Cross-Layer Edges & Lay
     expect(screen.queryByTestId('layer-row-business_services')).toBeNull();
     expect(screen.getByTestId('layer-row-network')).toBeTruthy();
 
-    // Toggling "Pokaz puste" reveals empty layers
-    fireEvent.click(screen.getByLabelText(/Pokaz puste/i));
+    // Toggling "Pokaż puste" reveals empty layers
+    fireEvent.click(screen.getByLabelText(/Poka[zż] puste/i));
     expect(screen.getByTestId('layer-row-business_services')).toBeTruthy();
 
     // Clicking Ghost & Solo & Explain NEVER marks domain dirty or alters domainSignature

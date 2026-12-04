@@ -3,7 +3,7 @@
  * Strictly non-mutating: executes view, focus, isolate, layer, visibility, and navigation actions
  * without ever mutating the InfrastructureModel or Twin.revision.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -22,6 +22,8 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { BUILTIN_LAYERS_FALLBACK } from '../utils/builtinLayers';
 
 export type ContextMenuTarget =
   | { kind: 'node'; nodeId: string; nodeName: string; primaryLayerKey: string | null; pinned: boolean; canBlueprint: boolean }
@@ -74,11 +76,29 @@ export function GraphContextMenu({
   onFitView,
   onOpenSavedViews,
 }: GraphContextMenuProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number }>({ left: 8, top: 8 });
+
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const rect = menuRef.current?.getBoundingClientRect();
+    const w = rect && rect.width > 0 ? rect.width : 270;
+    const h = rect && rect.height > 0 ? rect.height : 380;
+    setCoords({
+      left: Math.max(8, Math.min(menu.x, vw - w - 8)),
+      top: Math.max(8, Math.min(menu.y, vh - h - 8)),
+    });
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) return;
+    const focusTimer = window.setTimeout(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    }, 0);
     const onDocDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
@@ -88,11 +108,25 @@ export function GraphContextMenu({
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
+      }
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        const items = Array.from(
+          menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+        );
+        if (items.length === 0) return;
+        e.preventDefault();
+        const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+        if (e.key === 'Home') items[0]?.focus();
+        else if (e.key === 'End') items[items.length - 1]?.focus();
+        else if (e.key === 'ArrowDown') items[(idx + 1 + items.length) % items.length]?.focus();
+        else if (e.key === 'ArrowUp') items[(idx - 1 + items.length) % items.length]?.focus();
       }
     };
     document.addEventListener('mousedown', onDocDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener('mousedown', onDocDown);
       document.removeEventListener('keydown', onKeyDown);
     };
@@ -105,9 +139,12 @@ export function GraphContextMenu({
     onClose();
   };
 
-  // Clamp coordinates so menu stays comfortably inside the canvas/viewport
-  const left = Math.max(8, Math.min(menu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 270));
-  const top = Math.max(8, Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 380));
+  const resolveLayerDisplayName = (layerKey: string): string => {
+    const layers = layersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK;
+    const found = layers.find((l) => l.key === layerKey);
+    if (!found) return layerKey;
+    return locale === 'pl' ? found.name_pl : found.name;
+  };
 
   return (
     <div
@@ -116,7 +153,7 @@ export function GraphContextMenu({
       role="menu"
       aria-label="Graph context menu"
       data-testid="graph-context-menu"
-      style={{ left, top }}
+      style={{ left: coords.left, top: coords.top }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {menu.target.kind === 'node' && (
@@ -212,7 +249,7 @@ export function GraphContextMenu({
                 )
               }
             >
-              <Layers size={13} /> {t('ctx.soloPrimaryLayer')} ({menu.target.primaryLayerKey})
+              <Layers size={13} /> {t('ctx.soloPrimaryLayer')} ({resolveLayerDisplayName(menu.target.primaryLayerKey)})
             </button>
           )}
         </>
@@ -221,7 +258,9 @@ export function GraphContextMenu({
       {menu.target.kind === 'selection' && (
         <>
           <div className="gcm-header">
-            <strong>{menu.target.nodeIds.length} zaznaczonych</strong>
+            <strong>
+              {menu.target.nodeIds.length} {t('ctx.selectedCount')}
+            </strong>
           </div>
           <button
             type="button"

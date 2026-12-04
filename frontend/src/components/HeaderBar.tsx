@@ -148,27 +148,47 @@ export function HeaderBar({
             type="button"
             className={fileMenuOpen ? 'btn-active' : ''}
             disabled={!hasTwin || busy}
+            aria-haspopup="menu"
+            aria-expanded={fileMenuOpen}
             onClick={() => setFileMenuOpen((v) => !v)}
             title={t('header.fileTooltip')}
           >
             <FolderOpen size={14} /> {t('header.file')} <ChevronDown size={12} />
           </button>
           {fileMenuOpen && (
-            <div className="header-dropdown-menu" role="menu">
-              <button type="button" onClick={() => pickMenu(onOpenTemplates)}>
+            <div
+              className="header-dropdown-menu"
+              role="menu"
+              aria-label={t('header.file')}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                const items = Array.from(
+                  e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+                );
+                if (items.length === 0) return;
+                e.preventDefault();
+                const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+                const next =
+                  e.key === 'ArrowDown'
+                    ? (idx + 1 + items.length) % items.length
+                    : (idx - 1 + items.length) % items.length;
+                items[next]?.focus();
+              }}
+            >
+              <button type="button" role="menuitem" onClick={() => pickMenu(onOpenTemplates)}>
                 <Sparkles size={13} /> {t('header.templates')}
               </button>
-              <button type="button" onClick={() => pickMenu(onOpenIac)}>
+              <button type="button" role="menuitem" onClick={() => pickMenu(onOpenIac)}>
                 <Code2 size={13} /> {t('header.iac')}
               </button>
-              <div className="header-dropdown-sep" />
-              <button type="button" onClick={() => pickMenu(onTriggerImport)}>
+              <div className="header-dropdown-sep" role="separator" />
+              <button type="button" role="menuitem" onClick={() => pickMenu(onTriggerImport)}>
                 <Upload size={13} /> {t('header.importFile')}
               </button>
-              <button type="button" onClick={() => pickMenu(onExportJson)}>
+              <button type="button" role="menuitem" onClick={() => pickMenu(onExportJson)}>
                 <Download size={13} /> {t('header.exportJson')}
               </button>
-              <button type="button" onClick={() => pickMenu(onExportYaml)}>
+              <button type="button" role="menuitem" onClick={() => pickMenu(onExportYaml)}>
                 <FileCode2 size={13} /> {t('header.exportYaml')}
               </button>
             </div>

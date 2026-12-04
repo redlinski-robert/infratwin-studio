@@ -44,9 +44,11 @@ export function AnalysisDrawer({
 
   const issues = analysisReport?.compatibility_issues ?? [];
   const spofs = analysisReport?.spof_candidates ?? [];
+  const misconfigs = vulnMatch?.misconfigurations ?? [];
   const cveTotal = vulnMatch?.summary.total_matched_cves ?? 0;
-  const misconfigTotal = vulnMatch?.summary.misconfiguration_count ?? 0;
+  const misconfigTotal = vulnMatch?.summary.misconfiguration_count ?? misconfigs.length;
   const problemCount = issues.length + spofs.length + misconfigTotal;
+  const hasDisplayCurrencyMismatch = displayCurrency !== 'PLN';
 
   return (
     <section
@@ -123,8 +125,8 @@ export function AnalysisDrawer({
       {isOpen && (
         <div className="analysis-drawer-body" role="tabpanel">
           {tab === 'problems' && (
-            <div className="drawer-list">
-              {issues.length === 0 && spofs.length === 0 && misconfigTotal === 0 ? (
+            <div className="drawer-list" data-testid="drawer-problems-list">
+              {issues.length === 0 && spofs.length === 0 && misconfigs.length === 0 ? (
                 <div className="drawer-empty">{t('drawer.noProblems')}</div>
               ) : (
                 <>
@@ -156,6 +158,31 @@ export function AnalysisDrawer({
                       </button>
                     </div>
                   ))}
+                  {misconfigs.slice(0, 20).map((mc) => {
+                    const sevUpper = String(mc.severity).toUpperCase();
+                    const sevClass =
+                      sevUpper === 'CRITICAL' || sevUpper === 'HIGH' ? 'sev-error' : 'sev-warning';
+                    const focusTarget = mc.parent_id || mc.component_id;
+                    return (
+                      <div
+                        key={`mc-${mc.id}`}
+                        className={`drawer-item ${sevClass}`}
+                        data-testid={`drawer-misconfig-${mc.id}`}
+                      >
+                        <span className="drawer-sev-tag">{sevUpper}</span>
+                        <span className="drawer-item-msg">
+                          [{mc.code}] {mc.title} ({mc.component_name})
+                        </span>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => onFocusComponent(focusTarget)}
+                        >
+                          {focusTarget}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </>
               )}
             </div>
@@ -165,24 +192,36 @@ export function AnalysisDrawer({
             <div className="drawer-kpi-grid">
               {analysisReport ? (
                 <>
-                  <div className="drawer-kpi">
-                    <small>Monthly OPEX</small>
-                    <strong>
-                      {formatCurrencyLocale(analysisReport.monthly_cost_pln.known_sum, displayCurrency, locale)}
+                  <div
+                    className="drawer-kpi"
+                    title={hasDisplayCurrencyMismatch ? t('drawer.baseCurrencyNote') : undefined}
+                  >
+                    <small>
+                      {t('drawer.monthlyOpex')}
+                      {hasDisplayCurrencyMismatch ? ' (PLN)' : ''}
+                    </small>
+                    <strong data-testid="drawer-kpi-opex">
+                      {formatCurrencyLocale(analysisReport.monthly_cost_pln.known_sum, 'PLN', locale)}
+                    </strong>
+                  </div>
+                  <div
+                    className="drawer-kpi"
+                    title={hasDisplayCurrencyMismatch ? t('drawer.baseCurrencyNote') : undefined}
+                  >
+                    <small>
+                      {t('drawer.annualTco')}
+                      {hasDisplayCurrencyMismatch ? ' (PLN)' : ''}
+                    </small>
+                    <strong data-testid="drawer-kpi-tco">
+                      {formatCurrencyLocale(analysisReport.annual_tco_pln, 'PLN', locale)}
                     </strong>
                   </div>
                   <div className="drawer-kpi">
-                    <small>Annual TCO</small>
-                    <strong>
-                      {formatCurrencyLocale(analysisReport.annual_tco_pln, displayCurrency, locale)}
-                    </strong>
-                  </div>
-                  <div className="drawer-kpi">
-                    <small>SPOF</small>
+                    <small>{t('drawer.spof')}</small>
                     <strong>{analysisReport.spof_candidates.length}</strong>
                   </div>
                   <div className="drawer-kpi">
-                    <small>Warnings</small>
+                    <small>{t('drawer.warnings')}</small>
                     <strong>{analysisReport.compatibility_issues.length}</strong>
                   </div>
                 </>
@@ -204,19 +243,23 @@ export function AnalysisDrawer({
                 <strong>{cveTotal}</strong>
               </div>
               <div className="drawer-kpi">
-                <small>Misconfigs</small>
+                <small>{t('drawer.misconfigs')}</small>
                 <strong>{misconfigTotal}</strong>
               </div>
               <div className="drawer-kpi">
-                <small>Attack Sim</small>
+                <small>{t('drawer.attackSim')}</small>
                 <strong>
-                  {latestSim?.attack ? `${latestSim.attack.affected_ids.length} affected` : '-'}
+                  {latestSim?.attack
+                    ? `${latestSim.attack.affected_ids.length} ${t('drawer.affected')}`
+                    : '-'}
                 </strong>
               </div>
               <div className="drawer-kpi">
-                <small>Failure Sim</small>
+                <small>{t('drawer.failureSim')}</small>
                 <strong>
-                  {latestSim?.failure ? `${latestSim.failure.affected_ids.length} affected` : '-'}
+                  {latestSim?.failure
+                    ? `${latestSim.failure.affected_ids.length} ${t('drawer.affected')}`
+                    : '-'}
                 </strong>
               </div>
             </div>

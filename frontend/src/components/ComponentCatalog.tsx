@@ -4,6 +4,7 @@ import type { ComponentTypeDef } from '../types/infratwin';
 import { CATEGORY_COLORS } from '../utils/format';
 import type { InfraModuleDef } from '../utils/modules';
 import { CategoryIcon } from './CategoryIcon';
+import { useI18n } from '../i18n';
 
 const DEFAULT_CUSTOM_TYPE = `{
   "key": "custom_service",
@@ -48,6 +49,7 @@ export function ComponentCatalog({
   onDeleteCustomModule,
   onRegisterCustomType,
 }: ComponentCatalogProps) {
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'provider' | 'consumer' | 'logical'>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -77,14 +79,14 @@ export function ComponentCatalog({
   return (
     <aside className="dock-left">
       <div className="dock-title-row">
-        <h2>Katalog komponentów</h2>
+        <h2>{t('catalog.title')}</h2>
         <span className="count-pill">{mainGraphTypes.length}</span>
       </div>
 
       <div className="search-box">
         <Search size={13} />
         <input
-          placeholder="Szukaj technologii..."
+          placeholder={t('catalog.searchPlaceholder')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -98,10 +100,10 @@ export function ComponentCatalog({
       <div className="role-filter">
         {(
           [
-            ['all', 'Wszystkie'],
-            ['provider', 'Hosty'],
-            ['consumer', 'Usługi'],
-            ['logical', 'Logiczne'],
+            ['all', t('catalog.all')],
+            ['provider', t('catalog.hosts')],
+            ['consumer', t('catalog.services')],
+            ['logical', t('catalog.logical')],
           ] as const
         ).map(([val, label]) => (
           <button

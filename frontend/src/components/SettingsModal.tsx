@@ -8,7 +8,7 @@
  * - Zero secret value exposure (Vault secrets remain managed via ID references in PlatformSecurityModal)
  * - Full keyboard navigation & Escape close
  */
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cpu,
   Database,
@@ -33,6 +33,7 @@ import {
 import { api } from '../api/client';
 import type {
   AppLocale,
+  BuiltinWorkspaceDef,
   ColorblindPalette,
   EffectiveSettingItem,
   SettingScope,
@@ -40,7 +41,8 @@ import type {
   UiDensity,
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
-import { useI18n } from '../i18n';
+import { getEffectiveBuiltinWorkspaces } from '../utils/builtinWorkspaces';
+import { type I18nKey, useI18n } from '../i18n';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -294,6 +296,59 @@ function buildFallbackItems(): EffectiveSettingItem[] {
   ];
 }
 
+function formatScopeLabel(scope: string, t: (k: I18nKey) => string): string {
+  switch (scope) {
+    case 'default':
+      return t('settings.scope.default');
+    case 'system':
+      return t('settings.scope.system');
+    case 'installation':
+      return t('settings.scope.installation');
+    case 'user':
+      return t('settings.scope.user');
+    case 'workspace':
+      return t('settings.scope.workspace');
+    case 'project':
+      return t('settings.scope.project');
+    case 'simulation':
+      return t('settings.scope.simulation');
+    case 'snapshot':
+      return t('settings.scope.snapshot');
+    default:
+      return scope;
+  }
+}
+
+function formatEnumOptionLabel(
+  itemKey: string,
+  val: string,
+  locale: AppLocale,
+  t: (k: I18nKey) => string,
+  workspaces: BuiltinWorkspaceDef[]
+): string {
+  if (itemKey === 'appearance.theme') {
+    if (val === 'dark') return t('a11y.themeDark');
+    if (val === 'light') return t('a11y.themeLight');
+    if (val === 'high_contrast') return t('a11y.themeHighContrast');
+  }
+  if (itemKey === 'appearance.colorblind_palette') {
+    if (val === 'default') return t('a11y.paletteDefault');
+    if (val === 'okabe_ito') return t('a11y.paletteOkabeIto');
+    if (val === 'high_contrast') return t('a11y.paletteHighContrast');
+  }
+  if (itemKey === 'workspaces.default_workspace') {
+    const ws = workspaces.find((w) => w.key === val);
+    if (ws) return locale === 'pl' ? ws.name_pl : ws.name;
+  }
+  const enumKey = `settings.enum.${val}` as I18nKey;
+  const translated = t(enumKey);
+  if (translated !== enumKey) return translated;
+  return val;
+}
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 export function SettingsModal({
   open,
   projectId,
@@ -303,15 +358,26 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const { locale, t } = useI18n();
   const activeWorkspaceKey = useWorkspaceStore((s) => s.view.activeWorkspaceKey);
+  const builtinWorkspacesRegistry = useWorkspaceStore((s) => s.view.builtinWorkspacesRegistry);
   const uiMode = useWorkspaceStore((s) => s.view.uiMode);
+
+  const workspaces = useMemo(
+    () => getEffectiveBuiltinWorkspaces(builtinWorkspacesRegistry),
+    [builtinWorkspacesRegistry]
+  );
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
   const [targetScope, setTargetScope] = useState<SettingScope>('user');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<EffectiveSettingItem[]>([]);
+  const [draftValues, setDraftValues] = useState<Record<string, string>>({});
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -329,6 +395,7 @@ export function SettingsModal({
     } catch {
       setItems(buildFallbackItems());
     } finally {
+      setDraftValues({});
       setLoading(false);
     }
   }, [projectId, activeWorkspaceKey]);
@@ -338,16 +405,51 @@ export function SettingsModal({
     void loadSettings();
   }, [open, loadSettings]);
 
+  // Keep targetScope valid if projectId or admin role changes while modal is open
+  useEffect(() => {
+    if (targetScope === 'project' && !projectId) {
+      setTargetScope('user');
+    } else if (targetScope === 'installation' && !isAdmin) {
+      setTargetScope('user');
+    }
+  }, [targetScope, projectId, isAdmin]);
+
+  // Focus management & focus trap (WCAG dialog pattern)
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 0);
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKey);
+      previousFocusRef.current?.focus?.();
+    };
   }, [open, onClose]);
 
   const resolveScopeIdForTarget = (sc: SettingScope): string => {
@@ -356,14 +458,28 @@ export function SettingsModal({
     return 'global';
   };
 
+  const canEditInTargetScope = (item: EffectiveSettingItem): boolean => {
+    if (item.locked_system || item.editable_scopes.length === 0) return false;
+    if (targetScope === 'project' && !projectId) return false;
+    if (targetScope === 'installation' && !isAdmin) return false;
+    return item.editable_scopes.includes(targetScope);
+  };
+
   const handleSaveValue = async (item: EffectiveSettingItem, nextValue: unknown) => {
     setErrorMsg('');
     setStatusMsg('');
-    const chosenScope: SettingScope = item.editable_scopes.includes(targetScope)
-      ? targetScope
-      : item.editable_scopes[0] ?? 'user';
+    if (!canEditInTargetScope(item)) {
+      setErrorMsg(
+        `${t('settings.scopeUnavailable')} ${item.editable_scopes.map((sc) => formatScopeLabel(sc, t)).join(', ')}`
+      );
+      return;
+    }
 
-    // Always apply local reactive store immediately for crisp UX
+    const chosenScope: SettingScope = targetScope;
+    const prevItems = items;
+    const prevValue = item.effective_value;
+
+    // Optimistic update for crisp UX — strictly rolled back on API failure
     applySettingLocally(item.key, nextValue);
     setItems((prev) =>
       prev.map((it) =>
@@ -372,6 +488,7 @@ export function SettingsModal({
               ...it,
               effective_value: nextValue,
               effective_scope: chosenScope,
+              effective_scope_id: resolveScopeIdForTarget(chosenScope),
               overrides: { ...it.overrides, [chosenScope]: nextValue },
             }
           : it
@@ -388,34 +505,76 @@ export function SettingsModal({
       setStatusMsg(`${t('settings.saved')} (${item.key})`);
       void loadSettings();
     } catch (err) {
+      applySettingLocally(item.key, prevValue);
+      setItems(prevItems);
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const commitIntDraft = (item: EffectiveSettingItem, raw: string) => {
+    setDraftValues((prev) => {
+      const next = { ...prev };
+      delete next[item.key];
+      return next;
+    });
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const n = Number(trimmed);
+    if (!Number.isInteger(n)) return;
+    if (item.min_value !== null && n < item.min_value) return;
+    if (item.max_value !== null && n > item.max_value) return;
+    if (n === Number(item.effective_value ?? item.default_value)) return;
+    void handleSaveValue(item, n);
+  };
+
+  const commitStringDraft = (item: EffectiveSettingItem, raw: string) => {
+    setDraftValues((prev) => {
+      const next = { ...prev };
+      delete next[item.key];
+      return next;
+    });
+    if (raw === String(item.effective_value ?? '')) return;
+    void handleSaveValue(item, raw);
   };
 
   const handleReset = async (item: EffectiveSettingItem) => {
     setErrorMsg('');
     setStatusMsg('');
-    const chosenScope: SettingScope = item.editable_scopes.includes(targetScope)
-      ? targetScope
-      : item.editable_scopes[0] ?? 'user';
+    const activeScope = item.effective_scope;
+    if (
+      activeScope === 'default' ||
+      activeScope === 'system' ||
+      activeScope === 'snapshot' ||
+      (activeScope === 'installation' && !isAdmin)
+    ) {
+      setErrorMsg(t('settings.resetUnavailable'));
+      return;
+    }
 
-    applySettingLocally(item.key, item.default_value);
+    const prevItems = items;
+    const prevValue = item.effective_value;
+    const scopeId = item.effective_scope_id || resolveScopeIdForTarget(activeScope);
+
     try {
       await api.deleteSettingEntry({
-        scope: chosenScope,
-        scope_id: resolveScopeIdForTarget(chosenScope),
+        scope: activeScope,
+        scope_id: scopeId,
         key: item.key,
       });
-      setStatusMsg(`${t('settings.resetDone')} (${item.key})`);
-      await loadSettings();
-    } catch {
+      applySettingLocally(item.key, item.default_value);
       setItems((prev) =>
         prev.map((it) =>
           it.key === item.key
-            ? { ...it, effective_value: it.default_value, effective_scope: 'default' }
+            ? { ...it, effective_value: it.default_value, effective_scope: 'default', effective_scope_id: 'default' }
             : it
         )
       );
+      setStatusMsg(`${t('settings.resetDone')} (${item.key})`);
+      await loadSettings();
+    } catch (err) {
+      applySettingLocally(item.key, prevValue);
+      setItems(prevItems);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -447,6 +606,7 @@ export function SettingsModal({
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-card settings-modal-card"
         role="dialog"
         aria-modal="true"
@@ -482,6 +642,7 @@ export function SettingsModal({
           <label className="settings-search-box">
             <Search size={14} aria-hidden="true" />
             <input
+              ref={searchInputRef}
               type="search"
               value={search}
               placeholder={t('settings.searchPlaceholder')}
@@ -540,9 +701,7 @@ export function SettingsModal({
             {activeSection === 'notice' && !search ? (
               <div className="settings-notice-panel" data-testid="settings-notice-panel">
                 <h3>{t('settings.section.notice')}</h3>
-                <p className="muted-text">
-                  Rejestr licencji i atrybucji komponentów (NOTICE). InfraTwin Studio działa lokalnie w modelu Local-First.
-                </p>
+                <p className="muted-text">{t('settings.noticeIntro')}</p>
                 <div className="settings-notice-list">
                   {THIRD_PARTY_NOTICES.map((n) => (
                     <div key={n.name} className="settings-notice-row">
@@ -562,15 +721,21 @@ export function SettingsModal({
                     {filteredItems.map((item) => {
                       const label = locale === 'pl' ? item.label_pl : item.label;
                       const desc = locale === 'pl' ? item.description_pl : item.description;
-                      const isDisabled =
-                        item.locked_system ||
-                        (targetScope === 'project' && !projectId) ||
-                        item.editable_scopes.length === 0;
+                      const scopeAllowed = canEditInTargetScope(item);
+                      const isDisabled = !scopeAllowed;
+                      const canReset =
+                        !item.locked_system &&
+                        item.effective_scope !== 'default' &&
+                        item.effective_scope !== 'system' &&
+                        item.effective_scope !== 'snapshot' &&
+                        (item.effective_scope !== 'installation' || isAdmin);
 
                       return (
                         <div
                           key={item.key}
-                          className={`settings-item-row${item.locked_system ? ' is-locked' : ''}`}
+                          className={`settings-item-row${item.locked_system ? ' is-locked' : ''}${
+                            !item.locked_system && !scopeAllowed ? ' is-scope-unavailable' : ''
+                          }`}
                           data-testid={`setting-row-${item.key}`}
                         >
                           <div className="settings-item-info">
@@ -578,7 +743,7 @@ export function SettingsModal({
                               <strong>{label}</strong>
                               <code className="settings-key-code">{item.key}</code>
                               <span className="settings-scope-badge" data-testid={`setting-scope-${item.key}`}>
-                                {t('settings.effectiveFrom')}: {item.effective_scope}
+                                {t('settings.effectiveFrom')}: {formatScopeLabel(item.effective_scope, t)}
                               </span>
                               {item.locked_system && (
                                 <span className="settings-flag-pill is-locked">
@@ -597,6 +762,17 @@ export function SettingsModal({
                               )}
                             </div>
                             <p className="settings-item-desc">{desc}</p>
+                            {!item.locked_system && !scopeAllowed && item.editable_scopes.length > 0 && (
+                              <p
+                                className="settings-scope-hint"
+                                data-testid={`setting-scope-hint-${item.key}`}
+                              >
+                                {t('settings.scopeUnavailable')}{' '}
+                                {item.editable_scopes
+                                  .map((sc) => formatScopeLabel(sc, t))
+                                  .join(', ')}
+                              </p>
+                            )}
                           </div>
 
                           <div className="settings-item-control">
@@ -622,7 +798,7 @@ export function SettingsModal({
                               >
                                 {item.allowed_values.map((val) => (
                                   <option key={val} value={val}>
-                                    {val}
+                                    {formatEnumOptionLabel(item.key, val, locale, t, workspaces)}
                                   </option>
                                 ))}
                               </select>
@@ -632,12 +808,21 @@ export function SettingsModal({
                                 disabled={isDisabled}
                                 min={item.min_value ?? undefined}
                                 max={item.max_value ?? undefined}
-                                value={Number(item.effective_value ?? item.default_value)}
+                                value={
+                                  draftValues[item.key] ??
+                                  String(item.effective_value ?? item.default_value)
+                                }
                                 aria-label={label}
                                 data-testid={`setting-input-${item.key}`}
-                                onChange={(e) => {
-                                  const n = Number(e.target.value);
-                                  if (!Number.isNaN(n)) void handleSaveValue(item, n);
+                                onChange={(e) =>
+                                  setDraftValues((prev) => ({ ...prev, [item.key]: e.target.value }))
+                                }
+                                onBlur={(e) => commitIntDraft(item, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitIntDraft(item, e.currentTarget.value);
+                                  }
                                 }}
                               />
                             ) : (
@@ -645,18 +830,29 @@ export function SettingsModal({
                                 type="text"
                                 readOnly={isDisabled}
                                 disabled={isDisabled}
-                                value={String(item.effective_value ?? '')}
+                                value={draftValues[item.key] ?? String(item.effective_value ?? '')}
                                 aria-label={label}
                                 data-testid={`setting-input-${item.key}`}
+                                onChange={(e) =>
+                                  setDraftValues((prev) => ({ ...prev, [item.key]: e.target.value }))
+                                }
+                                onBlur={(e) => commitStringDraft(item, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitStringDraft(item, e.currentTarget.value);
+                                  }
+                                }}
                               />
                             )}
 
-                            {!item.locked_system && item.effective_scope !== 'default' && (
+                            {canReset && (
                               <button
                                 type="button"
                                 className="btn-xs"
                                 title={t('settings.resetToDefault')}
                                 aria-label={`${t('settings.resetToDefault')}: ${label}`}
+                                data-testid={`setting-reset-${item.key}`}
                                 onClick={() => void handleReset(item)}
                               >
                                 <RotateCcw size={12} />
@@ -671,10 +867,8 @@ export function SettingsModal({
                       <div className="settings-shortcut-card">
                         <KeyRound size={15} />
                         <div>
-                          <strong>Vault, RBAC & Audit Trail</strong>
-                          <p className="muted-text">
-                            Zarządzanie sekretami (wyłącznie po ID bez ekspozycji wartości), rolami dostępu i łańcuchem audytu.
-                          </p>
+                          <strong>{t('settings.securityCardTitle')}</strong>
+                          <p className="muted-text">{t('settings.securityCardDesc')}</p>
                         </div>
                         <button
                           type="button"
@@ -693,10 +887,8 @@ export function SettingsModal({
                       <div className="settings-shortcut-card">
                         <Database size={15} />
                         <div>
-                          <strong>Integration Manager (Proxmox / Ansible / RabbitMQ / AI)</strong>
-                          <p className="muted-text">
-                            Wszystkie połączenia używają referencji sekretów z lokalnego Vault. Operacje sieciowe uruchamiane są wyłącznie na wyraźne żądanie użytkownika.
-                          </p>
+                          <strong>{t('settings.integrationsCardTitle')}</strong>
+                          <p className="muted-text">{t('settings.integrationsCardDesc')}</p>
                         </div>
                       </div>
                     )}

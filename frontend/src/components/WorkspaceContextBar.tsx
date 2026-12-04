@@ -2,7 +2,7 @@
  * INFRA-17 (UI-01): Top Workspace Context Bar — Scope, Navigation History Breadcrumbs,
  * Contextual Dependencies Counter, Quick Graph Search (Ctrl+K), and Fit View.
  */
-import { type RefObject, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -12,7 +12,9 @@ import {
   Search,
 } from 'lucide-react';
 import type { InfraModel } from '../types/infratwin';
-import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { BUILTIN_PRESETS_FALLBACK } from '../utils/builtinPresets';
+import { getEffectiveBuiltinOverlays } from '../utils/builtinOverlays';
 import { useI18n } from '../i18n';
 
 export interface WorkspaceContextBarProps {
@@ -32,15 +34,43 @@ export function WorkspaceContextBar({
   onNavigateBack,
   onResetScope,
 }: WorkspaceContextBarProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const focusScope = useWorkspaceStore((s) => s.view.focusScope);
   const navHistory = useWorkspaceStore((s) => s.view.navHistory);
   const activePresetKey = useWorkspaceStore((s) => s.view.activePresetKey);
   const activeOverlayKey = useWorkspaceStore((s) => s.view.activeOverlayKey);
+  const builtinPresetsRegistry = useWorkspaceStore((s) => s.view.builtinPresetsRegistry);
+  const builtinOverlaysRegistry = useWorkspaceStore((s) => s.view.builtinOverlaysRegistry);
   const [query, setQuery] = useState('');
   const [resultsOpen, setResultsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
   const localInputRef = useRef<HTMLInputElement>(null);
+  const blurTimerRef = useRef<number | null>(null);
   const inputRef = searchInputRef ?? localInputRef;
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+      }
+    };
+  }, []);
+
+  const activePresetLabel = useMemo(() => {
+    if (!activePresetKey) return null;
+    const list = builtinPresetsRegistry?.presets ?? BUILTIN_PRESETS_FALLBACK;
+    const found = list.find((p) => p.key === activePresetKey);
+    if (!found) return activePresetKey;
+    return locale === 'pl' ? found.name_pl : found.name;
+  }, [activePresetKey, builtinPresetsRegistry, locale]);
+
+  const activeOverlayLabel = useMemo(() => {
+    if (!activeOverlayKey) return null;
+    const list = getEffectiveBuiltinOverlays(builtinOverlaysRegistry);
+    const found = list.find((ov) => ov.key === activeOverlayKey);
+    if (!found) return activeOverlayKey;
+    return locale === 'pl' ? found.name_pl : found.name;
+  }, [activeOverlayKey, builtinOverlaysRegistry, locale]);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -54,6 +84,17 @@ export function WorkspaceContextBar({
       )
       .slice(0, 8);
   }, [model.components, query]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [matches.length, query]);
+
+  const selectMatch = (nodeId: string) => {
+    onSelectSearchResult(nodeId);
+    setQuery('');
+    setResultsOpen(false);
+    setActiveIndex(0);
+  };
 
   const contextualCount = focusScope?.contextualIds?.length ?? 0;
 
@@ -123,11 +164,15 @@ export function WorkspaceContextBar({
       </div>
 
       <div className="wcb-right">
-        {activePresetKey && (
-          <span className="wcb-meta-chip">View: {activePresetKey}</span>
+        {activePresetLabel && (
+          <span className="wcb-meta-chip" data-testid="wcb-active-preset">
+            {t('context.viewLabel')}: {activePresetLabel}
+          </span>
         )}
-        {activeOverlayKey && (
-          <span className="wcb-meta-chip is-overlay">Overlay: {activeOverlayKey}</span>
+        {activeOverlayLabel && (
+          <span className="wcb-meta-chip is-overlay" data-testid="wcb-active-overlay">
+            {t('context.overlayLabel')}: {activeOverlayLabel}
+          </span>
         )}
 
         <div className="wcb-search-wrap">
@@ -135,21 +180,39 @@ export function WorkspaceContextBar({
           <input
             ref={inputRef}
             type="search"
+            role="combobox"
+            aria-expanded={resultsOpen && matches.length > 0}
+            aria-controls="wcb-search-listbox"
+            aria-activedescendant={
+              resultsOpen && matches[activeIndex]
+                ? `wcb-opt-${matches[activeIndex].id}`
+                : undefined
+            }
             value={query}
             placeholder={t('context.searchPlaceholder')}
             aria-label={t('context.searchPlaceholder')}
             data-testid="wcb-search-input"
             onFocus={() => setResultsOpen(true)}
-            onBlur={() => setTimeout(() => setResultsOpen(false), 160)}
+            onBlur={() => {
+              if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = window.setTimeout(() => setResultsOpen(false), 160);
+            }}
             onChange={(e) => {
               setQuery(e.target.value);
               setResultsOpen(true);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && matches[0]) {
-                onSelectSearchResult(matches[0].id);
-                setQuery('');
-                setResultsOpen(false);
+              if (e.key === 'ArrowDown' && matches.length > 0) {
+                e.preventDefault();
+                setResultsOpen(true);
+                setActiveIndex((prev) => (prev + 1) % matches.length);
+              } else if (e.key === 'ArrowUp' && matches.length > 0) {
+                e.preventDefault();
+                setResultsOpen(true);
+                setActiveIndex((prev) => (prev - 1 + matches.length) % matches.length);
+              } else if (e.key === 'Enter' && matches[activeIndex]) {
+                e.preventDefault();
+                selectMatch(matches[activeIndex].id);
               } else if (e.key === 'Escape') {
                 setQuery('');
                 setResultsOpen(false);
@@ -157,17 +220,24 @@ export function WorkspaceContextBar({
             }}
           />
           {resultsOpen && matches.length > 0 && (
-            <div className="wcb-search-results" role="listbox" data-testid="wcb-search-results">
-              {matches.map((c) => (
+            <div
+              id="wcb-search-listbox"
+              className="wcb-search-results"
+              role="listbox"
+              data-testid="wcb-search-results"
+            >
+              {matches.map((c, idx) => (
                 <button
                   key={c.id}
+                  id={`wcb-opt-${c.id}`}
                   type="button"
                   role="option"
+                  aria-selected={idx === activeIndex}
+                  className={idx === activeIndex ? 'is-active' : ''}
+                  onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    onSelectSearchResult(c.id);
-                    setQuery('');
-                    setResultsOpen(false);
+                    selectMatch(c.id);
                   }}
                 >
                   <span>{c.name}</span>
@@ -186,15 +256,6 @@ export function WorkspaceContextBar({
           data-testid="wcb-fit-view"
         >
           <Maximize2 size={12} /> {t('context.fitView')}
-        </button>
-
-        <button
-          type="button"
-          className="btn-xs"
-          onClick={() => workspaceStore.setAnalysisDrawerOpen(!workspaceStore.getState().view.analysisDrawerOpen)}
-          data-testid="wcb-toggle-drawer"
-        >
-          {t('drawer.toggleLabel')}
         </button>
       </div>
     </div>

@@ -1,0 +1,420 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AnalysisDrawer } from '../components/AnalysisDrawer';
+import { GraphContextMenu } from '../components/GraphContextMenu';
+import { ProjectExplorer } from '../components/ProjectExplorer';
+import { SettingsModal } from '../components/SettingsModal';
+import { WorkspaceContextBar } from '../components/WorkspaceContextBar';
+import { workspaceStore } from '../state/workspaceStore';
+import type {
+  AnalysisReport,
+  ComponentTypeDef,
+  EffectiveSettingItem,
+  InfraModel,
+  ModelVulnerabilityMatchResponse,
+} from '../types/infratwin';
+
+const mockGetEffectiveSettings = vi.fn();
+const mockUpsertSettingEntry = vi.fn();
+const mockDeleteSettingEntry = vi.fn();
+
+vi.mock('../api/client', () => ({
+  api: {
+    getEffectiveSettings: (...args: unknown[]) => mockGetEffectiveSettings(...args),
+    upsertSettingEntry: (...args: unknown[]) => mockUpsertSettingEntry(...args),
+    deleteSettingEntry: (...args: unknown[]) => mockDeleteSettingEntry(...args),
+  },
+}));
+
+const SAMPLE_TYPES: ComponentTypeDef[] = [
+  {
+    key: 'linux_server',
+    version: 1,
+    label: 'Linux Server',
+    category: 'Compute',
+    resource_role: 'provider',
+    schema: { properties: {} },
+  },
+  {
+    key: 'nginx_proxy',
+    version: 1,
+    label: 'Nginx Proxy',
+    category: 'Network',
+    resource_role: 'consumer',
+    schema: { properties: {} },
+  },
+  {
+    key: 'postgresql_db',
+    version: 1,
+    label: 'PostgreSQL',
+    category: 'Database',
+    resource_role: 'consumer',
+    schema: { properties: {} },
+  },
+];
+
+function makeModel(): InfraModel {
+  return {
+    schema_version: '0.1',
+    components: [
+      {
+        id: 'host-1',
+        name: 'App Host 01',
+        type_key: 'linux_server',
+        type_version: 1,
+        properties: { cpu_cores: 8, memory_gb: 32 },
+        layout: { x: 0, y: 0 },
+      },
+      {
+        id: 'web-1',
+        name: 'API Gateway',
+        type_key: 'nginx_proxy',
+        type_version: 1,
+        parent_id: 'host-1',
+        properties: { cpu_cores: 2 },
+        layout: { x: 100, y: 100 },
+      },
+      {
+        id: 'db-1',
+        name: 'Orders DB',
+        type_key: 'postgresql_db',
+        type_version: 1,
+        parent_id: 'host-1',
+        properties: { cpu_cores: 4 },
+        layout: { x: 200, y: 200 },
+      },
+    ],
+    relationships: [
+      { id: 'rel-1', source: 'web-1', target: 'db-1', type_key: 'READS_WRITES', properties: {} },
+    ],
+  };
+}
+
+describe('UI Redesign Technical Review #2 — CSS Tokenization & UX Regression Suite', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    workspaceStore.setLocale('pl');
+    workspaceStore.setTheme('dark');
+    workspaceStore.setUiMode('basic');
+    workspaceStore.setDisplayCurrency('PLN');
+    workspaceStore.setActiveOverlayKey(null);
+    workspaceStore.setAnalysisDrawerOpen(true);
+    workspaceStore.clearFocusScope();
+    workspaceStore.setExplorerPerspective('infrastructure');
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('CSS Guardrail: studio.css contains zero hardcoded hex or rgb/rgba color literals and tokens.css defines all theme palettes', async () => {
+    const fsModuleName = 'node:' + 'fs';
+    const pathModuleName = 'node:' + 'path';
+    const nodeFs = (await import(/* @vite-ignore */ fsModuleName)) as {
+      readFileSync: (filePath: string, encoding: string) => string;
+    };
+    const nodePath = (await import(/* @vite-ignore */ pathModuleName)) as {
+      resolve: (...segments: string[]) => string;
+    };
+    const studioCss = nodeFs.readFileSync(nodePath.resolve('src/styles/studio.css'), 'utf8');
+    const tokensCss = nodeFs.readFileSync(nodePath.resolve('src/styles/tokens.css'), 'utf8');
+    expect(studioCss.length).toBeGreaterThan(10000);
+    expect(tokensCss.length).toBeGreaterThan(2000);
+
+    const hexMatches = studioCss.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+    const rgbMatches = studioCss.match(/rgba?\([^)]+\)/g) ?? [];
+    expect(hexMatches).toEqual([]);
+    expect(rgbMatches).toEqual([]);
+
+    // Left sidebar must fit CSS Grid track cleanly and reset .dock-left border/flex
+    expect(studioCss).toMatch(/\.left-sidebar-shell\s*\{[^}]*width:\s*100%/);
+    expect(studioCss).toContain('.left-sidebar-shell > .dock-left');
+    // Compact mode must be token-driven, never overriding all button/input paddings globally
+    expect(studioCss).not.toContain(":root[data-density='compact'] button");
+
+    // tokens.css must define dark, light, high-contrast, okabe_ito, and compact blocks
+    for (const requiredBlock of [
+      ':root {',
+      ":root[data-theme='light']",
+      ":root[data-theme='high_contrast']",
+      ":root[data-palette='okabe_ito']",
+      ":root[data-density='compact']",
+      '--bg-chrome:',
+      '--bg-node:',
+      '--bg-glass:',
+      '--text-on-accent:',
+      '--ok-bg:',
+      '--warn-bg:',
+      '--crit-bg:',
+      '--control-py:',
+    ]) {
+      expect(tokensCss).toContain(requiredBlock);
+    }
+  });
+
+  it('AnalysisDrawer: preserves PLN currency integrity (no fake USD/EUR symbol) and renders misconfigurations when issues/SPOFs are empty', () => {
+    workspaceStore.setDisplayCurrency('USD');
+    workspaceStore.setLocale('en');
+    const onFocus = vi.fn();
+
+    const report: AnalysisReport = {
+      component_count: 3,
+      relationship_count: 1,
+      monthly_cost_pln: { known_sum: 12500, known_count: 3, missing_count: 0 },
+      annual_tco_pln: 150000,
+      spof_candidates: [],
+      compatibility_issues: [],
+      capacity_rollups: [],
+      host_allocations: [],
+      risk_summary: { high_risk_count: 0, medium_risk_count: 0, low_risk_count: 0 },
+    } as unknown as AnalysisReport;
+
+    const vulnMatch: ModelVulnerabilityMatchResponse = {
+      summary: {
+        total_matched_cves: 2,
+        critical_cves: 1,
+        high_cves: 1,
+        cisa_kev_cves: 0,
+        misconfiguration_count: 1,
+        vulnerable_components: 1,
+        security_posture_score: 62,
+      },
+      components: [],
+      misconfigurations: [
+        {
+          id: 'mc-1',
+          component_id: 'db-1',
+          component_name: 'Orders DB',
+          parent_id: 'host-1',
+          code: 'PG_NO_TLS',
+          severity: 'HIGH',
+          title: 'TLS disabled on PostgreSQL',
+          detail: 'Enable ssl=on',
+          exploit_bonus: 0.2,
+          impact_types: ['confidentiality'],
+        },
+      ],
+    };
+
+    render(
+      <AnalysisDrawer
+        analysisReport={report}
+        vulnMatch={vulnMatch}
+        twinId="t1"
+        onFocusComponent={onFocus}
+        onRunAnalysis={vi.fn()}
+        onOpenEvents={vi.fn()}
+      />
+    );
+
+    // Problems tab MUST render misconfiguration instead of blank void
+    expect(screen.getByTestId('drawer-misconfig-mc-1')).toBeTruthy();
+    expect(screen.getByText(/PG_NO_TLS/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'host-1' }));
+    expect(onFocus).toHaveBeenCalledWith('host-1');
+
+    // Switch to Analysis tab -> currency MUST remain PLN (never "$12,500")
+    fireEvent.click(screen.getByRole('tab', { name: /Analysis/i }));
+    const opexText = screen.getByTestId('drawer-kpi-opex').textContent ?? '';
+    expect(opexText).toContain('PLN');
+    expect(opexText).not.toContain('$');
+  });
+
+  it('SettingsModal: prevents silent installation fallback, rolls back on API error, resets active effective_scope, and buffers int/string inputs', async () => {
+    const serverItems: EffectiveSettingItem[] = [
+      {
+        key: 'appearance.theme',
+        section: 'appearance',
+        label: 'Color Theme',
+        label_pl: 'Motyw kolorystyczny',
+        description: 'Theme',
+        description_pl: 'Motyw',
+        value_type: 'enum',
+        allowed_values: ['dark', 'light', 'high_contrast'],
+        min_value: null,
+        max_value: null,
+        default_value: 'dark',
+        effective_value: 'dark',
+        effective_scope: 'project',
+        effective_scope_id: 'p1',
+        editable_scopes: ['user', 'workspace'],
+        locked_system: false,
+        requires_restart: false,
+        requires_internet: false,
+        advanced_only: false,
+        overrides: { project: 'dark' },
+      },
+      {
+        key: 'economics.base_currency',
+        section: 'economics_currency',
+        label: 'Base Currency',
+        label_pl: 'Waluta bazowa',
+        description: 'Base currency',
+        description_pl: 'Waluta bazowa',
+        value_type: 'enum',
+        allowed_values: ['PLN', 'EUR', 'USD', 'GBP'],
+        min_value: null,
+        max_value: null,
+        default_value: 'PLN',
+        effective_value: 'PLN',
+        effective_scope: 'default',
+        effective_scope_id: 'default',
+        editable_scopes: ['installation', 'project'],
+        locked_system: false,
+        requires_restart: false,
+        requires_internet: false,
+        advanced_only: false,
+        overrides: {},
+      },
+      {
+        key: 'compute.max_concurrent_jobs',
+        section: 'compute_performance',
+        label: 'Max Jobs',
+        label_pl: 'Maks. zadań',
+        description: 'Jobs',
+        description_pl: 'Zadania',
+        value_type: 'int',
+        allowed_values: [],
+        min_value: 1,
+        max_value: 8,
+        default_value: 2,
+        effective_value: 2,
+        effective_scope: 'default',
+        effective_scope_id: 'default',
+        editable_scopes: ['user', 'project'],
+        locked_system: false,
+        requires_restart: false,
+        requires_internet: false,
+        advanced_only: false,
+        overrides: {},
+      },
+    ];
+
+    mockGetEffectiveSettings.mockResolvedValue({ items: serverItems });
+    mockUpsertSettingEntry.mockRejectedValueOnce(new Error('HTTP 403 Forbidden'));
+    mockDeleteSettingEntry.mockResolvedValueOnce(undefined);
+
+    render(<SettingsModal open={true} projectId="p1" isAdmin={false} onClose={vi.fn()} />);
+    await screen.findByTestId('settings-modal');
+
+    // 1. economics.base_currency is NOT editable in 'user' scope -> must be disabled with scope hint
+    fireEvent.click(screen.getByTestId('settings-sec-economics_currency'));
+    const baseCurrInput = await screen.findByTestId('setting-input-economics.base_currency');
+    expect((baseCurrInput as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.getByTestId('setting-scope-hint-economics.base_currency')).toBeTruthy();
+
+    // 2. Optimistic rollback when upsertSettingEntry rejects
+    fireEvent.click(screen.getByTestId('settings-sec-appearance'));
+    const themeSelect = await screen.findByTestId('setting-input-appearance.theme');
+    fireEvent.change(themeSelect, { target: { value: 'light' } });
+    await waitFor(() => {
+      expect(workspaceStore.getState().view.theme).toBe('dark');
+      expect(screen.getByText(/HTTP 403 Forbidden/)).toBeTruthy();
+    });
+
+    // 3. Reset button deletes item.effective_scope ('project'), NOT targetScope ('user')
+    fireEvent.click(screen.getByTestId('setting-reset-appearance.theme'));
+    await waitFor(() => {
+      expect(mockDeleteSettingEntry).toHaveBeenCalledWith({
+        scope: 'project',
+        scope_id: 'p1',
+        key: 'appearance.theme',
+      });
+    });
+
+    // 4. Buffered int input does NOT call upsertSettingEntry per keystroke, only on blur/Enter
+    mockUpsertSettingEntry.mockResolvedValueOnce({});
+    fireEvent.click(screen.getByTestId('settings-sec-compute_performance'));
+    const intInput = await screen.findByTestId('setting-input-compute.max_concurrent_jobs');
+    const callsBefore = mockUpsertSettingEntry.mock.calls.length;
+    fireEvent.change(intInput, { target: { value: '' } });
+    fireEvent.change(intInput, { target: { value: '5' } });
+    expect(mockUpsertSettingEntry.mock.calls.length).toBe(callsBefore);
+    fireEvent.keyDown(intInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(mockUpsertSettingEntry).toHaveBeenCalledWith({
+        scope: 'user',
+        scope_id: 'global',
+        key: 'compute.max_concurrent_jobs',
+        value: 5,
+      });
+    });
+  });
+
+  it('WorkspaceContextBar, ProjectExplorer & GraphContextMenu: localized labels, keyboard listbox nav, and nested parent->child tree', () => {
+    const model = makeModel();
+    const onSelectResult = vi.fn();
+    act(() => {
+      workspaceStore.setLocale('en');
+      workspaceStore.setActiveOverlayKey('sec_vulnerabilities');
+    });
+
+    render(
+      <>
+        <WorkspaceContextBar
+          model={model}
+          onSelectSearchResult={onSelectResult}
+          onFitView={vi.fn()}
+          onNavigateBack={vi.fn()}
+          onResetScope={vi.fn()}
+        />
+        <ProjectExplorer
+          model={model}
+          types={SAMPLE_TYPES}
+          selection={null}
+          onSelectNode={vi.fn()}
+          onFocusNode={vi.fn()}
+          onIsolateNode={vi.fn()}
+          onShowDependencies={vi.fn()}
+          onShowDependents={vi.fn()}
+        />
+        <GraphContextMenu
+          menu={{ x: 100, y: 100, target: { kind: 'selection', nodeIds: ['web-1', 'db-1'] } }}
+          canUndoView={false}
+          onClose={vi.fn()}
+          onFocusNode={vi.fn()}
+          onIsolateNode={vi.fn()}
+          onShowDependencies={vi.fn()}
+          onShowDependents={vi.fn()}
+          onRevealInExplorer={vi.fn()}
+          onHideNodesTemporarily={vi.fn()}
+          onTogglePinNode={vi.fn()}
+          onExplainVisibility={vi.fn()}
+          onSoloLayer={vi.fn()}
+          onResetView={vi.fn()}
+          onFitView={vi.fn()}
+          onOpenSavedViews={vi.fn()}
+        />
+      </>
+    );
+
+    // Localized overlay chip (NOT raw key 'sec_vulnerabilities')
+    const overlayChip = screen.getByTestId('wcb-active-overlay');
+    expect(overlayChip.textContent).not.toContain('sec_vulnerabilities');
+
+    // Keyboard ArrowDown -> Enter selects 2nd match in search listbox
+    const searchInput = screen.getByTestId('wcb-search-input');
+    fireEvent.focus(searchInput);
+    fireEvent.change(searchInput, { target: { value: '1' } }); // matches host-1, web-1, db-1
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(onSelectResult).toHaveBeenCalledWith('web-1');
+
+    // ProjectExplorer nests children inside .explorer-node-children beneath parent host-1
+    const explorer = screen.getByTestId('project-explorer');
+    const nestedContainer = explorer.querySelector('.explorer-node-children');
+    expect(nestedContainer).toBeTruthy();
+    expect(nestedContainer?.querySelector('[data-testid="explorer-node-web-1"]')).toBeTruthy();
+    expect(nestedContainer?.querySelector('[data-testid="explorer-node-db-1"]')).toBeTruthy();
+
+    // Switch to 'layers' perspective -> displays human-readable layer names, not raw keys
+    fireEvent.change(screen.getByTestId('explorer-perspective-select'), { target: { value: 'layers' } });
+    expect(explorer.textContent).not.toContain('applications_services');
+    expect(explorer.textContent).not.toContain('data_storage');
+
+    // GraphContextMenu selection header uses English 'selected', never Polish 'zaznaczonych'
+    const menuEl = screen.getByTestId('graph-context-menu');
+    expect(menuEl.textContent).toContain('2 selected');
+    expect(menuEl.textContent).not.toContain('zaznaczonych');
+  });
+});

@@ -43,6 +43,7 @@ import type {
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK } from '../utils/builtinLayers';
+import { type I18nKey, useI18n } from '../i18n';
 
 function LayerIcon({ name, size = 13 }: { name: string; size?: number }) {
   switch (name) {
@@ -83,13 +84,13 @@ export interface LayerPanelProps {
   onClose: () => void;
 }
 
-const EDGE_MODE_LABELS: { value: EdgeVisibilityMode; label: string }[] = [
-  { value: 'all', label: 'Wszystkie polaczenia' },
-  { value: 'internal', label: 'Tylko wewnatrz warstw' },
-  { value: 'cross_layer', label: 'Tylko miedzy warstwami' },
-  { value: 'selected_types', label: 'Wybrane typy relacji' },
-  { value: 'selected_components', label: 'Tylko zaznaczonego komponentu' },
-  { value: 'none', label: 'Ukryj polaczenia' },
+const EDGE_MODE_LABELS: { value: EdgeVisibilityMode; labelKey: I18nKey }[] = [
+  { value: 'all', labelKey: 'layers.edgeAll' },
+  { value: 'internal', labelKey: 'layers.edgeInternal' },
+  { value: 'cross_layer', labelKey: 'layers.edgeCross' },
+  { value: 'selected_types', labelKey: 'layers.edgeSelectedTypes' },
+  { value: 'selected_components', labelKey: 'layers.edgeSelectedComponents' },
+  { value: 'none', labelKey: 'layers.edgeNone' },
 ];
 
 export function LayerPanel({
@@ -101,6 +102,7 @@ export function LayerPanel({
   onCloneBuiltinLayer,
   onClose,
 }: LayerPanelProps) {
+  const { locale, t } = useI18n();
   const view = useWorkspaceStore((s) => s.view);
   const [expandedLayerKey, setExpandedLayerKey] = useState<string | null>(null);
   const [showExplain, setShowExplain] = useState(false);
@@ -130,14 +132,14 @@ export function LayerPanel({
   return (
     <aside
       className="layer-panel"
-      aria-label="Panel warstw infrastruktury"
+      aria-label={t('layers.title')}
       data-testid="layer-panel"
     >
       <div className="layer-panel-header">
         <div className="layer-panel-title">
           <Layers size={14} />
-          <strong>Warstwy infrastruktury</strong>
-          <span className="layer-panel-badge">{layers.length} wbud.</span>
+          <strong>{t('layers.title')}</strong>
+          <span className="layer-panel-badge">{layers.length} {t('layers.builtinCount')}</span>
         </div>
         <div className="layer-panel-header-actions">
           <button
@@ -146,51 +148,51 @@ export function LayerPanel({
             onClick={() =>
               workspaceStore.setUiMode(view.uiMode === 'advanced' ? 'basic' : 'advanced')
             }
-            title="Przelacz tryb Podstawowy / Zaawansowany panelu warstw"
+            title={t('layers.modeToggleTooltip')}
           >
-            <SlidersHorizontal size={11} /> {view.uiMode === 'advanced' ? 'Zaaw.' : 'Podst.'}
+            <SlidersHorizontal size={11} /> {view.uiMode === 'advanced' ? t('layers.modeAdvancedShort') : t('layers.modeBasicShort')}
           </button>
           <button
             type="button"
             className="icon-btn"
             onClick={() => workspaceStore.resetLayerView()}
-            title="Resetuj widocznosc, filtry i przezroczystosc warstw"
+            title={t('layers.resetTooltip')}
           >
             <RotateCcw size={12} />
           </button>
-          <button type="button" className="icon-btn" onClick={onClose} title="Zamknij panel warstw">
+          <button type="button" className="icon-btn" onClick={onClose} title={t('layers.closeTooltip')}>
             <X size={13} />
           </button>
         </div>
       </div>
 
       <div className="layer-panel-subnote">
-        Warstwy steruja wylacznie widokiem - nigdy nie modyfikuja modelu domeny ani wynikow symulacji.
+        {t('layers.subnote')}
       </div>
 
       {hasSolo && (
         <div className="layer-banner layer-banner-solo" data-testid="solo-mode-banner">
           <div className="layer-banner-row">
             <span>
-              <Focus size={12} /> <strong>Tryb Solo</strong> ({view.soloLayerKeys.length})
+              <Focus size={12} /> <strong>{t('layers.soloMode')}</strong> ({view.soloLayerKeys.length})
             </span>
             <button
               type="button"
               className="btn-xs btn-primary"
               onClick={() => workspaceStore.clearSolo()}
             >
-              Wyjdz i przywroc stan
+              {t('layers.exitSolo')}
             </button>
           </div>
           <label className="layer-inline-select">
-            <span>Pozostale warstwy:</span>
+            <span>{t('layers.otherLayers')}</span>
             <select
               value={view.soloOthersMode}
               onChange={(e) => workspaceStore.setSoloOthersMode(e.target.value as SoloOthersMode)}
             >
-              <option value="ghost">Przygaszone (Ghost)</option>
-              <option value="hidden">Ukryte (Hidden)</option>
-              <option value="ghost_readonly">Ghost (tylko do odczytu)</option>
+              <option value="ghost">{t('layers.ghost')}</option>
+              <option value="hidden">{t('layers.hidden')}</option>
+              <option value="ghost_readonly">{t('layers.ghostReadonly')}</option>
             </select>
           </label>
         </div>
@@ -199,9 +201,9 @@ export function LayerPanel({
       {hasTempReveals && (
         <div className="layer-banner layer-banner-reveal" data-testid="temp-reveal-banner">
           <span>
-            Tymczasowo ujawniono:{' '}
+            {t('layers.tempRevealed')}{' '}
             <strong>
-              {view.tempRevealedComponentIds.length} komp. / {view.tempRevealedLayerKeys.length} warstw
+              {view.tempRevealedComponentIds.length} / {view.tempRevealedLayerKeys.length}
             </strong>
           </span>
           <button
@@ -209,7 +211,7 @@ export function LayerPanel({
             className="btn-xs"
             onClick={() => workspaceStore.clearTemporaryReveals()}
           >
-            Wroc do widoku
+            {t('layers.returnToView')}
           </button>
         </div>
       )}
@@ -218,7 +220,7 @@ export function LayerPanel({
         {/* Built-in Layers List */}
         <div className="layer-section">
           <div className="layer-section-head">
-            <span>Wbudowane warstwy ({nonEmptyCount} aktywnych)</span>
+            <span>{t('layers.builtinHeading')} ({nonEmptyCount} {t('layers.activeSuffix')})</span>
             {emptyCount > 0 && (
               <label className="layer-checkbox-inline">
                 <input
@@ -226,14 +228,14 @@ export function LayerPanel({
                   checked={view.showEmptyLayers}
                   onChange={(e) => workspaceStore.setShowEmptyLayers(e.target.checked)}
                 />
-                <span>Pokaz puste ({emptyCount})</span>
+                <span>{t('layers.showEmpty')} ({emptyCount})</span>
               </label>
             )}
           </div>
 
           {displayedLayers.length === 0 ? (
             <div className="layer-empty-hint">
-              Brak komponentow na canvasie. Dodaj komponent lub zaznacz &quot;Pokaz puste&quot;.
+              {t('layers.emptyHint')}
             </div>
           ) : (
             <ul className="layer-list">
@@ -275,7 +277,7 @@ export function LayerPanel({
                       </span>
 
                       <div className="layer-meta" title={`${layer.name} - ${layer.description}`}>
-                        <span className="layer-name">{layer.name_pl}</span>
+                        <span className="layer-name">{locale === 'pl' ? layer.name_pl : layer.name}</span>
                         <span className="layer-count">{count}</span>
                       </div>
 
@@ -355,19 +357,19 @@ export function LayerPanel({
                         <p className="layer-desc">{layer.description}</p>
                         {view.uiMode === 'basic' ? (
                           <div className="layer-basic-disclosure-hint" data-testid="layer-basic-disclosure-hint">
-                            <span>Suwaki przezroczystosci, blokady i klonowanie sa dostepne w trybie Zaawansowanym.</span>
+                            <span>{t('layers.basicHint')}</span>
                             <button
                               type="button"
                               className="btn-xs"
                               onClick={() => workspaceStore.setUiMode('advanced')}
                             >
-                              Przelacz na Zaawansowany
+                              {t('layers.switchAdvanced')}
                             </button>
                           </div>
                         ) : (
                           <>
                             <div className="layer-detail-control">
-                              <span>Przezroczystosc warstwy ({Math.round((customOpacity ?? 1) * 100)}%)</span>
+                              <span>{t('layers.opacity')} ({Math.round((customOpacity ?? 1) * 100)}%)</span>
                               <input
                                 type="range"
                                 min={0.1}
@@ -390,7 +392,7 @@ export function LayerPanel({
                                   workspaceStore.setLayerStrictExclude(layer.key, e.target.checked)
                                 }
                               />
-                              <span>Scisle wykluczenie (Hidden wygrywa z innymi warstwami)</span>
+                              <span>{t('layers.strictExclude')}</span>
                             </label>
 
                             <div className="layer-lock-grid">
@@ -435,7 +437,7 @@ export function LayerPanel({
                                 title="Wbudowane warstwy sa tylko do odczytu - skopiuj jako wlasny szablon"
                               >
                                 <Copy size={11} />{' '}
-                                {cloningKey === layer.key ? 'Kopiowanie...' : 'Kopiuj jako wlasny szablon'}
+                                {cloningKey === layer.key ? t('layers.cloning') : t('layers.cloneBtn')}
                               </button>
                             )}
                           </>
@@ -466,7 +468,7 @@ export function LayerPanel({
           >
             {EDGE_MODE_LABELS.map((item) => (
               <option key={item.value} value={item.value}>
-                {item.label}
+                {t(item.labelKey)}
               </option>
             ))}
           </select>
