@@ -137,18 +137,44 @@ function matchesMasterFilter(
   return { ok: true };
 }
 
+// INFRA-183: Cache built-in layer classification by component properties object reference + type/registry version
+const _builtinAssignmentCache = new WeakMap<
+  object,
+  { key: string; assigned: ReturnType<typeof resolveComponentBuiltinLayers> }
+>();
+
+function resolveComponentBuiltinLayersCached(
+  comp: ComponentNode,
+  compType: ComponentTypeDef | undefined,
+  registry: BuiltinLayersRegistryResponse | null | undefined
+): ReturnType<typeof resolveComponentBuiltinLayers> {
+  const propsObj = comp.properties;
+  const regVersion = registry ? `${registry.version}:${registry.layers.length}` : 'fallback';
+  const cacheKey = `${comp.type_key}|${compType?.category ?? ''}|${regVersion}`;
+  if (propsObj && typeof propsObj === 'object') {
+    const cached = _builtinAssignmentCache.get(propsObj);
+    if (cached && cached.key === cacheKey) {
+      return cached.assigned;
+    }
+    const assigned = resolveComponentBuiltinLayers(
+      comp.type_key,
+      compType?.category,
+      propsObj,
+      registry
+    );
+    _builtinAssignmentCache.set(propsObj, { key: cacheKey, assigned });
+    return assigned;
+  }
+  return resolveComponentBuiltinLayers(comp.type_key, compType?.category, comp.properties, registry);
+}
+
 export function resolveComponentVisibility(
   comp: ComponentNode,
   compType: ComponentTypeDef | undefined,
   input: VisibilityEngineInput,
   extraLayerMemberships: CustomLayerMembershipInput[] = []
 ): ResolvedComponentVisibility {
-  const assigned = resolveComponentBuiltinLayers(
-    comp.type_key,
-    compType?.category,
-    comp.properties,
-    input.registry
-  );
+  const assigned = resolveComponentBuiltinLayersCached(comp, compType, input.registry);
 
   // Separate namespace: built-in layers keyed by builtin:<key>, custom layers keyed by custom:<layer_id>
   const byRef = new Map<

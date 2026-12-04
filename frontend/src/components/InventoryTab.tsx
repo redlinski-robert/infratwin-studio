@@ -4,6 +4,7 @@ import type { ComponentNode, ComponentTypeDef, InfraModel } from '../types/infra
 import { isInternalComponent } from '../utils/hierarchy';
 import { getInventoryImportSource, resolveInventoryImportScope, type InventoryImportScope } from '../utils/inventoryImport';
 import { ProxmoxObservations } from './ProxmoxObservations';
+import { VirtualList } from './VirtualList';
 
 interface InventoryTabProps {
   model: InfraModel;
@@ -144,6 +145,36 @@ export function InventoryTab({
           </div>
           {matches.length === 0 ? (
             <div className="empty-card">Brak zasobów pasujących do filtrów.</div>
+          ) : matches.length > 100 ? (
+            <div className="inventory-table-wrap inventory-virtual-wrap">
+              <div className="inventory-virtual-header" role="row">
+                <span>Nazwa</span>
+                <span>Typ</span>
+                <span>Nadrzędny</span>
+                <span>Adres hosta</span>
+                <span>Źródło</span>
+              </div>
+              <VirtualList
+                items={matches}
+                rowHeight={38}
+                maxHeight={560}
+                ariaLabel="Wirtualizowana lista zasobów inwentarza"
+                getKey={(item) => item.node.id}
+                renderRow={({ node, type, parent, source, address }) => (
+                  <div className="inventory-virtual-row" role="row">
+                    <span>
+                      <button type="button" className="link-btn" onClick={() => onInspect(node.id)}>
+                        {node.name}
+                      </button>
+                    </span>
+                    <span>{type}</span>
+                    <span>{parent || '-'}</span>
+                    <span>{address || '-'}</span>
+                    <span>{source}</span>
+                  </div>
+                )}
+              />
+            </div>
           ) : (
             <div className="inventory-table-wrap">
               <table className="inventory-table">
@@ -164,7 +195,7 @@ export function InventoryTab({
               </table>
             </div>
           )}
-          {totalPages > 1 && (
+          {matches.length <= 100 && totalPages > 1 && (
             <div className="inventory-pagination">
               <button type="button" className="btn-xs" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Poprzednia</button>
               <span>Strona {currentPage + 1} z {totalPages}</span>

@@ -11,14 +11,19 @@
 import { useSyncExternalStore } from 'react';
 import type {
   AnalysisReport,
+  AppLocale,
   AttackSimulationResult,
   BuiltinLayersRegistryResponse,
   BuiltinOverlaysRegistryResponse,
   BuiltinPresetDef,
   BuiltinPresetsRegistryResponse,
+  BuiltinWorkspacesRegistryResponse,
+  ColorblindPalette,
   CustomLayerMembershipInput,
   EdgeVisibilityMode,
+  ExplorerPerspective,
   FailureSimulationResult,
+  FocusScopeEntry,
   ImpactResult,
   InfraModel,
   LayerLockState,
@@ -31,7 +36,9 @@ import type {
   SimulationDimension,
   SimulationVisualizationOutput,
   SoloOthersMode,
+  ThemeMode,
   ThreatAssessmentDetail,
+  UiDensity,
 } from '../types/infratwin';
 import type { VisibilityMasterFilter } from '../utils/visibilityEngine';
 import type { TimelinePlaybackSpeed } from '../utils/simulationTimeline';
@@ -132,6 +139,24 @@ export interface WorkspaceViewState {
   activeOverlayIds: string[];
   camera: { x: number; y: number; zoom: number };
   uiMode: 'basic' | 'advanced';
+  // INFRA-329: Role-Based Workspaces
+  activeWorkspaceKey: string;
+  builtinWorkspacesRegistry: BuiltinWorkspacesRegistryResponse | null;
+  // INFRA-17: Focus / Navigation History / Project Explorer / Analysis Drawer
+  focusScope: FocusScopeEntry | null;
+  navHistory: FocusScopeEntry[];
+  explorerPerspective: ExplorerPerspective;
+  leftSidebarMode: 'catalog' | 'explorer';
+  analysisDrawerOpen: boolean;
+  // INFRA-182 & INFRA-391: Theme, Colorblind Palette, Locale & Density
+  theme: ThemeMode;
+  colorblindPalette: ColorblindPalette;
+  locale: AppLocale;
+  density: UiDensity;
+  showMiniMap: boolean;
+  resourceProfile: 'eco' | 'balanced' | 'performance' | 'custom';
+  performanceProfilerEnabled: boolean;
+  displayCurrency: 'PLN' | 'EUR' | 'USD' | 'GBP';
 }
 
 export interface WorkspaceStoreState {
@@ -198,20 +223,48 @@ export function computeDomainSignature(model: InfraModel): string {
   return JSON.stringify({ comps, rels });
 }
 
+// INFRA-239 / INFRA-183: WeakMap caches avoid O(N) JSON.stringify on custom_ports during 60fps drag ticks
+const _customPortsHashCache = new WeakMap<object, string>();
+const _visualTopologyModelCache = new WeakMap<
+  InfraModel,
+  { twinId: string; domainSignature: string; result: string }
+>();
+
+function hashCustomPortsValue(value: unknown): string {
+  if (value !== null && typeof value === 'object') {
+    const cached = _customPortsHashCache.get(value as object);
+    if (cached !== undefined) return cached;
+    const hashed = simpleHash(JSON.stringify(value));
+    _customPortsHashCache.set(value as object, hashed);
+    return hashed;
+  }
+  return simpleHash(String(value));
+}
+
 /**
- * INFRA-200: Topology + visual-port/handle signature that ignores ONLY `layout.x / layout.y`.
+ * INFRA-200 / INFRA-239: Topology + visual-port/handle signature that ignores ONLY `layout.x / layout.y`.
  * Allows GraphCanvas to skip heavy graph/visibility recomputations during 60fps drag ticks
  * while immediately refreshing when twinId, domain fields, custom_ports, or edge handles change.
+ * WeakMap memoization ensures zero `JSON.stringify` work on unchanged `custom_ports` across 5k-10k nodes.
  */
 export function computeVisualTopologySignature(
   twinId: string,
   domainSignature: string,
   model: InfraModel
 ): string {
+  const cachedModel = _visualTopologyModelCache.get(model);
+  if (
+    cachedModel &&
+    cachedModel.twinId === twinId &&
+    cachedModel.domainSignature === domainSignature
+  ) {
+    return cachedModel.result;
+  }
+
   const customPortsParts: string[] = [];
   for (const c of model.components) {
     if (c.properties && 'custom_ports' in c.properties && c.properties.custom_ports !== undefined) {
-      customPortsParts.push(`${c.id}:${JSON.stringify(c.properties.custom_ports)}`);
+      customPortsParts.push(`${c.id}:${hashCustomPortsValue(c.properties.custom_ports)}`);
     }
   }
   if (customPortsParts.length > 1) customPortsParts.sort();
@@ -226,7 +279,9 @@ export function computeVisualTopologySignature(
   }
   if (handleParts.length > 1) handleParts.sort();
 
-  return `${twinId}::${model.components.length}:${model.relationships.length}::${simpleHash(domainSignature)}::p=${simpleHash(customPortsParts.join(';'))}::h=${simpleHash(handleParts.join(';'))}`;
+  const result = `${twinId}::${model.components.length}:${model.relationships.length}::${simpleHash(domainSignature)}::p=${simpleHash(customPortsParts.join(';'))}::h=${simpleHash(handleParts.join(';'))}`;
+  _visualTopologyModelCache.set(model, { twinId, domainSignature, result });
+  return result;
 }
 
 export function buildSimulationCacheKey(twinId: string, revision: number, domainSignature: string): string {
@@ -312,6 +367,21 @@ function initialViewState(): WorkspaceViewState {
     activeOverlayIds: [],
     camera: { x: 0, y: 0, zoom: 1 },
     uiMode: 'basic',
+    activeWorkspaceKey: 'general',
+    builtinWorkspacesRegistry: null,
+    focusScope: null,
+    navHistory: [],
+    explorerPerspective: 'infrastructure',
+    leftSidebarMode: 'catalog',
+    analysisDrawerOpen: false,
+    theme: 'dark',
+    colorblindPalette: 'default',
+    locale: 'pl',
+    density: 'comfortable',
+    showMiniMap: true,
+    resourceProfile: 'balanced',
+    performanceProfilerEnabled: false,
+    displayCurrency: 'PLN',
   };
 }
 
@@ -847,24 +917,50 @@ class WorkspaceStore {
     const keepRegistry = this.state.view.builtinLayersRegistry;
     const keepOverlayRegistry = this.state.view.builtinOverlaysRegistry;
     const keepPresetRegistry = this.state.view.builtinPresetsRegistry;
+    const keepWorkspacesRegistry = this.state.view.builtinWorkspacesRegistry;
+    const keepWorkspaceKey = this.state.view.activeWorkspaceKey;
     const keepOpen = this.state.view.layerPanelOpen;
     const keepOverlayOpen = this.state.view.overlayPanelOpen;
     const keepOverlayKey = this.state.view.activeOverlayKey;
     const keepOverlayIds = this.state.view.activeOverlayIds;
     const keepReducedMotion = this.state.view.overlayReducedMotion;
     const keepUiMode = this.state.view.uiMode;
+    const keepTheme = this.state.view.theme;
+    const keepPalette = this.state.view.colorblindPalette;
+    const keepLocale = this.state.view.locale;
+    const keepDensity = this.state.view.density;
+    const keepMiniMap = this.state.view.showMiniMap;
+    const keepResourceProfile = this.state.view.resourceProfile;
+    const keepProfiler = this.state.view.performanceProfilerEnabled;
+    const keepCurrency = this.state.view.displayCurrency;
+    const keepSidebarMode = this.state.view.leftSidebarMode;
+    const keepPerspective = this.state.view.explorerPerspective;
+    const keepDrawer = this.state.view.analysisDrawerOpen;
     const keepCustom = this.state.view.customMembershipsByUid;
     this.patchView({
       ...initialViewState(),
       builtinLayersRegistry: keepRegistry,
       builtinOverlaysRegistry: keepOverlayRegistry,
       builtinPresetsRegistry: keepPresetRegistry,
+      builtinWorkspacesRegistry: keepWorkspacesRegistry,
+      activeWorkspaceKey: keepWorkspaceKey,
       layerPanelOpen: keepOpen,
       overlayPanelOpen: keepOverlayOpen,
       activeOverlayKey: keepOverlayKey,
       activeOverlayIds: keepOverlayIds,
       overlayReducedMotion: keepReducedMotion,
       uiMode: keepUiMode,
+      theme: keepTheme,
+      colorblindPalette: keepPalette,
+      locale: keepLocale,
+      density: keepDensity,
+      showMiniMap: keepMiniMap,
+      resourceProfile: keepResourceProfile,
+      performanceProfilerEnabled: keepProfiler,
+      displayCurrency: keepCurrency,
+      leftSidebarMode: keepSidebarMode,
+      explorerPerspective: keepPerspective,
+      analysisDrawerOpen: keepDrawer,
       customMembershipsByUid: keepCustom,
     });
   }
@@ -1188,6 +1284,96 @@ class WorkspaceStore {
 
   setUiMode(mode: 'basic' | 'advanced'): void {
     this.patchView({ uiMode: mode });
+  }
+
+  setBuiltinWorkspacesRegistry(registry: BuiltinWorkspacesRegistryResponse): void {
+    this.patchView({ builtinWorkspacesRegistry: registry });
+  }
+
+  setActiveWorkspaceKey(workspaceKey: string): void {
+    this.patchView({ activeWorkspaceKey: workspaceKey });
+  }
+
+  setTheme(theme: ThemeMode): void {
+    this.patchView({ theme });
+  }
+
+  setColorblindPalette(colorblindPalette: ColorblindPalette): void {
+    this.patchView({ colorblindPalette });
+  }
+
+  setLocale(locale: AppLocale): void {
+    try {
+      localStorage.setItem('infratwin_locale', locale);
+    } catch {
+      // ignore storage errors
+    }
+    this.patchView({ locale });
+  }
+
+  setDensity(density: UiDensity): void {
+    this.patchView({ density });
+  }
+
+  setShowMiniMap(showMiniMap: boolean): void {
+    this.patchView({ showMiniMap });
+  }
+
+  setResourceProfile(resourceProfile: 'eco' | 'balanced' | 'performance' | 'custom'): void {
+    this.patchView({ resourceProfile });
+  }
+
+  setPerformanceProfilerEnabled(performanceProfilerEnabled: boolean): void {
+    this.patchView({ performanceProfilerEnabled });
+  }
+
+  setDisplayCurrency(displayCurrency: 'PLN' | 'EUR' | 'USD' | 'GBP'): void {
+    this.patchView({ displayCurrency });
+  }
+
+  setExplorerPerspective(explorerPerspective: ExplorerPerspective): void {
+    this.patchView({ explorerPerspective });
+  }
+
+  setLeftSidebarMode(leftSidebarMode: 'catalog' | 'explorer'): void {
+    this.patchView({ leftSidebarMode });
+  }
+
+  setAnalysisDrawerOpen(analysisDrawerOpen: boolean): void {
+    this.patchView({ analysisDrawerOpen });
+  }
+
+  pushFocusScope(entry: FocusScopeEntry): void {
+    const prev = this.state.view.focusScope;
+    const nextHistory = prev
+      ? [...this.state.view.navHistory.slice(-19), prev]
+      : [...this.state.view.navHistory];
+    this.patchView({
+      focusScope: entry,
+      navHistory: nextHistory,
+    });
+  }
+
+  popFocusScope(): FocusScopeEntry | null {
+    const hist = this.state.view.navHistory;
+    if (hist.length === 0) {
+      this.patchView({ focusScope: null, neighborhoodHighlight: null });
+      return null;
+    }
+    const previous = hist[hist.length - 1];
+    this.patchView({
+      focusScope: previous,
+      navHistory: hist.slice(0, -1),
+    });
+    return previous;
+  }
+
+  clearFocusScope(): void {
+    this.patchView({
+      focusScope: null,
+      navHistory: [],
+      neighborhoodHighlight: null,
+    });
   }
 
   putSimulationCache(

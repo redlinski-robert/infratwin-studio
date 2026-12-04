@@ -165,6 +165,17 @@ export function adaptAttackResultToContract(
   const disrupted = new Set(ov.disrupted_ids ?? []);
   const attackEdges = new Set(ov.attack_edge_ids ?? []);
   const blockedEdges = new Set(ov.blocked_edge_ids ?? []);
+  // INFRA-369: Ensure targets of strictly blocked edges are marked mitigated so timeline reconciliation
+  // never overwrites a blocked edge step back to `unaffected` / `secure`.
+  const blockedEdgeVictims = new Set<string>();
+  for (const rel of model.relationships) {
+    if (blockedEdges.has(rel.id) && !attackEdges.has(rel.id)) {
+      const srcAtt = breachedEntries.has(rel.source) || compromised.has(rel.source);
+      const tgtAtt = breachedEntries.has(rel.target) || compromised.has(rel.target);
+      const victimId = srcAtt && !tgtAtt ? rel.target : tgtAtt && !srcAtt ? rel.source : rel.target;
+      blockedEdgeVictims.add(victimId);
+    }
+  }
   const backupSources = new Set(
     model.relationships.filter((r) => r.type_key === 'BACKED_UP_BY').map((r) => r.source)
   );
@@ -179,7 +190,7 @@ export function adaptAttackResultToContract(
     const isComp = compromised.has(c.id);
     const isData = breachedData.has(c.id);
     const isDisrupted = disrupted.has(c.id);
-    const isMit = defended.has(c.id) || blockedEntries.has(c.id);
+    const isMit = defended.has(c.id) || blockedEntries.has(c.id) || blockedEdgeVictims.has(c.id);
     const recov = recoverabilityForProps(c.properties, backupSources.has(c.id));
     const unknownData =
       c.properties?.rto_target_minutes == null && c.properties?.backup_enabled == null

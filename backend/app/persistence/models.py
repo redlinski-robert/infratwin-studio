@@ -1389,6 +1389,48 @@ class SimulationExecution(Base):
     )
 
 
+class UserWorkspacePreference(Base):
+    """INFRA-329 (WS-04): Ergonomic Role-Based Workspace preferences strictly decoupled from RBAC."""
+
+    __tablename__ = "user_workspace_preferences"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(String(80), index=True)
+    preferred_professional_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    global_workspace_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    restore_last_workspace: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_used_workspace_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    project_overrides_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_user_workspace_pref_user"),
+    )
+
+
+class AppSettingEntry(Base):
+    """INFRA-390 (SETTINGS-ARCH-01): Unified 7-scope central settings store."""
+
+    __tablename__ = "app_settings_entries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    scope: Mapped[str] = mapped_column(String(24), index=True)
+    scope_id: Mapped[str] = mapped_column(String(120), default="global", index=True)
+    setting_key: Mapped[str] = mapped_column(String(120), index=True)
+    value_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    updated_by: Mapped[str] = mapped_column(String(80), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("scope", "scope_id", "setting_key", name="uq_app_settings_scope_key"),
+        CheckConstraint(
+            "scope IN ('system', 'installation', 'user', 'workspace', 'project', 'simulation', 'snapshot')",
+            name="ck_app_settings_scope",
+        ),
+        Index("ix_app_settings_scope_lookup", "scope", "scope_id"),
+    )
+
+
 from app.persistence.semantic_models import (  # noqa: E402, F401
     InfrastructureObservation,
     MisconfigurationInstance,

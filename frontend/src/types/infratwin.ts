@@ -2738,3 +2738,141 @@ export interface SimulationVisualizeResponse {
   off_view_impact: OffViewImpactSummary;
   raw_result: AttackSimulationResult | FailureSimulationResult | null;
 }
+
+// INFRA-329: Role-Based Workspaces (WS-01..05)
+export interface WorkspaceConceptDef {
+  key: string;
+  label: string;
+  label_pl: string;
+  description: string;
+}
+
+export interface BuiltinWorkspaceDef {
+  key: string;
+  name: string;
+  name_pl: string;
+  professional_role: string;
+  professional_role_pl: string;
+  description: string;
+  description_pl: string;
+  icon: string;
+  color: string;
+  order: number;
+  version: number;
+  default_preset_key: string;
+  default_overlay_key: string | null;
+  default_tab: WorkspaceTab;
+  primary_tabs: WorkspaceTab[];
+  default_panels: {
+    explorer: boolean;
+    catalog: boolean;
+    properties: boolean;
+    layers: boolean;
+    overlays: boolean;
+    analysis_drawer: boolean;
+  };
+  quick_actions: string[];
+  kpi_metrics: string[];
+  reports: string[];
+  population_impact_section: boolean;
+}
+
+export interface BuiltinWorkspacesRegistryResponse {
+  version: number;
+  schema_version: string;
+  concepts: WorkspaceConceptDef[];
+  workspaces: BuiltinWorkspaceDef[];
+  rbac_separation_note: string;
+}
+
+export interface ResolvedWorkspaceInfo {
+  workspace_key: string;
+  resolved_by_step: 1 | 2 | 3 | 4 | 5 | 6;
+  resolved_by_reason:
+    | 'project_explicit'
+    | 'last_used'
+    | 'user_global'
+    | 'professional_role'
+    | 'org_default'
+    | 'general_fallback';
+  workspace: BuiltinWorkspaceDef | null;
+  rbac_separation_note: string;
+}
+
+export interface WorkspacePreferencesResponse {
+  user_id: string;
+  access_role: string;
+  preferred_professional_role: string | null;
+  global_workspace_key: string | null;
+  restore_last_workspace: boolean;
+  last_used_workspace_key: string | null;
+  project_overrides: Record<string, string>;
+  org_default_workspace_key: string | null;
+  resolved: ResolvedWorkspaceInfo;
+  rbac_separation_note: string;
+}
+
+// INFRA-182 / INFRA-391: Theme, Palette, Locale & Explorer Perspectives
+export type ThemeMode = 'dark' | 'light' | 'high_contrast';
+export type ColorblindPalette = 'default' | 'okabe_ito' | 'high_contrast';
+export type AppLocale = 'pl' | 'en';
+export type UiDensity = 'comfortable' | 'compact';
+export type ExplorerPerspective =
+  | 'infrastructure'
+  | 'types'
+  | 'layers'
+  | 'locations_zones'
+  | 'systems_apps';
+
+export interface FocusScopeEntry {
+  kind: 'full_project' | 'component' | 'dependencies' | 'dependents' | 'isolate';
+  componentId?: string;
+  label: string;
+  includedIds?: string[];
+  contextualIds?: string[];
+}
+
+// INFRA-390: Central 7-Scope Settings Architecture
+export type SettingScope =
+  | 'system'
+  | 'installation'
+  | 'user'
+  | 'workspace'
+  | 'project'
+  | 'simulation'
+  | 'snapshot';
+
+export interface EffectiveSettingItem {
+  key: string;
+  section: string;
+  label: string;
+  label_pl: string;
+  description: string;
+  description_pl: string;
+  value_type: 'enum' | 'bool' | 'int' | 'string';
+  allowed_values: string[];
+  min_value: number | null;
+  max_value: number | null;
+  default_value: unknown;
+  effective_value: unknown;
+  effective_scope: SettingScope | 'default';
+  effective_scope_id: string;
+  editable_scopes: SettingScope[];
+  locked_system: boolean;
+  requires_restart: boolean;
+  requires_internet: boolean;
+  advanced_only: boolean;
+  overrides: Record<string, unknown>;
+}
+
+export interface EffectiveSettingsResponse {
+  scopes: SettingScope[];
+  context: {
+    user_id: string;
+    workspace_key: string | null;
+    project_id: string | null;
+    simulation_id: string | null;
+    snapshot_id: string | null;
+  };
+  items: EffectiveSettingItem[];
+}

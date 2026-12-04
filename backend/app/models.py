@@ -1,5 +1,6 @@
 """Compatibility re-exports for persistence.models (used by Alembic and tests)."""
 from app.persistence.models import (
+    AppSettingEntry,
     Application,
     AuditCheckpoint,
     AuditLog,
@@ -34,12 +35,14 @@ from app.persistence.models import (
     User,
     UserSession,
     UserViewPreference,
+    UserWorkspacePreference,
     ViewDefinition,
     ViewLayout,
     VulnerabilityInstance,
 )
 
 __all__ = [
+    "AppSettingEntry",
     "Application",
     "AuditCheckpoint",
     "AuditLog",
@@ -74,6 +77,7 @@ __all__ = [
     "User",
     "UserSession",
     "UserViewPreference",
+    "UserWorkspacePreference",
     "ViewDefinition",
     "ViewLayout",
     "VulnerabilityInstance",

@@ -1,0 +1,292 @@
+/**
+ * INFRA-17 (UI-01): Multi-Perspective Project Explorer.
+ * Projects the single authoritative InfraModel (same component IDs, zero duplication)
+ * across 5 perspectives: Infrastructure hierarchy, Component Types, Built-in Layers,
+ * Locations / Security Zones, and Systems / Applications.
+ */
+import { useMemo, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
+  Filter,
+  FolderTree,
+  Search,
+} from 'lucide-react';
+import type {
+  ComponentNode,
+  ComponentTypeDef,
+  ExplorerPerspective,
+  InfraModel,
+  Selection,
+} from '../types/infratwin';
+import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
+import { resolveComponentBuiltinLayers } from '../utils/builtinLayers';
+import { useI18n } from '../i18n';
+
+export interface ProjectExplorerProps {
+  model: InfraModel;
+  types: ComponentTypeDef[];
+  selection: Selection;
+  highlightedNodeId?: string | null;
+  onSelectNode: (nodeId: string) => void;
+  onFocusNode: (nodeId: string) => void;
+  onIsolateNode: (nodeId: string) => void;
+  onShowDependencies: (nodeId: string) => void;
+  onShowDependents: (nodeId: string) => void;
+  onOpenBlueprint?: (nodeId: string) => void;
+}
+
+interface ExplorerGroup {
+  key: string;
+  label: string;
+  items: ComponentNode[];
+}
+
+const PERSPECTIVES: ExplorerPerspective[] = [
+  'infrastructure',
+  'types',
+  'layers',
+  'locations_zones',
+  'systems_apps',
+];
+
+function extractStringProp(node: ComponentNode, keys: string[]): string | null {
+  for (const k of keys) {
+    const v = node.properties?.[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return null;
+}
+
+export function ProjectExplorer({
+  model,
+  types,
+  selection,
+  highlightedNodeId,
+  onSelectNode,
+  onFocusNode,
+  onIsolateNode,
+  onShowDependencies,
+  onShowDependents,
+  onOpenBlueprint,
+}: ProjectExplorerProps) {
+  const { locale, t } = useI18n();
+  const perspective = useWorkspaceStore((s) => s.view.explorerPerspective);
+  const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
+  const [search, setSearch] = useState('');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const typeMap = useMemo(
+    () => new Map(types.map((tp) => [`${tp.key}@${tp.version}`, tp])),
+    [types]
+  );
+  const nodesById = useMemo(
+    () => new Map(model.components.map((c) => [c.id, c])),
+    [model.components]
+  );
+
+  const filteredComponents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? model.components.filter((c) => {
+          const tp = typeMap.get(`${c.type_key}@${c.type_version}`);
+          return (
+            c.name.toLowerCase().includes(q) ||
+            c.id.toLowerCase().includes(q) ||
+            c.type_key.toLowerCase().includes(q) ||
+            (tp?.label ?? '').toLowerCase().includes(q)
+          );
+        })
+      : model.components;
+    return [...list].sort((a, b) => a.name.localeCompare(b.name));
+  }, [model.components, search, typeMap]);
+
+  const groups: ExplorerGroup[] = useMemo(() => {
+    const bucket = new Map<string, { label: string; items: ComponentNode[] }>();
+    const pushTo = (key: string, label: string, node: ComponentNode) => {
+      const existing = bucket.get(key);
+      if (existing) existing.items.push(node);
+      else bucket.set(key, { label, items: [node] });
+    };
+
+    for (const c of filteredComponents) {
+      const tp = typeMap.get(`${c.type_key}@${c.type_version}`);
+      if (perspective === 'infrastructure') {
+        const parent = c.parent_id ? nodesById.get(c.parent_id) : null;
+        if (parent) {
+          pushTo(`parent:${parent.id}`, `${parent.name} (${parent.type_key})`, c);
+        } else {
+          const role = tp?.resource_role === 'provider' ? 'providers' : 'workloads';
+          pushTo(
+            role,
+            role === 'providers'
+              ? locale === 'pl'
+                ? 'Hosty i dostawcy zasobów'
+                : 'Hosts & Resource Providers'
+              : locale === 'pl'
+                ? 'Usługi i komponenty główne'
+                : 'Root Services & Workloads',
+            c
+          );
+        }
+      } else if (perspective === 'types') {
+        const cat = tp?.category || 'Custom';
+        pushTo(`cat:${cat}`, cat, c);
+      } else if (perspective === 'layers') {
+        const assigned = resolveComponentBuiltinLayers(c.type_key, tp?.category, c.properties, layersRegistry);
+        const primary =
+          assigned.find((a) => a.role === 'primary')?.layer_key ??
+          assigned[0]?.layer_key ??
+          'applications_services';
+        pushTo(`layer:${primary}`, primary, c);
+      } else if (perspective === 'locations_zones') {
+        const zone =
+          extractStringProp(c, ['security_zone', 'network_zone', 'location', 'region', 'datacenter', 'zone']) ||
+          (locale === 'pl' ? 'Bez przypisanej strefy' : 'Unassigned Zone');
+        pushTo(`zone:${zone}`, zone, c);
+      } else {
+        const sys =
+          extractStringProp(c, ['system', 'application', 'resource_group', 'deployment', 'environment', 'owner_team']) ||
+          (locale === 'pl' ? 'Wspólna infrastruktura' : 'Shared Infrastructure');
+        pushTo(`sys:${sys}`, sys, c);
+      }
+    }
+
+    return [...bucket.entries()]
+      .map(([key, v]) => ({ key, label: v.label, items: v.items }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, locale]);
+
+  const toggleGroup = (key: string) => {
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  return (
+    <aside className="project-explorer" aria-label={t('explorer.title')} data-testid="project-explorer">
+      <div className="explorer-head">
+        <div className="explorer-title-row">
+          <FolderTree size={14} aria-hidden="true" />
+          <strong>{t('explorer.title')}</strong>
+          <span className="explorer-count">{model.components.length}</span>
+        </div>
+
+        <label className="explorer-perspective-row">
+          <span className="sr-only">{t('explorer.perspective')}</span>
+          <select
+            aria-label={t('explorer.perspective')}
+            value={perspective}
+            data-testid="explorer-perspective-select"
+            onChange={(e) => workspaceStore.setExplorerPerspective(e.target.value as ExplorerPerspective)}
+          >
+            {PERSPECTIVES.map((p) => (
+              <option key={p} value={p}>
+                {t(`explorer.perspective.${p}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="explorer-search">
+          <Search size={13} aria-hidden="true" />
+          <input
+            type="search"
+            value={search}
+            aria-label={t('explorer.searchPlaceholder')}
+            placeholder={t('explorer.searchPlaceholder')}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="explorer-tree" role="tree">
+        {groups.length === 0 ? (
+          <div className="explorer-empty">{t('explorer.empty')}</div>
+        ) : (
+          groups.map((grp) => {
+            const isCollapsed = Boolean(collapsed[grp.key]);
+            return (
+              <div key={grp.key} className="explorer-group" role="treeitem" aria-expanded={!isCollapsed}>
+                <button
+                  type="button"
+                  className="explorer-group-btn"
+                  onClick={() => toggleGroup(grp.key)}
+                >
+                  {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  <span className="explorer-group-label">{grp.label}</span>
+                  <span className="explorer-group-count">{grp.items.length}</span>
+                </button>
+                {!isCollapsed && (
+                  <div className="explorer-group-items" role="group">
+                    {grp.items.map((node) => {
+                      const isSel = selection?.kind === 'node' && selection.id === node.id;
+                      const isHi = highlightedNodeId === node.id;
+                      const tp = typeMap.get(`${node.type_key}@${node.type_version}`);
+                      return (
+                        <div
+                          key={node.id}
+                          className={`explorer-node-row${isSel ? ' is-selected' : ''}${isHi ? ' is-highlighted' : ''}`}
+                          data-testid={`explorer-node-${node.id}`}
+                        >
+                          <button
+                            type="button"
+                            className="explorer-node-main"
+                            onClick={() => onSelectNode(node.id)}
+                            onDoubleClick={() => {
+                              if (onOpenBlueprint && tp?.blueprint_domain) onOpenBlueprint(node.id);
+                              else onFocusNode(node.id);
+                            }}
+                            title={`${node.name} (${node.type_key}) · ID: ${node.id}`}
+                          >
+                            <span className="explorer-node-name">{node.name}</span>
+                            <small className="explorer-node-type">{tp?.label ?? node.type_key}</small>
+                          </button>
+                          <div className="explorer-node-actions">
+                            <button
+                              type="button"
+                              title={t('explorer.focus')}
+                              aria-label={`${t('explorer.focus')}: ${node.name}`}
+                              onClick={() => onFocusNode(node.id)}
+                            >
+                              <Crosshair size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('explorer.isolate')}
+                              aria-label={`${t('explorer.isolate')}: ${node.name}`}
+                              onClick={() => onIsolateNode(node.id)}
+                            >
+                              <Filter size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('explorer.dependencies')}
+                              aria-label={`${t('explorer.dependencies')}: ${node.name}`}
+                              onClick={() => onShowDependencies(node.id)}
+                            >
+                              <ArrowUpRight size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('explorer.dependents')}
+                              aria-label={`${t('explorer.dependents')}: ${node.name}`}
+                              onClick={() => onShowDependents(node.id)}
+                            >
+                              <ArrowDownLeft size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </aside>
+  );
+}

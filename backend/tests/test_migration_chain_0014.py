@@ -48,13 +48,13 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_alembic_single_linear_head_0014():
-    """Verify zero colliding revision IDs, single head == 0017, and strict linear chain 0011..0017."""
+    """Verify zero colliding revision IDs, single head == 0018, and strict linear chain 0011..0018."""
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0017"], f"Expected single Alembic head ['0017'], got {heads}"
+    assert heads == ["0018"], f"Expected single Alembic head ['0018'], got {heads}"
 
     revisions = list(script.walk_revisions(base="base", head="heads"))
     rev_ids = [r.revision for r in revisions]
@@ -67,20 +67,24 @@ def test_alembic_single_linear_head_0014():
     assert rev_map["0015"].down_revision == "0014"
     assert rev_map["0016"].down_revision == "0015"
     assert rev_map["0017"].down_revision == "0016"
+    assert rev_map["0018"].down_revision == "0017"
     assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
     assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
     assert "0014_sim_sem" in Path(rev_map["0014"].path).name
     assert "0015_sim_vuln_nullable_cvss" in Path(rev_map["0015"].path).name
     assert "0016_perf_db_indexes" in Path(rev_map["0016"].path).name
     assert "0017_sim_runtime_executions" in Path(rev_map["0017"].path).name
+    assert "0018_ui_workspaces_settings_and_layer_cleanup" in Path(rev_map["0018"].path).name
 
 
 def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
-    """Verify 0014..0017 upgrade cleanly on top of 0013, downgrade cleanly back to 0013, and re-upgrade on SQLite."""
+    """Verify 0014..0018 upgrade cleanly on top of 0013, downgrade cleanly back to 0013, and re-upgrade on SQLite."""
     db_file = tmp_path / "migration_0014_sqlite.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
 
     sim_sem_tables = [
+        "app_settings_entries",
+        "user_workspace_preferences",
         "simulation_executions",
         "misconfiguration_instances",
         "vulnerability_instances",
@@ -139,7 +143,7 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
             assert idx_name in idx_names, f"0016 index {idx_name} missing after upgrade head"
         with engine.connect() as conn:
             ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0017"
+            assert ver == "0018"
     finally:
         engine.dispose()
 

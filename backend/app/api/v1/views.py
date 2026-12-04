@@ -1041,30 +1041,54 @@ def delete_view_layout_endpoint(
     return Response(status_code=204)
 
 
+_EXPORT_AUDIT_DEDUP_SECONDS = 5.0
+_EXPORT_AUDIT_CACHE: dict[tuple[str, str], float] = {}
+
+
+def _should_record_export_audit(actor_id: str, view_id: str) -> bool:
+    import time
+
+    now = time.monotonic()
+    key = (actor_id, view_id)
+    last = _EXPORT_AUDIT_CACHE.get(key)
+    if last is not None and (now - last) < _EXPORT_AUDIT_DEDUP_SECONDS:
+        return False
+    if len(_EXPORT_AUDIT_CACHE) > 2048:
+        cutoff = now - _EXPORT_AUDIT_DEDUP_SECONDS
+        stale = [k for k, ts in _EXPORT_AUDIT_CACHE.items() if ts < cutoff]
+        for k in stale:
+            _EXPORT_AUDIT_CACHE.pop(k, None)
+    _EXPORT_AUDIT_CACHE[key] = now
+    return True
+
+
 @router.get("/projects/{project_id}/views/{view_id}/export")
+@router.post("/projects/{project_id}/views/{view_id}/export")
 def export_view_bundle(
     project_id: str,
     view_id: str,
     db: Session = Depends(get_db),
     actor: Actor = Depends(get_current_actor),
 ):
-    """VIEW-PRESET-16 (INFRA-176): Export a portable, raw-importable ViewImportRequest bundle without internal IDs/owner PII."""
+    """VIEW-PRESET-16 (INFRA-176 / INFRA-369): Export a portable, raw-importable ViewImportRequest bundle
+    without internal IDs/owner PII. Supports both GET and POST and deduplicates rapid repeat audit entries."""
     found(db, Project, project_id)
     require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     bundle = serialize_view_for_export(view)
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="view.export",
-        resource_type="view",
-        resource_id=view.id,
-        project_id=project_id,
-        details={"key": view.key, "scope": view.scope, "view_version": view.view_version},
-    )
-    commit(db)
+    if _should_record_export_audit(actor.id, view.id):
+        record_audit(
+            db,
+            actor_id=actor.id,
+            actor_name=actor.username,
+            actor_role=actor.global_role,
+            action="view.export",
+            resource_type="view",
+            resource_id=view.id,
+            project_id=project_id,
+            details={"key": view.key, "scope": view.scope, "view_version": view.view_version},
+        )
+        commit(db)
     return bundle
 
 

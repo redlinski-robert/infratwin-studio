@@ -16,10 +16,12 @@ from app.api.v1 import (
     models,
     registry,
     security,
+    settings,
     simulations,
     templates,
     views,
     vulnerabilities,
+    workspaces,
 )
 
 api_router = APIRouter()
@@ -29,6 +31,8 @@ api_router.include_router(events.router)
 api_router.include_router(hierarchy.router)
 api_router.include_router(domain_model.router)
 api_router.include_router(views.router)
+api_router.include_router(workspaces.router)
+api_router.include_router(settings.router)
 api_router.include_router(registry.router)
 api_router.include_router(models.router)
 api_router.include_router(analysis.router)

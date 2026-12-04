@@ -513,6 +513,7 @@ app.add_middleware(
     allow_headers=[
         "Content-Type",
         "Authorization",
+        "Accept-Language",
         "X-Requested-With",
         "X-Correlation-Id",
         "X-Operation-Id",

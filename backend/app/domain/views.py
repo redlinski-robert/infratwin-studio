@@ -848,3 +848,45 @@ def upsert_user_view_preference(
     db.add(row)
     db.flush()
     return row
+
+
+def sanitize_legacy_builtin_layer_keys(db: Session) -> list[dict[str, str]]:
+    """INFRA-239: Deterministically rename legacy custom layer_definitions whose key collides with
+    a reserved built-in layer key, preserving layer.id and all layer_memberships intact."""
+    rows = list(
+        db.scalars(
+            select(LayerDefinition)
+            .where(LayerDefinition.is_builtin.is_(False))
+            .order_by(LayerDefinition.project_id, LayerDefinition.created_at, LayerDefinition.id)
+        )
+    )
+    existing_keys_by_project: dict[str, set[str]] = {}
+    for r in rows:
+        existing_keys_by_project.setdefault(r.project_id, set()).add(r.key)
+
+    renamed: list[dict[str, str]] = []
+    now = utcnow()
+    for r in rows:
+        if not is_builtin_layer_key(r.key):
+            continue
+        old_key = r.key
+        used = existing_keys_by_project[r.project_id]
+        base = f"{old_key}_legacy"
+        candidate = base
+        suffix = 2
+        while candidate in used or is_builtin_layer_key(candidate):
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.discard(old_key)
+        used.add(candidate)
+        r.key = candidate
+        r.updated_at = now
+        renamed.append({
+            "layer_id": r.id,
+            "project_id": r.project_id,
+            "old_key": old_key,
+            "new_key": candidate,
+        })
+    if renamed:
+        db.flush()
+    return renamed

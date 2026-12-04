@@ -319,7 +319,10 @@ export function OverlayPanel({
                     </div>
                     <span className={`overlay-avail-pill ${pill.cls}`}>{pill.label}</span>
                   </button>
-                  {projectId && onCloneBuiltinOverlay && ov.availability_status !== 'planned_model' && (
+                  {viewState.uiMode === 'advanced' &&
+                    projectId &&
+                    onCloneBuiltinOverlay &&
+                    ov.availability_status !== 'planned_model' && (
                     <button
                       type="button"
                       className="icon-btn overlay-clone-btn"

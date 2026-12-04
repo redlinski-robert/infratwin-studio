@@ -9,9 +9,15 @@ import {
   GitCompare,
   KeyRound,
   Save,
+  Settings,
+  Sliders,
   Sparkles,
   Upload,
 } from 'lucide-react';
+import type { BuiltinWorkspaceDef } from '../types/infratwin';
+import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
+import { useI18n } from '../i18n';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 interface HeaderBarProps {
   hasTwin: boolean;
@@ -29,6 +35,8 @@ interface HeaderBarProps {
   onExportYaml: () => void;
   onOpenDiff: () => void;
   onOpenAccessModal: () => void;
+  onOpenSettings?: () => void;
+  onSelectWorkspace?: (ws: BuiltinWorkspaceDef, applyLinkedPreset: boolean) => void;
 }
 
 export function HeaderBar({
@@ -47,7 +55,11 @@ export function HeaderBar({
   onExportYaml,
   onOpenDiff,
   onOpenAccessModal,
+  onOpenSettings,
+  onSelectWorkspace,
 }: HeaderBarProps) {
+  const { t } = useI18n();
+  const uiMode = useWorkspaceStore((s) => s.view.uiMode);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -58,8 +70,15 @@ export function HeaderBar({
         setFileMenuOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFileMenuOpen(false);
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [fileMenuOpen]);
 
   const pickMenu = (fn: () => void) => {
@@ -74,30 +93,52 @@ export function HeaderBar({
           Infra<span>Twin</span>
           <small>STUDIO · 0.2</small>
         </div>
+
+        {onSelectWorkspace && (
+          <WorkspaceSwitcher
+            disabled={busy}
+            onSelectWorkspace={onSelectWorkspace}
+          />
+        )}
+
         {hasTwin && (
           <span className={`rev-pill${dirty ? ' is-dirty' : ''}`}>
-            {dirty ? '● Niezapisane' : `✓ Rewizja ${revision}`}
+            {dirty ? t('header.unsaved') : `${t('header.revision')} ${revision}`}
           </span>
         )}
       </div>
 
       <div className="toolbar">
         <button
+          type="button"
+          className={`mode-toggle-pill${uiMode === 'advanced' ? ' is-advanced' : ''}`}
+          onClick={() => workspaceStore.setUiMode(uiMode === 'basic' ? 'advanced' : 'basic')}
+          title={t('header.modeToggleTooltip')}
+          aria-pressed={uiMode === 'advanced'}
+          data-testid="ui-mode-toggle"
+        >
+          <Sliders size={13} aria-hidden="true" />
+          <span>{uiMode === 'basic' ? t('header.modeBasic') : t('header.modeAdvanced')}</span>
+        </button>
+
+        <span className="tool-sep" />
+
+        <button
           className="btn-primary"
           disabled={!hasTwin || busy || !dirty}
           onClick={onSave}
-          title="Zapisz model i odśwież graf zależności (Ctrl+S)"
+          title={t('header.saveTooltip')}
         >
-          <Save size={14} /> Zapisz
+          <Save size={14} /> {t('header.save')}
         </button>
 
         <button
           className={`btn-ai-accent${aiOpen ? ' btn-active' : ''}`}
           disabled={!hasTwin || busy}
           onClick={onToggleAi}
-          title="Otwórz Asystenta AI do dodawania i edycji komponentów językiem naturalnym"
+          title={t('header.aiAssistantTooltip')}
         >
-          <Bot size={14} /> Asystent AI
+          <Bot size={14} /> {t('header.aiAssistant')}
         </button>
 
         <span className="tool-sep" />
@@ -108,27 +149,27 @@ export function HeaderBar({
             className={fileMenuOpen ? 'btn-active' : ''}
             disabled={!hasTwin || busy}
             onClick={() => setFileMenuOpen((v) => !v)}
-            title="Szablony architektur, Import/Eksport IaC, JSON i YAML"
+            title={t('header.fileTooltip')}
           >
-            <FolderOpen size={14} /> Plik <ChevronDown size={12} />
+            <FolderOpen size={14} /> {t('header.file')} <ChevronDown size={12} />
           </button>
           {fileMenuOpen && (
             <div className="header-dropdown-menu" role="menu">
               <button type="button" onClick={() => pickMenu(onOpenTemplates)}>
-                <Sparkles size={13} /> Szablony architektur
+                <Sparkles size={13} /> {t('header.templates')}
               </button>
               <button type="button" onClick={() => pickMenu(onOpenIac)}>
-                <Code2 size={13} /> Import / Eksport IaC (Compose, K8s, Terraform)
+                <Code2 size={13} /> {t('header.iac')}
               </button>
               <div className="header-dropdown-sep" />
               <button type="button" onClick={() => pickMenu(onTriggerImport)}>
-                <Upload size={13} /> Importuj z pliku (JSON / YAML)
+                <Upload size={13} /> {t('header.importFile')}
               </button>
               <button type="button" onClick={() => pickMenu(onExportJson)}>
-                <Download size={13} /> Eksportuj model (JSON)
+                <Download size={13} /> {t('header.exportJson')}
               </button>
               <button type="button" onClick={() => pickMenu(onExportYaml)}>
-                <FileCode2 size={13} /> Eksportuj model (YAML)
+                <FileCode2 size={13} /> {t('header.exportYaml')}
               </button>
             </div>
           )}
@@ -136,13 +177,25 @@ export function HeaderBar({
 
         <span className="tool-sep" />
 
-        <button disabled={!canDiff || busy} onClick={onOpenDiff} title="Porównaj warianty, snapshoty lub całe środowiska (np. DEV vs PROD)">
-          <GitCompare size={14} /> Porównaj
+        <button disabled={!canDiff || busy} onClick={onOpenDiff} title={t('header.compareTooltip')}>
+          <GitCompare size={14} /> {t('header.compare')}
         </button>
 
-        <button disabled={busy} onClick={onOpenAccessModal} title="Magazyn sekretów, Dziennik audytu i tryb dostępu RBAC (SEC-01)">
-          <KeyRound size={14} /> Sekrety i audyt
+        <button disabled={busy} onClick={onOpenAccessModal} title={t('header.secretsAuditTooltip')}>
+          <KeyRound size={14} /> {t('header.secretsAudit')}
         </button>
+
+        {onOpenSettings && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onOpenSettings}
+            title={t('header.settingsTooltip')}
+            data-testid="open-settings-btn"
+          >
+            <Settings size={14} /> {t('header.settings')}
+          </button>
+        )}
       </div>
     </header>
   );

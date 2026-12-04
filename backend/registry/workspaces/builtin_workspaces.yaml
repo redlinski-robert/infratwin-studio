@@ -1,0 +1,434 @@
+version: 1
+schema_version: "1.0"
+concepts:
+  - key: project
+    label: Project
+    label_pl: Projekt
+    description: Top-level authorization and isolation boundary for models, snapshots, views, and settings.
+  - key: infrastructure_model
+    label: Infrastructure Model
+    label_pl: Model infrastruktury
+    description: Single authoritative graph of components and typed relationships (PostgreSQL source of truth).
+  - key: baseline
+    label: Baseline
+    label_pl: Wariant bazowy (Baseline)
+    description: Reference state of a model used for diff and what-if comparisons.
+  - key: variant
+    label: Variant
+    label_pl: Wariant (Twin)
+    description: Independent editable branch of an infrastructure model within a project.
+  - key: snapshot
+    label: Snapshot
+    label_pl: Snapshot
+    description: Immutable point-in-time capture of a model revision and pinned settings/results.
+  - key: scenario
+    label: Scenario
+    label_pl: Scenariusz
+    description: Simulation input configuration evaluated against an immutable model state.
+  - key: view
+    label: View
+    label_pl: Widok (View)
+    description: Presentation configuration (layers, visibility, camera, layout) that never mutates the model.
+  - key: overlay
+    label: Overlay
+    label_pl: Nakladka analityczna (Overlay)
+    description: Visual projection of analytical or simulation metrics onto nodes and edges.
+  - key: workspace
+    label: Workspace
+    label_pl: Przestrzen robocza (Workspace)
+    description: Ergonomic UI layout (panels, primary tabs, quick actions, KPIs) independent of RBAC and model.
+  - key: professional_role
+    label: Professional Role
+    label_pl: Rola zawodowa
+    description: User specialization guiding workspace ergonomics without granting or restricting permissions.
+  - key: access_role
+    label: Access Role (RBAC)
+    label_pl: Rola dostepowa (RBAC)
+    description: Backend-enforced security permission role (admin, architect, devops, security_analyst, auditor, viewer).
+
+workspaces:
+  - key: general
+    name: General
+    name_pl: Ogolny
+    professional_role: General User
+    professional_role_pl: Uzytkownik ogolny
+    description: Balanced workspace for exploring models, topology, inventory, and quick analysis.
+    description_pl: Zrownowazona przestrzen robocza do projektowania topologii, inwentarza i szybkich analiz.
+    icon: layout-grid
+    color: "#38bdf8"
+    order: 1
+    version: 1
+    default_preset_key: infrastructure_overview
+    default_overlay_key: null
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - inventory
+      - security_center
+      - events
+    default_panels:
+      explorer: false
+      catalog: true
+      properties: true
+      layers: false
+      overlays: false
+      analysis_drawer: false
+    quick_actions:
+      - run_analysis
+      - open_templates
+      - open_diff
+    kpi_metrics:
+      - component_count
+      - spof_count
+      - monthly_tco
+    reports:
+      - architecture_summary
+    population_impact_section: false
+
+  - key: infrastructure
+    name: Infrastructure
+    name_pl: Infrastruktura
+    professional_role: System Administrator
+    professional_role_pl: Administrator systemow
+    description: Host topology, resource utilization, inventory discovery, manuals, and event logs.
+    description_pl: Topologia hostow, utylizacja zasobow, inwentarz, discovery, manuale i dzienniki zdarzen.
+    icon: server
+    color: "#0ea5e9"
+    order: 2
+    version: 1
+    default_preset_key: infrastructure_overview
+    default_overlay_key: perf_utilization
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - inventory
+      - failure
+      - events
+      - manuals
+    default_panels:
+      explorer: true
+      catalog: true
+      properties: true
+      layers: true
+      overlays: false
+      analysis_drawer: true
+    quick_actions:
+      - run_analysis
+      - open_graph_explorer
+      - open_iac
+    kpi_metrics:
+      - cpu_utilization
+      - ram_utilization
+      - disk_runway
+      - spof_count
+    reports:
+      - capacity_and_inventory
+    population_impact_section: false
+
+  - key: engineering
+    name: Engineering
+    name_pl: Inzynieria DevOps
+    professional_role: DevOps Engineer
+    professional_role_pl: Inzynier DevOps
+    description: Containers, services, IaC import/export, diffing variants, and failure resilience.
+    description_pl: Kontenery, uslugi, import/eksport IaC, porownywanie wariantow i odpornosc na awarie.
+    icon: container
+    color: "#8b5cf6"
+    order: 3
+    version: 1
+    default_preset_key: devops_engineering
+    default_overlay_key: perf_utilization
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - inventory
+      - failure
+      - events
+      - misconfigurations
+    default_panels:
+      explorer: true
+      catalog: true
+      properties: true
+      layers: true
+      overlays: false
+      analysis_drawer: true
+    quick_actions:
+      - open_iac
+      - open_diff
+      - run_analysis
+    kpi_metrics:
+      - service_count
+      - misconfig_count
+      - spof_count
+    reports:
+      - deployment_diff
+    population_impact_section: false
+
+  - key: security
+    name: Security
+    name_pl: Bezpieczenstwo
+    professional_role: Security Engineer
+    professional_role_pl: Inzynier bezpieczenstwa
+    description: Threat modeling, CVEs, misconfigurations, attack path simulation, and data/population exposure.
+    description_pl: Modelowanie zagrozen, podatnosci CVE, bledy konfiguracji, symulacje atakow i wplyw na dane/populacje.
+    icon: shield-alert
+    color: "#ef4444"
+    order: 4
+    version: 1
+    default_preset_key: security_engineering
+    default_overlay_key: sec_vulnerabilities
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - security_center
+      - attack
+      - vulnerabilities
+      - misconfigurations
+      - events
+    default_panels:
+      explorer: true
+      catalog: false
+      properties: true
+      layers: false
+      overlays: true
+      analysis_drawer: true
+    quick_actions:
+      - open_security_center
+      - open_attack_sim
+      - open_access_modal
+    kpi_metrics:
+      - cve_count
+      - misconfig_count
+      - exposed_entry_count
+    reports:
+      - security_assessment
+      - attack_simulation
+    population_impact_section: true
+
+  - key: reliability
+    name: Reliability
+    name_pl: Niezawodnosc (SRE)
+    professional_role: Site Reliability Engineer
+    professional_role_pl: Inzynier SRE
+    description: Failure propagation, SPOF detection, redundancy, backup/DR, and service continuity impact.
+    description_pl: Propagacja awarii, wykrywanie SPOF, redundancja, backup/DR oraz wplyw na ciaglosc uslug.
+    icon: activity
+    color: "#f59e0b"
+    order: 5
+    version: 1
+    default_preset_key: disaster_recovery
+    default_overlay_key: avail_redundancy_spof
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - failure
+      - events
+      - inventory
+    default_panels:
+      explorer: true
+      catalog: false
+      properties: true
+      layers: false
+      overlays: true
+      analysis_drawer: true
+    quick_actions:
+      - open_failure_sim
+      - run_analysis
+      - open_graph_explorer
+    kpi_metrics:
+      - spof_count
+      - missing_backup_count
+      - recovery_readiness
+    reports:
+      - resilience_and_dr
+    population_impact_section: true
+
+  - key: performance
+    name: Performance
+    name_pl: Wydajnosc
+    professional_role: Performance Engineer
+    professional_role_pl: Inzynier wydajnosci
+    description: Utilization overlays, bottleneck capacity forecasting, and runtime profiling diagnostics.
+    description_pl: Nakladki utylizacji, prognozy pojemnosci waskich gardel i diagnostyka wydajnosci.
+    icon: gauge
+    color: "#10b981"
+    order: 6
+    version: 1
+    default_preset_key: devops_engineering
+    default_overlay_key: perf_utilization
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - inventory
+      - failure
+      - events
+    default_panels:
+      explorer: false
+      catalog: true
+      properties: true
+      layers: false
+      overlays: true
+      analysis_drawer: true
+    quick_actions:
+      - run_analysis
+      - open_graph_explorer
+      - open_settings
+    kpi_metrics:
+      - cpu_utilization
+      - ram_utilization
+      - disk_runway
+    reports:
+      - capacity_forecast
+    population_impact_section: false
+
+  - key: architecture
+    name: Architecture
+    name_pl: Architektura
+    professional_role: Infrastructure Architect
+    professional_role_pl: Architekt infrastruktury
+    description: Multi-perspective project explorer, dependency structure, layered views, and architectural diff.
+    description_pl: Wieloperspektywowy eksplorator projektu, zaleznosci warstwowe, widoki i porownania architektoniczne.
+    icon: network
+    color: "#6366f1"
+    order: 7
+    version: 1
+    default_preset_key: infrastructure_overview
+    default_overlay_key: arch_dataflow_ownership
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - inventory
+      - security_center
+      - manuals
+    default_panels:
+      explorer: true
+      catalog: true
+      properties: true
+      layers: true
+      overlays: false
+      analysis_drawer: false
+    quick_actions:
+      - open_templates
+      - open_diff
+      - open_graph_explorer
+    kpi_metrics:
+      - component_count
+      - layer_coverage
+      - monthly_tco
+    reports:
+      - architecture_review
+    population_impact_section: true
+
+  - key: economics
+    name: Economics
+    name_pl: Ekonomia i FinOps
+    professional_role: FinOps Specialist
+    professional_role_pl: Specjalista FinOps
+    description: TCO breakdown, CAPEX/OPEX cost overlays, variant cost comparison, and business impact.
+    description_pl: Struktura TCO, nakladki kosztowe CAPEX/OPEX, porownanie wariantow i wplyw ekonomiczny.
+    icon: coins
+    color: "#eab308"
+    order: 8
+    version: 1
+    default_preset_key: finops_cost
+    default_overlay_key: finops_cost
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - inventory
+      - security_center
+    default_panels:
+      explorer: false
+      catalog: false
+      properties: true
+      layers: false
+      overlays: true
+      analysis_drawer: true
+    quick_actions:
+      - run_analysis
+      - open_diff
+      - open_settings
+    kpi_metrics:
+      - monthly_tco
+      - annual_tco
+      - top_cost_driver
+    reports:
+      - finops_cost_report
+    population_impact_section: true
+
+  - key: model_studio
+    name: Model Studio
+    name_pl: Studio Modeli
+    professional_role: Simulation Analyst
+    professional_role_pl: Analityk symulacji
+    description: Advanced simulation workflows, causal trace analysis, validation rules, and component blueprints.
+    description_pl: Zaawansowane symulacje, analiza sladu przyczynowego, walidacja regul i definicje komponentow.
+    icon: cpu
+    color: "#ec4899"
+    order: 9
+    version: 1
+    default_preset_key: infrastructure_overview
+    default_overlay_key: sim_attack_paths
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - attack
+      - failure
+      - security_center
+      - manuals
+    default_panels:
+      explorer: true
+      catalog: true
+      properties: true
+      layers: true
+      overlays: true
+      analysis_drawer: true
+    quick_actions:
+      - open_attack_sim
+      - open_failure_sim
+      - run_analysis
+    kpi_metrics:
+      - validation_warnings
+      - simulation_freshness
+      - component_count
+    reports:
+      - simulation_validation
+    population_impact_section: true
+
+  - key: overview
+    name: Overview
+    name_pl: Przeglad zarzadczy
+    professional_role: IT Manager
+    professional_role_pl: Menedzer IT
+    description: Executive summary of architecture health, security posture, cost, and business/population impact.
+    description_pl: Podsumowanie zarzadcze kondycji architektury, bezpieczenstwa, kosztow i wplywu na biznes/uzytkownikow.
+    icon: briefcase
+    color: "#14b8a6"
+    order: 10
+    version: 1
+    default_preset_key: business_overview
+    default_overlay_key: finops_cost
+    default_tab: editor
+    primary_tabs:
+      - editor
+      - security_center
+      - inventory
+      - events
+    default_panels:
+      explorer: true
+      catalog: false
+      properties: true
+      layers: false
+      overlays: true
+      analysis_drawer: true
+    quick_actions:
+      - run_analysis
+      - open_security_center
+      - open_diff
+    kpi_metrics:
+      - monthly_tco
+      - cve_count
+      - spof_count
+    reports:
+      - executive_overview
+    population_impact_section: true

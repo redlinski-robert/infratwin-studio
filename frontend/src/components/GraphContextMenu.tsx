@@ -1,0 +1,279 @@
+/**
+ * INFRA-181 (VIEW-UX-04): Right-Click Graph Context Menu for Nodes, Edges, Multi-Selection, and Pane.
+ * Strictly non-mutating: executes view, focus, isolate, layer, visibility, and navigation actions
+ * without ever mutating the InfrastructureModel or Twin.revision.
+ */
+import { useEffect, useRef } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  BookmarkPlus,
+  Crosshair,
+  EyeOff,
+  Filter,
+  Focus,
+  FolderTree,
+  HelpCircle,
+  Layers,
+  Maximize2,
+  Pin,
+  PinOff,
+  RotateCcw,
+  Undo2,
+} from 'lucide-react';
+import { useI18n } from '../i18n';
+
+export type ContextMenuTarget =
+  | { kind: 'node'; nodeId: string; nodeName: string; primaryLayerKey: string | null; pinned: boolean; canBlueprint: boolean }
+  | { kind: 'edge'; edgeId: string; edgeLabel: string }
+  | { kind: 'selection'; nodeIds: string[] }
+  | { kind: 'pane' };
+
+export interface GraphContextMenuState {
+  x: number;
+  y: number;
+  target: ContextMenuTarget;
+}
+
+export interface GraphContextMenuProps {
+  menu: GraphContextMenuState | null;
+  canUndoView: boolean;
+  onClose: () => void;
+  onFocusNode: (nodeId: string) => void;
+  onIsolateNode: (nodeId: string) => void;
+  onShowDependencies: (nodeId: string) => void;
+  onShowDependents: (nodeId: string) => void;
+  onOpenBlueprint?: (nodeId: string) => void;
+  onRevealInExplorer: (nodeId: string) => void;
+  onHideNodesTemporarily: (nodeIds: string[]) => void;
+  onTogglePinNode: (nodeId: string) => void;
+  onExplainVisibility: (nodeId: string) => void;
+  onSoloLayer: (layerKey: string) => void;
+  onResetView: () => void;
+  onUndoView?: () => void;
+  onFitView: () => void;
+  onOpenSavedViews: () => void;
+}
+
+export function GraphContextMenu({
+  menu,
+  canUndoView,
+  onClose,
+  onFocusNode,
+  onIsolateNode,
+  onShowDependencies,
+  onShowDependents,
+  onOpenBlueprint,
+  onRevealInExplorer,
+  onHideNodesTemporarily,
+  onTogglePinNode,
+  onExplainVisibility,
+  onSoloLayer,
+  onResetView,
+  onUndoView,
+  onFitView,
+  onOpenSavedViews,
+}: GraphContextMenuProps) {
+  const { t } = useI18n();
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menu, onClose]);
+
+  if (!menu) return null;
+
+  const runAction = (fn: () => void) => {
+    fn();
+    onClose();
+  };
+
+  // Clamp coordinates so menu stays comfortably inside the canvas/viewport
+  const left = Math.max(8, Math.min(menu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 270));
+  const top = Math.max(8, Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 380));
+
+  return (
+    <div
+      ref={menuRef}
+      className="graph-context-menu"
+      role="menu"
+      aria-label="Graph context menu"
+      data-testid="graph-context-menu"
+      style={{ left, top }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {menu.target.kind === 'node' && (
+        <>
+          <div className="gcm-header">
+            <strong>{menu.target.nodeName}</strong>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-focus"
+            onClick={() => runAction(() => onFocusNode(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            <Crosshair size={13} /> {t('ctx.focus')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-isolate"
+            onClick={() => runAction(() => onIsolateNode(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            <Filter size={13} /> {t('ctx.isolate')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-deps"
+            onClick={() => runAction(() => onShowDependencies(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            <ArrowUpRight size={13} /> {t('ctx.showDependencies')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-dependents"
+            onClick={() => runAction(() => onShowDependents(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            <ArrowDownLeft size={13} /> {t('ctx.showDependents')}
+          </button>
+          {menu.target.canBlueprint && onOpenBlueprint && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="gcm-blueprint"
+              onClick={() => runAction(() => onOpenBlueprint(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+            >
+              <Focus size={13} /> {t('ctx.openBlueprint')}
+            </button>
+          )}
+          <div className="gcm-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-reveal-explorer"
+            onClick={() => runAction(() => onRevealInExplorer(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            <FolderTree size={13} /> {t('ctx.revealInExplorer')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-hide-temp"
+            onClick={() =>
+              runAction(() => onHideNodesTemporarily(menu.target.kind === 'node' ? [menu.target.nodeId] : []))
+            }
+          >
+            <EyeOff size={13} /> {t('ctx.hideTemporarily')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-toggle-pin"
+            onClick={() => runAction(() => onTogglePinNode(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            {menu.target.pinned ? <PinOff size={13} /> : <Pin size={13} />} {t('ctx.togglePin')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-explain"
+            onClick={() => runAction(() => onExplainVisibility(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
+          >
+            <HelpCircle size={13} /> {t('ctx.explainVisibility')}
+          </button>
+          {menu.target.primaryLayerKey && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="gcm-solo-layer"
+              onClick={() =>
+                runAction(() =>
+                  onSoloLayer(menu.target.kind === 'node' && menu.target.primaryLayerKey ? menu.target.primaryLayerKey : '')
+                )
+              }
+            >
+              <Layers size={13} /> {t('ctx.soloPrimaryLayer')} ({menu.target.primaryLayerKey})
+            </button>
+          )}
+        </>
+      )}
+
+      {menu.target.kind === 'selection' && (
+        <>
+          <div className="gcm-header">
+            <strong>{menu.target.nodeIds.length} zaznaczonych</strong>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-hide-selection"
+            onClick={() =>
+              runAction(() =>
+                onHideNodesTemporarily(menu.target.kind === 'selection' ? menu.target.nodeIds : [])
+              )
+            }
+          >
+            <EyeOff size={13} /> {t('ctx.hideTemporarily')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="gcm-focus-first"
+            onClick={() =>
+              runAction(() => {
+                if (menu.target.kind === 'selection' && menu.target.nodeIds[0]) {
+                  onFocusNode(menu.target.nodeIds[0]);
+                }
+              })
+            }
+          >
+            <Crosshair size={13} /> {t('ctx.focus')}
+          </button>
+        </>
+      )}
+
+      {menu.target.kind === 'edge' && (
+        <div className="gcm-header">
+          <strong>{menu.target.edgeLabel}</strong>
+        </div>
+      )}
+
+      <div className="gcm-sep" />
+      <button type="button" role="menuitem" data-testid="gcm-fit" onClick={() => runAction(onFitView)}>
+        <Maximize2 size={13} /> {t('ctx.fitView')}
+      </button>
+      {canUndoView && onUndoView && (
+        <button type="button" role="menuitem" data-testid="gcm-undo-view" onClick={() => runAction(onUndoView)}>
+          <Undo2 size={13} /> {t('ctx.previousView')}
+        </button>
+      )}
+      <button type="button" role="menuitem" data-testid="gcm-reset-view" onClick={() => runAction(onResetView)}>
+        <RotateCcw size={13} /> {t('ctx.resetView')}
+      </button>
+      <button type="button" role="menuitem" data-testid="gcm-save-view" onClick={() => runAction(onOpenSavedViews)}>
+        <BookmarkPlus size={13} /> {t('ctx.openSavedViews')}
+      </button>
+      <div className="gcm-footer">{t('ctx.nonMutatingNote')}</div>
+    </div>
+  );
+}

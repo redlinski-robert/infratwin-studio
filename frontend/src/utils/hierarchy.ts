@@ -74,25 +74,43 @@ export function getMainGraphRepresentativeId(
   return node?.id ?? nodeId;
 }
 
-export function getDescendants(parentId: string, components: ComponentNode[]): ComponentNode[] {
+export function buildChildrenByParentMap(
+  components: ComponentNode[]
+): Map<string, ComponentNode[]> {
   const byParent = new Map<string, ComponentNode[]>();
   for (const c of components) {
     if (c.parent_id) {
-      const list = byParent.get(c.parent_id) ?? [];
-      list.push(c);
-      byParent.set(c.parent_id, list);
+      const list = byParent.get(c.parent_id);
+      if (list) list.push(c);
+      else byParent.set(c.parent_id, [c]);
     }
   }
+  return byParent;
+}
+
+export function getDescendants(
+  parentId: string,
+  components: ComponentNode[],
+  prebuiltByParent?: Map<string, ComponentNode[]>
+): ComponentNode[] {
+  const byParent = prebuiltByParent ?? buildChildrenByParentMap(components);
+  const direct = byParent.get(parentId);
+  if (!direct || direct.length === 0) return [];
   const out: ComponentNode[] = [];
   const seen = new Set<string>([parentId]);
-  const queue = [...(byParent.get(parentId) ?? [])];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
+  const queue: ComponentNode[] = [...direct];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
     if (seen.has(cur.id)) continue;
     seen.add(cur.id);
     out.push(cur);
     const kids = byParent.get(cur.id);
-    if (kids) queue.push(...kids);
+    if (kids) {
+      for (let i = 0; i < kids.length; i += 1) {
+        queue.push(kids[i]);
+      }
+    }
   }
   return out;
 }
@@ -230,8 +248,11 @@ export function computeLocalParentRollups(
     }
   }
 
+  // INFRA-183: Build parent->children tree index ONCE in O(N) instead of O(R * N)
+  const byParent = buildChildrenByParentMap(model.components);
+
   for (const root of getMainGraphComponents(model, typeMap)) {
-    const desc = getDescendants(root.id, model.components);
+    const desc = getDescendants(root.id, model.components, byParent);
     if (desc.length === 0) continue;
     let cves = 0;
     let mis = 0;

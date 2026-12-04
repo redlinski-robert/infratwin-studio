@@ -189,13 +189,27 @@ export function buildSimulationTimelineIndex(
 
     const lastIdx = lastStepIdxByTarget.get(cid);
     if (lastIdx !== undefined) {
+      // INFRA-369: Preserve explicit blocked/mitigated security marker if final snapshot left component unaffected
+      const existingStep = trace[lastIdx];
+      const filteredMissing: Record<string, string> = {};
+      for (const [dk, dv] of Object.entries(missingChanges)) {
+        if (
+          existingStep.outcome === 'blocked' &&
+          finalComp.effect_kind === 'unaffected' &&
+          dk === 'security' &&
+          existingStep.dimension_changes?.security === 'blocked'
+        ) {
+          continue;
+        }
+        filteredMissing[dk] = dv;
+      }
       trace[lastIdx] = {
-        ...trace[lastIdx],
+        ...existingStep,
         effect_kind:
-          finalComp.effect_kind !== 'unaffected' ? finalComp.effect_kind : trace[lastIdx].effect_kind,
+          finalComp.effect_kind !== 'unaffected' ? finalComp.effect_kind : existingStep.effect_kind,
         dimension_changes: {
-          ...trace[lastIdx].dimension_changes,
-          ...missingChanges,
+          ...existingStep.dimension_changes,
+          ...filteredMissing,
         },
       };
     } else if (finalComp.effect_kind !== 'unaffected' || Object.keys(missingChanges).length > 0) {

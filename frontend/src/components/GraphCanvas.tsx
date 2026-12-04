@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -94,6 +94,7 @@ import {
   type ConnectionDiagnosis,
 } from '../utils/ports';
 import { resolveGraphVisibility } from '../utils/visibilityEngine';
+import { GraphContextMenu, type GraphContextMenuState } from './GraphContextMenu';
 import { HostGroupNode } from './HostGroupNode';
 import { InfraNode, type InfraNodeData } from './InfraNode';
 import { LayerPanel } from './LayerPanel';
@@ -180,6 +181,12 @@ interface GraphCanvasProps {
   onExportSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
   onImportSavedViewJson?: (rawJson: string) => Promise<void> | void;
   onDeleteSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
+  // INFRA-181 / INFRA-17: Context menu & Focus/Explorer hooks
+  onFocusNode?: (nodeId: string) => void;
+  onIsolateNode?: (nodeId: string) => void;
+  onShowDependencies?: (nodeId: string) => void;
+  onShowDependents?: (nodeId: string) => void;
+  onRevealInExplorer?: (nodeId: string) => void;
 }
 
 export function GraphCanvas({
@@ -247,6 +254,11 @@ export function GraphCanvas({
   onExportSavedView,
   onImportSavedViewJson,
   onDeleteSavedView,
+  onFocusNode,
+  onIsolateNode,
+  onShowDependencies,
+  onShowDependents,
+  onRevealInExplorer,
 }: GraphCanvasProps) {
   const flow = useReactFlow();
   const viewState = useWorkspaceStore((s) => s.view);
@@ -256,6 +268,8 @@ export function GraphCanvas({
   const [activeVirtualEdge, setActiveVirtualEdge] = useState<VirtualMainEdge | null>(null);
   const [activeHiddenDepsNodeId, setActiveHiddenDepsNodeId] = useState<string | null>(null);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<GraphContextMenuState | null>(null);
+  const [liveA11yAnnouncement, setLiveA11yAnnouncement] = useState('');
   const layoutMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -302,15 +316,23 @@ export function GraphCanvas({
     [viewState.pinnedComponentIds]
   );
 
-  // INFRA-200: Stabilize model reference against pure layout x/y drag ticks while ALWAYS refreshing
+  // INFRA-200 / INFRA-239: Stabilize model reference against pure layout x/y drag ticks while ALWAYS refreshing
   // on twinId switches, domain changes, custom_ports edits, or edge source_handle/target_handle edits.
   const stableDomainRef = useRef<{ sig: string; model: InfraModel }>({ sig: '', model });
   const effectiveDomainSig = domainSignature || `${model.components.length}:${model.relationships.length}`;
-  const visualTopologySig = computeVisualTopologySignature(tid, effectiveDomainSig, model);
+  const visualTopologySig = useMemo(
+    () => computeVisualTopologySignature(tid, effectiveDomainSig, model),
+    [tid, effectiveDomainSig, model]
+  );
   if (stableDomainRef.current.sig !== visualTopologySig) {
     stableDomainRef.current = { sig: visualTopologySig, model };
   }
   const domainModel = stableDomainRef.current.model;
+  // INFRA-183: O(1) lookup map across all model components (eliminates linear model.components.find scans)
+  const allComponentsById = useMemo(
+    () => new Map(model.components.map((c) => [c.id, c])),
+    [model.components]
+  );
   const simCacheKey = tid ? buildSimulationCacheKey(tid, revision, effectiveDomainSig) : '';
   const simCacheBucket = useWorkspaceStore((s) =>
     simCacheKey ? s.simulationCache[simCacheKey] ?? null : null
@@ -813,14 +835,17 @@ export function GraphCanvas({
     [groupByHost, domainModel, mainComponents, mainComponentIds]
   );
 
-  const flowNodes: FlowNode[] = useMemo(() => {
-    // Exclude Hidden components strictly at presentation level without mutating domain model or positions
+  const handleToggleHiddenDepsForNode = useCallback((nid: string) => {
+    setActiveHiddenDepsNodeId((prev) => (prev === nid ? null : nid));
+  }, []);
+
+  // INFRA-183: Decouple heavy InfraNodeData computation from measuredSizes & liveLayoutById so
+  // 60fps drag ticks and DOM dimension measurements NEVER rebuild node data for unchanged nodes.
+  const visibleOrderedMain = useMemo(() => {
     const visibleMain = mainComponents.filter(
       (n) => visibilityByNode.get(n.id)?.effective_visibility !== 'hidden'
     );
     const renderedIds = new Set(visibleMain.map((n) => n.id));
-
-    // React Flow requires parent nodes to appear before child nodes
     const ordered = [...visibleMain];
     if (groupLayout) {
       const depthOf = (id: string): number => {
@@ -834,8 +859,12 @@ export function GraphCanvas({
       };
       ordered.sort((a, b) => depthOf(a.id) - depthOf(b.id));
     }
+    return { ordered, renderedIds };
+  }, [mainComponents, visibilityByNode, groupLayout]);
 
-    return ordered.map((n) => {
+  const nodeDataById = useMemo(() => {
+    const map = new Map<string, InfraNodeData>();
+    for (const n of visibleOrderedMain.ordered) {
       const t = typeMap.get(`${n.type_key}@${n.type_version}`);
       const util = providerUtil.get(n.id);
       const rollup = parentRollups.get(n.id);
@@ -843,10 +872,6 @@ export function GraphCanvas({
       const hiddenDeps = viewState.showHiddenDepStubs
         ? crossLayerEdgesResult.hiddenDepsByNode.get(n.id)
         : undefined;
-      const isGroup = groupLayout ? groupLayout.hostIds.has(n.id) : false;
-      const liveLayout = liveLayoutById.get(n.id) ?? n.layout;
-      const { pos, parentId } = resolveGroupNodePosition(n.id, liveLayout, groupLayout, renderedIds);
-      const size = groupLayout ? groupLayout.groupSizes.get(n.id) : undefined;
 
       let impactState: InfraNodeData['impactState'] = null;
       if (impactLookup) {
@@ -873,7 +898,7 @@ export function GraphCanvas({
           ? (n.properties.logical_blueprint as LogicalBlueprint)
           : null;
 
-      const data: InfraNodeData = {
+      map.set(n.id, {
         nodeId: n.id,
         name: n.name,
         typeKey: n.type_key,
@@ -916,41 +941,13 @@ export function GraphCanvas({
         hiddenDepCount: hiddenDeps?.totalCount ?? 0,
         hiddenDepInCount: hiddenDeps?.incomingCount ?? 0,
         hiddenDepOutCount: hiddenDeps?.outgoingCount ?? 0,
-        onOpenHiddenDeps: (nid: string) =>
-          setActiveHiddenDepsNodeId((prev) => (prev === nid ? null : nid)),
+        onOpenHiddenDeps: handleToggleHiddenDepsForNode,
         overlay: activeOverlayEval?.nodes.get(n.id) ?? null,
-      };
-
-      const dim = measuredSizes[n.id];
-      const fallbackWidth = isGroup && size ? size.width : 210;
-      const fallbackHeight = isGroup && size ? size.height : 126;
-      const nodeDraggable =
-        !busy && !groupByHost && !vis?.locks.layout_locked && !vis?.solo_readonly && !pinnedIdsSet.has(n.id);
-
-      const node: FlowNode = {
-        id: n.id,
-        type: isGroup ? 'hostGroup' : 'infra',
-        position: pos,
-        data,
-        draggable: nodeDraggable,
-        selected: selection?.kind === 'node' && selection.id === n.id,
-        initialWidth: dim?.width ?? fallbackWidth,
-        initialHeight: dim?.height ?? fallbackHeight,
-        measured: {
-          width: dim?.width ?? fallbackWidth,
-          height: dim?.height ?? fallbackHeight,
-        },
-        style: isGroup && size ? { width: size.width, height: size.height } : undefined,
-      };
-      if (parentId) {
-        node.parentId = parentId;
-        node.extent = 'parent';
-      }
-      return node;
-    });
+      });
+    }
+    return map;
   }, [
-    mainComponents,
-    liveLayoutById,
+    visibleOrderedMain.ordered,
     visibilityByNode,
     viewState.showHiddenDepStubs,
     crossLayerEdgesResult.hiddenDepsByNode,
@@ -960,14 +957,90 @@ export function GraphCanvas({
     parentRollups,
     warningNodeIds,
     cveCountByNode,
+    impactLookup,
+    onOpenBlueprint,
+    handleToggleHiddenDepsForNode,
+    activeOverlayEval,
+    pinnedIdsSet,
+  ]);
+
+  // Preserve exact FlowNode object identity for unchanged nodes so React.memo skips re-rendering them
+  const prevFlowNodesByIdRef = useRef<Map<string, FlowNode>>(new Map());
+
+  const flowNodes: FlowNode[] = useMemo(() => {
+    const prevMap = prevFlowNodesByIdRef.current;
+    const nextMap = new Map<string, FlowNode>();
+    const { ordered, renderedIds } = visibleOrderedMain;
+
+    const nodes = ordered.map((n) => {
+      const vis = visibilityByNode.get(n.id);
+      const isGroup = groupLayout ? groupLayout.hostIds.has(n.id) : false;
+      const liveLayout = liveLayoutById.get(n.id) ?? n.layout;
+      const { pos, parentId } = resolveGroupNodePosition(n.id, liveLayout, groupLayout, renderedIds);
+      const size = groupLayout ? groupLayout.groupSizes.get(n.id) : undefined;
+      const data = nodeDataById.get(n.id)!;
+
+      const dim = measuredSizes[n.id];
+      const fallbackWidth = isGroup && size ? size.width : 210;
+      const fallbackHeight = isGroup && size ? size.height : 126;
+      const width = dim?.width ?? fallbackWidth;
+      const height = dim?.height ?? fallbackHeight;
+      const nodeDraggable =
+        !busy && !groupByHost && !vis?.locks.layout_locked && !vis?.solo_readonly && !pinnedIdsSet.has(n.id);
+      const nodeType = isGroup ? 'hostGroup' : 'infra';
+      const isSelected = selection?.kind === 'node' && selection.id === n.id;
+
+      const prev = prevMap.get(n.id);
+      if (
+        prev &&
+        prev.type === nodeType &&
+        prev.data === data &&
+        prev.position.x === pos.x &&
+        prev.position.y === pos.y &&
+        prev.draggable === nodeDraggable &&
+        prev.selected === isSelected &&
+        prev.initialWidth === width &&
+        prev.initialHeight === height &&
+        prev.parentId === parentId &&
+        prev.style?.width === (isGroup && size ? size.width : undefined) &&
+        prev.style?.height === (isGroup && size ? size.height : undefined)
+      ) {
+        nextMap.set(n.id, prev);
+        return prev;
+      }
+
+      const node: FlowNode = {
+        id: n.id,
+        type: nodeType,
+        position: pos,
+        data,
+        draggable: nodeDraggable,
+        selected: isSelected,
+        initialWidth: width,
+        initialHeight: height,
+        measured: { width, height },
+        style: isGroup && size ? { width: size.width, height: size.height } : undefined,
+      };
+      if (parentId) {
+        node.parentId = parentId;
+        node.extent = 'parent';
+      }
+      nextMap.set(n.id, node);
+      return node;
+    });
+
+    prevFlowNodesByIdRef.current = nextMap;
+    return nodes;
+  }, [
+    visibleOrderedMain,
+    nodeDataById,
+    liveLayoutById,
+    visibilityByNode,
     groupLayout,
     groupByHost,
     busy,
     selection,
-    impactLookup,
-    onOpenBlueprint,
     measuredSizes,
-    activeOverlayEval,
     pinnedIdsSet,
   ]);
 
@@ -1194,8 +1267,8 @@ export function GraphCanvas({
     sourceHandle?: string | null,
     targetHandle?: string | null
   ) => {
-    const srcNode = model.components.find((c) => c.id === sourceId);
-    const tgtNode = model.components.find((c) => c.id === targetId);
+    const srcNode = allComponentsById.get(sourceId);
+    const tgtNode = allComponentsById.get(targetId);
     if (!srcNode || !tgtNode) return null;
     const srcType = typeMap.get(`${srcNode.type_key}@${srcNode.type_version}`);
     const tgtType = typeMap.get(`${tgtNode.type_key}@${tgtNode.type_version}`);
@@ -1222,7 +1295,7 @@ export function GraphCanvas({
       handleId: params.handleId ?? null,
       handleType: params.handleType ?? null,
     };
-    const srcNode = model.components.find((c) => c.id === params.nodeId);
+    const srcNode = allComponentsById.get(params.nodeId);
     const port = (portsByNode.get(params.nodeId) ?? []).find((p) => p.id === params.handleId);
     if (srcNode && port) {
       const dir = port.type === 'target' ? 'WE' : 'WY';
@@ -1303,7 +1376,7 @@ export function GraphCanvas({
 
     // If user dropped on a node body (not directly on a handle), check whether the node has a compatible port at all
     if (!hitHandleEl && targetNodeId !== start.nodeId) {
-      const tgtNode = model.components.find((c) => c.id === targetNodeId);
+      const tgtNode = allComponentsById.get(targetNodeId);
       const tgtPorts = portsByNode.get(targetNodeId) ?? [];
       const neededType: 'source' | 'target' = start.handleType === 'target' ? 'source' : 'target';
       const matchingPorts = tgtPorts.filter((p) => p.type === neededType);
@@ -1775,7 +1848,64 @@ export function GraphCanvas({
             onConnectStart={handleConnectStart}
             onConnect={handleValidatedConnect}
             onConnectEnd={handleConnectEnd}
-            onNodeClick={(_, n) => onSelect({ kind: 'node', id: n.id })}
+            onNodeClick={(_, n) => {
+              setContextMenu(null);
+              onSelect({ kind: 'node', id: n.id });
+            }}
+            onNodeContextMenu={(ev, n) => {
+              ev.preventDefault();
+              onSelect({ kind: 'node', id: n.id });
+              const d = n.data as InfraNodeData;
+              const vis = visibilityByNode.get(n.id);
+              const primaryLayerKey =
+                vis?.member_layers.find((m) => m.role === 'primary')?.layer_key ??
+                vis?.member_layers[0]?.layer_key ??
+                null;
+              setContextMenu({
+                x: ev.clientX,
+                y: ev.clientY,
+                target: {
+                  kind: 'node',
+                  nodeId: n.id,
+                  nodeName: d?.name ?? n.id,
+                  primaryLayerKey,
+                  pinned: pinnedIdsSet.has(n.id),
+                  canBlueprint: d?.category !== 'Business',
+                },
+              });
+            }}
+            onEdgeContextMenu={(ev, e) => {
+              ev.preventDefault();
+              onSelect({ kind: 'edge', id: e.id });
+              setContextMenu({
+                x: ev.clientX,
+                y: ev.clientY,
+                target: {
+                  kind: 'edge',
+                  edgeId: e.id,
+                  edgeLabel: String(e.label ?? e.id),
+                },
+              });
+            }}
+            onSelectionContextMenu={(ev, nodes) => {
+              ev.preventDefault();
+              const ids = nodes.map((item) => item.id);
+              if (ids.length > 0) {
+                setContextMenu({
+                  x: ev.clientX,
+                  y: ev.clientY,
+                  target: { kind: 'selection', nodeIds: ids },
+                });
+              }
+            }}
+            onPaneContextMenu={(ev) => {
+              ev.preventDefault();
+              setContextMenu({
+                x: ev.clientX,
+                y: ev.clientY,
+                target: { kind: 'pane' },
+              });
+            }}
             onNodeDoubleClick={(_, n) => {
               const vis = visibilityByNode.get(n.id);
               if (vis?.locks.edit_locked || vis?.solo_readonly) {
@@ -1792,6 +1922,7 @@ export function GraphCanvas({
               if (d?.category !== 'Business') onOpenBlueprint(n.id, 'logical');
             }}
             onEdgeClick={(_, e) => {
+              setContextMenu(null);
               const virt = virtualMainEdges.find((v) => v.id === e.id);
               if (virt) {
                 setActiveVirtualEdge(virt);
@@ -1802,6 +1933,7 @@ export function GraphCanvas({
               onSelect({ kind: 'edge', id: e.id });
             }}
             onPaneClick={() => {
+              setContextMenu(null);
               setActiveVirtualEdge(null);
               setActiveHiddenDepsNodeId(null);
               onSelect(null);
@@ -1823,15 +1955,20 @@ export function GraphCanvas({
             minZoom={0.2}
             maxZoom={2}
           >
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#283546" />
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={22}
+              size={1.2}
+              color="var(--canvas-dot, #283546)"
+            />
             <Controls />
-            {showMiniMap && (
+            {showMiniMap && viewState.showMiniMap && (
               <MiniMap
                 pannable
                 zoomable
-                bgColor="#0d1522"
-                maskColor="rgba(6, 10, 17, 0.72)"
-                maskStrokeColor="#38bdf8"
+                bgColor="var(--minimap-bg, #0d1522)"
+                maskColor="var(--minimap-mask, rgba(6, 10, 17, 0.72))"
+                maskStrokeColor="var(--accent, #38bdf8)"
                 maskStrokeWidth={1.5}
                 nodeBorderRadius={6}
                 nodeStrokeWidth={2}
@@ -1845,6 +1982,75 @@ export function GraphCanvas({
               />
             )}
           </ReactFlow>
+          <GraphContextMenu
+            menu={contextMenu}
+            canUndoView={viewState.viewHistory.past.length > 0}
+            onClose={() => setContextMenu(null)}
+            onFocusNode={(nid) => {
+              onSelect({ kind: 'node', id: nid });
+              if (onFocusNode) onFocusNode(nid);
+              else workspaceStore.setNeighborhoodHighlight(nid, 1);
+              setLiveA11yAnnouncement(`Skupiono widok na komponencie ${nid}.`);
+            }}
+            onIsolateNode={(nid) => {
+              onSelect({ kind: 'node', id: nid });
+              if (onIsolateNode) onIsolateNode(nid);
+              else workspaceStore.setNeighborhoodHighlight(nid, 1);
+              setLiveA11yAnnouncement(`Izolowano sasiedztwo komponentu ${nid}.`);
+            }}
+            onShowDependencies={(nid) => {
+              onSelect({ kind: 'node', id: nid });
+              if (onShowDependencies) onShowDependencies(nid);
+              else workspaceStore.setNeighborhoodHighlight(nid, 2);
+              setLiveA11yAnnouncement(`Wyswietlono zaleznosci komponentu ${nid}.`);
+            }}
+            onShowDependents={(nid) => {
+              onSelect({ kind: 'node', id: nid });
+              if (onShowDependents) onShowDependents(nid);
+              else workspaceStore.setNeighborhoodHighlight(nid, 2);
+              setLiveA11yAnnouncement(`Wyswietlono komponenty zalezne od ${nid}.`);
+            }}
+            onOpenBlueprint={(nid) => onOpenBlueprint(nid, 'logical')}
+            onRevealInExplorer={(nid) => {
+              onSelect({ kind: 'node', id: nid });
+              workspaceStore.setLeftSidebarMode('explorer');
+              onRevealInExplorer?.(nid);
+            }}
+            onHideNodesTemporarily={(nids) => {
+              workspaceStore.pushViewHistory('Ukrycie w widoku');
+              for (const nid of nids) {
+                workspaceStore.toggleOverrideHideComponent(nid);
+              }
+              setLiveA11yAnnouncement(`Tymczasowo ukryto ${nids.length} elementow w widoku.`);
+            }}
+            onTogglePinNode={(nid) => {
+              if (onTogglePinNode) onTogglePinNode(nid);
+              else workspaceStore.togglePinComponent(nid);
+            }}
+            onExplainVisibility={(nid) => {
+              onSelect({ kind: 'node', id: nid });
+              workspaceStore.setLayerPanelOpen(true);
+            }}
+            onSoloLayer={(layerKey) => {
+              workspaceStore.toggleSoloLayer(layerKey);
+            }}
+            onResetView={() => {
+              workspaceStore.resetLayerView();
+              workspaceStore.clearFocusScope();
+              setLiveA11yAnnouncement('Przywrocono pelny widok.');
+            }}
+            onUndoView={onUndoView}
+            onFitView={() => {
+              void flow.fitView({ padding: 0.16 });
+            }}
+            onOpenSavedViews={() => {
+              workspaceStore.setUiMode('advanced');
+              setLiveA11yAnnouncement('Otwarto tryb zaawansowany do zapisu widoku.');
+            }}
+          />
+          <div className="sr-only" role="status" aria-live="polite" data-testid="canvas-a11y-live">
+            {liveA11yAnnouncement}
+          </div>
           {activeVirtualEdge && (
             <div className="connect-live-banner" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, maxWidth: 460 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8 }}>

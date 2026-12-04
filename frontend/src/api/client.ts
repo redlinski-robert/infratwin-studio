@@ -16,9 +16,13 @@ import type {
   BuiltinLayersRegistryResponse,
   BuiltinOverlaysRegistryResponse,
   BuiltinPresetsRegistryResponse,
+  BuiltinWorkspacesRegistryResponse,
+  EffectiveSettingsResponse,
+  SettingScope,
   SimulationBoundaryPolicy,
   SimulationScopeMode,
   SimulationVisualizeResponse,
+  WorkspacePreferencesResponse,
   BulkManualAiResolveResponse,
   ComponentSubtreeResponse,
   ComponentTypeDef,
@@ -122,6 +126,14 @@ function authHeaders(withJson: boolean): Record<string, string> {
   if (withJson) headers['Content-Type'] = 'application/json';
   const token = getStoredSessionToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
+  try {
+    const locale = localStorage.getItem('infratwin_locale');
+    if (locale === 'en' || locale === 'pl') {
+      headers['Accept-Language'] = locale;
+    }
+  } catch {
+    // ignore storage errors
+  }
   return headers;
 }
 
@@ -880,4 +892,59 @@ export const api = {
       'POST',
       payload
     ),
+
+  // INFRA-329: Role-Based Workspaces
+  getBuiltinWorkspaces: () => request<BuiltinWorkspacesRegistryResponse>('/workspaces/builtin'),
+  getWorkspacePreferences: (projectId?: string) => {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return request<WorkspacePreferencesResponse>(`/workspaces/preferences${qs}`);
+  },
+  updateWorkspacePreferences: (payload: {
+    preferred_professional_role?: string | null;
+    global_workspace_key?: string | null;
+    restore_last_workspace?: boolean;
+    last_used_workspace_key?: string | null;
+    project_id?: string | null;
+    project_workspace_key?: string | null;
+    clear_project_workspace?: boolean;
+    clear_global_workspace?: boolean;
+    org_default_workspace_key?: string | null;
+  }) => request<WorkspacePreferencesResponse>('/workspaces/preferences', 'PUT', payload),
+
+  // INFRA-390: Central 7-Scope Settings Architecture
+  getEffectiveSettings: (params?: {
+    project_id?: string;
+    workspace_key?: string;
+    simulation_id?: string;
+    snapshot_id?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.project_id) sp.set('project_id', params.project_id);
+    if (params?.workspace_key) sp.set('workspace_key', params.workspace_key);
+    if (params?.simulation_id) sp.set('simulation_id', params.simulation_id);
+    if (params?.snapshot_id) sp.set('snapshot_id', params.snapshot_id);
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return request<EffectiveSettingsResponse>(`/settings/effective${qs}`);
+  },
+  upsertSettingEntry: (payload: {
+    scope: SettingScope;
+    scope_id?: string;
+    key: string;
+    value: unknown;
+  }) => request<Record<string, unknown>>('/settings/entries', 'PUT', payload),
+  deleteSettingEntry: (params: { scope: SettingScope; scope_id?: string; key: string }) => {
+    const sp = new URLSearchParams({
+      scope: params.scope,
+      scope_id: params.scope_id ?? 'global',
+      key: params.key,
+    });
+    return request<void>(`/settings/entries?${sp.toString()}`, 'DELETE');
+  },
+  pinSnapshotSettings: (snapshotId: string, projectId?: string) => {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return request<{ snapshot_id: string; pinned_settings_count: number }>(
+      `/settings/snapshots/${encodeURIComponent(snapshotId)}/pin${qs}`,
+      'POST'
+    );
+  },
 };
