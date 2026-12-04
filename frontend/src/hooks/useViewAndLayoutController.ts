@@ -87,6 +87,7 @@ export function useViewAndLayoutController({
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [canWriteSharedViews, setCanWriteSharedViews] = useState(false);
   const [isProjectAdminViews, setIsProjectAdminViews] = useState(false);
+  const [isGlobalAdmin, setIsGlobalAdmin] = useState(false);
   const [autoLayoutRunning, setAutoLayoutRunning] = useState(false);
 
   const savedViewsRef = useRef(savedViews);
@@ -327,11 +328,13 @@ export function useViewAndLayoutController({
       const isSingleOrAdmin =
         status?.auth_mode === 'single_user' || Boolean(status?.actor?.is_admin);
       const perms = Array.isArray(status?.project_permissions) ? status.project_permissions : [];
+      setIsGlobalAdmin(isSingleOrAdmin);
       setCanWriteSharedViews(isSingleOrAdmin || perms.includes('view:write_shared'));
       setIsProjectAdminViews(isSingleOrAdmin || status?.project_role === 'admin');
     } catch {
       if (accessReqSeqRef.current === seq && latestPidRef.current === projectId) {
         setCurrentUserId(null);
+        setIsGlobalAdmin(false);
         setCanWriteSharedViews(false);
         setIsProjectAdminViews(false);
       }
@@ -1257,6 +1260,7 @@ export function useViewAndLayoutController({
       cancelPendingViewLayoutWork();
       lastHydratedViewLayoutRef.current = null;
       setCurrentUserId(null);
+      setIsGlobalAdmin(false);
       setCanWriteSharedViews(false);
       setIsProjectAdminViews(false);
       setSavedViews([]);
@@ -1279,6 +1283,7 @@ export function useViewAndLayoutController({
     currentUserId,
     canWriteSharedViews,
     isProjectAdminViews,
+    isGlobalAdmin,
     autoLayoutRunning,
     layoutBatcherRef,
     autoLayoutAbortRef,

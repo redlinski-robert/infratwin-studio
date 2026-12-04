@@ -1,4 +1,8 @@
-"""INFRA-239 / INFRA-329 / INFRA-390: Add user_workspace_preferences, app_settings_entries, and sanitize legacy built-in layer keys."""
+"""INFRA-239 / INFRA-329 / INFRA-390: Add user_workspace_preferences, app_settings_entries, and sanitize legacy built-in layer keys.
+
+Note: `downgrade()` drops the newly added tables; renaming of colliding legacy custom `layer_definitions.key`
+rows performed during `upgrade()` is an intentional one-way data-sanitization backfill.
+"""
 
 from alembic import op
 import sqlalchemy as sa

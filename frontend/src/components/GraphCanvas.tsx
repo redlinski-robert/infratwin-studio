@@ -94,6 +94,7 @@ import {
   type ConnectionDiagnosis,
 } from '../utils/ports';
 import { resolveGraphVisibility } from '../utils/visibilityEngine';
+import { mapOverlayEvaluationForPalette } from '../utils/themeTokens';
 import { GraphContextMenu, type GraphContextMenuState } from './GraphContextMenu';
 import { HostGroupNode } from './HostGroupNode';
 import { InfraNode, type InfraNodeData } from './InfraNode';
@@ -109,6 +110,8 @@ const NODE_TYPES = {
 const EDGE_TYPES = {
   studio: StudioEdge,
 };
+
+const EMPTY_STRING_SET = new Set<string>();
 
 interface GraphCanvasProps {
   tid: string;
@@ -263,7 +266,6 @@ export function GraphCanvas({
   const flow = useReactFlow();
   const viewState = useWorkspaceStore((s) => s.view);
   const domainSignature = useWorkspaceStore((s) => s.domain.domainSignature);
-  const [showMiniMap, setShowMiniMap] = useState(true);
   const [showVirtualEdges, setShowVirtualEdges] = useState(true);
   const [activeVirtualEdge, setActiveVirtualEdge] = useState<VirtualMainEdge | null>(null);
   const [activeHiddenDepsNodeId, setActiveHiddenDepsNodeId] = useState<string | null>(null);
@@ -557,7 +559,7 @@ export function GraphCanvas({
     [activeSimOutput]
   );
 
-  // VIEW-MS-C1 & C2 & D1: Pure analytical & simulation overlay evaluation (never re-runs during drag ticks!)
+  // VIEW-MS-C1 & C2 & D1 + INFRA-182: Pure analytical & simulation overlay evaluation with live WCAG/Okabe-Ito remapping
   const activeOverlayEval = useMemo(() => {
     if (!viewState.activeOverlayKey) return null;
     const baseEval = evaluateBuiltinOverlay(viewState.activeOverlayKey, {
@@ -578,6 +580,7 @@ export function GraphCanvas({
       reducedMotion: viewState.overlayReducedMotion,
     });
     if (!baseEval) return null;
+    let resolvedEval = baseEval;
     if (
       timelineIndex &&
       activeSimOutput &&
@@ -590,7 +593,7 @@ export function GraphCanvas({
       const activeDim =
         viewState.activeSimDimension ??
         (activeSimOutput.simulation_kind === 'failure' ? 'availability' : 'security');
-      return projectTimelineToOverlay(
+      resolvedEval = projectTimelineToOverlay(
         timelineIndex,
         effectiveStep,
         baseEval.overlay,
@@ -598,31 +601,29 @@ export function GraphCanvas({
         viewState.overlayReducedMotion,
         viewState.simTimeline.compareStep
       );
-    }
-    if (activeSimOutput && viewState.activeSimDimension) {
-      return projectSimulationDimensionToOverlay(
+    } else if (activeSimOutput && viewState.activeSimDimension) {
+      resolvedEval = projectSimulationDimensionToOverlay(
         activeSimOutput,
         viewState.activeSimDimension,
         baseEval.overlay,
         viewState.overlayReducedMotion
       );
-    }
-    // Preserve visibility of stale simulation result from revision N on revision N+1 with explicit stale_result banner
-    if (baseEval.status === 'missing_data' && activeSimOutput && simFreshness?.stale_result) {
+    } else if (baseEval.status === 'missing_data' && activeSimOutput && simFreshness?.stale_result) {
       const defaultDim =
         activeSimOutput.simulation_kind === 'failure' ? 'availability' : 'security';
-      return projectSimulationDimensionToOverlay(
+      resolvedEval = projectSimulationDimensionToOverlay(
         activeSimOutput,
         defaultDim,
         baseEval.overlay,
         viewState.overlayReducedMotion
       );
     }
-    return baseEval;
+    return mapOverlayEvaluationForPalette(resolvedEval, viewState.colorblindPalette);
   }, [
     viewState.activeOverlayKey,
     viewState.builtinOverlaysRegistry,
     viewState.overlayReducedMotion,
+    viewState.colorblindPalette,
     viewState.activeSimDimension,
     viewState.simTimeline.currentStep,
     viewState.simTimeline.compareStep,
@@ -640,10 +641,20 @@ export function GraphCanvas({
   ]);
 
   const selectedNodeIdsSet = useMemo(() => {
-    const s = new Set<string>();
-    if (selection?.kind === 'node') s.add(selection.id);
-    return s;
+    if (selection?.kind !== 'node') return EMPTY_STRING_SET;
+    return new Set<string>([selection.id]);
   }, [selection]);
+
+  // INFRA-183: Only invalidate visibility/edges on node click when dimUnselected or selected_only edge mode is enabled
+  const effectiveSelectedForVisibility = useMemo(
+    () => (viewState.dimUnselected ? selectedNodeIdsSet : EMPTY_STRING_SET),
+    [viewState.dimUnselected, selectedNodeIdsSet]
+  );
+
+  const effectiveSelectedForEdges = useMemo(
+    () => (viewState.edgeVisibilityMode === 'selected_components' ? selectedNodeIdsSet : EMPTY_STRING_SET),
+    [viewState.edgeVisibilityMode, selectedNodeIdsSet]
+  );
 
   const cveNodeIdsSet = useMemo(() => new Set(cveCountByNode.keys()), [cveCountByNode]);
 
@@ -669,7 +680,7 @@ export function GraphCanvas({
         globalGhostOpacity: viewState.globalGhostOpacity,
         elementOpacity: viewState.elementOpacity,
         dimUnselected: viewState.dimUnselected,
-        selectedComponentIds: selectedNodeIdsSet,
+        selectedComponentIds: effectiveSelectedForVisibility,
         causalHighlightIds: causalHighlightIdsSet,
         causalDimUnrelated: Boolean(
           viewState.causalReveal?.active && viewState.causalReveal.dimUnrelated
@@ -697,7 +708,7 @@ export function GraphCanvas({
       viewState.globalGhostOpacity,
       viewState.elementOpacity,
       viewState.dimUnselected,
-      selectedNodeIdsSet,
+      effectiveSelectedForVisibility,
       causalHighlightIdsSet,
       viewState.causalReveal,
       viewState.overrideHiddenComponentIds,
@@ -771,7 +782,7 @@ export function GraphCanvas({
         visibilityByNode,
         edgeMode: viewState.edgeVisibilityMode,
         selectedEdgeTypes: new Set(viewState.selectedEdgeTypes),
-        selectedComponentIds: selectedNodeIdsSet,
+        selectedComponentIds: effectiveSelectedForEdges,
         edgeOpacity: viewState.elementOpacity.edges,
         labelOpacity: viewState.elementOpacity.labels,
         ghostOpacity: viewState.globalGhostOpacity,
@@ -785,7 +796,7 @@ export function GraphCanvas({
       visibilityByNode,
       viewState.edgeVisibilityMode,
       viewState.selectedEdgeTypes,
-      selectedNodeIdsSet,
+      effectiveSelectedForEdges,
       viewState.elementOpacity.edges,
       viewState.elementOpacity.labels,
       viewState.globalGhostOpacity,
@@ -803,6 +814,34 @@ export function GraphCanvas({
         : null,
     [mainRelationships, viewState.neighborhoodHighlight]
   );
+
+  // INFRA-17 / INFRA-181: True presentation-only Focus/Isolate/Dependencies/Dependents scope filtering & directional highlight
+  const isolatedAllowedIds = useMemo(() => {
+    const fs = viewState.focusScope;
+    if (!fs || fs.kind !== 'isolate') return null;
+    return new Set<string>([...(fs.includedIds ?? []), ...(fs.contextualIds ?? [])]);
+  }, [viewState.focusScope]);
+
+  const effectiveHighlight = useMemo(() => {
+    const fs = viewState.focusScope;
+    if (fs && fs.componentId) {
+      const includedSet = new Set(fs.includedIds ?? []);
+      const contextualSet = new Set(fs.contextualIds ?? []);
+      const nodeIds = new Set<string>([...includedSet, ...contextualSet]);
+      const edgeIds = new Set<string>();
+      for (const rel of mainRelationships) {
+        if (fs.kind === 'dependencies') {
+          if (includedSet.has(rel.source) && contextualSet.has(rel.target)) edgeIds.add(rel.id);
+        } else if (fs.kind === 'dependents') {
+          if (contextualSet.has(rel.source) && includedSet.has(rel.target)) edgeIds.add(rel.id);
+        } else {
+          if (nodeIds.has(rel.source) && nodeIds.has(rel.target)) edgeIds.add(rel.id);
+        }
+      }
+      return { rootId: fs.componentId, nodeIds, edgeIds };
+    }
+    return neighborhoodHighlight;
+  }, [viewState.focusScope, mainRelationships, neighborhoodHighlight]);
 
   const hiddenCount = useMemo(() => {
     let count = 0;
@@ -843,7 +882,9 @@ export function GraphCanvas({
   // 60fps drag ticks and DOM dimension measurements NEVER rebuild node data for unchanged nodes.
   const visibleOrderedMain = useMemo(() => {
     const visibleMain = mainComponents.filter(
-      (n) => visibilityByNode.get(n.id)?.effective_visibility !== 'hidden'
+      (n) =>
+        visibilityByNode.get(n.id)?.effective_visibility !== 'hidden' &&
+        (!isolatedAllowedIds || isolatedAllowedIds.has(n.id))
     );
     const renderedIds = new Set(visibleMain.map((n) => n.id));
     const ordered = [...visibleMain];
@@ -860,7 +901,7 @@ export function GraphCanvas({
       ordered.sort((a, b) => depthOf(a.id) - depthOf(b.id));
     }
     return { ordered, renderedIds };
-  }, [mainComponents, visibilityByNode, groupLayout]);
+  }, [mainComponents, visibilityByNode, isolatedAllowedIds, groupLayout]);
 
   const nodeDataById = useMemo(() => {
     const map = new Map<string, InfraNodeData>();
@@ -882,9 +923,9 @@ export function GraphCanvas({
       }
 
       let neighborhoodState: InfraNodeData['neighborhoodState'] = null;
-      if (neighborhoodHighlight) {
-        if (neighborhoodHighlight.rootId === n.id) neighborhoodState = 'root';
-        else if (neighborhoodHighlight.nodeIds.has(n.id)) neighborhoodState = 'neighbor';
+      if (effectiveHighlight) {
+        if (effectiveHighlight.rootId === n.id) neighborhoodState = 'root';
+        else if (effectiveHighlight.nodeIds.has(n.id)) neighborhoodState = 'neighbor';
         else neighborhoodState = 'dimmed';
       }
 
@@ -951,7 +992,7 @@ export function GraphCanvas({
     visibilityByNode,
     viewState.showHiddenDepStubs,
     crossLayerEdgesResult.hiddenDepsByNode,
-    neighborhoodHighlight,
+    effectiveHighlight,
     typeMap,
     providerUtil,
     parentRollups,
@@ -1087,7 +1128,13 @@ export function GraphCanvas({
       }
     }
 
-    const directEdges: FlowEdge[] = combinedResolved.map((resolved) => {
+    const visibleCombined = isolatedAllowedIds
+      ? combinedResolved.filter(
+          (r) => isolatedAllowedIds.has(r.edge.source) && isolatedAllowedIds.has(r.edge.target)
+        )
+      : combinedResolved;
+
+    const directEdges: FlowEdge[] = visibleCombined.map((resolved) => {
       const e = resolved.edge;
       const styleDef = EDGE_STYLES[e.type_key] ?? { color: '#60a5fa' };
       const isSelected = selection?.kind === 'edge' && selection.id === e.id;
@@ -1118,8 +1165,8 @@ export function GraphCanvas({
         typeof e.properties.target_handle === 'string' ? e.properties.target_handle : undefined
       );
 
-      const isNeighborHit = neighborhoodHighlight ? neighborhoodHighlight.edgeIds.has(e.id) : false;
-      const isNeighborDimmed = neighborhoodHighlight ? !isNeighborHit : false;
+      const isNeighborHit = effectiveHighlight ? effectiveHighlight.edgeIds.has(e.id) : false;
+      const isNeighborDimmed = effectiveHighlight ? !isNeighborHit : false;
       const isDimmed = causalDimOthers ? !isCausalHit : isNeighborDimmed;
       const ovEdge = activeOverlayEval?.edges.get(e.id);
       const effectiveStroke = isCausalHit
@@ -1180,11 +1227,17 @@ export function GraphCanvas({
       };
     });
 
-    if (!showVirtualEdges || crossLayerEdgesResult.visibleVirtualEdges.length === 0) {
+    const visibleVirtual = isolatedAllowedIds
+      ? crossLayerEdgesResult.visibleVirtualEdges.filter(
+          (ve) => isolatedAllowedIds.has(ve.source) && isolatedAllowedIds.has(ve.target)
+        )
+      : crossLayerEdgesResult.visibleVirtualEdges;
+
+    if (!showVirtualEdges || visibleVirtual.length === 0) {
       return directEdges;
     }
 
-    const aggregatedEdges: FlowEdge[] = crossLayerEdgesResult.visibleVirtualEdges.map((ve) => {
+    const aggregatedEdges: FlowEdge[] = visibleVirtual.map((ve) => {
         const isActive = activeVirtualEdge?.id === ve.id;
         const handles = pickSemanticHandles(
           portsByNode.get(ve.source) ?? [],
@@ -1215,7 +1268,8 @@ export function GraphCanvas({
   }, [
     crossLayerEdgesResult.edges,
     crossLayerEdgesResult.visibleVirtualEdges,
-    neighborhoodHighlight,
+    effectiveHighlight,
+    isolatedAllowedIds,
     portsByNode,
     selection,
     showVirtualEdges,
@@ -1677,12 +1731,12 @@ export function GraphCanvas({
         </button>
 
         <button
-          className={`btn-xs${showMiniMap ? ' btn-active' : ''}`}
+          className={`btn-xs${viewState.showMiniMap ? ' btn-active' : ''}`}
           disabled={!tid}
-          onClick={() => setShowMiniMap((v) => !v)}
+          onClick={() => workspaceStore.setShowMiniMap(!viewState.showMiniMap)}
           title="Włącz lub wyłącz minimapę podglądu grafu"
         >
-          <MapIcon size={12} /> {showMiniMap ? 'Minimapa: WŁ' : 'Minimapa: WYŁ'}
+          <MapIcon size={12} /> {viewState.showMiniMap ? 'Minimapa: WŁ' : 'Minimapa: WYŁ'}
         </button>
 
         {virtualMainEdges.length > 0 && (
@@ -1962,7 +2016,7 @@ export function GraphCanvas({
               color="var(--canvas-dot, #283546)"
             />
             <Controls />
-            {showMiniMap && viewState.showMiniMap && (
+            {viewState.showMiniMap && (
               <MiniMap
                 pannable
                 zoomable
@@ -2315,10 +2369,10 @@ export function GraphCanvas({
           <button
             type="button"
             className="minimap-corner-toggle"
-            onClick={() => setShowMiniMap((v) => !v)}
-            title={showMiniMap ? 'Ukryj minimapę' : 'Pokaż minimapę'}
+            onClick={() => workspaceStore.setShowMiniMap(!viewState.showMiniMap)}
+            title={viewState.showMiniMap ? 'Ukryj minimapę' : 'Pokaż minimapę'}
           >
-            <MapIcon size={12} /> {showMiniMap ? 'Ukryj minimapę' : 'Minimapa'}
+            <MapIcon size={12} /> {viewState.showMiniMap ? 'Ukryj minimapę' : 'Minimapa'}
           </button>
         </div>
       )}

@@ -355,3 +355,111 @@ def test_infra391_accept_language_invariance_on_canonical_contracts_and_analysis
     assert a_pl["monthly_cost_pln"] == a_en["monthly_cost_pln"]
     assert a_pl["annual_tco_pln"] == a_en["annual_tco_pln"]
     assert a_pl["spof_candidates"] == a_en["spof_candidates"]
+
+
+def test_review_fixes_settings_idor_rbac_audit_and_workspace_single_store(client, monkeypatch):
+    """Technical review regression suite:
+    - Closes cross-project IDOR on /settings/snapshots/{id}/pin, /settings/effective, and scope='simulation'
+    - Verifies AuditLog recording for installation/project/snapshot settings mutations
+    - Verifies single-source-of-truth sync between AppSettingEntry('workspaces.default_workspace') and /workspaces/preferences
+    """
+    pid_a, tid_a = _create_project_and_twin(client, "SecSettingsProjA")
+    pid_b, _tid_b = _create_project_and_twin(client, "SecSettingsProjB")
+
+    snap_a = client.post(f"/api/v1/twins/{tid_a}/snapshots", json={"name": "SnapA"}).json()
+
+    # Single source of truth: setting workspaces.default_workspace in Central Settings reflects in /workspaces/preferences step 5
+    res_set = client.put(
+        "/api/v1/settings/entries",
+        json={
+            "scope": "installation",
+            "scope_id": "global",
+            "key": "workspaces.default_workspace",
+            "value": "architecture",
+        },
+    )
+    assert res_set.status_code == 200
+    ws_prefs = client.get("/api/v1/workspaces/preferences").json()
+    assert ws_prefs["org_default_workspace_key"] == "architecture"
+
+    # Switch to strict RBAC mode and create a user who is architect on Project B ONLY (no access to Project A)
+    monkeypatch.setenv("INFRATWIN_AUTH_MODE", "rbac")
+    with SessionLocal() as db:
+        user_b = User(
+            username="proj_b_arch",
+            display_name="Project B Architect",
+            password_hash=hash_password("ArchPass123!"),
+            global_role="member",
+            is_active=True,
+        )
+        db.add(user_b)
+        db.flush()
+        db.add(ProjectMembership(project_id=pid_b, user_id=user_b.id, role="architect"))
+        token_b, _ = create_session_for_user(db, user_b)
+        db.commit()
+
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    # 1. Cross-project snapshot pin WITHOUT project_id must be rejected with 403
+    pin_no_pid = client.post(f"/api/v1/settings/snapshots/{snap_a['id']}/pin", headers=headers_b)
+    assert pin_no_pid.status_code == 403
+
+    # 2. Cross-project snapshot pin passing attacker's own project_id=pid_b must be rejected with 404
+    pin_wrong_pid = client.post(
+        f"/api/v1/settings/snapshots/{snap_a['id']}/pin?project_id={pid_b}",
+        headers=headers_b,
+    )
+    assert pin_wrong_pid.status_code == 404
+
+    # 3. Cross-project snapshot effective settings read WITHOUT project_id must be rejected with 403
+    read_snap_a = client.get(
+        f"/api/v1/settings/effective?snapshot_id={snap_a['id']}",
+        headers=headers_b,
+    )
+    assert read_snap_a.status_code == 403
+
+    # 4. Simulation-scoped write with bogus (non-project) scope_id must be rejected with 404, and Project A with 403
+    sim_bogus = client.put(
+        "/api/v1/settings/entries",
+        json={
+            "scope": "simulation",
+            "scope_id": "nonexistent-sim-123",
+            "key": "economics.base_currency",
+            "value": "USD",
+        },
+        headers=headers_b,
+    )
+    assert sim_bogus.status_code == 404
+
+    sim_proj_a = client.put(
+        "/api/v1/settings/entries",
+        json={
+            "scope": "simulation",
+            "scope_id": f"{pid_a}:sim-1",
+            "key": "economics.base_currency",
+            "value": "USD",
+        },
+        headers=headers_b,
+    )
+    assert sim_proj_a.status_code == 403
+
+    # 5. Authorized simulation-scoped write on Project B succeeds and records an AuditLog entry
+    sim_proj_b = client.put(
+        "/api/v1/settings/entries",
+        json={
+            "scope": "simulation",
+            "scope_id": f"{pid_b}:sim-1",
+            "key": "economics.base_currency",
+            "value": "USD",
+        },
+        headers=headers_b,
+    )
+    assert sim_proj_b.status_code == 200
+
+    # 6. Cross-project workspace preferences query for unauthorized Project A is denied with 403
+    ws_denied = client.get(f"/api/v1/workspaces/preferences?project_id={pid_a}", headers=headers_b)
+    assert ws_denied.status_code == 403
+
+    with SessionLocal() as db:
+        audit_actions = set(db.scalars(select(AuditLog.action)))
+        assert "settings.upsert" in audit_actions

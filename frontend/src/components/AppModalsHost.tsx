@@ -3,6 +3,7 @@ import { useReactFlow } from '@xyflow/react';
 import { DialogModal, type DialogConfig } from './DialogModal';
 import type { BlueprintModalRequest } from './AppSecondaryTabsHost';
 import type { EditLockStatus } from '../hooks/useModelEditLock';
+import { generateUuid } from '../utils/uuid';
 import type {
   AiUiContextKey,
   AnalysisReport,
@@ -60,7 +61,7 @@ function mergeImportedInfraModel(cur: InfraModel, imported: InfraModel): InfraMo
 
   for (const c of imported.components) {
     let nid = c.id;
-    while (usedIds.has(nid)) nid = `${c.id}-${Math.random().toString(36).slice(2, 5)}`;
+    while (usedIds.has(nid)) nid = `${c.id}-${generateUuid().slice(0, 6)}`;
     usedIds.add(nid);
     idMap.set(c.id, nid);
   }
@@ -96,7 +97,7 @@ function mergeImportedInfraModel(cur: InfraModel, imported: InfraModel): InfraMo
 
   const addedEdges = imported.relationships.map((e) => ({
     ...e,
-    id: `${e.id}-${Math.random().toString(36).slice(2, 5)}`,
+    id: `${e.id}-${generateUuid().slice(0, 6)}`,
     source: idMap.get(e.source) ?? e.source,
     target: idMap.get(e.target) ?? e.target,
   }));
@@ -118,7 +119,7 @@ export interface AppModalsHostProps {
   groupByHost: boolean;
   lastMenuHighlight: 'group_by_host' | null;
   currentModelScope: string;
-  isProjectAdminViews: boolean;
+  isGlobalAdmin: boolean;
   projects: NamedEntity[];
   twins: TwinEntity[];
   snapshots: SnapshotSummary[];
@@ -196,7 +197,7 @@ export function AppModalsHost({
   groupByHost,
   lastMenuHighlight,
   currentModelScope,
-  isProjectAdminViews,
+  isGlobalAdmin,
   projects,
   twins,
   snapshots,
@@ -500,7 +501,7 @@ export function AppModalsHost({
           <SettingsModal
             open={settingsOpen}
             projectId={pid}
-            isAdmin={isProjectAdminViews}
+            isAdmin={isGlobalAdmin}
             onClose={onCloseSettings}
             onOpenSecurityModal={onOpenAccessModal}
           />

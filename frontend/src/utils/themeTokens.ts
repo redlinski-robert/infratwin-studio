@@ -1,8 +1,17 @@
 /**
  * INFRA-182 (VIEW-UX-05..09): Theme tokens, WCAG AA/AAA & Okabe-Ito Colorblind-Safe Palettes,
- * and document attribute synchronization (dark / light / high_contrast, reduced-motion, density, lang).
+ * live overlay evaluation palette remapping, and document attribute synchronization.
  */
-import type { AppLocale, ColorblindPalette, ThemeMode, UiDensity } from '../types/infratwin';
+import type {
+  AppLocale,
+  ColorblindPalette,
+  EdgeOverlayEvaluation,
+  NodeOverlayEvaluation,
+  OverlayEvaluationResult,
+  OverlaySeverity,
+  ThemeMode,
+  UiDensity,
+} from '../types/infratwin';
 
 export interface SeverityVisualToken {
   color: string;
@@ -59,7 +68,44 @@ const HEX_TO_OKABE_ITO: Record<string, string> = {
   '#0ea5e9': '#0072B2',
   '#a855f7': '#CC79A7',
   '#8b5cf6': '#CC79A7',
+  '#64748b': '#CC79A7',
 };
+
+const HEX_TO_HIGH_CONTRAST: Record<string, string> = {
+  '#ef4444': '#ff3b30',
+  '#f87171': '#ff3b30',
+  '#dc2626': '#ff3b30',
+  '#f97316': '#ff9500',
+  '#f59e0b': '#ffd60a',
+  '#fbbf24': '#ffd60a',
+  '#22c55e': '#30d158',
+  '#34d399': '#30d158',
+  '#10b981': '#30d158',
+  '#38bdf8': '#40c8ff',
+  '#0ea5e9': '#64d2ff',
+  '#64748b': '#e5e7eb',
+};
+
+function mapOverlaySeverityToTokenKey(
+  sev: OverlaySeverity
+): 'critical' | 'high' | 'medium' | 'low' | 'ok' | 'unknown' | 'blocked' {
+  switch (sev) {
+    case 'crit':
+    case 'regressed':
+      return 'critical';
+    case 'high':
+      return 'high';
+    case 'warn':
+      return 'medium';
+    case 'info':
+      return 'low';
+    case 'ok':
+    case 'improved':
+      return 'ok';
+    default:
+      return 'unknown';
+  }
+}
 
 export function mapColorForPalette(hexColor: string, palette: ColorblindPalette): string {
   if (palette === 'default') return hexColor;
@@ -67,7 +113,54 @@ export function mapColorForPalette(hexColor: string, palette: ColorblindPalette)
   if (palette === 'okabe_ito') {
     return HEX_TO_OKABE_ITO[lower] ?? hexColor;
   }
+  if (palette === 'high_contrast') {
+    return HEX_TO_HIGH_CONTRAST[lower] ?? hexColor;
+  }
   return hexColor;
+}
+
+/**
+ * Pure presentation remapper: adapts active overlay node borders/tints, edge strokes,
+ * and legend items to the selected WCAG/colorblind-safe palette without mutating evaluation data.
+ */
+export function mapOverlayEvaluationForPalette(
+  evalResult: OverlayEvaluationResult,
+  palette: ColorblindPalette
+): OverlayEvaluationResult {
+  if (palette === 'default') return evalResult;
+  const tokens = PALETTE_SEVERITY_TOKENS[palette];
+
+  const mappedNodes = new Map<string, NodeOverlayEvaluation>();
+  for (const [id, ev] of evalResult.nodes.entries()) {
+    const tok = tokens[mapOverlaySeverityToTokenKey(ev.severity)];
+    mappedNodes.set(id, {
+      ...ev,
+      borderColor: tok.color,
+      bgTint: tok.bg,
+    });
+  }
+
+  const mappedEdges = new Map<string, EdgeOverlayEvaluation>();
+  for (const [id, ev] of evalResult.edges.entries()) {
+    mappedEdges.set(id, {
+      ...ev,
+      stroke: mapColorForPalette(ev.stroke, palette),
+    });
+  }
+
+  return {
+    ...evalResult,
+    overlay: {
+      ...evalResult.overlay,
+      color: mapColorForPalette(evalResult.overlay.color, palette),
+      legend: evalResult.overlay.legend.map((item) => ({
+        ...item,
+        color: mapColorForPalette(item.color, palette),
+      })),
+    },
+    nodes: mappedNodes,
+    edges: mappedEdges,
+  };
 }
 
 export function applyThemeAttributesToDocument(opts: {

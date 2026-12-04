@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import Actor
-from app.persistence.models import UserWorkspacePreference, utcnow
+from app.persistence.models import AppSettingEntry, UserWorkspacePreference, utcnow
 
 _WORKSPACES_YAML = Path(__file__).resolve().parents[2] / "registry" / "workspaces" / "builtin_workspaces.yaml"
 
@@ -205,6 +205,19 @@ def resolve_default_workspace(
 
 
 def get_org_default_workspace_key(db: Session) -> str | None:
+    """Single source of truth (INFRA-390): read org default from AppSettingEntry(installation/global)."""
+    setting_row = db.scalar(
+        select(AppSettingEntry).where(
+            AppSettingEntry.scope == "installation",
+            AppSettingEntry.scope_id == "global",
+            AppSettingEntry.setting_key == "workspaces.default_workspace",
+        )
+    )
+    if setting_row:
+        val = setting_row.value_json.get("value") if isinstance(setting_row.value_json, dict) else setting_row.value_json
+        if isinstance(val, str) and val in get_builtin_workspace_keys():
+            return val
+    # Backward-compatible read fallback for any legacy __org__ row
     row = db.scalar(select(UserWorkspacePreference).where(UserWorkspacePreference.user_id == "__org__"))
     if row and row.global_workspace_key and row.global_workspace_key in get_builtin_workspace_keys():
         return row.global_workspace_key
@@ -296,19 +309,37 @@ def upsert_user_workspace_preferences(
     pref.updated_at = now
 
     if "org_default_workspace_key" in body.model_fields_set:
-        org_row = db.scalar(select(UserWorkspacePreference).where(UserWorkspacePreference.user_id == "__org__"))
-        if org_row is None:
-            org_row = UserWorkspacePreference(
-                user_id="__org__",
-                global_workspace_key=body.org_default_workspace_key,
-                restore_last_workspace=False,
-                project_overrides_json={},
-                updated_at=now,
+        existing_setting = db.scalar(
+            select(AppSettingEntry).where(
+                AppSettingEntry.scope == "installation",
+                AppSettingEntry.scope_id == "global",
+                AppSettingEntry.setting_key == "workspaces.default_workspace",
             )
-            db.add(org_row)
+        )
+        if body.org_default_workspace_key is None:
+            if existing_setting is not None:
+                db.delete(existing_setting)
+        elif existing_setting is not None:
+            existing_setting.value_json = {"value": body.org_default_workspace_key}
+            existing_setting.updated_by = actor.id
+            existing_setting.updated_at = now
         else:
-            org_row.global_workspace_key = body.org_default_workspace_key
-            org_row.updated_at = now
+            db.add(
+                AppSettingEntry(
+                    scope="installation",
+                    scope_id="global",
+                    setting_key="workspaces.default_workspace",
+                    value_json={"value": body.org_default_workspace_key},
+                    updated_by=actor.id,
+                    updated_at=now,
+                )
+            )
+        # Clean up any legacy __org__ row so AppSettingEntry remains the single source of truth
+        legacy_org_row = db.scalar(
+            select(UserWorkspacePreference).where(UserWorkspacePreference.user_id == "__org__")
+        )
+        if legacy_org_row is not None:
+            db.delete(legacy_org_row)
 
     db.flush()
     return serialize_workspace_preferences(db, actor, project_id=body.project_id)

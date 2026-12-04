@@ -40,7 +40,10 @@ import {
   PALETTE_SEVERITY_TOKENS,
   applyThemeAttributesToDocument,
   mapColorForPalette,
+  mapOverlayEvaluationForPalette,
 } from '../utils/themeTokens';
+import { getDeleteSelectionLockError } from '../hooks/useModelEditLock';
+import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
 import { resolveComponentVisibility } from '../utils/visibilityEngine';
 
 vi.mock('../api/client', () => ({
@@ -536,5 +539,43 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('INFRA-239 & INFRA-182 (review fixes): blocks deleting unlocked node linked to locked neighbor & remaps live overlays to Okabe-Ito', () => {
+    const model = makeSampleModel();
+    // Lock only db-1 (data_storage), leaving web-1 (network) unlocked
+    const err = getDeleteSelectionLockError({ kind: 'node', id: 'web-1' }, model, (cid) =>
+      cid === 'db-1'
+        ? { locked: true, layers: ['data_storage'], reason: 'Lock Edit: data_storage' }
+        : { locked: false, layers: [], reason: '' }
+    );
+    expect(err).toContain('Lock Edit: data_storage');
+
+    // Deleting an unlocked node with NO locked neighbors succeeds (returns null)
+    const okErr = getDeleteSelectionLockError({ kind: 'node', id: 'host-1' }, model, (cid) =>
+      cid === 'db-1'
+        ? { locked: true, layers: ['data_storage'], reason: 'Lock Edit: data_storage' }
+        : { locked: false, layers: [], reason: '' }
+    );
+    expect(okErr).toBeNull();
+
+    // Live overlay remapping to Okabe-Ito colorblind-safe palette without mutating original eval
+    const baseEval = evaluateBuiltinOverlay('sec_vulnerabilities', {
+      components: model.components,
+      relationships: model.relationships,
+      typeMap: TYPE_MAP,
+    });
+    expect(baseEval).not.toBeNull();
+    const okabeEval = mapOverlayEvaluationForPalette(baseEval!, 'okabe_ito');
+    const webBase = baseEval!.nodes.get('web-1');
+    const webOkabe = okabeEval.nodes.get('web-1');
+    expect(webBase).toBeTruthy();
+    expect(webOkabe).toBeTruthy();
+    expect(webOkabe!.borderColor).not.toBe(webBase!.borderColor);
+    expect(['#D55E00', '#E69F00', '#F0E442', '#56B4E9', '#009E73', '#CC79A7', '#0072B2']).toContain(
+      webOkabe!.borderColor
+    );
+    expect(okabeEval.overlay.legend.find((l) => l.key === 'crit')?.color).toBe('#D55E00');
+    expect(okabeEval.overlay.legend.find((l) => l.key === 'ok')?.color).toBe('#009E73');
   });
 });

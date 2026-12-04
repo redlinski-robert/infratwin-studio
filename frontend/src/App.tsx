@@ -18,7 +18,7 @@ import { PropertiesPanel } from './components/PropertiesPanel';
 import { WorkspaceContextBar } from './components/WorkspaceContextBar';
 import { WorkspaceTabBar } from './components/WorkspaceTabBar';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { useModelEditLock } from './hooks/useModelEditLock';
+import { getDeleteSelectionLockError, useModelEditLock } from './hooks/useModelEditLock';
 import { useProjectTwinLifecycle } from './hooks/useProjectTwinLifecycle';
 import { useViewAndLayoutController } from './hooks/useViewAndLayoutController';
 import { useWorkspaceNavigation } from './hooks/useWorkspaceNavigation';
@@ -380,47 +380,12 @@ export function App() {
 
   const deleteSelected = useCallback(() => {
     if (!selection) return;
-    const descendants = selection.kind === 'node' ? getDescendants(selection.id, model.components) : [];
-    if (selection.kind === 'node') {
-      const candidateIds = [selection.id, ...descendants.map((node) => node.id)];
-      const candidateSet = new Set(candidateIds);
-      for (const cid of candidateIds) {
-        const lock = getComponentEditLock(cid);
-        if (lock.locked) {
-          setError(lock.reason);
-          return;
-        }
-      }
-      // INFRA-239: Verify no attached relationship touches an edit-locked neighbor
-      for (const edge of model.relationships) {
-        const srcIn = candidateSet.has(edge.source);
-        const tgtIn = candidateSet.has(edge.target);
-        if (srcIn === tgtIn) continue;
-        const neighborId = srcIn ? edge.target : edge.source;
-        const neighborLock = getComponentEditLock(neighborId);
-        if (neighborLock.locked) {
-          setError(
-            neighborLock.reason ||
-              'Nie mozna usunac komponentu polaczonego relacja z zablokowanym sasiadem (Lock Edit / Solo Read-Only).'
-          );
-          return;
-        }
-      }
-    } else if (selection.kind === 'edge') {
-      const edge = model.relationships.find((e) => e.id === selection.id);
-      if (edge) {
-        const srcLock = getComponentEditLock(edge.source);
-        if (srcLock.locked) {
-          setError(srcLock.reason);
-          return;
-        }
-        const dstLock = getComponentEditLock(edge.target);
-        if (dstLock.locked) {
-          setError(dstLock.reason);
-          return;
-        }
-      }
+    const lockErr = getDeleteSelectionLockError(selection, model, getComponentEditLock);
+    if (lockErr) {
+      setError(lockErr);
+      return;
     }
+    const descendants = selection.kind === 'node' ? getDescendants(selection.id, model.components) : [];
     const remove = () => {
       mutateModel((m) => {
         if (selection.kind === 'edge') {
@@ -665,6 +630,20 @@ export function App() {
       }
     });
   };
+
+  const handleOpenBlueprintFromCanvas = useCallback(
+    (componentId: string, tab: BlueprintEditorTab) => {
+      const lock = getComponentEditLock(componentId);
+      if (lock.locked) {
+        setSelection({ kind: 'node', id: componentId });
+        setError(lock.reason);
+        return;
+      }
+      setSelection({ kind: 'node', id: componentId });
+      setBlueprintModal({ componentId, tab });
+    },
+    [getComponentEditLock]
+  );
 
   const handleRegisterCustomType = async (rawJson: string): Promise<boolean> => {
     let ok = false;
@@ -911,16 +890,7 @@ export function App() {
               onClearImpact={() => setActiveImpact(null)}
               onQuickStartTemplate={lifecycle.handleQuickStartTemplate}
               onQuickStartEmptyVariant={lifecycle.handleQuickStartEmptyVariant}
-              onOpenBlueprint={(componentId, tab) => {
-                const lock = getComponentEditLock(componentId);
-                if (lock.locked) {
-                  setSelection({ kind: 'node', id: componentId });
-                  setError(lock.reason);
-                  return;
-                }
-                setSelection({ kind: 'node', id: componentId });
-                setBlueprintModal({ componentId, tab });
-              }}
+              onOpenBlueprint={handleOpenBlueprintFromCanvas}
               onCloneBuiltinLayer={viewCtrl.handleCloneBuiltinLayer}
               onCloneBuiltinOverlay={viewCtrl.handleCloneBuiltinOverlay}
               onCloneBuiltinPreset={viewCtrl.handleCloneBuiltinPreset}
@@ -1126,7 +1096,7 @@ export function App() {
         groupByHost={groupByHost}
         lastMenuHighlight={lastMenuHighlight}
         currentModelScope={currentModelScope}
-        isProjectAdminViews={viewCtrl.isProjectAdminViews}
+        isGlobalAdmin={viewCtrl.isGlobalAdmin}
         projects={projects}
         twins={twins}
         snapshots={snapshots}

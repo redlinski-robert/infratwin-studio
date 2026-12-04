@@ -7,12 +7,56 @@ import type {
   ModelVulnerabilityMatchResponse,
   Selection,
 } from '../types/infratwin';
+import { getDescendants } from '../utils/hierarchy';
 import { resolveComponentVisibility } from '../utils/visibilityEngine';
 
 export interface EditLockStatus {
   locked: boolean;
   layers: string[];
   reason: string;
+}
+
+/**
+ * INFRA-239: Pure deletion lock guard shared by App.tsx `deleteSelected` and regression tests.
+ * Blocks deleting a node/subtree when the node, any descendant, OR any neighbor connected by an
+ * attached relationship is protected by Lock Edit or Solo Ghost Read-Only.
+ */
+export function getDeleteSelectionLockError(
+  selection: Selection,
+  model: InfraModel,
+  getComponentEditLock: (componentId: string) => EditLockStatus
+): string | null {
+  if (!selection) return null;
+  if (selection.kind === 'node') {
+    const descendants = getDescendants(selection.id, model.components);
+    const candidateIds = [selection.id, ...descendants.map((node) => node.id)];
+    const candidateSet = new Set(candidateIds);
+    for (const cid of candidateIds) {
+      const lock = getComponentEditLock(cid);
+      if (lock.locked) return lock.reason;
+    }
+    for (const edge of model.relationships) {
+      const srcIn = candidateSet.has(edge.source);
+      const tgtIn = candidateSet.has(edge.target);
+      if (srcIn === tgtIn) continue;
+      const neighborId = srcIn ? edge.target : edge.source;
+      const neighborLock = getComponentEditLock(neighborId);
+      if (neighborLock.locked) {
+        return (
+          neighborLock.reason ||
+          'Nie mozna usunac komponentu polaczonego relacja z zablokowanym sasiadem (Lock Edit / Solo Read-Only).'
+        );
+      }
+    }
+    return null;
+  }
+  const edge = model.relationships.find((e) => e.id === selection.id);
+  if (!edge) return null;
+  const srcLock = getComponentEditLock(edge.source);
+  if (srcLock.locked) return srcLock.reason;
+  const dstLock = getComponentEditLock(edge.target);
+  if (dstLock.locked) return dstLock.reason;
+  return null;
 }
 
 export interface UseModelEditLockParams {

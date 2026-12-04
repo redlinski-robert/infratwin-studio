@@ -171,6 +171,7 @@ export function useWorkspaceNavigation({
               ? 'Dependents'
               : 'Focus';
 
+      workspaceStore.clearNeighborhoodHighlight();
       workspaceStore.pushFocusScope({
         kind: mode,
         componentId: nodeId,
@@ -178,7 +179,6 @@ export function useWorkspaceNavigation({
         includedIds: [nodeId],
         contextualIds: contextual,
       });
-      workspaceStore.setNeighborhoodHighlight(nodeId, mode === 'component' ? 1 : 2);
       setSelection({ kind: 'node', id: nodeId });
       setActiveTab('editor');
       setTimeout(() => {
@@ -203,11 +203,9 @@ export function useWorkspaceNavigation({
 
   const handleNavigateScopeBack = useCallback(() => {
     const prev = workspaceStore.popFocusScope();
+    workspaceStore.clearNeighborhoodHighlight();
     if (prev?.componentId) {
-      workspaceStore.setNeighborhoodHighlight(prev.componentId, 1);
       setSelection({ kind: 'node', id: prev.componentId });
-    } else {
-      workspaceStore.clearNeighborhoodHighlight();
     }
   }, [setSelection]);
 

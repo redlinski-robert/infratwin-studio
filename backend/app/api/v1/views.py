@@ -1,6 +1,9 @@
 """REST API router for Layers, Overlays, Views, Per-View Layouts, Twin In-Place Layout & User View Preferences (VIEW-MS-A)."""
 from __future__ import annotations
 
+import threading
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -1042,24 +1045,25 @@ def delete_view_layout_endpoint(
 
 
 _EXPORT_AUDIT_DEDUP_SECONDS = 5.0
+_EXPORT_AUDIT_LOCK = threading.Lock()
 _EXPORT_AUDIT_CACHE: dict[tuple[str, str], float] = {}
 
 
 def _should_record_export_audit(actor_id: str, view_id: str) -> bool:
-    import time
-
+    """Thread-safe process-local deduplication guard for rapid view.export audit events."""
     now = time.monotonic()
     key = (actor_id, view_id)
-    last = _EXPORT_AUDIT_CACHE.get(key)
-    if last is not None and (now - last) < _EXPORT_AUDIT_DEDUP_SECONDS:
-        return False
-    if len(_EXPORT_AUDIT_CACHE) > 2048:
-        cutoff = now - _EXPORT_AUDIT_DEDUP_SECONDS
-        stale = [k for k, ts in _EXPORT_AUDIT_CACHE.items() if ts < cutoff]
-        for k in stale:
-            _EXPORT_AUDIT_CACHE.pop(k, None)
-    _EXPORT_AUDIT_CACHE[key] = now
-    return True
+    with _EXPORT_AUDIT_LOCK:
+        last = _EXPORT_AUDIT_CACHE.get(key)
+        if last is not None and (now - last) < _EXPORT_AUDIT_DEDUP_SECONDS:
+            return False
+        if len(_EXPORT_AUDIT_CACHE) > 2048:
+            cutoff = now - _EXPORT_AUDIT_DEDUP_SECONDS
+            stale = [k for k, ts in _EXPORT_AUDIT_CACHE.items() if ts < cutoff]
+            for k in stale:
+                _EXPORT_AUDIT_CACHE.pop(k, None)
+        _EXPORT_AUDIT_CACHE[key] = now
+        return True
 
 
 @router.get("/projects/{project_id}/views/{view_id}/export")
