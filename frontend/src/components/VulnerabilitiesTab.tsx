@@ -541,7 +541,7 @@ export function VulnerabilitiesTab({
                         <div style={{ fontWeight: 600 }}>{v.title}</div>
                         <small className="muted-text">{v.description.slice(0, 180)}{v.description.length > 180 ? '…' : ''}</small>
                         {v.remediation && (
-                          <div style={{ marginTop: 4, fontSize: 11, color: '#6ee7b7' }}>
+                          <div style={{ marginTop: 4, fontSize: 11, color: 'var(--ok-text)' }}>
                             Naprawa: {v.remediation.slice(0, 140)}
                           </div>
                         )}

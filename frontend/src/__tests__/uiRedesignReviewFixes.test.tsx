@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AnalysisDrawer } from '../components/AnalysisDrawer';
 import { GraphContextMenu } from '../components/GraphContextMenu';
+import { LayerPanel } from '../components/LayerPanel';
+import { OverlayPanel } from '../components/OverlayPanel';
 import { ProjectExplorer } from '../components/ProjectExplorer';
 import { SettingsModal } from '../components/SettingsModal';
 import { WorkspaceContextBar } from '../components/WorkspaceContextBar';
+import { useWorkspaceNavigation } from '../hooks/useWorkspaceNavigation';
 import { workspaceStore } from '../state/workspaceStore';
 import type {
   AnalysisReport,
@@ -17,12 +20,20 @@ import type {
 const mockGetEffectiveSettings = vi.fn();
 const mockUpsertSettingEntry = vi.fn();
 const mockDeleteSettingEntry = vi.fn();
+const mockGetWorkspacePreferences = vi.fn();
+const mockUpdateWorkspacePreferences = vi.fn();
+
+vi.mock('@xyflow/react', () => ({
+  useReactFlow: () => ({ fitView: vi.fn() }),
+}));
 
 vi.mock('../api/client', () => ({
   api: {
     getEffectiveSettings: (...args: unknown[]) => mockGetEffectiveSettings(...args),
     upsertSettingEntry: (...args: unknown[]) => mockUpsertSettingEntry(...args),
     deleteSettingEntry: (...args: unknown[]) => mockDeleteSettingEntry(...args),
+    getWorkspacePreferences: (...args: unknown[]) => mockGetWorkspacePreferences(...args),
+    updateWorkspacePreferences: (...args: unknown[]) => mockUpdateWorkspacePreferences(...args),
   },
 }));
 
@@ -416,5 +427,155 @@ describe('UI Redesign Technical Review #2 — CSS Tokenization & UX Regression S
     const menuEl = screen.getByTestId('graph-context-menu');
     expect(menuEl.textContent).toContain('2 selected');
     expect(menuEl.textContent).not.toContain('zaznaczonych');
+  });
+
+  it('useWorkspaceNavigation: hydrates workspace prefs sequentially before settings, re-hydrates on workspace switch, and resets project overrides back to default', async () => {
+    workspaceStore.setActiveWorkspaceKey('general');
+    workspaceStore.setTheme('dark');
+    workspaceStore.setDensity('comfortable');
+
+    mockGetWorkspacePreferences.mockImplementation(async (projectId?: string) => ({
+      resolved: { workspace_key: projectId === 'proj-A' ? 'security' : 'general' },
+    }));
+    mockGetEffectiveSettings.mockImplementation(
+      async (params: { project_id?: string; workspace_key?: string }) => {
+        if (params.project_id === 'proj-A' && params.workspace_key === 'security') {
+          return {
+            items: [
+              { key: 'appearance.theme', effective_value: 'light', effective_scope: 'project' },
+              { key: 'appearance.density', effective_value: 'comfortable', effective_scope: 'default' },
+            ],
+          };
+        }
+        if (params.project_id === 'proj-B' && params.workspace_key === 'economics') {
+          return {
+            items: [
+              { key: 'appearance.theme', effective_value: 'dark', effective_scope: 'default' },
+              { key: 'appearance.density', effective_value: 'compact', effective_scope: 'workspace' },
+            ],
+          };
+        }
+        return {
+          items: [
+            { key: 'appearance.theme', effective_value: 'dark', effective_scope: 'default' },
+            { key: 'appearance.density', effective_value: 'comfortable', effective_scope: 'default' },
+          ],
+        };
+      }
+    );
+
+    const model = makeModel();
+    function NavHarness({ pid }: { pid: string }) {
+      useWorkspaceNavigation({
+        pid,
+        model,
+        setSelection: vi.fn(),
+        setActiveTab: vi.fn(),
+        setNotice: vi.fn(),
+        setExplorerHighlightedNodeId: vi.fn(),
+      });
+      return null;
+    }
+
+    const { rerender } = render(<NavHarness pid="proj-A" />);
+    await waitFor(() => {
+      expect(workspaceStore.getState().view.activeWorkspaceKey).toBe('security');
+      expect(workspaceStore.getState().view.theme).toBe('light');
+    });
+
+    // Switch to proj-B (default dark) -> proj-A light override must NOT leak into proj-B
+    rerender(<NavHarness pid="proj-B" />);
+    await waitFor(() => {
+      expect(workspaceStore.getState().view.activeWorkspaceKey).toBe('general');
+      expect(workspaceStore.getState().view.theme).toBe('dark');
+    });
+
+    // Switch workspace to 'economics' -> must re-hydrate workspace-scoped density='compact'
+    act(() => {
+      workspaceStore.setActiveWorkspaceKey('economics');
+    });
+    await waitFor(() => {
+      expect(workspaceStore.getState().view.density).toBe('compact');
+    });
+  });
+
+  it('A11y & i18n completeness: TreeView keyboard navigation, LayerPanel/OverlayPanel EN translation, and zero light-mode unsafe inline hex in TSX', async () => {
+    const fsModuleName = 'node:' + 'fs';
+    const pathModuleName = 'node:' + 'path';
+    const nodeFs = (await import(/* @vite-ignore */ fsModuleName)) as {
+      readFileSync: (filePath: string, encoding: string) => string;
+    };
+    const nodePath = (await import(/* @vite-ignore */ pathModuleName)) as {
+      resolve: (...segments: string[]) => string;
+    };
+
+    // Guard against light-mode-invisible pastel/dark inline hexes in key components
+    const catalogSrc = nodeFs.readFileSync(nodePath.resolve('src/components/ComponentCatalog.tsx'), 'utf8');
+    const bpSrc = nodeFs.readFileSync(
+      nodePath.resolve('src/components/HierarchicalBlueprintWorkspace.tsx'),
+      'utf8'
+    );
+    const threatSrc = nodeFs.readFileSync(
+      nodePath.resolve('src/components/ThreatDiagramCanvas.tsx'),
+      'utf8'
+    );
+    expect(catalogSrc).not.toContain('#bae6fd');
+    expect(bpSrc).not.toContain('#93c5fd');
+    expect(threatSrc).not.toContain('bgColor="#0d1522"');
+
+    // Render LayerPanel, OverlayPanel & ProjectExplorer in English locale
+    act(() => {
+      workspaceStore.setLocale('en');
+      workspaceStore.setUiMode('advanced');
+    });
+    const model = makeModel();
+    render(
+      <>
+        <ProjectExplorer
+          model={model}
+          types={SAMPLE_TYPES}
+          selection={null}
+          onSelectNode={vi.fn()}
+          onFocusNode={vi.fn()}
+          onIsolateNode={vi.fn()}
+          onShowDependencies={vi.fn()}
+          onShowDependents={vi.fn()}
+        />
+        <LayerPanel
+          projectId="p1"
+          layerCounts={new Map([['compute_virtualization', 1]])}
+          rtypes={[]}
+          onClose={vi.fn()}
+        />
+        <OverlayPanel
+          projectId="p1"
+          activeOverlayEval={null}
+          hasAttackResult={false}
+          hasFailureResult={false}
+          hasBaselineAttack={false}
+          hasBaselineFailure={false}
+          onClose={vi.fn()}
+        />
+      </>
+    );
+
+    // LayerPanel & OverlayPanel render clean English titles and advanced section
+    const layerPanelEl = screen.getByTestId('layer-panel');
+    const overlayPanelEl = screen.getByTestId('overlay-panel');
+    expect(layerPanelEl.textContent).toContain('Infrastructure Layers');
+    expect(layerPanelEl.textContent).toContain('Connections & dependencies');
+    expect(layerPanelEl.textContent).toContain('Advanced settings');
+    expect(overlayPanelEl.textContent).toContain('Analytical Overlays');
+    expect(overlayPanelEl.textContent).toContain('Availability & Resilience');
+
+    // ProjectExplorer TreeView ArrowDown/ArrowLeft/ArrowRight keyboard interaction
+    const groupBtn = screen.getByRole('button', { name: /Hosts & Resource Providers/i });
+    groupBtn.focus();
+    fireEvent.keyDown(groupBtn, { key: 'ArrowLeft' });
+    expect(screen.queryByTestId('explorer-node-host-1')).toBeNull();
+    fireEvent.keyDown(groupBtn, { key: 'ArrowRight' });
+    expect(screen.getByTestId('explorer-node-host-1')).toBeTruthy();
+    fireEvent.keyDown(groupBtn, { key: 'ArrowDown' });
+    expect(document.activeElement?.textContent).toContain('App Host 01');
   });
 });

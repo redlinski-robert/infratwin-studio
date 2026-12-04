@@ -373,7 +373,7 @@ const SmartThreatEdge = memo(function SmartThreatEdge({
           cx={x}
           cy={y}
           r={4.5}
-          fill="#0b1017"
+          fill="var(--bg-canvas)"
           stroke={ed.stroke}
           strokeWidth={2}
           opacity={ed.dimmed ? 0.14 : 0.94}
@@ -386,7 +386,7 @@ const SmartThreatEdge = memo(function SmartThreatEdge({
             className={`sec-edge-pill${ed.emphasized ? ' is-emphasized' : ''}${ed.dimmed ? ' is-dimmed' : ''}`}
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-              borderColor: ed.emphasized ? '#f8fafc' : ed.stroke,
+              borderColor: ed.emphasized ? 'var(--text-strong)' : ed.stroke,
               zIndex: ed.emphasized ? 1000 : 10,
             }}
           >
@@ -1063,13 +1063,13 @@ function ThreatDiagramInner({
                 position="top-right"
                 style={{ width: 176, height: 108 }}
                 nodeClassName={(n) => n.type === 'threatNode' ? 'sec-minimap-component' : 'sec-minimap-boundary'}
-                nodeColor={(n) => n.type === 'threatBoundary' ? 'rgba(56, 189, 248, 0.12)' : '#7dd3fc'}
-                nodeStrokeColor={(n) => n.type === 'threatNode' ? '#e0f2fe' : 'transparent'}
+                nodeColor={(n) => n.type === 'threatBoundary' ? 'var(--accent-bg)' : 'var(--accent)'}
+                nodeStrokeColor={(n) => n.type === 'threatNode' ? 'var(--text-strong)' : 'transparent'}
                 nodeStrokeWidth={3}
-                maskColor="rgba(11, 16, 23, 0.38)"
-                maskStrokeColor="#7dd3fc"
+                maskColor="var(--minimap-mask)"
+                maskStrokeColor="var(--accent)"
                 maskStrokeWidth={2}
-                bgColor="#0d1522"
+                bgColor="var(--minimap-bg)"
                 pannable
                 zoomable
                 onClick={(_, point) => void flow.setCenter(point.x, point.y, { zoom: flow.getZoom(), duration: 150 })}

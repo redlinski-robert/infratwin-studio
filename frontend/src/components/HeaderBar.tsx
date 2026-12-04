@@ -62,20 +62,29 @@ export function HeaderBar({
   const uiMode = useWorkspaceStore((s) => s.view.uiMode);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const fileBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!fileMenuOpen) return;
+    const focusTimer = window.setTimeout(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    }, 0);
     const onDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setFileMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFileMenuOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setFileMenuOpen(false);
+        fileBtnRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKey);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey);
     };
@@ -145,6 +154,7 @@ export function HeaderBar({
 
         <div className="header-dropdown" ref={menuRef}>
           <button
+            ref={fileBtnRef}
             type="button"
             className={fileMenuOpen ? 'btn-active' : ''}
             disabled={!hasTwin || busy}
@@ -161,18 +171,17 @@ export function HeaderBar({
               role="menu"
               aria-label={t('header.file')}
               onKeyDown={(e) => {
-                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
                 const items = Array.from(
                   e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
                 );
                 if (items.length === 0) return;
                 e.preventDefault();
                 const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-                const next =
-                  e.key === 'ArrowDown'
-                    ? (idx + 1 + items.length) % items.length
-                    : (idx - 1 + items.length) % items.length;
-                items[next]?.focus();
+                if (e.key === 'Home') items[0]?.focus();
+                else if (e.key === 'End') items[items.length - 1]?.focus();
+                else if (e.key === 'ArrowDown') items[(idx + 1 + items.length) % items.length]?.focus();
+                else if (e.key === 'ArrowUp') items[(idx - 1 + items.length) % items.length]?.focus();
               }}
             >
               <button type="button" role="menuitem" onClick={() => pickMenu(onOpenTemplates)}>

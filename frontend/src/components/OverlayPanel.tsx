@@ -25,6 +25,7 @@ import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import {
   getEffectiveBuiltinOverlays,
   OVERLAY_CATEGORY_LABELS,
+  OVERLAY_CATEGORY_LABELS_EN,
   OVERLAY_CATEGORY_ORDER,
 } from '../utils/builtinOverlays';
 import { type I18nKey, useI18n } from '../i18n';
@@ -224,6 +225,8 @@ export function OverlayPanel({
           <p
             className={`overlay-status-msg status-${activeOverlayEval.status}`}
             data-testid="overlay-status-message"
+            role="status"
+            aria-live="polite"
           >
             {activeOverlayEval.statusMessage}
           </p>
@@ -292,10 +295,28 @@ export function OverlayPanel({
         </div>
       )}
 
-      <div className="overlay-list-scroll">
+      <div
+        className="overlay-list-scroll"
+        onKeyDown={(e) => {
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+          const items = Array.from(
+            e.currentTarget.querySelectorAll<HTMLButtonElement>('.overlay-row-main')
+          );
+          if (items.length === 0) return;
+          const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+          if (idx === -1) return;
+          e.preventDefault();
+          if (e.key === 'Home') items[0]?.focus();
+          else if (e.key === 'End') items[items.length - 1]?.focus();
+          else if (e.key === 'ArrowDown') items[(idx + 1) % items.length]?.focus();
+          else if (e.key === 'ArrowUp') items[(idx - 1 + items.length) % items.length]?.focus();
+        }}
+      >
         {grouped.map(({ category, items }) => (
           <div key={category} className="overlay-group">
-            <div className="overlay-group-title">{OVERLAY_CATEGORY_LABELS[category]}</div>
+            <div className="overlay-group-title">
+              {locale === 'pl' ? OVERLAY_CATEGORY_LABELS[category] : OVERLAY_CATEGORY_LABELS_EN[category]}
+            </div>
             {items.map((ov) => {
               const isActive = activeKey === ov.key;
               const pill = AVAILABILITY_PILL[ov.availability_status];

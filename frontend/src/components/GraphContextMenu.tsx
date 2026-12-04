@@ -151,7 +151,7 @@ export function GraphContextMenu({
       ref={menuRef}
       className="graph-context-menu"
       role="menu"
-      aria-label="Graph context menu"
+      aria-label={t('a11y.contextMenuAria')}
       data-testid="graph-context-menu"
       style={{ left: coords.left, top: coords.top }}
       onContextMenu={(e) => e.preventDefault()}

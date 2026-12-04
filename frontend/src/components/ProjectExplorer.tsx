@@ -313,7 +313,25 @@ export function ProjectExplorer({
         </div>
       </div>
 
-      <div className="explorer-tree" role="tree">
+      <div
+        className="explorer-tree"
+        role="tree"
+        aria-label={t('explorer.title')}
+        onKeyDown={(e) => {
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+          const items = Array.from(
+            e.currentTarget.querySelectorAll<HTMLButtonElement>('.explorer-group-btn, .explorer-node-main')
+          );
+          if (items.length === 0) return;
+          const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+          if (idx === -1) return;
+          e.preventDefault();
+          if (e.key === 'Home') items[0]?.focus();
+          else if (e.key === 'End') items[items.length - 1]?.focus();
+          else if (e.key === 'ArrowDown') items[(idx + 1) % items.length]?.focus();
+          else if (e.key === 'ArrowUp') items[(idx - 1 + items.length) % items.length]?.focus();
+        }}
+      >
         {groups.length === 0 ? (
           <div className="explorer-empty">{t('explorer.empty')}</div>
         ) : (
@@ -325,6 +343,15 @@ export function ProjectExplorer({
                   type="button"
                   className="explorer-group-btn"
                   onClick={() => toggleGroup(grp.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight' && isCollapsed) {
+                      e.preventDefault();
+                      toggleGroup(grp.key);
+                    } else if (e.key === 'ArrowLeft' && !isCollapsed) {
+                      e.preventDefault();
+                      toggleGroup(grp.key);
+                    }
+                  }}
                 >
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   <span className="explorer-group-label">{grp.label}</span>

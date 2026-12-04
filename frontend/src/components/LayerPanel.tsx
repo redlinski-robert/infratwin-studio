@@ -171,7 +171,7 @@ export function LayerPanel({
       </div>
 
       {hasSolo && (
-        <div className="layer-banner layer-banner-solo" data-testid="solo-mode-banner">
+        <div className="layer-banner layer-banner-solo" data-testid="solo-mode-banner" role="status" aria-live="polite">
           <div className="layer-banner-row">
             <span>
               <Focus size={12} /> <strong>{t('layers.soloMode')}</strong> ({view.soloLayerKeys.length})
@@ -455,12 +455,12 @@ export function LayerPanel({
         <div className="layer-section">
           <div className="layer-section-head">
             <span>
-              <Link2 size={12} /> Polaczenia i zaleznosci
+              <Link2 size={12} /> {t('layers.connectionsHeading')}
             </span>
           </div>
           <select
             className="layer-select-full"
-            aria-label="Tryb widocznosci polaczen"
+            aria-label={t('layers.edgeVisibilityAria')}
             value={view.edgeVisibilityMode}
             onChange={(e) =>
               workspaceStore.setEdgeVisibilityMode(e.target.value as EdgeVisibilityMode)
@@ -494,12 +494,12 @@ export function LayerPanel({
               checked={view.showHiddenDepStubs}
               onChange={(e) => workspaceStore.setShowHiddenDepStubs(e.target.checked)}
             />
-            <span>Pokazuj wskazniki ukrytych zaleznosci (stub)</span>
+            <span>{t('layers.hiddenDepStubs')}</span>
           </label>
 
           {selectedNode && (
             <div className="layer-neighbor-bar">
-              <span>Sasiedztwo: <strong>{selectedNode.name}</strong></span>
+              <span>{t('layers.neighborhood')} <strong>{selectedNode.name}</strong></span>
               <div className="layer-neighbor-btns">
                 {([1, 2] as const).map((h) => {
                   const active =
@@ -526,7 +526,7 @@ export function LayerPanel({
                     className="btn-xs"
                     onClick={() => workspaceStore.clearNeighborhoodHighlight()}
                   >
-                    Wyczysc
+                    {t('layers.clear')}
                   </button>
                 )}
               </div>
@@ -538,11 +538,11 @@ export function LayerPanel({
         {view.uiMode === 'advanced' && (
           <div className="layer-section" data-testid="layer-advanced-section">
             <div className="layer-section-head">
-              <span>Ustawienia zaawansowane</span>
+              <span>{t('layers.advancedSettings')}</span>
             </div>
 
             <label className="layer-field-label">
-              <span>Polityka wielu warstw</span>
+              <span>{t('layers.multiLayerPolicy')}</span>
               <select
                 className="layer-select-full"
                 value={view.multiLayerPolicy}
@@ -550,13 +550,13 @@ export function LayerPanel({
                   workspaceStore.setMultiLayerPolicy(e.target.value as 'union' | 'intersection')
                 }
               >
-                <option value="union">Suma (Visible &gt; Ghost &gt; Hidden)</option>
-                <option value="intersection">Przeciecie (Hidden &gt; Ghost &gt; Visible)</option>
+                <option value="union">{t('layers.policyUnion')}</option>
+                <option value="intersection">{t('layers.policyIntersection')}</option>
               </select>
             </label>
 
             <div className="layer-detail-control">
-              <span>Przezroczystosc Ghost ({Math.round(view.globalGhostOpacity * 100)}%)</span>
+              <span>{t('layers.ghostOpacity')} ({Math.round(view.globalGhostOpacity * 100)}%)</span>
               <input
                 type="range"
                 min={0.08}
@@ -568,7 +568,7 @@ export function LayerPanel({
             </div>
 
             <div className="layer-detail-control">
-              <span>Komponenty ({Math.round(view.elementOpacity.components * 100)}%)</span>
+              <span>{t('layers.componentsOpacity')} ({Math.round(view.elementOpacity.components * 100)}%)</span>
               <input
                 type="range"
                 min={0.2}
@@ -582,7 +582,7 @@ export function LayerPanel({
             </div>
 
             <div className="layer-detail-control">
-              <span>Relacje ({Math.round(view.elementOpacity.edges * 100)}%)</span>
+              <span>{t('layers.edgesOpacity')} ({Math.round(view.elementOpacity.edges * 100)}%)</span>
               <input
                 type="range"
                 min={0.1}
@@ -596,7 +596,7 @@ export function LayerPanel({
             </div>
 
             <div className="layer-detail-control">
-              <span>Etykiety ({Math.round(view.elementOpacity.labels * 100)}%)</span>
+              <span>{t('layers.labelsOpacity')} ({Math.round(view.elementOpacity.labels * 100)}%)</span>
               <input
                 type="range"
                 min={0}
@@ -615,15 +615,15 @@ export function LayerPanel({
                 checked={view.dimUnselected}
                 onChange={(e) => workspaceStore.setDimUnselected(e.target.checked)}
               />
-              <span>Przygasi niezaznaczone komponenty</span>
+              <span>{t('layers.dimUnselected')}</span>
             </label>
 
             <div className="layer-filter-block">
-              <span className="layer-mini-title">Nadrzedne filtry widoku</span>
+              <span className="layer-mini-title">{t('layers.masterFilters')}</span>
               <input
                 type="text"
                 className="layer-search-input"
-                placeholder="Filtruj po nazwie, typie lub kategorii..."
+                placeholder={t('layers.masterFilterPlaceholder')}
                 value={view.masterFilter.searchQuery}
                 onChange={(e) => workspaceStore.setMasterFilter({ searchQuery: e.target.value })}
               />
@@ -635,7 +635,7 @@ export function LayerPanel({
                     workspaceStore.setMasterFilter({ onlyWarnings: e.target.checked })
                   }
                 />
-                <span>Tylko komponenty z ostrzezeniami</span>
+                <span>{t('layers.onlyWarnings')}</span>
               </label>
               <label className="layer-checkbox-row">
                 <input
@@ -645,12 +645,12 @@ export function LayerPanel({
                     workspaceStore.setMasterFilter({ onlyWithCves: e.target.checked })
                   }
                 />
-                <span>Tylko komponenty z podatnosciami CVE</span>
+                <span>{t('layers.onlyCves')}</span>
               </label>
             </div>
 
             <div className="layer-lock-rbac-note">
-              Lock Layer chroni przed przypadkowa edycja w tym widoku; nie zastepuje uprawnien RBAC backendu.
+              {t('layers.lockRbacNote')}
             </div>
           </div>
         )}
@@ -666,26 +666,26 @@ export function LayerPanel({
               data-testid="explain-visibility-toggle"
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <HelpCircle size={12} /> Wyjasnij widocznosc: {selectedNode.name}
+                <HelpCircle size={12} /> {t('layers.explainVisibility')} {selectedNode.name}
               </span>
               {showExplain ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             </button>
             {showExplain && (
               <div className="layer-explain-box" data-testid="explain-visibility-box">
                 <div>
-                  Stan: <strong>{selectedNodeVisibility.effective_visibility.toUpperCase()}</strong>{' '}
+                  {t('layers.stateLabel')} <strong>{selectedNodeVisibility.effective_visibility.toUpperCase()}</strong>{' '}
                   (opacity {Math.round(selectedNodeVisibility.node_opacity * 100)}%)
                 </div>
                 <div className="layer-explain-reason">{selectedNodeVisibility.reason_text}</div>
                 <div className="layer-explain-rule">
-                  Regula: <code>{selectedNodeVisibility.winning_rule}</code>
+                  {t('layers.ruleLabel')} <code>{selectedNodeVisibility.winning_rule}</code>
                 </div>
                 <div className="layer-explain-members">
-                  <strong>Warstwy czlonkowskie:</strong>
+                  <strong>{t('layers.memberLayers')}</strong>
                   <ul>
                     {selectedNodeVisibility.member_layers.map((m) => (
                       <li key={m.layer_key}>
-                        {m.layer_name_pl} ({m.role}, tryb: <code>{m.configured_mode}</code>
+                        {m.layer_name_pl} ({m.role}: <code>{m.configured_mode}</code>
                         {m.strict_exclude ? ', strict' : ''}
                         {m.lock_layout ? ', lock-layout' : ''}
                         {m.lock_edit ? ', lock-edit' : ''})
@@ -698,7 +698,7 @@ export function LayerPanel({
                   className="btn-xs"
                   onClick={() => workspaceStore.toggleOverrideHideComponent(selectedNode.id)}
                 >
-                  <EyeOff size={11} /> Ukryj recznie ten komponent w widoku
+                  <EyeOff size={11} /> {t('layers.hideComponentManually')}
                 </button>
               </div>
             )}

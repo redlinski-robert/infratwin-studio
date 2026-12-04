@@ -57,7 +57,7 @@ export function WorkspaceTabBar({
     !workspaceTabsOnly || primaryTabsSet.has(tabKey) || activeTab === tabKey;
 
   return (
-    <nav className="workspace-tabs" aria-label="Moduły InfraTwin">
+    <nav className="workspace-tabs" aria-label={t('a11y.modulesNavAria')}>
       <div className="workspace-tab-group" aria-label={t('tabs.groupModelAnalysis')}>
         <span className="workspace-group-label">{t('tabs.groupModelAnalysis')}</span>
         {showTab('editor') && (

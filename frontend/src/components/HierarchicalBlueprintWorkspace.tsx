@@ -98,7 +98,7 @@ function HierarchicalChildNode({ data, selected }: NodeProps) {
         <div className="bp-flow-title" title={d.label}>
           {d.label}
         </div>
-        {d.parentTag && <div className="bp-flow-sub" style={{ color: '#93c5fd' }}>↳ {d.parentTag}</div>}
+        {d.parentTag && <div className="bp-flow-sub" style={{ color: 'var(--accent-text)' }}>↳ {d.parentTag}</div>}
         {d.summary && <div className="bp-flow-sub">{d.summary}</div>}
       </div>
       <Handle

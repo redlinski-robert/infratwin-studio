@@ -765,7 +765,7 @@ export function App() {
           />
           <main className="studio-workspace">
             <div className="left-sidebar-shell">
-              <div className="left-sidebar-tabs" role="tablist" aria-label="Left sidebar mode">
+              <div className="left-sidebar-tabs" role="tablist" aria-label={t('a11y.leftSidebarAria')}>
                 <button
                   type="button"
                   role="tab"

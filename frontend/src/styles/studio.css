@@ -132,8 +132,8 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
+  gap: 10px;
+  padding: 6px 14px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
@@ -435,7 +435,7 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
+  min-height: 220px;
   background: var(--bg-canvas);
 }
 
@@ -443,8 +443,8 @@ textarea:focus {
 .status-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 14px;
+  gap: 8px;
+  padding: 5px 12px;
   background: var(--bg-panel);
   font-size: 11px;
   color: var(--text-muted);
@@ -10452,9 +10452,9 @@ textarea:focus {
 }
 
 .analysis-drawer-body {
-  max-height: 170px;
+  max-height: min(170px, 24vh);
   overflow-y: auto;
-  padding: 8px 12px;
+  padding: var(--row-py) 12px;
 }
 
 .drawer-list {
@@ -10468,7 +10468,7 @@ textarea:focus {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  padding: 4px 8px;
+  padding: var(--row-py) 8px;
   border-radius: 6px;
   background: var(--bg-elevated);
 }
@@ -10679,7 +10679,7 @@ textarea:focus {
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
-  padding: 12px;
+  padding: calc(var(--row-py) + 4px) 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-elevated);
@@ -10831,7 +10831,7 @@ textarea:focus {
   grid-template-columns: 2fr 1.4fr 1.4fr 1.2fr 1fr;
   gap: 8px;
   align-items: center;
-  padding: 8px 12px;
+  padding: var(--row-py) 12px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
 }

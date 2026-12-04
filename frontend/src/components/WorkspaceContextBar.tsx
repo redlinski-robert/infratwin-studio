@@ -106,7 +106,7 @@ export function WorkspaceContextBar({
           {t('context.scope')}:
         </span>
 
-        <nav className="wcb-breadcrumbs" aria-label="Scope breadcrumbs">
+        <nav className="wcb-breadcrumbs" aria-label={t('a11y.breadcrumbsAria')}>
           <button
             type="button"
             className={`wcb-crumb${!focusScope ? ' is-current' : ''}`}

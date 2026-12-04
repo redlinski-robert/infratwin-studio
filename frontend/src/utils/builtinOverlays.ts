@@ -9,11 +9,19 @@ import type {
 } from '../types/infratwin';
 
 export const OVERLAY_CATEGORY_LABELS: Record<BuiltinOverlayCategory, string> = {
-  security: 'Bezpieczenstwo (Security)',
-  availability_resilience: 'Dostepnosc i odpornosc',
-  performance: 'Wydajnosc i utylizacja',
+  security: 'Bezpieczeństwo (Security)',
+  availability_resilience: 'Dostępność i odporność',
+  performance: 'Wydajność i utylizacja',
   simulation: 'Symulacje (Attack / Failure / Delta)',
-  architecture_finops_dq: 'Architektura, FinOps i jakosc danych',
+  architecture_finops_dq: 'Architektura, FinOps i jakość danych',
+};
+
+export const OVERLAY_CATEGORY_LABELS_EN: Record<BuiltinOverlayCategory, string> = {
+  security: 'Security',
+  availability_resilience: 'Availability & Resilience',
+  performance: 'Performance & Utilization',
+  simulation: 'Simulations (Attack / Failure / Delta)',
+  architecture_finops_dq: 'Architecture, FinOps & Data Quality',
 };
 
 export const OVERLAY_CATEGORY_ORDER: BuiltinOverlayCategory[] = [

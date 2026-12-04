@@ -120,7 +120,7 @@ export function ComponentCatalog({
         className="btn-outline-full"
         onClick={() => setCustomModalOpen(true)}
       >
-        <Plus size={13} /> Własny typ komponentu (JSON)
+        <Plus size={13} /> {t('catalog.customTypeBtn')}
       </button>
 
       <div className="catalog-list">
@@ -132,8 +132,8 @@ export function ComponentCatalog({
               onClick={() => setModulesOpen((v) => !v)}
             >
               {modulesOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <PackagePlus size={13} style={{ color: '#38bdf8' }} />
-              <span style={{ color: '#bae6fd' }}>Gotowe moduły (zestawy)</span>
+              <PackagePlus size={13} style={{ color: 'var(--accent)' }} />
+              <span style={{ color: 'var(--accent-text)' }}>{t('catalog.modulesHeading')}</span>
               <small>{filteredModules.length}</small>
             </button>
             {modulesOpen && (
@@ -144,7 +144,7 @@ export function ComponentCatalog({
                       className="catalog-item module-item-btn"
                       disabled={!hasTwin || busy}
                       onClick={() => onAddModule(mod)}
-                      title={`Kliknij, aby dodać zestaw „${mod.name}” do bieżącego modelu (${mod.description})`}
+                      title={`${mod.name} (${mod.description})`}
                     >
                       <div className="module-item-text">
                         <span className="catalog-item-label">{mod.name}</span>
@@ -156,7 +156,7 @@ export function ComponentCatalog({
                       <button
                         className="icon-btn icon-btn-danger"
                         onClick={() => onDeleteCustomModule(mod.id)}
-                        title="Usuń własny moduł"
+                        title={t('catalog.deleteCustomModule')}
                       >
                         <Trash2 size={12} />
                       </button>
@@ -168,9 +168,9 @@ export function ComponentCatalog({
                   style={{ width: '100%', marginTop: 2 }}
                   disabled={!canSaveModule || busy}
                   onClick={onSaveCurrentAsModule}
-                  title="Zapisz bieżący graf jako nowy wielokrotnego użytku moduł w tej sekcji"
+                  title={t('catalog.saveAsModuleTooltip')}
                 >
-                  <Plus size={12} /> Zapisz model jako własny moduł
+                  <Plus size={12} /> {t('catalog.saveAsModule')}
                 </button>
               </div>
             )}
@@ -238,16 +238,13 @@ export function ComponentCatalog({
         <div className="modal-backdrop" onClick={() => setCustomModalOpen(false)}>
           <div className="modal-card modal-md" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Rejestracja własnego typu komponentu (JSON Schema)</h3>
-              <button className="icon-btn" onClick={() => setCustomModalOpen(false)}>
+              <h3>{t('catalog.customModalTitle')}</h3>
+              <button className="icon-btn" onClick={() => setCustomModalOpen(false)} aria-label={t('common.close')}>
                 <X size={16} />
               </button>
             </div>
             <div className="modal-body">
-              <p className="muted-text">
-                Zdefiniuj płaski schemat JSON Schema (<code>additionalProperties: false</code>).
-                Możesz używać <code>x-unit</code> oraz <code>x-profile</code> do grupowania pól w panelu właściwości.
-              </p>
+              <p className="muted-text">{t('catalog.customModalHint')}</p>
               <textarea
                 className="code-editor"
                 rows={16}
@@ -256,7 +253,7 @@ export function ComponentCatalog({
               />
             </div>
             <div className="modal-footer">
-              <button onClick={() => setCustomModalOpen(false)}>Anuluj</button>
+              <button onClick={() => setCustomModalOpen(false)}>{t('catalog.cancel')}</button>
               <button
                 className="btn-primary"
                 disabled={busy}
@@ -265,7 +262,7 @@ export function ComponentCatalog({
                   if (ok) setCustomModalOpen(false);
                 }}
               >
-                Zarejestruj typ
+                {t('catalog.registerType')}
               </button>
             </div>
           </div>

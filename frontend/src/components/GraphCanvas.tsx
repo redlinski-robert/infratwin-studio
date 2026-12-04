@@ -2013,24 +2013,24 @@ export function GraphCanvas({
               variant={BackgroundVariant.Dots}
               gap={22}
               size={1.2}
-              color="var(--canvas-dot, #283546)"
+              color="var(--canvas-dot)"
             />
             <Controls />
             {viewState.showMiniMap && (
               <MiniMap
                 pannable
                 zoomable
-                bgColor="var(--minimap-bg, #0d1522)"
-                maskColor="var(--minimap-mask, rgba(6, 10, 17, 0.72))"
-                maskStrokeColor="var(--accent, #38bdf8)"
+                bgColor="var(--minimap-bg)"
+                maskColor="var(--minimap-mask)"
+                maskStrokeColor="var(--accent)"
                 maskStrokeWidth={1.5}
                 nodeBorderRadius={6}
                 nodeStrokeWidth={2}
-                nodeStrokeColor={(n) => (n.selected ? '#ffffff' : '#0f172a')}
+                nodeStrokeColor={(n) => (n.selected ? 'var(--accent-strong)' : 'var(--border-strong)')}
                 nodeColor={(n) => {
                   const d = n.data as InfraNodeData;
-                  if (n.selected) return '#7dd3fc';
-                  if (n.type === 'hostGroup') return 'rgba(167, 139, 250, 0.35)';
+                  if (n.selected) return 'var(--accent)';
+                  if (n.type === 'hostGroup') return 'var(--purple-bg-soft)';
                   return CATEGORY_COLORS[d?.category] ?? '#60a5fa';
                 }}
               />
