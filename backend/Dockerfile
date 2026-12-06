@@ -3,6 +3,13 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y --only-upgrade \
+        libssl3t64 \
+        libzstd1 \
+        openssl \
+        openssl-provider-legacy \
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements-lock.txt .
 RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements-lock.txt \
     && useradd -m appuser
