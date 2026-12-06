@@ -120,10 +120,12 @@ from app.domain.semantics.quality_gates import (
 )
 from app.domain.semantics.quantities import (
     STANDARD_QUANTITATIVE_PROPERTIES,
+    EffectiveQuantity,
     QuantitativeProperty,
     QuantityProvenance,
     QuantityValue,
     ValueOrigin,
+    ValueProvenance,
 )
 from app.domain.semantics.relationship_contracts import (
     AVAILABILITY_BLAST_RADIUS_REL_KINDS,
@@ -211,6 +213,7 @@ __all__ = [
     "CorrectnessLevel",
     "DataState",
     "DefinitionCategory",
+    "EffectiveQuantity",
     "DefinitionScope",
     "DefinitionSource",
     "DefinitionValidationStatus",
@@ -295,6 +298,7 @@ __all__ = [
     "ValidationSeverity",
     "ValidationStatusPromotionError",
     "ValueOrigin",
+    "ValueProvenance",
     "VerificationStatus",
     "VulnerabilityCatalogSpec",
     "VulnerabilityInstanceRecord",

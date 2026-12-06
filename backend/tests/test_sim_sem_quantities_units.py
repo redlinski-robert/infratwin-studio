@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 from hypothesis import given, settings, strategies as st
+from pydantic import ValidationError
 import pytest
 
 from app.core.config import REGISTRY_DIR
 from app.domain.schemas import TypeInput
 from app.domain.semantics import (
     STANDARD_QUANTITATIVE_PROPERTIES,
+    EffectiveQuantity,
     FreshnessStatus,
     IncompatibleUnitError,
     InvalidQuantityValueError,
@@ -25,6 +27,8 @@ from app.domain.semantics import (
     UnitConvention,
     UnknownUnitError,
     ValueOrigin,
+    ValueProvenance,
+    VerificationStatus,
     convert_value,
     is_known_unit,
 )
@@ -171,6 +175,130 @@ def test_quantitative_property_contract_provenance_and_registry_x_units():
     )
     with pytest.raises(InvalidModel):
         validate_custom_type(bad_custom_type)
+
+
+@pytest.mark.parametrize(
+    ("category", "method", "status"),
+    [
+        (ValueProvenance.VENDOR_DEFAULT, ValueOrigin.DECLARED, VerificationStatus.UNVERIFIED),
+        (ValueProvenance.TEMPLATE_DEFAULT, ValueOrigin.DECLARED, VerificationStatus.UNVERIFIED),
+        (ValueProvenance.USER_DEFINED, ValueOrigin.DECLARED, VerificationStatus.DECLARED),
+        (ValueProvenance.DISCOVERED, ValueOrigin.MEASURED, VerificationStatus.VERIFIED),
+        (ValueProvenance.DISCOVERED, ValueOrigin.DECLARED, VerificationStatus.CORROBORATED),
+        (ValueProvenance.ESTIMATED, ValueOrigin.ESTIMATED, VerificationStatus.UNVERIFIED),
+        (ValueProvenance.ESTIMATED, ValueOrigin.COMPUTED, VerificationStatus.UNVERIFIED),
+    ],
+)
+def test_effective_quantity_preserves_category_method_and_observation_metadata(category, method, status):
+    property_value = STANDARD_QUANTITATIVE_PROPERTIES["rpo_minutes"].with_value(
+        "5",
+        provenance=QuantityProvenance(
+            source=method,
+            collector="backup_audit",
+            freshness=ObservationFreshness(ttl_seconds=60, status=FreshnessStatus.STALE),
+            uncertainty=ObservationUncertainty(level=UncertaintyLevel.MEDIUM, confidence=0.6),
+        ),
+    )
+
+    effective = property_value.describe_effective_value(category, verification_status=status)
+
+    assert effective.category is category
+    assert effective.quantity == QuantityValue.known("5", "min")
+    assert effective.verification_status is status
+    assert effective.provenance == property_value.provenance
+    assert effective.provenance.freshness is not property_value.provenance.freshness
+    assert EffectiveQuantity.model_validate_json(effective.model_dump_json()) == effective
+
+
+def test_effective_quantity_preserves_unknown_and_explicit_zero():
+    property_value = QuantitativeProperty(
+        property_id="rpo_minutes",
+        dimension=PhysicalDimension.TIME,
+        unit="min",
+        default_value=Decimal("15"),
+    )
+
+    missing = property_value.describe_effective_value()
+
+    assert missing.category is ValueProvenance.UNKNOWN
+    assert missing.quantity.value is None
+    assert missing.provenance is None
+    assert property_value.describe_effective_value(ValueProvenance.UNKNOWN) == missing
+    with pytest.raises(ValidationError, match="missing quantity"):
+        property_value.describe_effective_value(ValueProvenance.TEMPLATE_DEFAULT)
+    for bad_status in (
+        VerificationStatus.DECLARED,
+        VerificationStatus.CORROBORATED,
+        VerificationStatus.VERIFIED,
+    ):
+        with pytest.raises(ValidationError, match="unverified status"):
+            property_value.describe_effective_value(verification_status=bad_status)
+        with pytest.raises(ValidationError, match="unverified status"):
+            EffectiveQuantity(
+                quantity=QuantityValue.unknown("min"),
+                category=ValueProvenance.UNKNOWN,
+                provenance=None,
+                verification_status=bad_status,
+            )
+
+    zero = property_value.with_value(0)
+    assert zero.describe_effective_value(ValueProvenance.USER_DEFINED).quantity.value == Decimal("0")
+    with pytest.raises(ValidationError, match="known quantity"):
+        zero.describe_effective_value(ValueProvenance.UNKNOWN)
+
+
+def test_effective_quantity_rejects_template_verification_and_incompatible_acquisition():
+    property_value = STANDARD_QUANTITATIVE_PROPERTIES["rpo_minutes"].with_value("5")
+
+    with pytest.raises(ValidationError, match="template default must be unverified"):
+        property_value.describe_effective_value(
+            ValueProvenance.TEMPLATE_DEFAULT, verification_status=VerificationStatus.VERIFIED
+        )
+
+    for forbidden_status in (VerificationStatus.VERIFIED, VerificationStatus.CORROBORATED):
+        with pytest.raises(ValidationError, match="vendor_default value cannot be marked"):
+            property_value.describe_effective_value(
+                ValueProvenance.VENDOR_DEFAULT, verification_status=forbidden_status
+            )
+
+    estimated_prop = STANDARD_QUANTITATIVE_PROPERTIES["rpo_minutes"].with_value(
+        "5", provenance=QuantityProvenance(source=ValueOrigin.ESTIMATED)
+    )
+    for forbidden_status in (VerificationStatus.VERIFIED, VerificationStatus.CORROBORATED):
+        with pytest.raises(ValidationError, match="estimated value cannot be marked"):
+            estimated_prop.describe_effective_value(
+                ValueProvenance.ESTIMATED, verification_status=forbidden_status
+            )
+
+    assert (
+        property_value.describe_effective_value(
+            ValueProvenance.VENDOR_DEFAULT, verification_status=VerificationStatus.DECLARED
+        ).verification_status
+        is VerificationStatus.DECLARED
+    )
+
+    with pytest.raises(ValidationError, match="incompatible with 'estimated'"):
+        property_value.describe_effective_value(ValueProvenance.ESTIMATED)
+
+
+def test_legacy_quantitative_json_keeps_its_shape_and_does_not_infer_category():
+    legacy = QuantitativeProperty.model_validate_json(
+        '{"property_id":"rpo_minutes","dimension":"time","unit":"min",'
+        '"value":"5","provenance":{"source":"computed","collector":"simulator"}}'
+    )
+    serialized = legacy.model_dump_json()
+
+    effective = legacy.describe_effective_value()
+
+    assert effective.category is None
+    assert effective.provenance.source is ValueOrigin.COMPUTED
+    assert effective.verification_status is VerificationStatus.UNVERIFIED
+    assert legacy.model_dump_json() == serialized
+    assert set(legacy.model_dump()) == {
+        "property_id", "data_type", "dimension", "unit", "convention",
+        "min_value", "max_value", "default_value", "value", "provenance",
+    }
+    assert QuantitativeProperty.model_validate_json(serialized) == legacy
 
 
 @settings(max_examples=80, deadline=None)

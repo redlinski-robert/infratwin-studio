@@ -13,6 +13,7 @@ from app.domain.semantics.domain_model import (
     ObservationUncertainty,
     SafeShortStr,
     SemanticStrictModel,
+    VerificationStatus,
 )
 from app.domain.semantics.units import (
     MAX_FINITE_MAGNITUDE,
@@ -35,6 +36,26 @@ class ValueOrigin(str, Enum):
     DECLARED = "declared"
     ESTIMATED = "estimated"
     COMPUTED = "computed"
+
+
+class ValueProvenance(str, Enum):
+    """Source category of an effective component value (INFRA-395)."""
+
+    VENDOR_DEFAULT = "vendor_default"
+    TEMPLATE_DEFAULT = "template_default"
+    USER_DEFINED = "user_defined"
+    DISCOVERED = "discovered"
+    ESTIMATED = "estimated"
+    UNKNOWN = "unknown"
+
+
+_METHODS_BY_PROVENANCE = {
+    ValueProvenance.VENDOR_DEFAULT: (ValueOrigin.DECLARED,),
+    ValueProvenance.TEMPLATE_DEFAULT: (ValueOrigin.DECLARED,),
+    ValueProvenance.USER_DEFINED: (ValueOrigin.DECLARED,),
+    ValueProvenance.DISCOVERED: (ValueOrigin.MEASURED, ValueOrigin.DECLARED),
+    ValueProvenance.ESTIMATED: (ValueOrigin.ESTIMATED, ValueOrigin.COMPUTED),
+}
 
 
 class QuantityProvenance(SemanticStrictModel):
@@ -245,6 +266,51 @@ class QuantityValue(SemanticStrictModel):
         return self.sub(other)
 
 
+class EffectiveQuantity(SemanticStrictModel):
+    """Read representation of a selected quantity and its provenance."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
+
+    quantity: QuantityValue
+    category: ValueProvenance | None
+    provenance: QuantityProvenance | None
+    verification_status: VerificationStatus = VerificationStatus.UNVERIFIED
+
+    @model_validator(mode="after")
+    def validate_provenance(self) -> "EffectiveQuantity":
+        if self.quantity.is_unknown:
+            if (
+                self.category is not ValueProvenance.UNKNOWN
+                or self.provenance is not None
+                or self.verification_status is not VerificationStatus.UNVERIFIED
+            ):
+                raise ValueError(
+                    "A missing quantity requires the unknown category, no acquisition metadata, and unverified status."
+                )
+            return self
+
+        if self.category is ValueProvenance.UNKNOWN or self.provenance is None:
+            raise ValueError("A known quantity requires acquisition metadata and cannot have the unknown category.")
+        if self.category is not None and self.provenance.source not in _METHODS_BY_PROVENANCE[self.category]:
+            raise ValueError(
+                f"Acquisition method '{self.provenance.source.value}' is incompatible with '{self.category.value}'."
+            )
+        if (
+            self.category is ValueProvenance.TEMPLATE_DEFAULT
+            and self.verification_status is not VerificationStatus.UNVERIFIED
+        ):
+            raise ValueError("A template default must be unverified as a value of actual infrastructure.")
+        if (
+            self.category in (ValueProvenance.VENDOR_DEFAULT, ValueProvenance.ESTIMATED)
+            and self.verification_status in (VerificationStatus.VERIFIED, VerificationStatus.CORROBORATED)
+        ):
+            raise ValueError(
+                f"A {self.category.value} value cannot be marked '{self.verification_status.value}' "
+                "as a verified observation of actual infrastructure."
+            )
+        return self
+
+
 class QuantitativeProperty(SemanticStrictModel):
     """Typed quantitative infrastructure property contract with provenance and range validation (SIM-SEM-08)."""
 
@@ -304,6 +370,23 @@ class QuantitativeProperty(SemanticStrictModel):
     def to_quantity(self) -> QuantityValue:
         """Convert property value to QuantityValue, preserving None as unknown (never substituting default or 0)."""
         return QuantityValue(value=self.value, unit=self.unit, convention=self.convention)
+
+    def describe_effective_value(
+        self,
+        category: ValueProvenance | None = None,
+        *,
+        verification_status: VerificationStatus = VerificationStatus.UNVERIFIED,
+    ) -> EffectiveQuantity:
+        """Describe the selected value using an explicit category when one is available."""
+        quantity = self.to_quantity()
+        if quantity.is_unknown and category is None:
+            category = ValueProvenance.UNKNOWN
+        return EffectiveQuantity(
+            quantity=quantity,
+            category=category,
+            provenance=None if quantity.is_unknown else self.provenance.model_copy(deep=True),
+            verification_status=verification_status,
+        )
 
     def with_value(
         self,
