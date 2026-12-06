@@ -17,6 +17,7 @@ import type {
   BuiltinOverlaysRegistryResponse,
   BuiltinPresetDef,
   BuiltinPresetsRegistryResponse,
+  BuiltinWorkspaceDef,
   BuiltinWorkspacesRegistryResponse,
   ColorblindPalette,
   CustomLayerMembershipInput,
@@ -40,8 +41,11 @@ import type {
   ThreatAssessmentDetail,
   UiDensity,
 } from '../types/infratwin';
-import type { VisibilityMasterFilter } from '../utils/visibilityEngine';
+import { lookupLayerSetting, matchesLayerSet, type VisibilityMasterFilter } from '../utils/visibilityEngine';
+import { findWorkspaceByKey } from '../utils/builtinWorkspaces';
 import type { TimelinePlaybackSpeed } from '../utils/simulationTimeline';
+import { DEFAULT_DOCK_SIZES, clampDockSize, type WorkspaceDock } from '../utils/workspaceDocks';
+import type { GraphDetailMode } from '../utils/semanticZoom';
 
 export type LayerVisibilityMode = LayerVisMode | 'solo';
 
@@ -146,8 +150,11 @@ export interface WorkspaceViewState {
   focusScope: FocusScopeEntry | null;
   navHistory: FocusScopeEntry[];
   explorerPerspective: ExplorerPerspective;
-  leftSidebarMode: 'catalog' | 'explorer';
+  leftSidebarMode: 'catalog' | 'explorer' | null;
   analysisDrawerOpen: boolean;
+  inspectorPinned: boolean;
+  dockSizes: Record<WorkspaceDock, number>;
+  semanticZoomMode: GraphDetailMode;
   // INFRA-182 & INFRA-391: Theme, Colorblind Palette, Locale & Density
   theme: ThemeMode;
   colorblindPalette: ColorblindPalette;
@@ -372,13 +379,16 @@ function initialViewState(): WorkspaceViewState {
     focusScope: null,
     navHistory: [],
     explorerPerspective: 'infrastructure',
-    leftSidebarMode: 'catalog',
+    leftSidebarMode: null,
     analysisDrawerOpen: false,
+    inspectorPinned: false,
+    dockSizes: { ...DEFAULT_DOCK_SIZES },
+    semanticZoomMode: 'auto',
     theme: 'dark',
     colorblindPalette: 'default',
     locale: 'pl',
     density: 'comfortable',
-    showMiniMap: true,
+    showMiniMap: false,
     resourceProfile: 'balanced',
     performanceProfilerEnabled: false,
     displayCurrency: 'PLN',
@@ -403,9 +413,133 @@ function clamp01(val: number): number {
   return Math.round(Math.max(0, Math.min(1, val)) * 100) / 100;
 }
 
+type DockPreferences = Pick<WorkspaceViewState,
+  'leftSidebarMode' | 'layerPanelOpen' | 'overlayPanelOpen' | 'analysisDrawerOpen' |
+  'dockSizes' | 'inspectorPinned' | 'semanticZoomMode'>;
+
+type StoredDockPreferences = Partial<DockPreferences> & { showMiniMap?: boolean };
+type ProjectPresentation = Pick<WorkspaceViewState, 'layerVisibility' | 'layerOpacity' | 'activeOverlayIds'>;
+type PreferenceScope = { owner: string; projectId: string };
+export type LayerTarget = string | { id: string; key: string };
+
+const UNLOCKED_LAYER: LayerLockState = { layout: false, config: false, edit: false };
+
+export function getWorkspaceLayerSetting<T>(settings: Record<string, T>, layer: LayerTarget, fallback: T): T {
+  return typeof layer === 'string'
+    ? lookupLayerSetting(settings, null, layer, fallback)
+    : lookupLayerSetting(settings, layer.id, layer.key, fallback);
+}
+
+function layerStorageKey(layer: LayerTarget): string {
+  return typeof layer === 'string' ? layer : layer.id;
+}
+
+function setLayerMapEntry<T>(map: Record<string, T>, layer: LayerTarget, value: T): Record<string, T> {
+  const next = { ...map };
+  if (typeof layer !== 'string' && layer.key !== layer.id) {
+    delete next[layer.key];
+  }
+  next[layerStorageKey(layer)] = value;
+  return next;
+}
+
+function deleteLayerMapEntry<T>(map: Record<string, T>, layer: LayerTarget): Record<string, T> {
+  const next = { ...map };
+  if (typeof layer !== 'string' && layer.key !== layer.id) {
+    delete next[layer.key];
+  }
+  delete next[layerStorageKey(layer)];
+  return next;
+}
+
+function dockPreferences(view: WorkspaceViewState): DockPreferences {
+  return {
+    leftSidebarMode: view.leftSidebarMode,
+    layerPanelOpen: view.layerPanelOpen,
+    overlayPanelOpen: view.overlayPanelOpen,
+    analysisDrawerOpen: view.analysisDrawerOpen,
+    dockSizes: view.dockSizes,
+    inspectorPinned: view.inspectorPinned,
+    semanticZoomMode: view.semanticZoomMode,
+  };
+}
+
+function roleDockDefaults(workspace: BuiltinWorkspaceDef): DockPreferences {
+  const defaults = dockPreferences(initialViewState());
+  if (workspace.key === 'general') return defaults;
+  const panels = workspace.default_panels;
+  return {
+    ...defaults,
+    leftSidebarMode: panels.layers || panels.overlays ? null : panels.explorer ? 'explorer' : panels.catalog ? 'catalog' : null,
+    layerPanelOpen: panels.layers,
+    overlayPanelOpen: !panels.layers && panels.overlays,
+    analysisDrawerOpen: panels.analysis_drawer,
+  };
+}
+
+function readPreference<T>(key: string | null): T | null {
+  if (!key) return null;
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null;
+  } catch {
+    return null;
+  }
+}
+
+function writePreference(key: string | null, value: unknown): void {
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // The current view remains usable when storage is disabled.
+  }
+}
+
+function loadDockPreferences(key: string | null): StoredDockPreferences {
+    const saved = readPreference<StoredDockPreferences>(key);
+    if (!saved || typeof saved !== 'object') return {};
+    const left = saved.leftSidebarMode;
+    const mode = saved.semanticZoomMode;
+    const result: StoredDockPreferences = {};
+    for (const field of ['layerPanelOpen', 'overlayPanelOpen', 'analysisDrawerOpen', 'inspectorPinned', 'showMiniMap'] as const) {
+      if (typeof saved[field] === 'boolean') result[field] = saved[field];
+    }
+    if (left === null || left === 'catalog' || left === 'explorer') result.leftSidebarMode = left;
+    if (mode === 'auto' || mode === 'overview' || mode === 'standard' || mode === 'detailed') result.semanticZoomMode = mode;
+    if (saved.dockSizes) {
+      result.dockSizes = {
+        left: clampDockSize('left', saved.dockSizes.left),
+        right: clampDockSize('right', saved.dockSizes.right),
+        bottom: clampDockSize('bottom', saved.dockSizes.bottom),
+      };
+    }
+    return result;
+}
+
+function loadProjectPresentation(key: string | null): ProjectPresentation | null {
+  const stored = readPreference<Partial<ProjectPresentation>>(key);
+  if (!stored || typeof stored !== 'object') return null;
+  const visibility = Object.entries(stored.layerVisibility ?? {}).filter(
+    ([, mode]) => mode === 'visible' || mode === 'ghost' || mode === 'hidden'
+  );
+  const opacity = Object.entries(stored.layerOpacity ?? {}).filter(
+    ([, value]) => Number.isFinite(value) && value >= 0 && value <= 1
+  );
+  const overlays = Array.isArray(stored.activeOverlayIds)
+    ? stored.activeOverlayIds.filter((id) => typeof id === 'string' && id.length > 0)
+    : [];
+  return {
+    layerVisibility: Object.fromEntries(visibility),
+    layerOpacity: Object.fromEntries(opacity),
+    activeOverlayIds: overlays,
+  };
+}
+
 class WorkspaceStore {
   private state: WorkspaceStoreState = initialState();
   private listeners = new Set<() => void>();
+  private preferenceScope: PreferenceScope | null = null;
+  private customLayerTargets: ReadonlyArray<Exclude<LayerTarget, string>> = [];
 
   getState = (): WorkspaceStoreState => this.state;
 
@@ -430,7 +564,123 @@ class WorkspaceStore {
 
   reset(): void {
     this.state = initialState();
+    this.preferenceScope = null;
+    this.customLayerTargets = [];
     this.emit();
+  }
+
+  private dockStorageKey(workspace = this.state.view.activeWorkspaceKey): string | null {
+    const scope = this.preferenceScope;
+    return scope ? `infratwin_workspace_layout:${encodeURIComponent(scope.owner)}:${workspace}` : null;
+  }
+
+  private presentationStorageKey(): string | null {
+    const scope = this.preferenceScope;
+    const dockKey = this.dockStorageKey();
+    return scope?.projectId && dockKey ? `${dockKey}:project:${encodeURIComponent(scope.projectId)}` : null;
+  }
+
+  private saveDockPreferences(patch: StoredDockPreferences = {}): void {
+    const key = this.dockStorageKey();
+    const { showMiniMap } = loadDockPreferences(key);
+    writePreference(key, { ...dockPreferences(this.state.view), showMiniMap, ...patch });
+  }
+
+  private saveProjectPresentation(): void {
+    const view = this.state.view;
+    if (view.activeViewId) return;
+    const preferences: ProjectPresentation = {
+      layerVisibility: view.layerVisibility,
+      layerOpacity: view.layerOpacity,
+      activeOverlayIds: view.activeOverlayIds,
+    };
+    writePreference(this.presentationStorageKey(), preferences);
+  }
+
+  restoreProjectPresentation(): void {
+    if (this.state.view.activeViewId) return;
+    const saved = loadProjectPresentation(this.presentationStorageKey());
+    if (!saved) return;
+    const view = this.state.view;
+    const layerVisibility = { ...saved.layerVisibility };
+    const layerOpacity = { ...saved.layerOpacity };
+    // Applying a profile may carry a Lock Config flag on a layer in the current view.
+    for (const [key, lock] of Object.entries(view.layerLocks)) {
+      if (!lock.config) continue;
+      if (key in view.layerVisibility) layerVisibility[key] = view.layerVisibility[key];
+      else delete layerVisibility[key];
+      if (key in view.layerOpacity) layerOpacity[key] = view.layerOpacity[key];
+      else delete layerOpacity[key];
+    }
+    this.patchView({
+      ...saved,
+      layerVisibility,
+      layerOpacity,
+      activeOverlayKey: saved.activeOverlayIds[0] ?? null,
+      activeSimDimension: null,
+      simTimeline: defaultSimTimeline(view.simTimeline.speed),
+    });
+  }
+
+  invalidateWorkspacePreferences(resetDocks = false): void {
+    this.preferenceScope = null;
+    const base = initialViewState();
+    this.patchView({
+      ...(resetDocks ? { ...dockPreferences(base), activeWorkspaceKey: base.activeWorkspaceKey } : {}),
+      showMiniMap: base.showMiniMap,
+      activeViewId: null,
+      activePresetKey: null,
+      layerVisibility: base.layerVisibility,
+      layerOpacity: base.layerOpacity,
+      strictExcludeLayers: base.strictExcludeLayers,
+      layerLocks: base.layerLocks,
+      soloLayerKeys: base.soloLayerKeys,
+      preSoloVisibilitySnapshot: null,
+      inSoloVisibilityOverrides: base.inSoloVisibilityOverrides,
+      activeOverlayKey: null,
+      activeOverlayIds: base.activeOverlayIds,
+      activeSimDimension: null,
+      causalReveal: null,
+      simTimeline: base.simTimeline,
+      focusScope: null,
+      navHistory: base.navHistory,
+      tempRevealedComponentIds: base.tempRevealedComponentIds,
+      tempRevealedLayerKeys: base.tempRevealedLayerKeys,
+      overrideHiddenComponentIds: base.overrideHiddenComponentIds,
+      neighborhoodHighlight: null,
+      viewHistory: base.viewHistory,
+    });
+  }
+
+  restoreWorkspaceDocks(workspace: BuiltinWorkspaceDef, owner: string | null, projectId = ''): void {
+    this.preferenceScope = owner ? { owner, projectId } : null;
+    const saved = loadDockPreferences(this.dockStorageKey(workspace.key));
+    this.patchView({ ...roleDockDefaults(workspace), showMiniMap: false, ...saved, activeWorkspaceKey: workspace.key });
+  }
+
+  setDockSize(dock: WorkspaceDock, size: number, save: boolean): void {
+    const next = clampDockSize(dock, size);
+    if (this.state.view.dockSizes[dock] !== next) {
+      this.patchView({ dockSizes: { ...this.state.view.dockSizes, [dock]: next } });
+    }
+    if (save) this.saveDockPreferences();
+  }
+
+  resetWorkspaceDocks(): void {
+    const { activeWorkspaceKey, builtinWorkspacesRegistry } = this.state.view;
+    const { semanticZoomMode, ...defaultDocks } = roleDockDefaults(findWorkspaceByKey(activeWorkspaceKey, builtinWorkspacesRegistry));
+    this.patchView(defaultDocks);
+    this.saveDockPreferences();
+  }
+
+  setInspectorPinned(inspectorPinned: boolean): void {
+    this.patchView({ inspectorPinned });
+    this.saveDockPreferences();
+  }
+
+  setSemanticZoomMode(semanticZoomMode: GraphDetailMode): void {
+    this.patchView({ semanticZoomMode });
+    this.saveDockPreferences();
   }
 
   syncDomain(twinId: string, revision: number, model: InfraModel, dirty: boolean): void {
@@ -499,26 +749,57 @@ class WorkspaceStore {
   }
 
   setLayerPanelOpen(open: boolean): void {
-    this.patchView({ layerPanelOpen: open });
+    this.patchView({ layerPanelOpen: open, ...(open && { leftSidebarMode: null, overlayPanelOpen: false }) });
+    this.saveDockPreferences();
   }
 
   toggleLayerPanel(): void {
-    this.patchView({ layerPanelOpen: !this.state.view.layerPanelOpen });
+    this.setLayerPanelOpen(!this.state.view.layerPanelOpen);
+  }
+
+  showAllLayers(): void {
+    this.clearSolo();
+    const { layerVisibility, layerLocks } = this.state.view;
+    const lockedVisibility = Object.fromEntries(Object.entries(layerVisibility).filter(([key]) => layerLocks[key]?.config));
+    for (const layer of this.customLayerTargets) {
+      const mode = getWorkspaceLayerSetting(layerVisibility, layer, undefined);
+      if (mode && getWorkspaceLayerSetting(layerLocks, layer, UNLOCKED_LAYER).config) {
+        lockedVisibility[layer.id] = mode;
+      }
+    }
+    this.patchView({
+      layerVisibility: lockedVisibility,
+    });
+    this.saveProjectPresentation();
   }
 
   setShowEmptyLayers(show: boolean): void {
     this.patchView({ showEmptyLayers: show });
   }
 
-  setCustomMembershipsByUid(byUid: Record<string, CustomLayerMembershipInput[]>): void {
+  setCustomMembershipsByUid(
+    byUid: Record<string, CustomLayerMembershipInput[]>,
+    layers: ReadonlyArray<Exclude<LayerTarget, string>> = []
+  ): void {
+    this.customLayerTargets = layers;
     this.patchView({ customMembershipsByUid: byUid });
   }
 
+  private resolveLayerTarget(target: LayerTarget): LayerTarget {
+    return typeof target === 'string'
+      ? this.customLayerTargets.find((layer) => layer.id === target) ?? target
+      : target;
+  }
+
   unlockEditLayers(layerKeys: string[]): void {
-    const nextLocks = { ...this.state.view.layerLocks };
+    let nextLocks = { ...this.state.view.layerLocks };
     for (const k of layerKeys) {
-      const cur = nextLocks[k] ?? { layout: false, config: false, edit: false };
-      nextLocks[k] = { ...cur, edit: false };
+      const target = this.resolveLayerTarget(k);
+      const cur = getWorkspaceLayerSetting(nextLocks, target, UNLOCKED_LAYER);
+      nextLocks = setLayerMapEntry(nextLocks, target, { ...cur, edit: false });
+      if (k in nextLocks && k !== layerStorageKey(target)) {
+        nextLocks[k] = { ...nextLocks[k], edit: false };
+      }
     }
     const nextSoloOthers =
       this.state.view.soloOthersMode === 'ghost_readonly' ? 'ghost' : this.state.view.soloOthersMode;
@@ -696,15 +977,17 @@ class WorkspaceStore {
    * Set layer visibility mode. Respects Lock Config guard if enabled on that layer.
    * Deliberate changes made during Solo are tracked so clearSolo() merges them without data loss.
    */
-  setLayerVisibility(layerKey: string, mode: LayerVisibilityMode): void {
+  setLayerVisibility(target: LayerTarget, mode: LayerVisibilityMode): void {
+    const layer = this.resolveLayerTarget(target);
     if (mode === 'solo') {
-      this.toggleSoloLayer(layerKey);
+      this.toggleSoloLayer(layer);
       return;
     }
-    if (this.state.view.layerLocks[layerKey]?.config) {
+    if (getWorkspaceLayerSetting(this.state.view.layerLocks, layer, UNLOCKED_LAYER).config) {
       return;
     }
-    const prevMode = this.state.view.layerVisibility[layerKey] ?? 'visible';
+    const layerKey = layerStorageKey(layer);
+    const prevMode = getWorkspaceLayerSetting<LayerVisMode>(this.state.view.layerVisibility, layer, 'visible');
     const historyPatch =
       prevMode !== mode
         ? {
@@ -719,28 +1002,31 @@ class WorkspaceStore {
         : {};
     const inSolo = this.state.view.soloLayerKeys.length > 0;
     this.patchView({
-      layerVisibility: { ...this.state.view.layerVisibility, [layerKey]: mode },
+      layerVisibility: setLayerMapEntry(this.state.view.layerVisibility, layer, mode),
       ...historyPatch,
       ...(inSolo
         ? {
-            inSoloVisibilityOverrides: {
-              ...this.state.view.inSoloVisibilityOverrides,
-              [layerKey]: mode,
-            },
+            inSoloVisibilityOverrides: setLayerMapEntry(this.state.view.inSoloVisibilityOverrides, layer, mode),
           }
         : {}),
     });
+    this.saveProjectPresentation();
   }
 
   /**
    * VIEW-LAYER-08..09: Toggle Solo / Focus mode on one or multiple layers while preserving
    * exact pre-Solo layerVisibility snapshot for lossless restoration upon exit.
    */
-  toggleSoloLayer(layerKey: string): void {
+  toggleSoloLayer(target: LayerTarget): void {
+    const layer = this.resolveLayerTarget(target);
+    const layerKey = layerStorageKey(layer);
     const curSolo = this.state.view.soloLayerKeys;
-    const exists = curSolo.includes(layerKey);
+    const matches = (key: string) => typeof layer === 'string'
+      ? key === layer
+      : matchesLayerSet(new Set([key]), layer.id, layer.key);
+    const exists = curSolo.some(matches);
     if (exists) {
-      const remaining = curSolo.filter((k) => k !== layerKey);
+      const remaining = curSolo.filter((key) => !matches(key));
       if (remaining.length === 0) {
         this.clearSolo();
       } else {
@@ -793,18 +1079,20 @@ class WorkspaceStore {
     this.patchView({ soloOthersMode: mode });
   }
 
-  setLayerOpacity(layerKey: string, opacity: number): void {
-    if (this.state.view.layerLocks[layerKey]?.config) return;
+  setLayerOpacity(target: LayerTarget, opacity: number): void {
+    const layer = this.resolveLayerTarget(target);
+    if (getWorkspaceLayerSetting(this.state.view.layerLocks, layer, UNLOCKED_LAYER).config) return;
     this.patchView({
-      layerOpacity: { ...this.state.view.layerOpacity, [layerKey]: clamp01(opacity) },
+      layerOpacity: setLayerMapEntry(this.state.view.layerOpacity, layer, clamp01(opacity)),
     });
+    this.saveProjectPresentation();
   }
 
-  clearLayerOpacity(layerKey: string): void {
-    if (this.state.view.layerLocks[layerKey]?.config) return;
-    const next = { ...this.state.view.layerOpacity };
-    delete next[layerKey];
-    this.patchView({ layerOpacity: next });
+  clearLayerOpacity(target: LayerTarget): void {
+    const layer = this.resolveLayerTarget(target);
+    if (getWorkspaceLayerSetting(this.state.view.layerLocks, layer, UNLOCKED_LAYER).config) return;
+    this.patchView({ layerOpacity: deleteLayerMapEntry(this.state.view.layerOpacity, layer) });
+    this.saveProjectPresentation();
   }
 
   setGlobalGhostOpacity(opacity: number): void {
@@ -826,20 +1114,19 @@ class WorkspaceStore {
     this.patchView({ dimUnselected: dim });
   }
 
-  setLayerStrictExclude(layerKey: string, strict: boolean): void {
-    if (this.state.view.layerLocks[layerKey]?.config) return;
+  setLayerStrictExclude(target: LayerTarget, strict: boolean): void {
+    const layer = this.resolveLayerTarget(target);
+    if (getWorkspaceLayerSetting(this.state.view.layerLocks, layer, UNLOCKED_LAYER).config) return;
     this.patchView({
-      strictExcludeLayers: { ...this.state.view.strictExcludeLayers, [layerKey]: strict },
+      strictExcludeLayers: setLayerMapEntry(this.state.view.strictExcludeLayers, layer, strict),
     });
   }
 
-  setLayerLock(layerKey: string, patch: Partial<LayerLockState>): void {
-    const cur = this.state.view.layerLocks[layerKey] ?? { layout: false, config: false, edit: false };
+  setLayerLock(target: LayerTarget, patch: Partial<LayerLockState>): void {
+    const layer = this.resolveLayerTarget(target);
+    const cur = getWorkspaceLayerSetting(this.state.view.layerLocks, layer, UNLOCKED_LAYER);
     this.patchView({
-      layerLocks: {
-        ...this.state.view.layerLocks,
-        [layerKey]: { ...cur, ...patch },
-      },
+      layerLocks: setLayerMapEntry(this.state.view.layerLocks, layer, { ...cur, ...patch }),
     });
   }
 
@@ -939,6 +1226,7 @@ class WorkspaceStore {
     const keepCustom = this.state.view.customMembershipsByUid;
     this.patchView({
       ...initialViewState(),
+      ...dockPreferences(this.state.view),
       builtinLayersRegistry: keepRegistry,
       builtinOverlaysRegistry: keepOverlayRegistry,
       builtinPresetsRegistry: keepPresetRegistry,
@@ -963,6 +1251,7 @@ class WorkspaceStore {
       analysisDrawerOpen: keepDrawer,
       customMembershipsByUid: keepCustom,
     });
+    this.saveProjectPresentation();
   }
 
   setBuiltinPresetsRegistry(registry: BuiltinPresetsRegistryResponse): void {
@@ -1064,6 +1353,18 @@ class WorkspaceStore {
 
     this.patchView({
       ...base,
+      ...dockPreferences(curView),
+      activeWorkspaceKey: curView.activeWorkspaceKey,
+      builtinWorkspacesRegistry: curView.builtinWorkspacesRegistry,
+      theme: curView.theme,
+      colorblindPalette: curView.colorblindPalette,
+      locale: curView.locale,
+      density: curView.density,
+      resourceProfile: curView.resourceProfile,
+      performanceProfilerEnabled: curView.performanceProfilerEnabled,
+      displayCurrency: curView.displayCurrency,
+      uiMode: curView.uiMode,
+      explorerPerspective: curView.explorerPerspective,
       builtinLayersRegistry: curView.builtinLayersRegistry,
       builtinOverlaysRegistry: curView.builtinOverlaysRegistry,
       builtinPresetsRegistry: curView.builtinPresetsRegistry,
@@ -1253,11 +1554,12 @@ class WorkspaceStore {
   }
 
   setOverlayPanelOpen(open: boolean): void {
-    this.patchView({ overlayPanelOpen: open });
+    this.patchView({ overlayPanelOpen: open, ...(open && { leftSidebarMode: null, layerPanelOpen: false }) });
+    this.saveDockPreferences();
   }
 
   toggleOverlayPanel(): void {
-    this.patchView({ overlayPanelOpen: !this.state.view.overlayPanelOpen });
+    this.setOverlayPanelOpen(!this.state.view.overlayPanelOpen);
   }
 
   setActiveOverlayKey(overlayKey: string | null): void {
@@ -1269,6 +1571,7 @@ class WorkspaceStore {
         ? { simTimeline: defaultSimTimeline(this.state.view.simTimeline.speed) }
         : {}),
     });
+    this.saveProjectPresentation();
   }
 
   setOverlayReducedMotion(reduced: boolean): void {
@@ -1280,6 +1583,7 @@ class WorkspaceStore {
       activeOverlayIds: [...overlayIds],
       activeOverlayKey: overlayIds[0] ?? null,
     });
+    this.saveProjectPresentation();
   }
 
   setUiMode(mode: 'basic' | 'advanced'): void {
@@ -1291,7 +1595,15 @@ class WorkspaceStore {
   }
 
   setActiveWorkspaceKey(workspaceKey: string): void {
-    this.patchView({ activeWorkspaceKey: workspaceKey });
+    if (workspaceKey === this.state.view.activeWorkspaceKey) return;
+    const scope = this.preferenceScope;
+    if (!scope) {
+      this.patchView({ activeWorkspaceKey: workspaceKey });
+      return;
+    }
+    const workspace = findWorkspaceByKey(workspaceKey, this.state.view.builtinWorkspacesRegistry);
+    this.restoreWorkspaceDocks(workspace, scope.owner, scope.projectId);
+    this.restoreProjectPresentation();
   }
 
   setTheme(theme: ThemeMode): void {
@@ -1317,6 +1629,11 @@ class WorkspaceStore {
 
   setShowMiniMap(showMiniMap: boolean): void {
     this.patchView({ showMiniMap });
+    this.saveDockPreferences({ showMiniMap });
+  }
+
+  hydrateShowMiniMap(value: boolean, explicit: boolean): void {
+    this.patchView({ showMiniMap: explicit ? value : loadDockPreferences(this.dockStorageKey()).showMiniMap ?? false });
   }
 
   setResourceProfile(resourceProfile: 'eco' | 'balanced' | 'performance' | 'custom'): void {
@@ -1335,12 +1652,14 @@ class WorkspaceStore {
     this.patchView({ explorerPerspective });
   }
 
-  setLeftSidebarMode(leftSidebarMode: 'catalog' | 'explorer'): void {
-    this.patchView({ leftSidebarMode });
+  setLeftSidebarMode(leftSidebarMode: WorkspaceViewState['leftSidebarMode']): void {
+    this.patchView({ leftSidebarMode, ...(leftSidebarMode && { layerPanelOpen: false, overlayPanelOpen: false }) });
+    this.saveDockPreferences();
   }
 
   setAnalysisDrawerOpen(analysisDrawerOpen: boolean): void {
     this.patchView({ analysisDrawerOpen });
+    this.saveDockPreferences();
   }
 
   pushFocusScope(entry: FocusScopeEntry): void {

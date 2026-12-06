@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
@@ -15,6 +15,7 @@ import type {
 } from '../types/infratwin';
 import { BUILTIN_PRESETS_FALLBACK } from '../utils/builtinPresets';
 import { findWorkspaceByKey } from '../utils/builtinWorkspaces';
+import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
 import { applyThemeAttributesToDocument } from '../utils/themeTokens';
 
 export interface UseWorkspaceNavigationParams {
@@ -41,10 +42,14 @@ export function useWorkspaceNavigation({
 }: UseWorkspaceNavigationParams) {
   const flow = useReactFlow();
   const { locale, t } = useI18n();
-  const [prefsHydratedPid, setPrefsHydratedPid] = useState<string | null>(null);
+  const [authGeneration, setAuthGeneration] = useState(0);
+  const authGenerationRef = useRef(0);
+  const [prefsHydrated, setPrefsHydrated] = useState<{ pid: string; authGeneration: number } | null>(null);
+  const layoutOwner = useRef<string | null>(null);
+  const pendingWorkspaceWrite = useRef<Promise<unknown>>(Promise.resolve());
+  const preferencesReady = prefsHydrated?.pid === pid && prefsHydrated.authGeneration === authGeneration;
   const activeWorkspaceKey = useWorkspaceStore((s) => s.view.activeWorkspaceKey);
   const builtinWorkspacesRegistry = useWorkspaceStore((s) => s.view.builtinWorkspacesRegistry);
-  const leftSidebarMode = useWorkspaceStore((s) => s.view.leftSidebarMode);
   const themeMode = useWorkspaceStore((s) => s.view.theme);
   const colorblindPalette = useWorkspaceStore((s) => s.view.colorblindPalette);
   const overlayReducedMotion = useWorkspaceStore((s) => s.view.overlayReducedMotion);
@@ -66,31 +71,54 @@ export function useWorkspaceNavigation({
     });
   }, [themeMode, colorblindPalette, overlayReducedMotion, uiDensity, locale]);
 
-  // INFRA-329: Step 1 - Hydrate active ergonomic workspace preference for the selected project first
+  useLayoutEffect(() => {
+    workspaceStore.invalidateWorkspacePreferences();
+  }, [pid]);
+
+  const resetAuthScopedWorkspace = useCallback(() => {
+    const generation = ++authGenerationRef.current;
+    layoutOwner.current = null;
+    pendingWorkspaceWrite.current = Promise.resolve();
+    workspaceStore.invalidateWorkspacePreferences(true);
+    setAuthGeneration(generation);
+  }, []);
+
+  // Resolve the owning actor and project before any preference writes can be made.
   useEffect(() => {
     let cancelled = false;
-    void api
-      .getWorkspacePreferences(pid || undefined)
-      .then((prefs) => {
-        if (cancelled) return;
-        const key = prefs?.resolved?.workspace_key;
-        if (typeof key === 'string' && key) {
-          workspaceStore.setActiveWorkspaceKey(key);
+    const hydrate = async () => {
+      try {
+        const prefs = await api.getWorkspacePreferences(pid || undefined);
+        if (cancelled || authGenerationRef.current !== authGeneration) return;
+        const view = workspaceStore.getState().view;
+        const key = prefs?.resolved?.workspace_key ?? view.activeWorkspaceKey;
+        layoutOwner.current = prefs?.user_id || null;
+        workspaceStore.restoreWorkspaceDocks(
+          prefs?.resolved?.workspace ?? findWorkspaceByKey(key, view.builtinWorkspacesRegistry),
+          layoutOwner.current,
+          pid,
+        );
+        workspaceStore.restoreProjectPresentation();
+      } catch {
+        if (cancelled || authGenerationRef.current !== authGeneration) return;
+        // Keep the in-memory layout usable while account preferences are unavailable.
+        layoutOwner.current = null;
+      } finally {
+        if (!cancelled && authGenerationRef.current === authGeneration) {
+          setPrefsHydrated({ pid, authGeneration });
         }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setPrefsHydratedPid(pid || '__global__');
-      });
+      }
+    };
+    void hydrate();
     return () => {
       cancelled = true;
     };
-  }, [pid]);
+  }, [pid, authGeneration]);
 
   // INFRA-390: Step 2 - Hydrate central effective settings whenever project OR workspace changes
   // Applies all effective values (including `default`) so project/workspace overrides never leak across switches.
   useEffect(() => {
-    if (prefsHydratedPid !== (pid || '__global__')) return;
+    if (!preferencesReady) return;
     let cancelled = false;
     void api
       .getEffectiveSettings({
@@ -98,7 +126,8 @@ export function useWorkspaceNavigation({
         workspace_key: activeWorkspaceKey || undefined,
       })
       .then((resp) => {
-        if (cancelled || !resp || !Array.isArray(resp.items) || resp.items.length === 0) return;
+        if (cancelled || authGenerationRef.current !== authGeneration || !resp || !Array.isArray(resp.items)) return;
+        if (layoutOwner.current && resp.context?.user_id && resp.context.user_id !== layoutOwner.current) return;
         for (const item of resp.items) {
           if (item.key === 'general.language' && (item.effective_value === 'pl' || item.effective_value === 'en')) {
             workspaceStore.setLocale(item.effective_value as AppLocale);
@@ -113,7 +142,7 @@ export function useWorkspaceNavigation({
           } else if (item.key === 'appearance.density' && (item.effective_value === 'comfortable' || item.effective_value === 'compact')) {
             workspaceStore.setDensity(item.effective_value as UiDensity);
           } else if (item.key === 'visualization.show_minimap' && typeof item.effective_value === 'boolean') {
-            workspaceStore.setShowMiniMap(item.effective_value);
+            workspaceStore.hydrateShowMiniMap(item.effective_value, item.effective_scope !== 'default');
           } else if (item.key === 'compute.resource_profile' && (item.effective_value === 'eco' || item.effective_value === 'balanced' || item.effective_value === 'performance' || item.effective_value === 'custom')) {
             workspaceStore.setResourceProfile(item.effective_value);
           } else if (item.key === 'compute.performance_profiler_enabled' && typeof item.effective_value === 'boolean') {
@@ -127,19 +156,14 @@ export function useWorkspaceNavigation({
     return () => {
       cancelled = true;
     };
-  }, [pid, activeWorkspaceKey, prefsHydratedPid]);
+  }, [pid, activeWorkspaceKey, authGeneration, preferencesReady]);
 
   // INFRA-329: Role-Based Workspace switch handler (strictly presentation-only; NEVER mutates model/revision/cache)
   const handleSelectWorkspace = useCallback(
     (ws: BuiltinWorkspaceDef, applyLinkedPreset: boolean) => {
-      workspaceStore.setActiveWorkspaceKey(ws.key);
-      workspaceStore.setLeftSidebarMode(
-        ws.default_panels.explorer && !ws.default_panels.catalog ? 'explorer' : 'catalog'
-      );
-      workspaceStore.setLayerPanelOpen(ws.default_panels.layers);
-      workspaceStore.setOverlayPanelOpen(ws.default_panels.overlays);
-      workspaceStore.setAnalysisDrawerOpen(ws.default_panels.analysis_drawer);
+      workspaceStore.restoreWorkspaceDocks(ws, layoutOwner.current, pid);
 
+      let appliedPreset = false;
       if (applyLinkedPreset && ws.default_preset_key) {
         const presets =
           workspaceStore.getState().view.builtinPresetsRegistry?.presets ??
@@ -147,15 +171,23 @@ export function useWorkspaceNavigation({
         const matched = presets.find((p) => p.key === ws.default_preset_key);
         if (matched) {
           workspaceStore.applyBuiltinPreset(matched);
+          appliedPreset = true;
         }
       }
-      void api
-        .updateWorkspacePreferences({
-          last_used_workspace_key: ws.key,
-          project_id: pid || undefined,
-          project_workspace_key: pid ? ws.key : undefined,
-        })
-        .catch(() => undefined);
+      if (!appliedPreset) {
+        workspaceStore.restoreProjectPresentation();
+      }
+      if (layoutOwner.current) {
+        const generation = authGenerationRef.current;
+        pendingWorkspaceWrite.current = pendingWorkspaceWrite.current.catch(() => undefined).then(() => {
+          if (generation !== authGenerationRef.current) return;
+          return api.updateWorkspacePreferences({
+            last_used_workspace_key: ws.key,
+            project_id: pid || undefined,
+            project_workspace_key: pid ? ws.key : undefined,
+          });
+        }).catch(() => undefined);
+      }
       setNotice(
         locale === 'pl'
           ? `Przełączono przestrzeń roboczą na „${ws.name_pl}” (${ws.professional_role_pl}) - bez zmian w modelu i RBAC.`
@@ -235,7 +267,7 @@ export function useWorkspaceNavigation({
     workspaceStore.clearNeighborhoodHighlight();
     setTimeout(() => {
       try {
-        void flow.fitView({ padding: 0.16 });
+        void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
       } catch {
         // ignore
       }
@@ -243,8 +275,9 @@ export function useWorkspaceNavigation({
   }, [flow]);
 
   return {
-    leftSidebarMode,
     activeWorkspaceDef,
+    preferencesReady,
+    resetAuthScopedWorkspace,
     handleSelectWorkspace,
     handleFocusNodeScope,
     handleRevealInExplorer,

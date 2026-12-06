@@ -4,10 +4,11 @@ import { AlertTriangle, Cpu, GitBranch, Lock } from 'lucide-react';
 import { CATEGORY_COLORS } from '../utils/format';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
 import { CategoryIcon } from './CategoryIcon';
-import type { InfraNodeData } from './InfraNode';
+import { NodeOverlayBadge, NodeSecurityBadge, type InfraNodeData } from './InfraNode';
 
 export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }: NodeProps) {
   const d = data as InfraNodeData & { hostedCount?: number };
+  const securityFindingCount = d.securityFindingCount ?? 0;
   const updateNodeInternals = useUpdateNodeInternals();
   const accent = CATEGORY_COLORS[d.category] ?? '#a78bfa';
   const impactClass = d.impactState ? ` impact-${d.impactState}` : '';
@@ -43,15 +44,18 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
           <CategoryIcon category={d.category} size={15} />
         </span>
         <strong>{d.name}</strong>
-        <span className="host-group-sub">{d.typeLabel}</span>
+        <span className="host-group-sub">
+          {d.typeLabel}
+          {d.version && <span className="node-detail-only"> · {d.version}</span>}
+        </span>
         <div className="host-group-pills">
           {d.cpu !== undefined && (
-            <span className={`chip${(d.cpuUtilPct ?? 0) > 100 ? ' chip-crit' : ''}`}>
+            <span className={`chip node-detail-only${(d.cpuUtilPct ?? 0) > 100 ? ' chip-crit' : ''}`}>
               {d.cpu} vCPU{d.cpuUtilPct != null ? ` (${d.cpuUtilPct}%)` : ''}
             </span>
           )}
           {d.ram !== undefined && (
-            <span className={`chip${(d.ramUtilPct ?? 0) > 100 ? ' chip-crit' : ''}`}>
+            <span className={`chip node-detail-only${(d.ramUtilPct ?? 0) > 100 ? ' chip-crit' : ''}`}>
               {d.ram} GB{d.ramUtilPct != null ? ` (${d.ramUtilPct}%)` : ''}
             </span>
           )}
@@ -72,8 +76,11 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
               <AlertTriangle size={13} />
             </span>
           )}
+          {securityFindingCount > 0 && (
+            <NodeSecurityBadge count={securityFindingCount} critical={d.criticalSecurity} />
+          )}
           {d.nodeId && d.onOpenBlueprint && (
-            <div className="host-bp-actions nodrag nopan">
+            <div className="host-bp-actions node-bp-detail nodrag nopan">
               <button
                 type="button"
                 className="node-bp-btn node-bp-stack"
@@ -98,6 +105,7 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
             </div>
           )}
         </div>
+        {d.overlay && <NodeOverlayBadge overlay={d.overlay} nodeId={d.nodeId ?? id} />}
       </div>
     </div>
   );

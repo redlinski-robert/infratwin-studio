@@ -14,6 +14,7 @@ import type {
 } from '../types/infratwin';
 import { downloadTextFile } from '../utils/format';
 import { describeGraphStatus } from '../utils/graphStatus';
+import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
 import type { HydratedViewLayoutCache } from './useViewAndLayoutController';
 
 export type PendingCrossProjectTarget =
@@ -221,7 +222,7 @@ export function useProjectTwinLifecycle({
       }
       setTimeout(() => {
         if (!workspaceStore.getState().view.hasSavedCamera) {
-          void flow.fitView({ padding: 0.18 });
+          void flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM });
         }
       }, 120);
     },
@@ -560,7 +561,7 @@ export function useProjectTwinLifecycle({
           mutateModel(() => imported);
           setSelection(null);
           setNotice(`Zaimportowano ${file.name} do edytora. Kliknij „Zapisz”, aby utrwalić zmiany.`);
-          setTimeout(() => flow.fitView({ padding: 0.18 }), 120);
+          setTimeout(() => flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM }), 120);
         });
       } catch (e) {
         fail(e);
@@ -585,7 +586,7 @@ export function useProjectTwinLifecycle({
           mutateModel(() => tpl.model);
           setSelection(null);
           setNotice(`Wczytano szablon „${tpl.name}”. Kliknij „Zapisz”, aby utrwalić.`);
-          setTimeout(() => flow.fitView({ padding: 0.18 }), 120);
+          setTimeout(() => flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM }), 120);
         });
       });
     },

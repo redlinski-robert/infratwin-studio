@@ -9,6 +9,7 @@ export interface KeyboardShortcutsConfig {
   onOpenSettings?: () => void;
   onFocusSearch?: () => void;
   onToggleBasicAdvanced?: () => void;
+  onToggleGraphFocus?: () => void;
 }
 
 /**
@@ -24,6 +25,7 @@ export function useKeyboardShortcuts({
   onOpenSettings,
   onFocusSearch,
   onToggleBasicAdvanced,
+  onToggleGraphFocus,
 }: KeyboardShortcutsConfig): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -66,6 +68,12 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyF' && !inEditable && onToggleGraphFocus) {
+        e.preventDefault();
+        if (!e.repeat) onToggleGraphFocus();
+        return;
+      }
+
       if (e.key === 'Escape' && !e.defaultPrevented && onEscape) {
         onEscape();
         return;
@@ -87,5 +95,6 @@ export function useKeyboardShortcuts({
     onOpenSettings,
     onFocusSearch,
     onToggleBasicAdvanced,
+    onToggleGraphFocus,
   ]);
 }

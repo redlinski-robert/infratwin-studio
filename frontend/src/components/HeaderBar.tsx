@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Bot,
   ChevronDown,
@@ -18,6 +18,7 @@ import type { BuiltinWorkspaceDef } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { useI18n } from '../i18n';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import '../styles/workspace-chrome.css';
 
 interface HeaderBarProps {
   hasTwin: boolean;
@@ -25,7 +26,9 @@ interface HeaderBarProps {
   busy: boolean;
   dirty: boolean;
   revision: number;
+  showRevision?: boolean;
   aiOpen: boolean;
+  projectNavigation?: ReactNode;
   onSave: () => void;
   onToggleAi: () => void;
   onOpenTemplates: () => void;
@@ -45,7 +48,9 @@ export function HeaderBar({
   busy,
   dirty,
   revision,
+  showRevision = true,
   aiOpen,
+  projectNavigation,
   onSave,
   onToggleAi,
   onOpenTemplates,
@@ -96,11 +101,10 @@ export function HeaderBar({
   };
 
   return (
-    <header className="studio-header">
+    <header className="studio-header workspace-header-compact">
       <div className="brand-group">
         <div className="brand">
           Infra<span>Twin</span>
-          <small>STUDIO · 0.2</small>
         </div>
 
         {onSelectWorkspace && (
@@ -110,12 +114,14 @@ export function HeaderBar({
           />
         )}
 
-        {hasTwin && (
+        {hasTwin && showRevision && (
           <span className={`rev-pill${dirty ? ' is-dirty' : ''}`}>
             {dirty ? t('header.unsaved') : `${t('header.revision')} ${revision}`}
           </span>
         )}
       </div>
+
+      {projectNavigation && <div className="header-project-navigation">{projectNavigation}</div>}
 
       <div className="toolbar">
         <button
@@ -129,8 +135,6 @@ export function HeaderBar({
           <Sliders size={13} aria-hidden="true" />
           <span>{uiMode === 'basic' ? t('header.modeBasic') : t('header.modeAdvanced')}</span>
         </button>
-
-        <span className="tool-sep" />
 
         <button
           className="btn-primary"
@@ -149,8 +153,6 @@ export function HeaderBar({
         >
           <Bot size={14} /> {t('header.aiAssistant')}
         </button>
-
-        <span className="tool-sep" />
 
         <div className="header-dropdown" ref={menuRef}>
           <button
@@ -203,8 +205,6 @@ export function HeaderBar({
             </div>
           )}
         </div>
-
-        <span className="tool-sep" />
 
         <button disabled={!canDiff || busy} onClick={onOpenDiff} title={t('header.compareTooltip')}>
           <GitCompare size={14} /> {t('header.compare')}

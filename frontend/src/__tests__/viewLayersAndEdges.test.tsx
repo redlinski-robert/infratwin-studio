@@ -117,8 +117,10 @@ describe('VIEW-MS-B: Built-in Layers, Visibility, Locks, Cross-Layer Edges & Lay
     expect(screen.getByTestId('layer-row-business_services')).toBeTruthy();
 
     // Clicking Ghost & Solo & Explain NEVER marks domain dirty or alters domainSignature
+    fireEvent.click(screen.getByRole('button', { name: 'Opcje warstwy Sieć i ruch' }));
     fireEvent.click(screen.getByLabelText('Ghost network'));
     expect(workspaceStore.getState().view.layerVisibility.network).toBe('ghost');
+    fireEvent.click(screen.getByRole('button', { name: 'Opcje warstwy Aplikacje i usługi' }));
     fireEvent.click(screen.getByLabelText('Solo applications_services'));
     expect(screen.getByTestId('solo-mode-banner')).toBeTruthy();
     fireEvent.click(screen.getByTestId('explain-visibility-toggle'));

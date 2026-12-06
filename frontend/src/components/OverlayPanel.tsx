@@ -8,11 +8,10 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Activity,
   Copy,
+  PanelRight,
   GitCompare,
   Play,
-  Shield,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -41,6 +40,7 @@ interface OverlayPanelProps {
   onPinFailureBaseline?: () => void;
   onCloneBuiltinOverlay?: (overlay: BuiltinOverlayDef) => void;
   onTriggerQuickAction?: (action: 'analysis' | 'attack' | 'failure' | 'security_center') => void;
+  onInspectOverlay?: (overlay: BuiltinOverlayDef) => void;
   onClose: () => void;
 }
 
@@ -66,6 +66,7 @@ export function OverlayPanel({
   onPinFailureBaseline,
   onCloneBuiltinOverlay,
   onTriggerQuickAction,
+  onInspectOverlay,
   onClose,
 }: OverlayPanelProps) {
   const { locale, t } = useI18n();
@@ -128,7 +129,6 @@ export function OverlayPanel({
         <div className="overlay-panel-title">
           <Sparkles size={15} />
           <strong>{t('overlays.title')}</strong>
-          <span className="overlay-panel-count">{allOverlays.length}</span>
         </div>
         <div className="overlay-panel-head-actions">
           {activeKey && (
@@ -155,53 +155,13 @@ export function OverlayPanel({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <div className="overlay-cat-pills">
-          <button
-            type="button"
-            className={`btn-xs${categoryFilter === 'all' ? ' active' : ''}`}
-            onClick={() => setCategoryFilter('all')}
-          >
-            {t('overlays.all')}
-          </button>
-          <button
-            type="button"
-            className={`btn-xs${categoryFilter === 'security' ? ' active' : ''}`}
-            onClick={() => setCategoryFilter('security')}
-          >
-            <Shield size={11} /> {t('overlays.security')}
-          </button>
-          <button
-            type="button"
-            className={`btn-xs${categoryFilter === 'availability_resilience' ? ' active' : ''}`}
-            onClick={() => setCategoryFilter('availability_resilience')}
-          >
-            <Activity size={11} /> {t('overlays.availability')}
-          </button>
-          <button
-            type="button"
-            className={`btn-xs${categoryFilter === 'simulation' ? ' active' : ''}`}
-            onClick={() => setCategoryFilter('simulation')}
-          >
-            <Play size={11} /> {t('overlays.simulation')}
-          </button>
-          <button
-            type="button"
-            className={`btn-xs${categoryFilter === 'performance' ? ' active' : ''}`}
-            onClick={() => setCategoryFilter('performance')}
-          >
-            {t('overlays.performance')}
-          </button>
-          <button
-            type="button"
-            className={`btn-xs${categoryFilter === 'architecture_finops_dq' ? ' active' : ''}`}
-            onClick={() => setCategoryFilter('architecture_finops_dq')}
-          >
-            {t('overlays.finopsDq')}
-          </button>
-        </div>
+        <select aria-label={t('docks.overlayCategory')} value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value as BuiltinOverlayCategory | 'all')}>
+          <option value="all">{t('overlays.all')}</option>
+          {OVERLAY_CATEGORY_ORDER.map((category) => <option key={category} value={category}>{locale === 'pl' ? OVERLAY_CATEGORY_LABELS[category] : OVERLAY_CATEGORY_LABELS_EN[category]}</option>)}
+        </select>
       </div>
 
-      <div className="overlay-motion-row">
+      {viewState.uiMode === 'advanced' && <div className="overlay-motion-row">
         <label className="overlay-motion-label">
           <input
             type="checkbox"
@@ -211,7 +171,7 @@ export function OverlayPanel({
           />
           <span>{t('overlays.reducedMotion')}</span>
         </label>
-      </div>
+      </div>}
 
       {activeOverlayEval && (
         <div className="overlay-active-card" data-testid="overlay-active-legend">
@@ -221,6 +181,7 @@ export function OverlayPanel({
             {activeOverlayEval.overlay.unit && (
               <span className="overlay-unit-tag">{activeOverlayEval.overlay.unit}</span>
             )}
+            {onInspectOverlay && <button type="button" className="icon-btn" title={t('docks.inspector')} aria-label={t('docks.inspector')} onClick={() => onInspectOverlay(activeOverlayEval.overlay)}><PanelRight size={13} /></button>}
           </div>
           <p
             className={`overlay-status-msg status-${activeOverlayEval.status}`}
@@ -231,6 +192,8 @@ export function OverlayPanel({
             {activeOverlayEval.statusMessage}
           </p>
 
+          <details className="overlay-legend-disclosure">
+          <summary>{t('docks.legend')}</summary>
           {activeOverlayEval.summaryMetrics.length > 0 && (
             <div className="overlay-metrics-row">
               {activeOverlayEval.summaryMetrics.map((m) => (
@@ -240,6 +203,15 @@ export function OverlayPanel({
               ))}
             </div>
           )}
+          <div className="overlay-legend-list">
+            {activeOverlayEval.overlay.legend.map((item) => (
+              <div key={item.key} className="overlay-legend-item">
+                <span className="overlay-legend-tag" style={{ borderColor: item.color, color: item.color }}>{item.icon_tag}</span>
+                <span>{item.label}</span>
+              </div>
+            ))}
+          </div>
+          </details>
 
           {activeOverlayEval.status === 'missing_data' && onTriggerQuickAction && (() => {
             const qa = quickActionForOverlay(activeOverlayEval.overlay);
@@ -282,16 +254,6 @@ export function OverlayPanel({
             </div>
           )}
 
-          <div className="overlay-legend-list">
-            {activeOverlayEval.overlay.legend.map((item) => (
-              <div key={item.key} className="overlay-legend-item">
-                <span className="overlay-legend-tag" style={{ borderColor: item.color, color: item.color }}>
-                  {item.icon_tag}
-                </span>
-                <span>{item.label}</span>
-              </div>
-            ))}
-          </div>
         </div>
       )}
 
@@ -330,15 +292,13 @@ export function OverlayPanel({
                     type="button"
                     className="overlay-row-main"
                     data-testid={`overlay-item-${ov.key}`}
+                    aria-pressed={isActive}
                     onClick={() => workspaceStore.setActiveOverlayKey(isActive ? null : ov.key)}
                     title={ov.planned_requirement ?? ov.description}
                   >
                     <span className="overlay-dot" style={{ background: ov.color }} />
                     <div className="overlay-row-text">
                       <span className="overlay-row-name">{locale === 'pl' ? ov.name_pl : ov.name}</span>
-                      <small className="overlay-row-desc">
-                        {ov.planned_requirement ?? ov.description}
-                      </small>
                     </div>
                     <span className={`overlay-avail-pill ${pill.cls}`}>{t(pill.labelKey)}</span>
                   </button>

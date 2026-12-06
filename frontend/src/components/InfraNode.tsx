@@ -1,6 +1,7 @@
 import { memo, useEffect } from 'react';
 import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { AlertTriangle, Cpu, Eye, GitBranch, Link2, Lock } from 'lucide-react';
+import { AlertTriangle, Cpu, Eye, GitBranch, Link2, Lock, ShieldAlert } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { BlueprintEditorTab, CustomPortConfig, NodeOverlayEvaluation } from '../types/infratwin';
 import { CATEGORY_COLORS } from '../utils/format';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
@@ -25,6 +26,8 @@ export interface InfraNodeData {
   hasWarning?: boolean;
   cveCount?: number;
   propagatedCveCount?: number;
+  securityFindingCount?: number;
+  criticalSecurity?: boolean;
   propagatedWarningCount?: number;
   stackCount?: number;
   logicalCount?: number;
@@ -50,8 +53,40 @@ export interface InfraNodeData {
   overlay?: NodeOverlayEvaluation | null;
 }
 
+export function NodeSecurityBadge({ count, critical }: { count: number; critical?: boolean }) {
+  const { locale } = useI18n();
+  const label = locale === 'pl'
+    ? `${critical ? 'Wykryto krytyczne problemy z bezpieczeństwem' : 'Problemy z bezpieczeństwem'} (${count})`
+    : `${critical ? 'Critical security issues detected' : 'Security issues'} (${count})`;
+
+  return (
+    <span className={`node-security-badge${critical ? ' is-critical' : ''}`} role="img" title={label} aria-label={label}>
+      <ShieldAlert size={13} aria-hidden="true" />
+      <span aria-hidden="true">{count}</span>
+    </span>
+  );
+}
+
+export function NodeOverlayBadge({ overlay, nodeId }: { overlay: NodeOverlayEvaluation; nodeId: string }) {
+  return (
+    <div
+      className={`node-overlay-pill severity-${overlay.severity}`}
+      data-testid={`node-overlay-pill-${nodeId}`}
+      style={{ borderColor: overlay.borderColor }}
+      title={overlay.tooltip}
+    >
+      <span className="node-overlay-tag" style={{ background: overlay.borderColor }}>
+        {overlay.badgeIconTag}
+      </span>
+      <span className="node-overlay-text">{overlay.badgeText}</span>
+      {overlay.secondaryLabel && <span className="node-overlay-secondary node-detail-only">{overlay.secondaryLabel}</span>}
+    </div>
+  );
+}
+
 export const InfraNode = memo(function InfraNode({ id, data, selected }: NodeProps) {
   const d = data as InfraNodeData;
+  const securityFindingCount = d.securityFindingCount ?? 0;
   const updateNodeInternals = useUpdateNodeInternals();
   const accent = CATEGORY_COLORS[d.category] ?? '#60a5fa';
   const impactClass = d.impactState ? ` impact-${d.impactState}` : '';
@@ -99,6 +134,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
     <div
       className={`studio-node role-${d.role}${selected ? ' is-selected' : ''}${impactClass}${ghostClass}${neighborClass}${revealClass}`}
       style={nodeStyle}
+      title={d.name}
     >
       {ports.map((port) => {
         const posStyle = getPortHandlePositionStyle(ports, port);
@@ -134,7 +170,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
           </div>
           <div className="studio-node-type">
             {d.typeLabel}
-            {d.version ? ` · ${d.version}` : ''}
+            {d.version && <span className="node-detail-only"> · {d.version}</span>}
           </div>
         </div>
         {d.tempRevealed && (
@@ -166,6 +202,9 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
             <AlertTriangle size={13} />
           </span>
         )}
+        {securityFindingCount > 0 && (
+          <NodeSecurityBadge count={securityFindingCount} critical={d.criticalSecurity} />
+        )}
       </div>
 
       {(d.cpu !== undefined ||
@@ -176,7 +215,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
         (d.cveCount && d.cveCount > 0) ||
         (d.propagatedCveCount && d.propagatedCveCount > 0) ||
         (d.crossEdgeCount && d.crossEdgeCount > 0)) && (
-        <div className="studio-node-chips">
+        <div className="studio-node-chips node-detail-only">
           {d.cpu !== undefined && <span className="chip">{d.cpu} vCPU</span>}
           {d.ram !== undefined && <span className="chip">{d.ram} GB</span>}
           {d.storage !== undefined && <span className="chip">{d.storage} GB dysk</span>}
@@ -200,25 +239,10 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
         </div>
       )}
 
-      {d.overlay && (
-        <div
-          className={`node-overlay-pill severity-${d.overlay.severity}`}
-          data-testid={`node-overlay-pill-${d.nodeId ?? id}`}
-          style={{ borderColor: d.overlay.borderColor }}
-          title={d.overlay.tooltip}
-        >
-          <span className="node-overlay-tag" style={{ background: d.overlay.borderColor }}>
-            {d.overlay.badgeIconTag}
-          </span>
-          <span className="node-overlay-text">{d.overlay.badgeText}</span>
-          {d.overlay.secondaryLabel && (
-            <span className="node-overlay-secondary">{d.overlay.secondaryLabel}</span>
-          )}
-        </div>
-      )}
+      {d.overlay && <NodeOverlayBadge overlay={d.overlay} nodeId={d.nodeId ?? id} />}
 
       {d.role === 'provider' && (d.cpuUtilPct !== undefined || d.ramUtilPct !== undefined) && (
-        <div className="node-util-block">
+        <div className="node-util-block node-detail-only">
           {utilBar('CPU', d.cpuUtilPct)}
           {utilBar('RAM', d.ramUtilPct)}
         </div>
@@ -242,7 +266,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
       )}
 
       {d.nodeId && d.onOpenBlueprint && d.category !== 'Business' && (
-        <div className="node-bp-actions nodrag nopan">
+        <div className="node-bp-actions node-bp-detail nodrag nopan">
           <button
             type="button"
             className="node-bp-btn node-bp-stack"

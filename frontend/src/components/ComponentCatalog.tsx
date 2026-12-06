@@ -53,7 +53,7 @@ export function ComponentCatalog({
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'provider' | 'consumer' | 'logical'>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [modulesOpen, setModulesOpen] = useState(true);
+  const [modulesOpen, setModulesOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customJson, setCustomJson] = useState(DEFAULT_CUSTOM_TYPE);
 
@@ -125,18 +125,22 @@ export function ComponentCatalog({
 
       <div className="catalog-list">
         {/* Reusable Building-Block Modules Section */}
-        {filteredModules.length > 0 && roleFilter === 'all' && (
+        {filteredModules.length > 0 && roleFilter === 'all' && (() => {
+          const showModules = modulesOpen || Boolean(q);
+          return (
           <section className="catalog-group modules-group">
             <button
+              type="button"
               className="catalog-group-head"
+              aria-expanded={showModules}
               onClick={() => setModulesOpen((v) => !v)}
             >
-              {modulesOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              {showModules ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               <PackagePlus size={13} style={{ color: 'var(--accent)' }} />
               <span style={{ color: 'var(--accent-text)' }}>{t('catalog.modulesHeading')}</span>
               <small>{filteredModules.length}</small>
             </button>
-            {modulesOpen && (
+            {showModules && (
               <div className="catalog-items">
                 {filteredModules.map((mod) => (
                   <div key={mod.id} className="module-item-row">
@@ -175,7 +179,8 @@ export function ComponentCatalog({
               </div>
             )}
           </section>
-        )}
+          );
+        })()}
 
         {categories.map((cat) => {
           const items = mainGraphTypes.filter((t) => {

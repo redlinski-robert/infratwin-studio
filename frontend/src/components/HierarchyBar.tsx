@@ -1,4 +1,6 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import { Ellipsis, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { NamedEntity, TwinEntity } from '../types/infratwin';
 
 interface HierarchyBarProps {
@@ -7,6 +9,7 @@ interface HierarchyBarProps {
   pid: string;
   tid: string;
   busy: boolean;
+  compact?: boolean;
   onSelectProject: (id: string) => void;
   onSelectTwin: (id: string) => void;
   onCreate: (kind: 'project' | 'twin') => void;
@@ -28,17 +31,22 @@ export function HierarchyBar({
   pid,
   tid,
   busy,
+  compact = false,
   onSelectProject,
   onSelectTwin,
   onCreate,
   onRename,
   onDelete,
 }: HierarchyBarProps) {
+  const { t } = useI18n();
+  const actionsId = useId();
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsButtonRef = useRef<HTMLButtonElement>(null);
   const groups = [
     {
       kind: 'project' as const,
       plural: 'projects' as const,
-      label: 'Projekt',
+      label: t('hierarchy.project'),
       items: projects.map((p) => ({ id: p.id, label: p.name })),
       value: pid,
       onChange: onSelectProject,
@@ -47,7 +55,7 @@ export function HierarchyBar({
     {
       kind: 'twin' as const,
       plural: 'twins' as const,
-      label: 'Wariant',
+      label: t('hierarchy.variant'),
       items: twins.map((t) => ({ id: t.id, label: formatTwinOptionLabel(t, twins) })),
       value: tid,
       onChange: onSelectTwin,
@@ -55,8 +63,52 @@ export function HierarchyBar({
     },
   ];
 
+  const runAction = (action: () => void) => {
+    if (compact) {
+      setActionsOpen(false);
+      actionsButtonRef.current?.focus();
+    }
+    action();
+  };
+
+  const renderActions = (group: (typeof groups)[number]) => {
+    const actions = [
+      {
+        label: t('hierarchy.add'),
+        Icon: Plus,
+        disabled: group.disabled || busy,
+        run: () => onCreate(group.kind),
+      },
+      {
+        label: t('hierarchy.rename'),
+        Icon: Pencil,
+        disabled: !group.value || busy,
+        run: () => onRename(group.plural, group.value),
+      },
+      {
+        label: t('hierarchy.delete'),
+        Icon: Trash2,
+        disabled: !group.value || busy,
+        run: () => onDelete(group.plural, group.value),
+      },
+    ];
+    return actions.map(({ label, Icon, disabled, run }) => (
+      <button
+        key={label}
+        type="button"
+        className={compact ? undefined : `icon-btn icon-btn-sm${Icon === Trash2 ? ' icon-btn-danger' : ''}`}
+        title={`${label}: ${group.label}`}
+        disabled={disabled}
+        onClick={() => runAction(run)}
+      >
+        <Icon size={12} aria-hidden="true" />
+        {compact && `${label}: ${group.label}`}
+      </button>
+    ));
+  };
+
   return (
-    <nav className="hierarchy-bar hierarchy-bar-compact" aria-label="Kontekst projektu i wariantu">
+    <nav className="hierarchy-bar hierarchy-bar-compact" aria-label={t('hierarchy.context')}>
       {groups.map((g, idx) => (
         <div className="nav-group nav-group-inline" key={g.kind}>
           {idx > 0 && <span className="hierarchy-sep">/</span>}
@@ -68,41 +120,51 @@ export function HierarchyBar({
             value={g.value}
             onChange={(e) => g.onChange(e.target.value)}
           >
-            <option value="">Wybierz...</option>
+            <option value="">{t('hierarchy.choose')}</option>
             {g.items.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.label}
               </option>
             ))}
           </select>
-          <div className="nav-crud-btns">
-            <button
-              className="icon-btn icon-btn-sm"
-              title={`Dodaj: ${g.label}`}
-              disabled={g.disabled || busy}
-              onClick={() => onCreate(g.kind)}
-            >
-              <Plus size={12} />
-            </button>
-            <button
-              className="icon-btn icon-btn-sm"
-              title={`Zmień nazwę: ${g.label}`}
-              disabled={!g.value || busy}
-              onClick={() => onRename(g.plural, g.value)}
-            >
-              <Pencil size={11} />
-            </button>
-            <button
-              className="icon-btn icon-btn-sm icon-btn-danger"
-              title={`Usuń: ${g.label}`}
-              disabled={!g.value || busy}
-              onClick={() => onDelete(g.plural, g.value)}
-            >
-              <Trash2 size={11} />
-            </button>
-          </div>
+          {!compact && <div className="nav-crud-btns">{renderActions(g)}</div>}
         </div>
       ))}
+      {compact && (
+        <div
+          className="header-dropdown hierarchy-actions"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActionsOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !actionsOpen) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setActionsOpen(false);
+            actionsButtonRef.current?.focus();
+          }}
+        >
+          <button
+            ref={actionsButtonRef}
+            type="button"
+            className="icon-btn icon-btn-sm"
+            aria-label={t('hierarchy.actions')}
+            aria-expanded={actionsOpen}
+            aria-controls={actionsId}
+            title={t('hierarchy.actions')}
+            onClick={() => setActionsOpen((open) => !open)}
+          >
+            <Ellipsis size={15} aria-hidden="true" />
+          </button>
+          <div className="header-dropdown-menu hierarchy-actions-menu" id={actionsId} hidden={!actionsOpen}>
+            {actionsOpen && groups.map((group) => (
+              <div key={group.kind} role="group" aria-label={group.label}>
+                {renderActions(group)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </nav>
   );
 }

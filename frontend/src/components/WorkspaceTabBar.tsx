@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   BookOpen,
+  ChevronDown,
   Layers,
   List,
   Network,
@@ -12,12 +13,14 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import { useI18n } from '../i18n';
+import { useI18n, type I18nKey } from '../i18n';
 import type {
   BuiltinWorkspaceDef,
   ModelVulnerabilityMatchResponse,
   WorkspaceTab,
 } from '../types/infratwin';
+
+import '../styles/workspace-chrome.css';
 
 export interface WorkspaceTabBarProps {
   activeTab: WorkspaceTab;
@@ -32,10 +35,23 @@ export interface WorkspaceTabBarProps {
   onOpenGraphExplorer: () => void;
 }
 
-/**
- * INFRA-7 / INFRA-329: Primary module navigation bar extracted from App.tsx.
- * Highlights active workspace primary tabs and supports 1-click workspace filtering.
- */
+const MODULES = {
+  editor: { label: 'tabs.editor', Icon: Layers },
+  inventory: { label: 'tabs.inventory', Icon: List },
+  security_center: { label: 'tabs.securityCenter', Icon: ShieldCheck },
+  attack: { label: 'tabs.attack', Icon: Swords },
+  failure: { label: 'tabs.failure', Icon: Zap },
+  events: { label: 'tabs.events', Icon: Terminal },
+  vulnerabilities: { label: 'tabs.vulnerabilities', Icon: ShieldAlert },
+  misconfigurations: { label: 'tabs.misconfigurations', Icon: SlidersHorizontal },
+  manuals: { label: 'tabs.manuals', Icon: BookOpen },
+} satisfies Record<WorkspaceTab, { label: I18nKey; Icon: typeof Layers }>;
+
+const SIMULATION_TABS = ['attack', 'failure'] as const;
+const KNOWLEDGE_TABS = ['vulnerabilities', 'misconfigurations', 'manuals'] as const;
+
+type NavGroup = 'analysis' | 'simulation' | 'knowledge';
+
 export function WorkspaceTabBar({
   activeTab,
   activeWorkspaceDef,
@@ -49,130 +65,161 @@ export function WorkspaceTabBar({
   onOpenGraphExplorer,
 }: WorkspaceTabBarProps) {
   const { t } = useI18n();
-  const primaryTabsSet = useMemo(
-    () => new Set<WorkspaceTab>(activeWorkspaceDef.primary_tabs),
-    [activeWorkspaceDef.primary_tabs]
-  );
-  const showTab = (tabKey: WorkspaceTab) =>
-    !workspaceTabsOnly || primaryTabsSet.has(tabKey) || activeTab === tabKey;
+  const id = useId();
+  const navigationRef = useRef<HTMLElement>(null);
+  const [openGroup, setOpenGroup] = useState<NavGroup | null>(null);
+  const isPrimary = (tab: WorkspaceTab) => activeWorkspaceDef.primary_tabs.includes(tab);
+  const showTab = (tab: WorkspaceTab) =>
+    !workspaceTabsOnly || isPrimary(tab) || activeTab === tab;
+
+  useEffect(() => {
+    if (!openGroup) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!navigationRef.current?.contains(event.target as Node)) setOpenGroup(null);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
+  }, [openGroup]);
+
+  const selectTab = (tab: WorkspaceTab) => {
+    if (openGroup) document.getElementById(`${id}-${openGroup}-trigger`)?.focus();
+    setOpenGroup(null);
+    onSelectTab(tab);
+  };
+
+  const renderTab = (tab: WorkspaceTab, inGroup = false) => {
+    if (!showTab(tab)) return null;
+    const { label, Icon } = MODULES[tab];
+    const current = activeTab === tab;
+    const primary = isPrimary(tab);
+    const vulnerabilityCount = modelVulnMatch?.summary.total_matched_cves ?? 0;
+    const misconfigurationCount = modelVulnMatch?.summary.misconfiguration_count ?? 0;
+    return (
+      <button
+        key={tab}
+        type="button"
+        className={inGroup
+          ? `workspace-menu-option${current ? ' active' : ''}`
+          : `workspace-tab${current ? ' active' : ''}${primary ? ' is-ws-primary' : ''}`}
+        aria-current={current ? 'page' : undefined}
+        onClick={() => selectTab(tab)}
+      >
+        <Icon size={14} aria-hidden="true" />
+        {t(label)}
+        {tab === 'vulnerabilities' && vulnerabilityCount > 0 && (
+          <span className="tab-badge tab-badge-crit">{vulnerabilityCount}</span>
+        )}
+        {tab === 'misconfigurations' && misconfigurationCount > 0 && (
+          <span className="tab-badge tab-badge-warn">{misconfigurationCount}</span>
+        )}
+      </button>
+    );
+  };
+
+  const renderGroup = (
+    group: NavGroup,
+    label: I18nKey,
+    Icon: typeof Layers,
+    children: ReactNode,
+    tabs: readonly WorkspaceTab[] = [],
+  ) => {
+    const expanded = openGroup === group;
+    const active = tabs.some((tab) => tab === activeTab);
+    const primary = tabs.some(isPrimary);
+    const menuId = `${id}-${group}`;
+    return (
+      <div
+        className="workspace-module-group"
+        onBlur={(event) => {
+          if (expanded && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setOpenGroup(null);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !expanded) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setOpenGroup(null);
+          event.currentTarget.querySelector('button')?.focus();
+        }}
+      >
+        <button
+          type="button"
+          className={`workspace-tab${active ? ' active' : ''}${primary ? ' is-ws-primary' : ''}`}
+          id={`${menuId}-trigger`}
+          aria-expanded={expanded}
+          aria-controls={menuId}
+          onClick={() => setOpenGroup(expanded ? null : group)}
+        >
+          <Icon size={14} aria-hidden="true" />
+          {t(label)}
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
+        <div
+          id={menuId}
+          role="group"
+          aria-label={t(label)}
+          className="header-dropdown-menu workspace-module-menu"
+          hidden={!expanded}
+        >
+          {expanded && children}
+        </div>
+      </div>
+    );
+  };
 
   return (
-    <nav className="workspace-tabs" aria-label={t('a11y.modulesNavAria')}>
-      <div className="workspace-tab-group" aria-label={t('tabs.groupModelAnalysis')}>
-        <span className="workspace-group-label">{t('tabs.groupModelAnalysis')}</span>
-        {showTab('editor') && (
-          <button
-            className={`workspace-tab${activeTab === 'editor' ? ' active' : ''}${primaryTabsSet.has('editor') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('editor')}
-          >
-            <Layers size={14} /> {t('tabs.editor')}
-          </button>
-        )}
-        {showTab('inventory') && (
-          <button
-            className={`workspace-tab${activeTab === 'inventory' ? ' active' : ''}${primaryTabsSet.has('inventory') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('inventory')}
-          >
-            <List size={14} /> {t('tabs.inventory')}
-          </button>
-        )}
+    <nav ref={navigationRef} className="workspace-tabs workspace-tabs-compact" aria-label={t('a11y.modulesNavAria')}>
+      {renderTab('editor')}
+      {renderTab('inventory')}
+      {renderGroup('analysis', 'tabs.analysisGroup', Activity, <>
         <button
           type="button"
-          className="workspace-tab"
           disabled={!hasTwin || busy}
           aria-haspopup="dialog"
-          onClick={onRunAnalysis}
+          onClick={() => {
+            setOpenGroup(null);
+            onRunAnalysis();
+          }}
         >
-          <Activity size={14} /> {t('tabs.analysis')}
+          <Activity size={14} aria-hidden="true" /> {t('tabs.analysis')}
         </button>
         <button
           type="button"
-          className="workspace-tab"
           disabled={!hasTwin || busy}
           aria-haspopup="dialog"
-          onClick={onOpenGraphExplorer}
+          onClick={() => {
+            setOpenGroup(null);
+            onOpenGraphExplorer();
+          }}
         >
-          <Network size={14} /> {t('tabs.dependencies')}
+          <Network size={14} aria-hidden="true" /> {t('tabs.dependencies')}
         </button>
-        {showTab('security_center') && (
-          <button
-            className={`workspace-tab${activeTab === 'security_center' ? ' active' : ''}${primaryTabsSet.has('security_center') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('security_center')}
-          >
-            <ShieldCheck size={14} /> {t('tabs.securityCenter')}
-          </button>
-        )}
-        {showTab('attack') && (
-          <button
-            className={`workspace-tab${activeTab === 'attack' ? ' active' : ''}${primaryTabsSet.has('attack') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('attack')}
-          >
-            <Swords size={14} /> {t('tabs.attack')}
-          </button>
-        )}
-        {showTab('failure') && (
-          <button
-            className={`workspace-tab${activeTab === 'failure' ? ' active' : ''}${primaryTabsSet.has('failure') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('failure')}
-          >
-            <Zap size={14} /> {t('tabs.failure')}
-          </button>
-        )}
-        {showTab('events') && (
-          <button
-            className={`workspace-tab${activeTab === 'events' ? ' active' : ''}${primaryTabsSet.has('events') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('events')}
-          >
-            <Terminal size={14} /> {t('tabs.events')}
-          </button>
-        )}
-      </div>
-
-      <span className="workspace-tabs-sep" aria-hidden="true" />
-
-      <div className="workspace-tab-group" aria-label={t('tabs.groupKnowledge')}>
-        <span className="workspace-group-label">{t('tabs.groupKnowledge')}</span>
-        {showTab('vulnerabilities') && (
-          <button
-            className={`workspace-tab${activeTab === 'vulnerabilities' ? ' active' : ''}${primaryTabsSet.has('vulnerabilities') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('vulnerabilities')}
-          >
-            <ShieldAlert size={14} /> {t('tabs.vulnerabilities')}
-            {modelVulnMatch && modelVulnMatch.summary.total_matched_cves > 0 && (
-              <span className="tab-badge tab-badge-crit">
-                {modelVulnMatch.summary.total_matched_cves}
-              </span>
-            )}
-          </button>
-        )}
-        {showTab('misconfigurations') && (
-          <button
-            className={`workspace-tab${activeTab === 'misconfigurations' ? ' active' : ''}${primaryTabsSet.has('misconfigurations') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('misconfigurations')}
-          >
-            <SlidersHorizontal size={14} /> {t('tabs.misconfigurations')}
-            {modelVulnMatch && modelVulnMatch.summary.misconfiguration_count > 0 && (
-              <span className="tab-badge tab-badge-warn">
-                {modelVulnMatch.summary.misconfiguration_count}
-              </span>
-            )}
-          </button>
-        )}
-        {showTab('manuals') && (
-          <button
-            className={`workspace-tab${activeTab === 'manuals' ? ' active' : ''}${primaryTabsSet.has('manuals') ? ' is-ws-primary' : ''}`}
-            onClick={() => onSelectTab('manuals')}
-          >
-            <BookOpen size={14} /> {t('tabs.manuals')}
-          </button>
-        )}
-      </div>
-
+      </>)}
+      {renderTab('security_center')}
+      {SIMULATION_TABS.some(showTab) && renderGroup(
+        'simulation',
+        'tabs.simulationGroup',
+        Swords,
+        SIMULATION_TABS.map((tab) => renderTab(tab, true)),
+        SIMULATION_TABS,
+      )}
+      {renderTab('events')}
+      {KNOWLEDGE_TABS.some(showTab) && renderGroup(
+        'knowledge',
+        'tabs.groupKnowledge',
+        BookOpen,
+        KNOWLEDGE_TABS.map((tab) => renderTab(tab, true)),
+        KNOWLEDGE_TABS,
+      )}
       <div className="workspace-tabs-filter-wrap">
         <button
           type="button"
           className={`btn-xs workspace-tabs-filter-btn${workspaceTabsOnly ? ' btn-active' : ''}`}
-          onClick={onToggleWorkspaceTabsOnly}
+          onClick={() => {
+            setOpenGroup(null);
+            onToggleWorkspaceTabsOnly();
+          }}
           data-testid="workspace-tabs-scope-toggle"
         >
           {workspaceTabsOnly ? t('tabs.showAll') : t('tabs.showWorkspaceOnly')}

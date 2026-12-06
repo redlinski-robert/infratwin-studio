@@ -104,15 +104,21 @@ function makeBaseProps() {
 }
 
 describe('PropertiesPanel', () => {
-  it('shows model summary and triggers clone/snapshot actions when nothing is selected', () => {
+  it('shows the requested overview and exposes variant actions on demand', async () => {
     const props = makeBaseProps();
     render(<PropertiesPanel {...props} />);
 
     expect(screen.getByText('Podsumowanie modelu')).toBeInTheDocument();
     expect(screen.getByText('800 PLN')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Klonuj' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Warianty i snapshoty'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Klonuj' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Snapshot' }));
+    expect(props.onCloneTwin).toHaveBeenCalledOnce();
+    expect(props.onCreateSnapshot).toHaveBeenCalledOnce();
   });
 
-  it('renders component inspector for a selected node and dispatches patch/blueprint callbacks', () => {
+  it('reveals component property profiles and advanced actions on demand', async () => {
     const props = makeBaseProps();
     render(<PropertiesPanel {...props} selection={{ kind: 'node', id: 'db-1' }} />);
 
@@ -124,6 +130,17 @@ describe('PropertiesPanel', () => {
     });
     expect(props.onPatchNode).toHaveBeenCalledWith({ name: 'orders-db-primary' });
 
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Zasoby' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'vCPU' }), { target: { value: '6' } });
+    expect(props.onPatchNode).toHaveBeenCalledWith({
+      properties: { version: '17.4', cpu_cores: 6, monthly_cost_pln: 300 },
+    });
+
+    fireEvent.click(screen.getByText('Konfiguracja zaawansowana'));
+    fireEvent.click(await screen.findByRole('button', { name: /Obiekty logiczne/ }));
+    expect(props.onOpenBlueprint).toHaveBeenCalledWith('db-1', 'logical');
+
     fireEvent.click(screen.getByTitle('Odznacz'));
     expect(props.onSelect).toHaveBeenCalledWith(null);
   });
@@ -134,5 +151,60 @@ describe('PropertiesPanel', () => {
 
     expect(screen.getByText('Inspektor zależności')).toBeInTheDocument();
     expect(screen.getAllByText(/orders-db/i).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Pozostałe właściwości' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Protokół' }), { target: { value: 'TLS' } });
+    expect(props.onPatchEdge).toHaveBeenCalledWith({ properties: { protocol: 'TLS' } });
+  });
+
+  it('opens the diagnostic field profile for the selected component', async () => {
+    render(
+      <PropertiesPanel
+        {...makeBaseProps()}
+        selection={{ kind: 'node', id: 'db-1' }}
+        focusField={{ componentId: 'db-1', fieldKey: 'cpu_cores', nonce: 1 }}
+      />,
+    );
+
+    const field = screen.getByRole('spinbutton', { name: 'vCPU' });
+    expect(field).toHaveValue(4);
+    await vi.waitFor(() => expect(field).toHaveFocus());
+  });
+
+  it('shows a host group with selectable members and preserves host editing', async () => {
+    const props = makeBaseProps();
+    render(<PropertiesPanel {...props} groupByHost selection={{ kind: 'node', id: 'vm-1' }} />);
+
+    expect(screen.getByText('Inspektor grupy')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('vm-prod-01')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Komponenty w grupie'));
+    fireEvent.click(await screen.findByRole('button', { name: 'orders-db' }));
+    expect(props.onSelect).toHaveBeenCalledWith({ kind: 'node', id: 'db-1' });
+  });
+
+  it('uses the supplied view context and keeps the model summary on demand', () => {
+    const props = makeBaseProps();
+    const onTogglePinned = vi.fn();
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <PropertiesPanel
+        {...props}
+        pinned
+        onTogglePinned={onTogglePinned}
+        onClose={onClose}
+        showOverview={false}
+        context={{ title: 'Warstwa', content: <button type="button">Krycie</button> }}
+      />,
+    );
+
+    expect(screen.getByRole('complementary', { name: 'Warstwa' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Krycie' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Przypnij inspektor' }));
+    fireEvent.click(screen.getByTitle('Zamknij inspektor'));
+    expect(onTogglePinned).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+
+    rerender(<PropertiesPanel {...props} pinned showOverview={false} />);
+    expect(screen.getByText('Zaznacz komponent lub relację na grafie.')).toBeVisible();
+    expect(screen.queryByText('800 PLN')).not.toBeInTheDocument();
   });
 });

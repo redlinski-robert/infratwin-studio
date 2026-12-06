@@ -1,0 +1,218 @@
+.studio-header.workspace-header-compact {
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 10px;
+  background: var(--bg-chrome);
+}
+
+.workspace-header-compact .brand-group {
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.workspace-header-compact .brand {
+  font-size: 16px;
+}
+
+.workspace-header-compact .toolbar {
+  column-gap: 4px;
+}
+
+.workspace-header-compact .toolbar > button,
+.workspace-header-compact .header-dropdown > button {
+  min-height: 28px;
+  padding: 4px 7px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.header-project-navigation {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.header-project-navigation .hierarchy-bar-compact {
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.header-project-navigation .nav-group-inline {
+  gap: 3px;
+  min-width: 0;
+}
+
+.header-project-navigation .nav-group-inline select {
+  min-width: 55px;
+}
+
+.header-project-navigation .nav-inline-label {
+  display: none;
+}
+
+.workspace-tabs.workspace-tabs-compact {
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 10px;
+}
+
+.workspace-tabs-compact .workspace-tab {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 0;
+  bottom: auto;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.workspace-tabs-compact .workspace-tab.active {
+  background: transparent;
+  color: var(--accent-text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.workspace-tabs-compact .workspace-tab.is-ws-primary {
+  font-weight: 650;
+}
+
+.workspace-tabs-compact .workspace-tabs-filter-wrap {
+  padding: 3px 0 3px 6px;
+}
+
+.workspace-module-group {
+  position: relative;
+}
+
+.header-dropdown-menu.workspace-module-menu {
+  top: calc(100% + 3px);
+  right: auto;
+  left: 0;
+  min-width: 185px;
+}
+
+.header-dropdown-menu.workspace-module-menu[hidden],
+.header-dropdown-menu.hierarchy-actions-menu[hidden] {
+  display: none;
+}
+
+.workspace-module-menu .workspace-menu-option.active {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+
+.header-dropdown-menu.hierarchy-actions-menu {
+  min-width: 190px;
+}
+
+.hierarchy-actions-menu [role='group'] + [role='group'] {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+.dock-right.workspace-inspector {
+  gap: 8px;
+}
+
+.inspector-header-actions {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.workspace-inspector .selected-banner {
+  padding: 6px 8px;
+  border-radius: 3px;
+  background: transparent;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.inspector-disclosure {
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.inspector-disclosure > summary,
+.workspace-inspector .profile-section-head {
+  min-height: 30px;
+  padding: 5px 3px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inspector-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+
+.inspector-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.inspector-disclosure > summary:hover,
+.workspace-inspector .profile-section-head:hover {
+  background: var(--bg-hover);
+}
+
+.inspector-disclosure[open] > summary .inspector-disclosure-chevron {
+  transform: rotate(90deg);
+}
+
+.inspector-disclosure > summary .count-pill {
+  margin-left: auto;
+}
+
+.inspector-disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 3px 0 8px;
+}
+
+.workspace-inspector .profile-sections {
+  gap: 0;
+}
+
+.workspace-inspector .profile-section {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.workspace-inspector .profile-section-head {
+  background: transparent;
+}
+
+.workspace-inspector .profile-section .prop-fields {
+  padding: 3px 1px 9px;
+}
+
+.workspace-inspector .layer-lock-rbac-note {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.workspace-inspector .layer-lock-rbac-note > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 1000px) {
+  .header-project-navigation {
+    flex-basis: 100%;
+    order: 2;
+  }
+}

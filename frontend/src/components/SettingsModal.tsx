@@ -86,7 +86,7 @@ const THIRD_PARTY_NOTICES = [
   { name: 'PostgreSQL 17 / Neo4j 5.26 Community', license: 'PostgreSQL / GPLv3', scope: 'Local-first storage & graph projection' },
 ];
 
-function applySettingLocally(key: string, value: unknown): void {
+function applySettingLocally(key: string, value: unknown, explicit = true): void {
   switch (key) {
     case 'general.language':
       if (value === 'pl' || value === 'en') workspaceStore.setLocale(value as AppLocale);
@@ -113,7 +113,7 @@ function applySettingLocally(key: string, value: unknown): void {
       }
       break;
     case 'visualization.show_minimap':
-      if (typeof value === 'boolean') workspaceStore.setShowMiniMap(value);
+      if (typeof value === 'boolean') workspaceStore.hydrateShowMiniMap(value, explicit);
       break;
     case 'compute.resource_profile':
       if (value === 'eco' || value === 'balanced' || value === 'performance' || value === 'custom') {
@@ -315,7 +315,7 @@ function buildFallbackItems(): EffectiveSettingItem[] {
       allowed_values: [],
       min_value: null,
       max_value: null,
-      default_value: true,
+      default_value: false,
       effective_value: v.showMiniMap,
       effective_scope: 'user',
       effective_scope_id: 'local',
@@ -604,7 +604,7 @@ export function SettingsModal({
       setStatusMsg(`${t('settings.saved')} (${item.key})`);
       void loadSettings();
     } catch (err) {
-      applySettingLocally(item.key, prevValue);
+      applySettingLocally(item.key, prevValue, item.effective_scope !== 'default');
       setItems(prevItems);
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
@@ -660,7 +660,7 @@ export function SettingsModal({
         scope_id: scopeId,
         key: item.key,
       });
-      applySettingLocally(item.key, item.default_value);
+      applySettingLocally(item.key, item.default_value, false);
       setItems((prev) =>
         prev.map((it) =>
           it.key === item.key
@@ -671,7 +671,7 @@ export function SettingsModal({
       setStatusMsg(`${t('settings.resetDone')} (${item.key})`);
       await loadSettings();
     } catch (err) {
-      applySettingLocally(item.key, prevValue);
+      applySettingLocally(item.key, prevValue, item.effective_scope !== 'default');
       setItems(prevItems);
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ReactFlowProvider } from '@xyflow/react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphCanvas } from '../components/GraphCanvas';
@@ -212,7 +213,8 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
         onQuickStartTemplate={vi.fn()}
         onQuickStartEmptyVariant={vi.fn()}
         onOpenBlueprint={vi.fn()}
-      />
+      />,
+      { wrapper: ReactFlowProvider }
     );
 
     // Initially unlocked: nodesDraggable=true and all nodes draggable=true
@@ -259,9 +261,11 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
 
     render(<LayerPanel projectId="proj-1" layerCounts={counts} rtypes={RTYPES} onClose={vi.fn()} />);
 
-    expect(screen.getByTestId('layer-actions-legend')).toBeTruthy();
     expect(screen.getByTestId('layer-icon-network').getAttribute('data-layer-icon')).toBe('network');
     expect(screen.getByTestId('layer-icon-data_storage').getAttribute('data-layer-icon')).toBe('database');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Opcje warstwy Sieć i ruch' }));
+    expect(screen.getByTestId('layer-actions-legend')).toBeTruthy();
 
     const netLockBtn = screen.getByLabelText('Blokada network');
     fireEvent.click(netLockBtn);
