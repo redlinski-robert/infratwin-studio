@@ -1,0 +1,108 @@
+name: infratwin-fuzz
+
+# Dedicated EPHEMERAL FUZZ environment for Schemathesis / Hypothesis API fuzzing (INFRA-82 / ADR-009).
+# - Separate Compose project (`infratwin-fuzz`) and internal-only bridge network (`fuzz-net`).
+# - Zero host ports published, zero persistent disk volumes (PostgreSQL & Neo4j run on tmpfs).
+# - Zero hardcoded credentials: throwaway per-run credentials are injected in-memory by run_schemathesis.py.
+# - Explicit INFRATWIN_ENV=fuzz so the backend permits fuzzing ONLY in this stack.
+
+x-backend-fuzz: &backend-fuzz
+  image: ${INFRATWIN_BACKEND_IMAGE:-infratwin-fuzz-api:latest}
+  build: ./backend
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  labels:
+    com.infratwin.env: fuzz
+    com.infratwin.managed-by: qa-fuzz
+    com.infratwin.ephemeral: 'true'
+  environment:
+    DATABASE_URL: postgresql+psycopg://infratwin_fuzz:${INFRATWIN_FUZZ_PG_PASSWORD:?Set INFRATWIN_FUZZ_PG_PASSWORD}@postgres-fuzz:5432/infratwin_fuzz
+    NEO4J_URI: bolt://neo4j-fuzz:7687
+    NEO4J_USER: neo4j
+    NEO4J_PASSWORD: ${INFRATWIN_FUZZ_NEO4J_PASSWORD:?Set INFRATWIN_FUZZ_NEO4J_PASSWORD}
+    AUTO_CREATE_SCHEMA: '0'
+    INFRATWIN_ENV: fuzz
+    INFRATWIN_AUTH_MODE: single_user
+    INFRATWIN_SECRETS_KEY: ${INFRATWIN_FUZZ_SECRETS_KEY:?Set INFRATWIN_FUZZ_SECRETS_KEY}
+    CORS_ORIGINS: http://api-fuzz:8000
+  networks:
+    - fuzz-net
+
+services:
+  postgres-fuzz:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    labels:
+      com.infratwin.env: fuzz
+      com.infratwin.managed-by: qa-fuzz
+      com.infratwin.ephemeral: 'true'
+    environment:
+      POSTGRES_DB: infratwin_fuzz
+      POSTGRES_USER: infratwin_fuzz
+      POSTGRES_PASSWORD: ${INFRATWIN_FUZZ_PG_PASSWORD:?Set INFRATWIN_FUZZ_PG_PASSWORD}
+    tmpfs:
+      - /var/lib/postgresql/data:rw,size=256m
+    networks:
+      - fuzz-net
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U infratwin_fuzz -d infratwin_fuzz']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  neo4j-fuzz:
+    image: neo4j:5.26-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
+    labels:
+      com.infratwin.env: fuzz
+      com.infratwin.managed-by: qa-fuzz
+      com.infratwin.ephemeral: 'true'
+    environment:
+      NEO4J_AUTH: neo4j/${INFRATWIN_FUZZ_NEO4J_PASSWORD:?Set INFRATWIN_FUZZ_NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_initial__size: 128m
+      NEO4J_server_memory_heap_max__size: 256m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_db_tx__log_rotation_size: 16m
+      NEO4J_db_tx__log_rotation_retention__policy: 1 files
+    tmpfs:
+      - /data:rw,size=512m,mode=1777
+      - /logs:rw,size=64m,mode=1777
+    networks:
+      - fuzz-net
+    healthcheck:
+      test: [CMD-SHELL, 'cypher-shell -u neo4j -p "$${NEO4J_AUTH#*/}" "RETURN 1" >/dev/null 2>&1']
+      interval: 5s
+      timeout: 8s
+      retries: 30
+      start_period: 20s
+
+  migrate-fuzz:
+    <<: *backend-fuzz
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres-fuzz:
+        condition: service_healthy
+
+  api-fuzz:
+    <<: *backend-fuzz
+    depends_on:
+      migrate-fuzz:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, "import json, urllib.request; d = json.loads(urllib.request.urlopen('http://localhost:8000/health/ready', timeout=3).read()); assert d.get('status') == 'ok' and d.get('environment') == 'fuzz' and d.get('fuzz_allowed') is True"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
+
+  graph-worker-fuzz:
+    <<: *backend-fuzz
+    command: [python, -m, app.worker]
+    depends_on:
+      api-fuzz:
+        condition: service_healthy
+      neo4j-fuzz:
+        condition: service_healthy
+
+networks:
+  fuzz-net:
+    driver: bridge

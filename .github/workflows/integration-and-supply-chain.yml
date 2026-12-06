@@ -1,0 +1,405 @@
+name: Integration, Dynamic QA and Supply Chain
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-supply-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-publish-candidates:
+    name: Build immutable candidate images
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'full-qa')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      pushed: ${{ steps.meta.outputs.pushed }}
+      backend_name: ${{ steps.meta.outputs.backend_name }}
+      frontend_name: ${{ steps.meta.outputs.frontend_name }}
+      backend_digest: ${{ steps.build-backend.outputs.digest }}
+      frontend_digest: ${{ steps.build-frontend.outputs.digest }}
+      backend_ref: ${{ steps.refs.outputs.backend_ref }}
+      frontend_ref: ${{ steps.refs.outputs.frontend_ref }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Compute immutable image coordinates
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          owner_lower="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          short_sha="${GIT_SHA:0:12}"
+          {
+            echo "backend_name=ghcr.io/${owner_lower}/infratwin-backend"
+            echo "frontend_name=ghcr.io/${owner_lower}/infratwin-frontend"
+            echo "short_sha=${short_sha}"
+            if [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "pushed=true"
+            else
+              echo "pushed=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GitHub Container Registry
+        if: steps.meta.outputs.pushed == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend candidate image
+        id: build-backend
+        if: steps.meta.outputs.pushed == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.backend_name }}:sha-${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.backend_name }}:main
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Build and push frontend candidate image
+        id: build-frontend
+        if: steps.meta.outputs.pushed == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.frontend_name }}:sha-${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.frontend_name }}:main
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Export immutable digest references
+        id: refs
+        env:
+          PUSHED: ${{ steps.meta.outputs.pushed }}
+          BACKEND_NAME: ${{ steps.meta.outputs.backend_name }}
+          FRONTEND_NAME: ${{ steps.meta.outputs.frontend_name }}
+          BACKEND_DIGEST: ${{ steps.build-backend.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.build-frontend.outputs.digest }}
+        run: |
+          if [ "$PUSHED" = "true" ]; then
+            echo "backend_ref=${BACKEND_NAME}@${BACKEND_DIGEST}" >> "$GITHUB_OUTPUT"
+            echo "frontend_ref=${FRONTEND_NAME}@${FRONTEND_DIGEST}" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend_ref=" >> "$GITHUB_OUTPUT"
+            echo "frontend_ref=" >> "$GITHUB_OUTPUT"
+          fi
+
+  sbom-and-attestations:
+    name: Generate CycloneDX SBOM, SLSA Provenance and Cosign signatures
+    needs: [build-publish-candidates]
+    if: needs.build-publish-candidates.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate CycloneDX SBOMs from immutable image digests
+        env:
+          BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
+          SHORT_SHA: ${{ needs.build-publish-candidates.outputs.short_sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom"
+          chmod 0777 "$RUNNER_TEMP/sbom"
+          docker pull "$BACKEND_REF"
+          docker pull "$FRONTEND_REF"
+          for pair in "backend:$BACKEND_REF" "frontend:$FRONTEND_REF"; do
+            name="${pair%%:*}"
+            ref="${pair#*:}"
+            archive="$RUNNER_TEMP/${name}.tar"
+            docker image save --output "$archive" "$ref"
+            docker run --rm \
+              -v "$archive:/image.tar:ro" \
+              -v "$RUNNER_TEMP/sbom:/sbom" \
+              -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+              image --input /image.tar \
+              --format cyclonedx \
+              --output "/sbom/infratwin-${name}-${SHORT_SHA}.cdx.json"
+            rm -f "$archive"
+          done
+
+      - name: Attest SLSA Build Provenance (backend)
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ needs.build-publish-candidates.outputs.backend_name }}
+          subject-digest: ${{ needs.build-publish-candidates.outputs.backend_digest }}
+          push-to-registry: true
+
+      - name: Attest SLSA Build Provenance (frontend)
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ needs.build-publish-candidates.outputs.frontend_name }}
+          subject-digest: ${{ needs.build-publish-candidates.outputs.frontend_digest }}
+          push-to-registry: true
+
+      - name: Attest CycloneDX SBOM (backend)
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2.4.0
+        with:
+          subject-name: ${{ needs.build-publish-candidates.outputs.backend_name }}
+          subject-digest: ${{ needs.build-publish-candidates.outputs.backend_digest }}
+          sbom-path: ${{ runner.temp }}/sbom/infratwin-backend-${{ needs.build-publish-candidates.outputs.short_sha }}.cdx.json
+          push-to-registry: true
+
+      - name: Attest CycloneDX SBOM (frontend)
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2.4.0
+        with:
+          subject-name: ${{ needs.build-publish-candidates.outputs.frontend_name }}
+          subject-digest: ${{ needs.build-publish-candidates.outputs.frontend_digest }}
+          sbom-path: ${{ runner.temp }}/sbom/infratwin-frontend-${{ needs.build-publish-candidates.outputs.short_sha }}.cdx.json
+          push-to-registry: true
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Sign immutable image digests with keyless Cosign (OIDC)
+        env:
+          BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
+        run: |
+          cosign sign --yes "$BACKEND_REF"
+          cosign sign --yes "$FRONTEND_REF"
+
+      - name: Upload CycloneDX SBOM artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cyclonedx-sbom-${{ needs.build-publish-candidates.outputs.short_sha }}
+          path: ${{ runner.temp }}/sbom/*.cdx.json
+          retention-days: 90
+
+  e2e-and-oracles:
+    name: Reference oracles, Playwright E2E and OWASP ZAP Baseline
+    needs: [build-publish-candidates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements-dev-lock.txt
+
+      - name: Install hashed backend dev dependencies for reference oracles
+        working-directory: backend
+        run: pip install --require-hashes --no-deps -r requirements-dev-lock.txt
+
+      - name: Log in to GitHub Container Registry
+        if: needs.build-publish-candidates.outputs.pushed == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start isolated TEST stack
+        env:
+          PUSHED: ${{ needs.build-publish-candidates.outputs.pushed }}
+          INFRATWIN_BACKEND_IMAGE: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+          INFRATWIN_FRONTEND_IMAGE: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
+        run: |
+          if [ "$PUSHED" = "true" ]; then
+            docker compose -p infratwin-test -f compose.test.yml up -d --no-build --wait --wait-timeout 120
+          else
+            unset INFRATWIN_BACKEND_IMAGE INFRATWIN_FRONTEND_IMAGE
+            docker compose -p infratwin-test -f compose.test.yml up -d --build --wait --wait-timeout 180
+          fi
+
+      - name: Run independent reference oracles
+        working-directory: backend
+        env:
+          INFRATWIN_REFERENCE_BASE_URL: http://127.0.0.1:18081
+        run: python -m pytest -v tests_reference --junitxml=reference-oracles-junit.xml
+
+      - name: Run Playwright E2E suite (smoke, workspace, regression)
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-reports"
+          chmod 0777 "$RUNNER_TEMP/e2e-reports"
+          docker run --rm --ipc=host --network infratwin-test_test-net \
+            -v "$GITHUB_WORKSPACE/tests/e2e:/source:ro" \
+            -v "$RUNNER_TEMP/e2e-reports:/reports" \
+            -e INFRATWIN_BASE_URL=http://frontend-test \
+            -e PW_RESULTS_DIR=/reports/test-results \
+            -e PW_HTML_REPORT=/reports/playwright-html \
+            -e PW_JUNIT_REPORT=/reports/playwright-junit.xml \
+            mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5 \
+            bash -lc 'set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts'
+
+      - name: Run OWASP ZAP Baseline scan against Caddy + API
+        run: |
+          mkdir -p "$RUNNER_TEMP/zap-reports"
+          chmod 0777 "$RUNNER_TEMP/zap-reports"
+          docker run --rm --network infratwin-test_test-net \
+            -v "$RUNNER_TEMP/zap-reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://frontend-test -I \
+            -r zap-baseline.html -J zap-baseline.json -w zap-baseline.md
+
+      - name: Tear down TEST stack
+        if: always()
+        run: docker compose -p infratwin-test -f compose.test.yml down -v --remove-orphans
+
+      - name: Upload E2E, oracle and ZAP reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-oracles-zap-reports
+          path: |
+            backend/reference-oracles-junit.xml
+            ${{ runner.temp }}/e2e-reports
+            ${{ runner.temp }}/zap-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
+  e2e-rbac-security:
+    name: RBAC security E2E (IDOR/BOLA isolation)
+    needs: [build-publish-candidates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Log in to GitHub Container Registry
+        if: needs.build-publish-candidates.outputs.pushed == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Execute disposable RBAC E2E suite
+        env:
+          BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rbac-reports"
+          chmod 0777 "$RUNNER_TEMP/rbac-reports"
+          python scripts/ci/run_rbac_e2e.py \
+            --report-dir "$RUNNER_TEMP/rbac-reports" \
+            --backend-image "$BACKEND_REF" \
+            --frontend-image "$FRONTEND_REF"
+
+      - name: Upload RBAC E2E report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rbac-e2e-reports
+          path: ${{ runner.temp }}/rbac-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
+  api-fuzz-smoke:
+    name: OpenAPI 3.1 fuzz smoke (Schemathesis)
+    needs: [build-publish-candidates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Log in to GitHub Container Registry
+        if: needs.build-publish-candidates.outputs.pushed == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Schemathesis smoke fuzz against ephemeral stack
+        env:
+          BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fuzz-reports"
+          chmod 0777 "$RUNNER_TEMP/fuzz-reports"
+          python scripts/ci/run_schemathesis.py \
+            --max-examples 5 \
+            --backend-image "$BACKEND_REF" \
+            --junit-path "$RUNNER_TEMP/fuzz-reports/schemathesis-smoke-junit.xml"
+
+      - name: Upload Schemathesis smoke JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: schemathesis-smoke-junit
+          path: ${{ runner.temp }}/fuzz-reports/schemathesis-smoke-junit.xml
+          if-no-files-found: ignore
+          retention-days: 14

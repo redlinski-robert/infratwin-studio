@@ -3,9 +3,15 @@ name: infratwin-test
 # Isolated TEST environment for automated and manual QA.
 # Separate Compose project, networks, volumes, credentials, and loopback port (127.0.0.1:18081).
 # Does NOT share any data or volumes with the DEV stack.
+# Supports immutable pre-built images via INFRATWIN_BACKEND_IMAGE / INFRATWIN_FRONTEND_IMAGE (use --no-build).
 
 x-backend-test: &backend-test
+  image: ${INFRATWIN_BACKEND_IMAGE:-infratwin-test-api:latest}
   build: ./backend
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
   labels:
     com.infratwin.env: test
     com.infratwin.managed-by: qa
@@ -24,7 +30,7 @@ x-backend-test: &backend-test
 
 services:
   postgres-test:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     labels:
       com.infratwin.env: test
     environment:
@@ -42,7 +48,7 @@ services:
       retries: 20
 
   neo4j-test:
-    image: neo4j:5.26-community
+    image: neo4j:5.26-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
     labels:
       com.infratwin.env: test
     environment:
@@ -91,7 +97,14 @@ services:
     restart: unless-stopped
 
   frontend-test:
+    image: ${INFRATWIN_FRONTEND_IMAGE:-infratwin-test-frontend-test:latest}
     build: ./frontend
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
     labels:
       com.infratwin.env: test
     ports:
