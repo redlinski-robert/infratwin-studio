@@ -1,11 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { PropertiesPanel } from '../components/PropertiesPanel';
+import { PropertiesPanel } from '../../src/components/PropertiesPanel';
 import type {
   ComponentTypeDef,
   InfraModel,
   RelationshipTypeDef,
-} from '../types/infratwin';
+} from '../../src/types/infratwin';
 
 const TYPES: ComponentTypeDef[] = [
   {

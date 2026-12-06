@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { describeGraphStatus } from '../utils/graphStatus';
-import { computeHostGroupLayout } from '../utils/layout';
-import type { InfraModel } from '../types/infratwin';
+import { describeGraphStatus } from '../../src/utils/graphStatus';
+import { computeHostGroupLayout } from '../../src/utils/layout';
+import type { InfraModel } from '../../src/types/infratwin';
 
 describe('describeGraphStatus', () => {
   it('describes synced, pending, and lagging revisions', () => {

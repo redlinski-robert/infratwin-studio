@@ -11,21 +11,21 @@ import type {
   AttackSimulationResult,
   FailureSimulationResult,
   InfraModel,
-} from '../types/infratwin';
-import { computeDomainSignature, workspaceStore } from '../state/workspaceStore';
-import { BUILTIN_PRESETS_FALLBACK, getBuiltinPresetByKey } from '../utils/builtinPresets';
-import { getBuiltinOverlayDef } from '../utils/builtinOverlays';
-import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
-import { resolveGraphVisibility } from '../utils/visibilityEngine';
+} from '../../src/types/infratwin';
+import { computeDomainSignature, workspaceStore } from '../../src/state/workspaceStore';
+import { BUILTIN_PRESETS_FALLBACK, getBuiltinPresetByKey } from '../../src/utils/builtinPresets';
+import { getBuiltinOverlayDef } from '../../src/utils/builtinOverlays';
+import { evaluateBuiltinOverlay } from '../../src/utils/overlayEngine';
+import { resolveGraphVisibility } from '../../src/utils/visibilityEngine';
 import {
   adaptAttackResultToContract,
   adaptFailureResultToContract,
   checkSimulationFreshness,
   computeOffViewImpactClient,
   projectSimulationDimensionToOverlay,
-} from '../utils/simulationContract';
-import { PresetSwitcher } from '../components/PresetSwitcher';
-import { SimulationContextBar } from '../components/SimulationContextBar';
+} from '../../src/utils/simulationContract';
+import { PresetSwitcher } from '../../src/components/PresetSwitcher';
+import { SimulationContextBar } from '../../src/components/SimulationContextBar';
 
 function makeModel(): InfraModel {
   return {

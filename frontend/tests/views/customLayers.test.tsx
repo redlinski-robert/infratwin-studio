@@ -1,9 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useViewAndLayoutController } from '../hooks/useViewAndLayoutController';
-import { workspaceStore } from '../state/workspaceStore';
-import type { LayerDefinitionItem } from '../types/infratwin';
+import { useViewAndLayoutController } from '../../src/hooks/useViewAndLayoutController';
+import { workspaceStore } from '../../src/state/workspaceStore';
+import type { LayerDefinitionItem } from '../../src/types/infratwin';
 
 const projectId = 'project-1';
 const actorId = 'viewer-1';

@@ -7,9 +7,9 @@
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SavedViewsMenu } from '../components/SavedViewsMenu';
-import { SimulationTimelineBar } from '../components/SimulationTimelineBar';
-import { workspaceStore } from '../state/workspaceStore';
+import { SavedViewsMenu } from '../../src/components/SavedViewsMenu';
+import { SimulationTimelineBar } from '../../src/components/SimulationTimelineBar';
+import { workspaceStore } from '../../src/state/workspaceStore';
 import type {
   InfraModel,
   SimulationComponentState,
@@ -17,20 +17,20 @@ import type {
   SimulationTraceStep,
   SimulationVisualizationOutput,
   ViewDefinitionItem,
-} from '../types/infratwin';
-import { BUILTIN_OVERLAYS_FALLBACK } from '../utils/builtinOverlays';
+} from '../../src/types/infratwin';
+import { BUILTIN_OVERLAYS_FALLBACK } from '../../src/utils/builtinOverlays';
 import {
   buildSimulationTimelineIndex,
   compareTimelineMoments,
   getTimelineSnapshotAtStep,
   projectTimelineToOverlay,
-} from '../utils/simulationTimeline';
+} from '../../src/utils/simulationTimeline';
 import {
   applySavedViewToWorkspace,
   captureWorkspaceViewConfig,
   parseImportedViewBundle,
   slugifyViewKey,
-} from '../utils/viewConfig';
+} from '../../src/utils/viewConfig';
 
 function baseDims(): SimulationDimensions {
   return {

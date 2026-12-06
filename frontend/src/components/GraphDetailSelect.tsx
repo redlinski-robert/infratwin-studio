@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useStoreApi } from '@xyflow/react';
-import { useI18n } from '../i18n';
+import { type I18nKey, useI18n } from '../i18n';
 import { GRAPH_DETAIL_MODES, resolveGraphDetail, type GraphDetail, type GraphDetailMode } from '../utils/semanticZoom';
 import '../styles/semanticZoom.css';
 
-const LABELS = {
-  pl: { title: 'Szczegóły grafu', auto: 'Automatyczne', overview: 'Ogólne', standard: 'Standardowe', detailed: 'Szczegółowe' },
-  en: { title: 'Graph detail', auto: 'Automatic', overview: 'Overview', standard: 'Standard', detailed: 'Detailed' },
+const MODE_LABEL_KEYS: Record<GraphDetailMode, I18nKey> = {
+  auto: 'docks.detailAuto',
+  overview: 'docks.detailOverview',
+  standard: 'docks.detailStandard',
+  detailed: 'docks.detailDetailed',
 };
 
 export function useGraphDetail(mode: GraphDetailMode, active: boolean): GraphDetail {
@@ -37,19 +39,18 @@ export function GraphDetailSelect({ mode, disabled, onChange }: {
   disabled?: boolean;
   onChange: (mode: GraphDetailMode) => void;
 }) {
-  const { locale } = useI18n();
-  const labels = LABELS[locale];
+  const { t } = useI18n();
 
   return (
     <label className="rel-picker graph-detail-select">
-      <span>{labels.title}</span>
+      <span>{t('docks.graphDetail')}</span>
       <select
         data-testid="graph-detail-select"
         value={mode}
         disabled={disabled}
         onChange={(event) => onChange(event.currentTarget.value as GraphDetailMode)}
       >
-        {GRAPH_DETAIL_MODES.map((value) => <option key={value} value={value}>{labels[value]}</option>)}
+        {GRAPH_DETAIL_MODES.map((value) => <option key={value} value={value}>{t(MODE_LABEL_KEYS[value])}</option>)}
       </select>
     </label>
   );

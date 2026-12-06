@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeHttpUrl } from '../utils/safeUrl';
+import { sanitizeHttpUrl } from '../../src/utils/safeUrl';
 
 describe('sanitizeHttpUrl', () => {
   it('accepts valid http and https URLs', () => {

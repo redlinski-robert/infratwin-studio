@@ -2,16 +2,16 @@ import type { ReactNode } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphCanvas } from '../components/GraphCanvas';
-import { LayerPanel } from '../components/LayerPanel';
-import { ProjectExplorer } from '../components/ProjectExplorer';
-import { workspaceStore } from '../state/workspaceStore';
+import { GraphCanvas } from '../../src/components/GraphCanvas';
+import { LayerPanel } from '../../src/components/LayerPanel';
+import { ProjectExplorer } from '../../src/components/ProjectExplorer';
+import { workspaceStore } from '../../src/state/workspaceStore';
 import type {
   ComponentTypeDef,
   InfraModel,
   RelationshipTypeDef,
-} from '../types/infratwin';
-import { computeBuiltinLayerCounts } from '../utils/builtinLayers';
+} from '../../src/types/infratwin';
+import { computeBuiltinLayerCounts } from '../../src/utils/builtinLayers';
 
 interface CapturedFlowState {
   nodes: Array<{ id: string; draggable?: boolean }>;

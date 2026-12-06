@@ -46,6 +46,11 @@ export const PL_MESSAGES = {
   'docks.layerComponents': 'Komponenty na warstwie',
   'docks.layerRefreshError': 'Nie udało się odświeżyć warstw własnych.',
   'docks.retry': 'Ponów',
+  'docks.graphDetail': 'Szczegóły grafu',
+  'docks.detailAuto': 'Automatyczne',
+  'docks.detailOverview': 'Ogólne',
+  'docks.detailStandard': 'Standardowe',
+  'docks.detailDetailed': 'Szczegółowe',
   // Header & Navigation
   'header.save': 'Zapisz',
   'header.saveTooltip': 'Zapisz model i odśwież graf zależności (Ctrl+S)',
@@ -425,6 +430,11 @@ export const EN_MESSAGES: Record<I18nKey, string> = {
   'docks.layerComponents': 'Components in layer',
   'docks.layerRefreshError': 'Failed to refresh custom layers.',
   'docks.retry': 'Retry',
+  'docks.graphDetail': 'Graph detail',
+  'docks.detailAuto': 'Automatic',
+  'docks.detailOverview': 'Overview',
+  'docks.detailStandard': 'Standard',
+  'docks.detailDetailed': 'Detailed',
   // Header & Navigation
   'header.save': 'Save',
   'header.saveTooltip': 'Save model and refresh dependency graph (Ctrl+S)',

@@ -4,10 +4,10 @@ import {
   computeDomainSignature,
   LayoutSaveBatcher,
   workspaceStore,
-} from '../state/workspaceStore';
-import type { InfraModel } from '../types/infratwin';
-import { BUILTIN_WORKSPACES_FALLBACK } from '../utils/builtinWorkspaces';
-import { DEFAULT_DOCK_SIZES } from '../utils/workspaceDocks';
+} from '../../src/state/workspaceStore';
+import type { InfraModel } from '../../src/types/infratwin';
+import { BUILTIN_WORKSPACES_FALLBACK } from '../../src/utils/builtinWorkspaces';
+import { DEFAULT_DOCK_SIZES } from '../../src/utils/workspaceDocks';
 
 function sampleModel(): InfraModel {
   return {

@@ -1,5 +1,5 @@
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
-import { clampDockSize, dockLimits, type DockBounds, type WorkspaceDock } from '../utils/workspaceDocks';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { clampDockSize, dockLimits, type DockBounds, type WorkspaceDock, type WorkspaceViewport } from '../utils/workspaceDocks';
 
 interface Props {
   dock: WorkspaceDock;
@@ -10,10 +10,25 @@ interface Props {
   onResize: (size: number, save: boolean) => void;
 }
 
-export function WorkspaceResizeHandle({ dock, label, controls, size, bounds = dockLimits(dock), onResize }: Props) {
+function readViewport(): WorkspaceViewport | undefined {
+  if (typeof window === 'undefined' || window.innerWidth <= 0 || window.innerHeight <= 0) return undefined;
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+export function WorkspaceResizeHandle({ dock, label, controls, size, bounds, onResize }: Props) {
   const origin = useRef<{ position: number; size: number; changed: boolean; pointerId: number } | null>(null);
-  const [min, max] = bounds;
-  const currentSize = clampDockSize(dock, size, bounds);
+  const [viewport, setViewport] = useState<WorkspaceViewport | undefined>(readViewport);
+
+  useEffect(() => {
+    if (bounds || typeof window === 'undefined') return;
+    const onWindowResize = () => setViewport(readViewport());
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, [bounds]);
+
+  const activeBounds = bounds ?? dockLimits(dock, viewport);
+  const [min, max] = activeBounds;
+  const currentSize = clampDockSize(dock, size, activeBounds);
   const horizontal = dock === 'bottom';
   const direction = dock === 'left' ? 1 : -1;
   const position = (event: PointerEvent) => horizontal ? event.clientY : event.clientX;
@@ -22,7 +37,7 @@ export function WorkspaceResizeHandle({ dock, label, controls, size, bounds = do
     const drag = origin.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const delta = (position(event) - drag.position) * direction;
-    const nextSize = clampDockSize(dock, drag.size + delta, bounds);
+    const nextSize = clampDockSize(dock, drag.size + delta, activeBounds);
     const changed = nextSize !== drag.size;
     drag.changed ||= changed;
     // Reset the drag anchor at a bound so reversing direction responds immediately.
@@ -44,7 +59,7 @@ export function WorkspaceResizeHandle({ dock, label, controls, size, bounds = do
       default: return;
     }
     event.preventDefault();
-    onResize(clampDockSize(dock, next, bounds), true);
+    onResize(clampDockSize(dock, next, activeBounds), true);
   };
 
   return (
@@ -64,7 +79,11 @@ export function WorkspaceResizeHandle({ dock, label, controls, size, bounds = do
         if (event.button !== 0 || origin.current) return;
         origin.current = { position: position(event), size: currentSize, changed: false, pointerId: event.pointerId };
         event.currentTarget.focus();
-        event.currentTarget.setPointerCapture(event.pointerId);
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          // Synthetic/test pointer events may not carry an active capture target.
+        }
       }}
       onPointerMove={(event) => resize(event, false)}
       onPointerUp={(event) => resize(event, true)}

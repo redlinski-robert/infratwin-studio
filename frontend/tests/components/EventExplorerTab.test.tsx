@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComponentEventsPanel } from '../components/ComponentEventsPanel';
-import { EventExplorerTab } from '../components/EventExplorerTab';
-import type { EventExplorerItem, EventExplorerResponse } from '../types/infratwin';
+import { ComponentEventsPanel } from '../../src/components/ComponentEventsPanel';
+import { EventExplorerTab } from '../../src/components/EventExplorerTab';
+import type { EventExplorerItem, EventExplorerResponse } from '../../src/types/infratwin';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -27,7 +27,7 @@ const mockGetCorrelatedEvents = vi.fn();
 const mockExportEvents = vi.fn();
 const mockVerifyAuditChain = vi.fn();
 
-vi.mock('../api/client', () => ({
+vi.mock('../../src/api/client', () => ({
   api: {
     getEventExplorerMeta: (...args: unknown[]) => mockGetEventExplorerMeta(...args),
     listEvents: (...args: unknown[]) => mockListEvents(...args),
@@ -38,8 +38,8 @@ vi.mock('../api/client', () => ({
   },
 }));
 
-vi.mock('../utils/format', async () => {
-  const actual = await vi.importActual<typeof import('../utils/format')>('../utils/format');
+vi.mock('../../src/utils/format', async () => {
+  const actual = await vi.importActual<typeof import('../../src/utils/format')>('../../src/utils/format');
   return {
     ...actual,
     downloadTextFile: vi.fn(),

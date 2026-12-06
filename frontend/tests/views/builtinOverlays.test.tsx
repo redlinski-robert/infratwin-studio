@@ -8,16 +8,16 @@ import type {
   InfraModel,
   ModelVulnerabilityMatchResponse,
   ThreatAssessmentDetail,
-} from '../types/infratwin';
-import { OverlayPanel } from '../components/OverlayPanel';
+} from '../../src/types/infratwin';
+import { OverlayPanel } from '../../src/components/OverlayPanel';
 import {
   buildSimulationCacheKey,
   computeDomainSignature,
   workspaceStore,
-} from '../state/workspaceStore';
-import { BUILTIN_OVERLAYS_FALLBACK } from '../utils/builtinOverlays';
-import { formatCvss } from '../utils/format';
-import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
+} from '../../src/state/workspaceStore';
+import { BUILTIN_OVERLAYS_FALLBACK } from '../../src/utils/builtinOverlays';
+import { formatCvss } from '../../src/utils/format';
+import { evaluateBuiltinOverlay } from '../../src/utils/overlayEngine';
 
 const TYPES: ComponentTypeDef[] = [
   { key: 'physical_server', version: 1, label: 'Server', category: 'Compute', resource_role: 'provider', schema: { properties: {} } },

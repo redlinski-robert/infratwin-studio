@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { WorkspaceTabBar, type WorkspaceTabBarProps } from '../components/WorkspaceTabBar';
-import { BUILTIN_WORKSPACES_FALLBACK } from '../utils/builtinWorkspaces';
+import { WorkspaceTabBar, type WorkspaceTabBarProps } from '../../src/components/WorkspaceTabBar';
+import { BUILTIN_WORKSPACES_FALLBACK } from '../../src/utils/builtinWorkspaces';
 
 function makeProps(overrides: Partial<WorkspaceTabBarProps> = {}): WorkspaceTabBarProps {
   return {

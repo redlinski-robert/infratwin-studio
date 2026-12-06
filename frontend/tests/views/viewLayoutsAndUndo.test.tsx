@@ -4,19 +4,19 @@
  * honoring pinned nodes & AbortSignal, and presentation Undo/Redo stack.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ComponentTypeDef, InfraModel, LayoutAlgorithm } from '../types/infratwin';
-import { workspaceStore } from '../state/workspaceStore';
+import type { ComponentTypeDef, InfraModel, LayoutAlgorithm } from '../../src/types/infratwin';
+import { workspaceStore } from '../../src/state/workspaceStore';
 import {
   AUTO_LAYOUT_MODES,
   computeViewAutoLayout,
   computeViewAutoLayoutAsync,
-} from '../utils/layout';
+} from '../../src/utils/layout';
 import {
   canEditSavedView,
   createViewLayoutPatchQueue,
   resolveLayoutPersistenceTarget,
-} from '../utils/viewConfig';
-import { getBuiltinPresetByKey } from '../utils/builtinPresets';
+} from '../../src/utils/viewConfig';
+import { getBuiltinPresetByKey } from '../../src/utils/builtinPresets';
 
 const SAMPLE_TYPES: ComponentTypeDef[] = [
   {

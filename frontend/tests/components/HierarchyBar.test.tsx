@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { HierarchyBar } from '../components/HierarchyBar';
+import { HierarchyBar } from '../../src/components/HierarchyBar';
 
 describe('HierarchyBar', () => {
   const baseProps = {

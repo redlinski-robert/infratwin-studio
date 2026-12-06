@@ -1,11 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import { GraphDetailSelect, useGraphDetail } from '../components/GraphDetailSelect';
-import { NodeSecurityBadge } from '../components/InfraNode';
-import { workspaceStore } from '../state/workspaceStore';
-import { resolveGraphDetail, type GraphDetailMode } from '../utils/semanticZoom';
+import { GraphDetailSelect, useGraphDetail } from '../../src/components/GraphDetailSelect';
+import { NodeSecurityBadge } from '../../src/components/InfraNode';
+import { WorkspaceResizeHandle } from '../../src/components/WorkspaceResizeHandle';
+import { workspaceStore } from '../../src/state/workspaceStore';
+import { resolveGraphDetail, type GraphDetailMode } from '../../src/utils/semanticZoom';
 
 describe('Semantic Zoom', () => {
   it('uses hysteresis on both boundaries and permits large zoom jumps', () => {
@@ -53,5 +54,41 @@ describe('Semantic Zoom', () => {
 
     fireEvent.change(select, { target: { value: 'auto' } });
     expect(canvas).toHaveAttribute('data-graph-detail', 'overview');
+
+    // Verify centralized live EN i18n labels in GraphDetailSelect
+    act(() => workspaceStore.setLocale('en'));
+    expect(screen.getByRole('combobox', { name: 'Graph detail' })).toBeInTheDocument();
+  });
+
+  it('clamps WorkspaceResizeHandle aria bounds to live viewport limits and handles synthetic pointer capture safely', () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    try {
+      const updates: Array<[number, boolean]> = [];
+      render(
+        <WorkspaceResizeHandle
+          dock="right"
+          label="Resize inspector"
+          controls="workspace-right-dock"
+          size={500}
+          onResize={(size, save) => updates.push([size, save])}
+        />
+      );
+      const handle = screen.getByTestId('workspace-resize-right');
+      // 36% of 1000px = 360px max (capped below static 560px)
+      expect(handle).toHaveAttribute('aria-valuemax', '360');
+      expect(handle).toHaveAttribute('aria-valuenow', '360');
+
+      fireEvent.keyDown(handle, { key: 'ArrowRight' });
+      expect(updates[0]).toEqual([344, true]);
+
+      // Synthetic pointerDown must not throw when setPointerCapture is unavailable
+      expect(() => fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 640 })).not.toThrow();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
   });
 });

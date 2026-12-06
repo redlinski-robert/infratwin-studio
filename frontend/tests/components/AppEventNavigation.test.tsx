@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../App';
-import type { EventExplorerItem, InfraModel, Selection } from '../types/infratwin';
+import { App } from '../../src/App';
+import type { EventExplorerItem, InfraModel, Selection } from '../../src/types/infratwin';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -44,7 +44,7 @@ const mockApi = {
   getViewPreferences: vi.fn(),
 };
 
-vi.mock('../api/client', () => ({
+vi.mock('../../src/api/client', () => ({
   api: new Proxy(
     {},
     {
@@ -66,7 +66,7 @@ vi.mock('@xyflow/react', () => ({
   }),
 }));
 
-vi.mock('../components/GraphCanvas', () => ({
+vi.mock('../../src/components/GraphCanvas', () => ({
   GraphCanvas: ({ model, selection }: { model: InfraModel; selection: Selection }) => {
     const selectedNode =
       selection?.kind === 'node'
@@ -83,12 +83,12 @@ vi.mock('../components/GraphCanvas', () => ({
   },
 }));
 
-vi.mock('../components/PropertiesPanel', () => ({ PropertiesPanel: () => <div /> }));
-vi.mock('../components/ComponentCatalog', () => ({ ComponentCatalog: () => <div /> }));
-vi.mock('../components/HeaderBar', () => ({
+vi.mock('../../src/components/PropertiesPanel', () => ({ PropertiesPanel: () => <div /> }));
+vi.mock('../../src/components/ComponentCatalog', () => ({ ComponentCatalog: () => <div /> }));
+vi.mock('../../src/components/HeaderBar', () => ({
   HeaderBar: ({ projectNavigation }: { projectNavigation?: React.ReactNode }) => <>{projectNavigation}</>,
 }));
-vi.mock('../components/HierarchyBar', () => ({
+vi.mock('../../src/components/HierarchyBar', () => ({
   HierarchyBar: ({
     projects,
     onSelectProject,
@@ -105,21 +105,21 @@ vi.mock('../components/HierarchyBar', () => ({
     </div>
   ),
 }));
-vi.mock('../components/AiAssistantPanel', () => ({ AiAssistantPanel: () => null }));
-vi.mock('../components/AnalysisModal', () => ({ AnalysisModal: () => null }));
-vi.mock('../components/DiffModal', () => ({ DiffModal: () => null }));
-vi.mock('../components/TemplatesModal', () => ({ TemplatesModal: () => null }));
-vi.mock('../components/GraphExplorerModal', () => ({ GraphExplorerModal: () => null }));
-vi.mock('../components/ComponentBlueprintModal', () => ({ ComponentBlueprintModal: () => null }));
-vi.mock('../components/IacModal', () => ({ IacModal: () => null }));
-vi.mock('../components/PlatformSecurityModal', () => ({ PlatformSecurityModal: () => null }));
-vi.mock('../components/InventoryTab', () => ({ InventoryTab: () => null }));
-vi.mock('../components/SecurityCenterTab', () => ({ SecurityCenterTab: () => null }));
-vi.mock('../components/VulnerabilitiesTab', () => ({ VulnerabilitiesTab: () => null }));
-vi.mock('../components/MisconfigurationsTab', () => ({ MisconfigurationsTab: () => null }));
-vi.mock('../components/AttackSimulatorTab', () => ({ AttackSimulatorTab: () => null }));
-vi.mock('../components/FailureSimulatorTab', () => ({ FailureSimulatorTab: () => null }));
-vi.mock('../components/ManualsTab', () => ({ ManualsTab: () => null }));
+vi.mock('../../src/components/AiAssistantPanel', () => ({ AiAssistantPanel: () => null }));
+vi.mock('../../src/components/AnalysisModal', () => ({ AnalysisModal: () => null }));
+vi.mock('../../src/components/DiffModal', () => ({ DiffModal: () => null }));
+vi.mock('../../src/components/TemplatesModal', () => ({ TemplatesModal: () => null }));
+vi.mock('../../src/components/GraphExplorerModal', () => ({ GraphExplorerModal: () => null }));
+vi.mock('../../src/components/ComponentBlueprintModal', () => ({ ComponentBlueprintModal: () => null }));
+vi.mock('../../src/components/IacModal', () => ({ IacModal: () => null }));
+vi.mock('../../src/components/PlatformSecurityModal', () => ({ PlatformSecurityModal: () => null }));
+vi.mock('../../src/components/InventoryTab', () => ({ InventoryTab: () => null }));
+vi.mock('../../src/components/SecurityCenterTab', () => ({ SecurityCenterTab: () => null }));
+vi.mock('../../src/components/VulnerabilitiesTab', () => ({ VulnerabilitiesTab: () => null }));
+vi.mock('../../src/components/MisconfigurationsTab', () => ({ MisconfigurationsTab: () => null }));
+vi.mock('../../src/components/AttackSimulatorTab', () => ({ AttackSimulatorTab: () => null }));
+vi.mock('../../src/components/FailureSimulatorTab', () => ({ FailureSimulatorTab: () => null }));
+vi.mock('../../src/components/ManualsTab', () => ({ ManualsTab: () => null }));
 
 const MODEL_ALPHA: InfraModel = {
   schema_version: '0.1',

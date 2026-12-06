@@ -1,24 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { AnalysisDrawer } from '../components/AnalysisDrawer';
-import { GraphContextMenu } from '../components/GraphContextMenu';
-import { LayerPanel } from '../components/LayerPanel';
-import { LazyErrorBoundary } from '../components/LazyErrorBoundary';
-import { OverlayPanel } from '../components/OverlayPanel';
-import { ProjectExplorer } from '../components/ProjectExplorer';
-import { SettingsModal } from '../components/SettingsModal';
-import { VirtualList } from '../components/VirtualList';
-import { WorkspaceContextBar } from '../components/WorkspaceContextBar';
-import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import { useWorkspaceNavigation } from '../hooks/useWorkspaceNavigation';
-import { workspaceStore } from '../state/workspaceStore';
+import { AnalysisDrawer } from '../../src/components/AnalysisDrawer';
+import { GraphContextMenu } from '../../src/components/GraphContextMenu';
+import { LayerPanel } from '../../src/components/LayerPanel';
+import { LazyErrorBoundary } from '../../src/components/LazyErrorBoundary';
+import { OverlayPanel } from '../../src/components/OverlayPanel';
+import { ProjectExplorer } from '../../src/components/ProjectExplorer';
+import { SettingsModal } from '../../src/components/SettingsModal';
+import { VirtualList } from '../../src/components/VirtualList';
+import { WorkspaceContextBar } from '../../src/components/WorkspaceContextBar';
+import { useKeyboardShortcuts } from '../../src/hooks/useKeyboardShortcuts';
+import { useWorkspaceNavigation } from '../../src/hooks/useWorkspaceNavigation';
+import { workspaceStore } from '../../src/state/workspaceStore';
 import type {
   AnalysisReport,
   ComponentTypeDef,
   EffectiveSettingItem,
   InfraModel,
   ModelVulnerabilityMatchResponse,
-} from '../types/infratwin';
+} from '../../src/types/infratwin';
 
 const mockGetEffectiveSettings = vi.fn();
 const mockUpsertSettingEntry = vi.fn();
@@ -30,7 +30,7 @@ vi.mock('@xyflow/react', () => ({
   useReactFlow: () => ({ fitView: vi.fn() }),
 }));
 
-vi.mock('../api/client', () => ({
+vi.mock('../../src/api/client', () => ({
   api: {
     getEffectiveSettings: (...args: unknown[]) => mockGetEffectiveSettings(...args),
     upsertSettingEntry: (...args: unknown[]) => mockUpsertSettingEntry(...args),

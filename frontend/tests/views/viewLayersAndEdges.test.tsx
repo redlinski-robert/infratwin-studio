@@ -6,26 +6,26 @@ import type {
   InfraModel,
   RelationshipTypeDef,
   VirtualMainEdge,
-} from '../types/infratwin';
-import { LayerPanel } from '../components/LayerPanel';
-import { PropertiesPanel } from '../components/PropertiesPanel';
+} from '../../src/types/infratwin';
+import { LayerPanel } from '../../src/components/LayerPanel';
+import { PropertiesPanel } from '../../src/components/PropertiesPanel';
 import {
   computeDomainSignature,
   computeVisualTopologySignature,
   workspaceStore,
-} from '../state/workspaceStore';
+} from '../../src/state/workspaceStore';
 import {
   BUILTIN_LAYERS_FALLBACK,
   computeBuiltinLayerCounts,
   resolveComponentBuiltinLayers,
-} from '../utils/builtinLayers';
+} from '../../src/utils/builtinLayers';
 import {
   computeNeighborhoodHighlight,
   computeShortestDependencyPath,
   resolveCrossLayerEdges,
-} from '../utils/crossLayerEdges';
-import { resolveGroupNodePosition } from '../utils/layout';
-import { resolveComponentVisibility, resolveGraphVisibility } from '../utils/visibilityEngine';
+} from '../../src/utils/crossLayerEdges';
+import { resolveGroupNodePosition } from '../../src/utils/layout';
+import { resolveComponentVisibility, resolveGraphVisibility } from '../../src/utils/visibilityEngine';
 
 const TYPES: ComponentTypeDef[] = [
   { key: 'fortigate', version: 1, label: 'FortiGate', category: 'Security', resource_role: 'consumer', schema: { properties: {} } },

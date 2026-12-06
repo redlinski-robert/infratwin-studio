@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphContextMenu } from '../components/GraphContextMenu';
-import { LayerPanel } from '../components/LayerPanel';
-import { ProjectExplorer } from '../components/ProjectExplorer';
-import { SettingsModal } from '../components/SettingsModal';
-import { VirtualList } from '../components/VirtualList';
-import { WorkspaceContextBar } from '../components/WorkspaceContextBar';
-import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher';
+import { GraphContextMenu } from '../../src/components/GraphContextMenu';
+import { LayerPanel } from '../../src/components/LayerPanel';
+import { ProjectExplorer } from '../../src/components/ProjectExplorer';
+import { SettingsModal } from '../../src/components/SettingsModal';
+import { VirtualList } from '../../src/components/VirtualList';
+import { WorkspaceContextBar } from '../../src/components/WorkspaceContextBar';
+import { WorkspaceSwitcher } from '../../src/components/WorkspaceSwitcher';
 import {
   EN_MESSAGES,
   PL_MESSAGES,
@@ -15,38 +15,38 @@ import {
   formatNumberLocale,
   formatUnitLocale,
   translate,
-} from '../i18n';
+} from '../../src/i18n';
 import {
   computeDomainSignature,
   computeVisualTopologySignature,
   workspaceStore,
-} from '../state/workspaceStore';
+} from '../../src/state/workspaceStore';
 import type {
   AttackSimulationResult,
   ComponentNode,
   ComponentTypeDef,
   InfraModel,
   RelationshipTypeDef,
-} from '../types/infratwin';
-import { computeBuiltinLayerCounts } from '../utils/builtinLayers';
+} from '../../src/types/infratwin';
+import { computeBuiltinLayerCounts } from '../../src/utils/builtinLayers';
 import {
   BUILTIN_WORKSPACES_FALLBACK,
   resolveDefaultWorkspaceClient,
-} from '../utils/builtinWorkspaces';
-import { computeLocalParentRollups } from '../utils/hierarchy';
-import { adaptAttackResultToContract } from '../utils/simulationContract';
-import { buildSimulationTimelineIndex, getTimelineSnapshotAtStep } from '../utils/simulationTimeline';
+} from '../../src/utils/builtinWorkspaces';
+import { computeLocalParentRollups } from '../../src/utils/hierarchy';
+import { adaptAttackResultToContract } from '../../src/utils/simulationContract';
+import { buildSimulationTimelineIndex, getTimelineSnapshotAtStep } from '../../src/utils/simulationTimeline';
 import {
   PALETTE_SEVERITY_TOKENS,
   applyThemeAttributesToDocument,
   mapColorForPalette,
   mapOverlayEvaluationForPalette,
-} from '../utils/themeTokens';
-import { getDeleteSelectionLockError } from '../hooks/useModelEditLock';
-import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
-import { resolveComponentVisibility } from '../utils/visibilityEngine';
+} from '../../src/utils/themeTokens';
+import { getDeleteSelectionLockError } from '../../src/hooks/useModelEditLock';
+import { evaluateBuiltinOverlay } from '../../src/utils/overlayEngine';
+import { resolveComponentVisibility } from '../../src/utils/visibilityEngine';
 
-vi.mock('../api/client', () => ({
+vi.mock('../../src/api/client', () => ({
   api: {
     getEffectiveSettings: vi.fn().mockRejectedValue(new Error('offline-fallback')),
     upsertSettingEntry: vi.fn().mockResolvedValue({}),

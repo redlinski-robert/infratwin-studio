@@ -5,7 +5,7 @@ import type {
   ComponentTypeDef,
   InfraModel,
   ModelVulnerabilityMatchResponse,
-} from '../types/infratwin';
+} from '../../src/types/infratwin';
 import {
   computeLocalParentRollups,
   computeLocalVirtualMainEdges,
@@ -18,7 +18,7 @@ import {
   getRootAncestorId,
   isBlueprintOnlyType,
   isInternalComponent,
-} from '../utils/hierarchy';
+} from '../../src/utils/hierarchy';
 
 const baseSchema = { type: 'object', properties: {} };
 

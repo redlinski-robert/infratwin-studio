@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ComponentCatalog } from '../components/ComponentCatalog';
-import type { ComponentTypeDef } from '../types/infratwin';
-import type { InfraModuleDef } from '../utils/modules';
+import { ComponentCatalog } from '../../src/components/ComponentCatalog';
+import type { ComponentTypeDef } from '../../src/types/infratwin';
+import type { InfraModuleDef } from '../../src/utils/modules';
 
 const TYPES: ComponentTypeDef[] = [
   {

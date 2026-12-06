@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { PlatformSecurityModal } from '../components/PlatformSecurityModal';
+import { PlatformSecurityModal } from '../../src/components/PlatformSecurityModal';
 
 describe('PlatformSecurityModal', () => {
   it('renders single-user status, encrypted secret metadata without plaintext, and switches to audit tab', async () => {

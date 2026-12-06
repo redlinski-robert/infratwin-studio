@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ComponentTypeDef, InfraModel } from '../types/infratwin';
+import type { ComponentTypeDef, InfraModel } from '../../src/types/infratwin';
 import {
   BUILTIN_MODULES,
   loadCustomModules,
   modelToCustomModule,
   saveCustomModules,
   stampModuleIntoModel,
-} from '../utils/modules';
+} from '../../src/utils/modules';
 
 const TEST_TYPES: ComponentTypeDef[] = [
   {

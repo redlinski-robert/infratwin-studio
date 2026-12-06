@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DiffModal } from '../components/DiffModal';
-import type { DiffResult, InfraModel } from '../types/infratwin';
+import { DiffModal } from '../../src/components/DiffModal';
+import type { DiffResult, InfraModel } from '../../src/types/infratwin';
 
 const { getHierarchyTreeMock, getModelMock, diffModelsMock, diffEnvironmentsMock } = vi.hoisted(() => ({
   getHierarchyTreeMock: vi.fn(),
@@ -10,7 +10,7 @@ const { getHierarchyTreeMock, getModelMock, diffModelsMock, diffEnvironmentsMock
   diffEnvironmentsMock: vi.fn(),
 }));
 
-vi.mock('../api/client', () => ({
+vi.mock('../../src/api/client', () => ({
   api: {
     getHierarchyTree: getHierarchyTreeMock,
     getModel: getModelMock,

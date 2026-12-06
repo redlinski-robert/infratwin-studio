@@ -1,6 +1,6 @@
 import { Position } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { layoutThreatRoutes, threatEdgeRoute, threatPortAnchor } from '../utils/threatRoutes';
+import { layoutThreatRoutes, threatEdgeRoute, threatPortAnchor } from '../../src/utils/threatRoutes';
 
 const connections = (count: number) => Array.from({ length: count }, (_, index) => ({
   id: `link-${index}`, source: 'first', target: 'second',
