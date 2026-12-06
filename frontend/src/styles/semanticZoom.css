@@ -1,0 +1,42 @@
+/* Preserve the measured layout and handle anchors across detail levels and selection. */
+.flow-container[data-graph-detail]:not([data-graph-detail="detailed"]) .node-detail-only,
+.flow-container[data-graph-detail]:not([data-graph-detail="detailed"]) :is(.studio-node, .host-group-node):not(.is-selected) .node-bp-detail,
+.flow-container[data-graph-detail="overview"] .host-group-sub,
+.flow-container[data-graph-detail="overview"] .host-group-node:not(.is-selected) .node-overlay-pill,
+.flow-container[data-graph-detail="overview"] .studio-node:not(.is-selected) :is(.studio-node-titles, .node-overlay-pill, .node-hidden-deps-row) {
+  visibility: hidden;
+}
+
+.flow-container[data-graph-detail] .studio-node-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.flow-container[data-graph-detail="overview"] .studio-node:not(.is-selected) .studio-node-icon svg {
+  transform: scale(1.35);
+}
+
+.flow-container[data-graph-detail="overview"] .studio-node:not(.is-selected):not(:hover) .studio-handle,
+.flow-container[data-graph-detail="overview"] .studio-edge-label:not(.is-selected, .is-highlighted),
+.flow-container[data-graph-detail="overview"] .react-flow__edge:not(.selected) .react-flow__edge-textwrapper {
+  opacity: 0 !important;
+}
+
+.node-security-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--warn-text);
+}
+
+.node-security-badge.is-critical {
+  color: var(--crit-text);
+}
+

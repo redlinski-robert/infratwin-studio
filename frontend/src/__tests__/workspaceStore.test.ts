@@ -6,6 +6,8 @@ import {
   workspaceStore,
 } from '../state/workspaceStore';
 import type { InfraModel } from '../types/infratwin';
+import { BUILTIN_WORKSPACES_FALLBACK } from '../utils/builtinWorkspaces';
+import { DEFAULT_DOCK_SIZES } from '../utils/workspaceDocks';
 
 function sampleModel(): InfraModel {
   return {
@@ -100,6 +102,102 @@ describe('workspaceStore (VIEW-ARCH-03/04 / INFRA-151)', () => {
 
     // Simulation cache entry remains intact across drag & view changes
     expect(workspaceStore.getSimulationCache(cacheKey)?.activeImpact?.component_id).toBe('db-1');
+  });
+
+  it('starts graph-first with collapsed docks on general, isolates preferences per user/project, and resets cleanly', () => {
+    localStorage.clear();
+    const model = sampleModel();
+    workspaceStore.syncDomain('twin-1', 1, model, false);
+    const general = BUILTIN_WORKSPACES_FALLBACK.find((w) => w.key === 'general')!;
+    const devops = BUILTIN_WORKSPACES_FALLBACK.find((w) => w.key === 'engineering')!;
+
+    // General workspace starts graph-first with all docks collapsed
+    workspaceStore.restoreWorkspaceDocks(general, 'user-1', 'proj-1');
+    let view = workspaceStore.getState().view;
+    expect(view.activeWorkspaceKey).toBe('general');
+    expect(view.leftSidebarMode).toBeNull();
+    expect(view.layerPanelOpen).toBe(false);
+    expect(view.overlayPanelOpen).toBe(false);
+    expect(view.analysisDrawerOpen).toBe(false);
+    expect(view.showMiniMap).toBe(false);
+    expect(view.inspectorPinned).toBe(false);
+
+    // User customizes docks, resizes left/bottom, sets semantic zoom, minimap & project presentation
+    workspaceStore.setLeftSidebarMode('catalog');
+    workspaceStore.setDockSize('left', 340, true);
+    workspaceStore.setDockSize('bottom', 280, true);
+    workspaceStore.setSemanticZoomMode('detailed');
+    workspaceStore.setShowMiniMap(true);
+    workspaceStore.setLayerVisibility('network', 'hidden');
+
+    // Re-hydrating same owner + project restores saved user preferences over default collapsed state
+    workspaceStore.reset();
+    workspaceStore.restoreWorkspaceDocks(general, 'user-1', 'proj-1');
+    workspaceStore.restoreProjectPresentation();
+    view = workspaceStore.getState().view;
+    expect(view.leftSidebarMode).toBe('catalog');
+    expect(view.dockSizes.left).toBe(340);
+    expect(view.dockSizes.bottom).toBe(280);
+    expect(view.semanticZoomMode).toBe('detailed');
+    expect(view.showMiniMap).toBe(true);
+    expect(view.layerVisibility.network).toBe('hidden');
+
+    // hydrateShowMiniMap preserves local dock preference when server scope is default, overrides when explicit
+    workspaceStore.hydrateShowMiniMap(false, false);
+    expect(workspaceStore.getState().view.showMiniMap).toBe(true);
+    workspaceStore.hydrateShowMiniMap(false, true);
+    expect(workspaceStore.getState().view.showMiniMap).toBe(false);
+
+    // Switching to another user isolates dock & project presentation preferences completely
+    workspaceStore.invalidateWorkspacePreferences(true);
+    workspaceStore.restoreWorkspaceDocks(general, 'user-2', 'proj-1');
+    workspaceStore.restoreProjectPresentation();
+    view = workspaceStore.getState().view;
+    expect(view.leftSidebarMode).toBeNull();
+    expect(view.dockSizes).toEqual(DEFAULT_DOCK_SIZES);
+    expect(view.showMiniMap).toBe(false);
+    expect(view.layerVisibility).toEqual({});
+
+    // Role-specific workspace (engineering) applies its role dock defaults on first visit
+    workspaceStore.restoreWorkspaceDocks(devops, 'user-2', 'proj-2');
+    view = workspaceStore.getState().view;
+    expect(view.activeWorkspaceKey).toBe('engineering');
+    expect(view.layerPanelOpen).toBe(true);
+    expect(view.analysisDrawerOpen).toBe(true);
+
+    // Resetting docks restores defaults without marking domain dirty
+    workspaceStore.restoreWorkspaceDocks(general, 'user-1', 'proj-1');
+    workspaceStore.resetWorkspaceDocks();
+    view = workspaceStore.getState().view;
+    expect(view.leftSidebarMode).toBeNull();
+    expect(view.layerPanelOpen).toBe(false);
+    expect(view.overlayPanelOpen).toBe(false);
+    expect(view.analysisDrawerOpen).toBe(false);
+    expect(view.dockSizes).toEqual(DEFAULT_DOCK_SIZES);
+    expect(workspaceStore.getState().domain.dirty).toBe(false);
+  });
+
+  it('clears legacy key locks cleanly when unlocking a custom layer by id/object', () => {
+    const customLayer = { id: 'layer-uuid-1', key: 'custom-qa' };
+    workspaceStore.setCustomMembershipsByUid({}, [customLayer]);
+    // Simulate a legacy lock stored under layer.key
+    workspaceStore.setLayerLock('custom-qa', { layout: true, config: true, edit: true });
+    expect(workspaceStore.getState().view.layerLocks['custom-qa']?.edit).toBe(true);
+
+    // Unlocking via custom layer object clears the legacy alias too
+    workspaceStore.setLayerLock(customLayer, { layout: false, config: false, edit: false });
+    expect(workspaceStore.getState().view.layerLocks['custom-qa']).toBeUndefined();
+    expect(workspaceStore.getState().view.layerLocks['layer-uuid-1']).toEqual({
+      layout: false,
+      config: false,
+      edit: false,
+    });
+
+    // Re-lock legacy key and test unlockEditLayers
+    workspaceStore.setLayerLock('custom-qa', { layout: true, config: false, edit: true });
+    workspaceStore.unlockEditLayers(['layer-uuid-1']);
+    expect(workspaceStore.getState().view.layerLocks['custom-qa']).toBeUndefined();
+    expect(workspaceStore.getState().view.layerLocks['layer-uuid-1']?.edit).toBe(false);
   });
 });
 

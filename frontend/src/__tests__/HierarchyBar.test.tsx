@@ -76,4 +76,20 @@ describe('HierarchyBar', () => {
     expect(screen.getByTitle('Dodaj: Projekt')).toBeDisabled();
     expect(screen.getByTitle('Usuń: Wariant')).toBeDisabled();
   });
+
+  it('keeps selection available and groups project management actions in the header', () => {
+    const onRename = vi.fn();
+    render(<HierarchyBar {...baseProps} compact pid="p1" tid="t1" onRename={onRename} />);
+
+    expect(screen.getByRole('combobox', { name: 'Projekt' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Wariant' })).toBeVisible();
+    expect(screen.queryByTitle('Zmień nazwę: Wariant')).not.toBeInTheDocument();
+
+    const trigger = screen.getByRole('button', { name: 'Zarządzaj projektem i wariantem' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Zmień nazwę: Wariant' }));
+    expect(onRename).toHaveBeenCalledWith('twins', 't1');
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
 });

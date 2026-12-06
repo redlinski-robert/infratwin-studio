@@ -69,7 +69,7 @@ function clampOpacity(val: number): number {
   return Math.round(Math.max(0, Math.min(1, val)) * 10000) / 10000;
 }
 
-function lookupLayerSetting<T>(
+export function lookupLayerSetting<T>(
   mapping: Record<string, T>,
   layerId: string | null | undefined,
   layerKey: string,
@@ -82,19 +82,8 @@ function lookupLayerSetting<T>(
   return fallback;
 }
 
-function lookupOptionalOpacity(
-  mapping: Record<string, number>,
-  layerId: string | null | undefined,
-  layerKey: string
-): number | undefined {
-  if (layerId && layerId in mapping) return mapping[layerId];
-  if (layerId && BUILTIN_LAYER_KEYS.has(layerKey)) return undefined;
-  if (layerKey in mapping) return mapping[layerKey];
-  return undefined;
-}
-
-function matchesLayerSet(
-  set: Set<string>,
+export function matchesLayerSet(
+  set: ReadonlySet<string>,
   layerId: string | null | undefined,
   layerKey: string
 ): boolean {
@@ -409,7 +398,7 @@ export function resolveComponentVisibility(
     const ghostOverrides: number[] = [];
     for (const m of memberDetails) {
       if (m.configured_mode === 'ghost') {
-        const ov = lookupOptionalOpacity(input.layerOpacity, m.layer_id, m.layer_key);
+        const ov = lookupLayerSetting(input.layerOpacity, m.layer_id, m.layer_key, undefined);
         if (ov !== undefined) ghostOverrides.push(ov);
       }
     }
@@ -419,7 +408,7 @@ export function resolveComponentVisibility(
   } else {
     const visOverrides: number[] = [];
     for (const m of memberDetails) {
-      const ov = lookupOptionalOpacity(input.layerOpacity, m.layer_id, m.layer_key);
+      const ov = lookupLayerSetting(input.layerOpacity, m.layer_id, m.layer_key, undefined);
       if (ov !== undefined) visOverrides.push(ov);
     }
     let baseVis = visOverrides.length > 0 ? Math.max(...visOverrides) : 1;

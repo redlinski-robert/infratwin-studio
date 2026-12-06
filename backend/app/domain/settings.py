@@ -229,7 +229,7 @@ def _build_registry() -> dict[str, SettingDefinition]:
             description="Display the interactive minimap overlay on the graph canvas.",
             description_pl="Wyświetla interaktywną minimapę w narożniku edytora grafu.",
             value_type="bool",
-            default_value=True,
+            default_value=False,
             editable_scopes=("user", "workspace", "project"),
         ),
         SettingDefinition(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useReactFlow } from '@xyflow/react';
-import { api } from '../api/client';
+import { api, ApiRequestError } from '../api/client';
 import { LayoutSaveBatcher, workspaceStore } from '../state/workspaceStore';
 import type {
   AttackSimulationResult,
@@ -11,6 +11,7 @@ import type {
   CustomLayerMembershipInput,
   FailureSimulationResult,
   InfraModel,
+  LayerDefinitionItem,
   LayerVisMode,
   LayoutAlgorithm,
   SimulationBoundaryPolicy,
@@ -19,6 +20,8 @@ import type {
 } from '../types/infratwin';
 import { downloadTextFile } from '../utils/format';
 import { computeViewAutoLayoutAsync } from '../utils/layout';
+import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
+import { generateUuid } from '../utils/uuid';
 import {
   applySavedViewToWorkspace,
   canEditSavedView,
@@ -57,6 +60,15 @@ export interface UseViewAndLayoutControllerParams {
   run: (fn: () => Promise<void>) => Promise<void>;
 }
 
+export interface CustomLayerDraft {
+  name: string;
+  description: string;
+  kind?: 'static' | 'group';
+  parentGroupId?: string | null;
+}
+
+const EMPTY_LAYERS: LayerDefinitionItem[] = [];
+
 /**
  * INFRA-7 / VIEW-MS-A..D1: Manages built-in view registries, project access context (INFRA-369),
  * custom layer memberships, saved views CRUD, per-view layout patch queue, debounced base-twin
@@ -85,10 +97,14 @@ export function useViewAndLayoutController({
   const [savedViews, setSavedViews] = useState<ViewDefinitionItem[]>([]);
   const [defaultViewId, setDefaultViewId] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [canWritePersonalViews, setCanWritePersonalViews] = useState(false);
   const [canWriteSharedViews, setCanWriteSharedViews] = useState(false);
   const [isProjectAdminViews, setIsProjectAdminViews] = useState(false);
   const [isGlobalAdmin, setIsGlobalAdmin] = useState(false);
   const [autoLayoutRunning, setAutoLayoutRunning] = useState(false);
+  const [projectLayers, setProjectLayers] = useState<{ projectId: string; layers: LayerDefinitionItem[] } | null>(null);
+  const [layerRefreshError, setLayerRefreshError] = useState<{ projectId: string; message: string } | null>(null);
+  const customLayers = projectLayers?.projectId === pid ? projectLayers.layers : EMPTY_LAYERS;
 
   const savedViewsRef = useRef(savedViews);
   savedViewsRef.current = savedViews;
@@ -318,6 +334,7 @@ export function useViewAndLayoutController({
     // INFRA-369: Immediately zero project-scoped view permissions on any project switch (or empty projectId)
     if (lastAccessPidRef.current !== projectId || !projectId) {
       lastAccessPidRef.current = projectId;
+      setCanWritePersonalViews(false);
       setCanWriteSharedViews(false);
       setIsProjectAdminViews(false);
     }
@@ -329,12 +346,14 @@ export function useViewAndLayoutController({
         status?.auth_mode === 'single_user' || Boolean(status?.actor?.is_admin);
       const perms = Array.isArray(status?.project_permissions) ? status.project_permissions : [];
       setIsGlobalAdmin(isSingleOrAdmin);
+      setCanWritePersonalViews(isSingleOrAdmin || perms.includes('view:write_personal'));
       setCanWriteSharedViews(isSingleOrAdmin || perms.includes('view:write_shared'));
       setIsProjectAdminViews(isSingleOrAdmin || status?.project_role === 'admin');
     } catch {
       if (accessReqSeqRef.current === seq && latestPidRef.current === projectId) {
         setCurrentUserId(null);
         setIsGlobalAdmin(false);
+        setCanWritePersonalViews(false);
         setCanWriteSharedViews(false);
         setIsProjectAdminViews(false);
       }
@@ -400,34 +419,25 @@ export function useViewAndLayoutController({
   }, [pid, reloadSavedViews]);
 
   const reloadCustomLayerMemberships = useCallback(async (projectId: string) => {
+    if (latestPidRef.current !== projectId) return;
     const seq = ++membershipsReqSeqRef.current;
     if (lastMembershipsPidRef.current !== projectId) {
       lastMembershipsPidRef.current = projectId;
-      workspaceStore.setCustomMembershipsByUid({});
+      setProjectLayers(null);
+      setLayerRefreshError(null);
+      workspaceStore.setCustomMembershipsByUid({}, []);
     }
     if (!projectId) return;
     try {
       const layers = await api.listLayers(projectId);
       if (membershipsReqSeqRef.current !== seq || latestPidRef.current !== projectId) return;
-      if (!Array.isArray(layers)) {
-        if (import.meta.env.MODE !== 'test') {
-          console.warn('[InfraTwin] Unexpected non-array payload from /layers; skipping custom memberships.');
-        }
-        workspaceStore.setCustomMembershipsByUid({});
-        return;
-      }
-      if (!layers.length) {
-        workspaceStore.setCustomMembershipsByUid({});
-        return;
-      }
+      if (!Array.isArray(layers)) throw new Error('Invalid layer list');
+      const custom = layers.filter((layer) => !layer.is_builtin);
       const membershipGroups = await Promise.all(
-        layers.map(async (layer) => {
-          try {
-            const rows = await api.listLayerMemberships(projectId, layer.id);
-            return { layer, rows };
-          } catch {
-            return { layer, rows: [] };
-          }
+        custom.filter((layer) => layer.layer_kind !== 'group').map(async (layer) => {
+          const rows = await api.listLayerMemberships(projectId, layer.id);
+          if (!Array.isArray(rows)) throw new Error('Invalid layer memberships');
+          return { layer, rows };
         })
       );
       if (membershipsReqSeqRef.current !== seq || latestPidRef.current !== projectId) return;
@@ -444,17 +454,93 @@ export function useViewAndLayoutController({
           });
         }
       }
-      workspaceStore.setCustomMembershipsByUid(byUid);
-    } catch {
-      if (membershipsReqSeqRef.current === seq && latestPidRef.current === projectId) {
-        workspaceStore.setCustomMembershipsByUid({});
+      workspaceStore.setCustomMembershipsByUid(byUid, custom);
+      setProjectLayers({ projectId, layers: custom });
+      setLayerRefreshError(null);
+    } catch (error) {
+      if (membershipsReqSeqRef.current !== seq || latestPidRef.current !== projectId) return;
+      if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
+        setProjectLayers(null);
+        workspaceStore.setCustomMembershipsByUid({}, []);
+        if (error.status !== 404) {
+          setCanWritePersonalViews(false);
+          setCanWriteSharedViews(false);
+        }
       }
+      setLayerRefreshError({ projectId, message: error instanceof Error ? error.message : String(error) });
     }
   }, [latestPidRef]);
 
   useEffect(() => {
     void reloadCustomLayerMemberships(pid);
   }, [pid, reloadCustomLayerMemberships]);
+
+  const canCreateCustomLayer = Boolean(pid && lastAccessPidRef.current === pid && canWritePersonalViews);
+  const canEditCustomLayer = useCallback((layer: LayerDefinitionItem) => {
+    if (!pid || lastAccessPidRef.current !== pid || layer.project_id !== pid || layer.is_builtin) return false;
+    return layer.scope === 'private'
+      ? canWritePersonalViews && layer.owner_user_id === currentUserId
+      : canWriteSharedViews;
+  }, [pid, canWritePersonalViews, canWriteSharedViews, currentUserId]);
+
+  const refreshLayerAccessAfterFailure = useCallback((projectId: string, error: unknown) => {
+    if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
+      void reloadAccessContext(projectId);
+      void reloadCustomLayerMemberships(projectId);
+    }
+  }, [reloadAccessContext, reloadCustomLayerMemberships]);
+
+  const onSaveCustomLayer = useCallback(async (input: CustomLayerDraft, layer?: LayerDefinitionItem) => {
+    if (!pid || latestPidRef.current !== pid || (layer ? !canEditCustomLayer(layer) : !canCreateCustomLayer)) return false;
+    const name = input.name.trim();
+    if (!name) return false;
+    const accessSeq = accessReqSeqRef.current;
+    const payload = {
+      name,
+      description: input.description.trim(),
+      layer_kind: input.kind ?? layer?.layer_kind ?? 'static',
+      parent_group_id: input.parentGroupId === undefined ? layer?.parent_group_id ?? null : input.parentGroupId,
+      rules: layer?.rules ?? {},
+    } as const;
+    try {
+      if (layer) {
+        await api.updateLayer(pid, layer.id, payload);
+      } else {
+        const key = `custom-${slugifyViewKey(name).slice(0, 60)}-${generateUuid().slice(0, 8)}`;
+        await api.createLayer(pid, { ...payload, key, scope: 'private' });
+      }
+    } catch (error) {
+      if (accessReqSeqRef.current !== accessSeq || latestPidRef.current !== pid) return false;
+      refreshLayerAccessAfterFailure(pid, error);
+      throw error;
+    }
+    if (accessReqSeqRef.current !== accessSeq || latestPidRef.current !== pid) return false;
+    await reloadCustomLayerMemberships(pid);
+    return accessReqSeqRef.current === accessSeq && latestPidRef.current === pid;
+  }, [pid, latestPidRef, canEditCustomLayer, canCreateCustomLayer, reloadCustomLayerMemberships, refreshLayerAccessAfterFailure]);
+
+  const onSetCustomLayerMembership = useCallback(async (
+    layer: LayerDefinitionItem,
+    componentUid: string,
+    mode: 'include' | 'exclude' | null
+  ) => {
+    if (!componentUid || latestPidRef.current !== pid || !canEditCustomLayer(layer)) return false;
+    const accessSeq = accessReqSeqRef.current;
+    try {
+      if (mode === null) {
+        await api.deleteLayerMembership(pid, layer.id, componentUid);
+      } else {
+        await api.setLayerMembership(pid, layer.id, componentUid, mode);
+      }
+    } catch (error) {
+      if (accessReqSeqRef.current !== accessSeq || latestPidRef.current !== pid) return false;
+      refreshLayerAccessAfterFailure(pid, error);
+      throw error;
+    }
+    if (accessReqSeqRef.current !== accessSeq || latestPidRef.current !== pid) return false;
+    await reloadCustomLayerMemberships(pid);
+    return accessReqSeqRef.current === accessSeq && latestPidRef.current === pid;
+  }, [pid, latestPidRef, canEditCustomLayer, reloadCustomLayerMemberships, refreshLayerAccessAfterFailure]);
 
   const updatePresentationLayout = useCallback(
     (posMap: Map<string, { x: number; y: number }>) => {
@@ -755,7 +841,7 @@ export function useViewAndLayoutController({
         } else if (persistTarget === 'base_twin' && startTid) {
           layoutBatcherRef.current?.enqueue(startTid, nextPositions);
         }
-        setTimeout(() => void flow.fitView({ padding: 0.18 }), 100);
+        setTimeout(() => void flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM }), 100);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           setNotice('Anulowano przeliczanie automatycznego ukladu.');
@@ -813,7 +899,7 @@ export function useViewAndLayoutController({
         if (!startTid || latestTidRef.current === startTid) {
           workspaceStore.hydrateViewLayout({}, [], 'manual');
           setNotice('Zresetowano uklad widoku do pozycji bazowych modelu.');
-          setTimeout(() => void flow.fitView({ padding: 0.18 }), 100);
+          setTimeout(() => void flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM }), 100);
         }
       });
       return;
@@ -821,7 +907,7 @@ export function useViewAndLayoutController({
     lastHydratedViewLayoutRef.current = null;
     workspaceStore.hydrateViewLayout({}, [], 'manual');
     setNotice('Zresetowano lokalne nadpisania pozycji do ukladu bazowego modelu.');
-    setTimeout(() => void flow.fitView({ padding: 0.18 }), 100);
+    setTimeout(() => void flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM }), 100);
   }, [canEditActiveSavedView, cancelPendingViewLayoutWork, flow, run, latestPidRef, latestTidRef, setNotice]);
 
   const syncRestoredViewLayout = useCallback(
@@ -1261,10 +1347,14 @@ export function useViewAndLayoutController({
       lastHydratedViewLayoutRef.current = null;
       setCurrentUserId(null);
       setIsGlobalAdmin(false);
+      setCanWritePersonalViews(false);
       setCanWriteSharedViews(false);
       setIsProjectAdminViews(false);
       setSavedViews([]);
       setDefaultViewId(null);
+      setProjectLayers(null);
+      setLayerRefreshError(null);
+      workspaceStore.setCustomMembershipsByUid({}, []);
       workspaceStore.setActiveViewId(null);
       workspaceStore.hydrateViewLayout({}, [], 'manual');
       reloadBootstrapData();
@@ -1279,6 +1369,13 @@ export function useViewAndLayoutController({
 
   return {
     savedViews,
+    customLayers,
+    customLayerRefreshError: layerRefreshError?.projectId === pid ? layerRefreshError.message : null,
+    reloadCustomLayers: () => { void reloadCustomLayerMemberships(pid); },
+    canCreateCustomLayer,
+    canEditCustomLayer,
+    onSaveCustomLayer,
+    onSetCustomLayerMembership,
     defaultViewId,
     currentUserId,
     canWriteSharedViews,

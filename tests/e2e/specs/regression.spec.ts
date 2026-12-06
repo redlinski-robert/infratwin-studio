@@ -63,27 +63,24 @@ async function createHierarchy(
     expect(tRes.status()).toBe(201);
     twins.push(await tRes.json());
   }
-  return { project, env, twins };
+  return { project, twins };
 }
 
-async function selectContext(page: Page, projectId: string, envId: string, twinId: string) {
+async function selectContext(page: Page, projectId: string, twinId: string) {
   await page.goto('/');
   await expect(page.locator('.brand')).toContainText('InfraTwin');
-  const selects = page.locator('.hierarchy-bar select');
-  await expect(selects).toHaveCount(3);
-  await expect(selects.nth(0).locator(`option[value="${projectId}"]`)).toBeAttached();
-  await selects.nth(0).selectOption(projectId);
-  await expect(selects.nth(1).locator(`option[value="${envId}"]`)).toBeAttached();
-  await expect(selects.nth(1)).toBeEnabled();
-  await selects.nth(1).selectOption(envId);
-  await expect(selects.nth(2).locator(`option[value="${twinId}"]`)).toBeAttached();
-  await expect(selects.nth(2)).toBeEnabled();
-  await selects.nth(2).selectOption(twinId);
+  const projectSelect = page.getByRole('combobox', { name: 'Projekt', exact: true });
+  const twinSelect = page.getByRole('combobox', { name: 'Wariant', exact: true });
+  await expect(projectSelect.locator(`option[value="${projectId}"]`)).toBeAttached();
+  await projectSelect.selectOption(projectId);
+  await expect(twinSelect.locator(`option[value="${twinId}"]`)).toBeAttached();
+  await expect(twinSelect).toBeEnabled();
+  if ((await twinSelect.inputValue()) !== twinId) await twinSelect.selectOption(twinId);
 }
 
 test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
-  test('toggles Auto-layout and restores component positions when switched off', async ({ page, request }) => {
-    const { project, env, twins } = await createHierarchy(request, 'PW-UndoLayout');
+  test('applies Auto-layout and restores component positions via view undo without mutating domain', async ({ page, request }) => {
+    const { project, twins } = await createHierarchy(request, 'PW-UndoLayout');
     const modelUrl = `/api/v1/twins/${twins[0].id}/model`;
     const layout = { x: 149, y: 352 };
     try {
@@ -96,24 +93,22 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
         },
       });
       await expect(seed).toBeOK();
-      await selectContext(page, project.id, env.id, twins[0].id);
+      await selectContext(page, project.id, twins[0].id);
       const node = page.locator('.react-flow__node[data-id="layout-db"]');
       await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
-      const autoLayout = page.getByRole('button', { name: /^Auto-layout/ });
-      await expect(autoLayout).toHaveAttribute('aria-pressed', 'false');
+      await page.locator('.canvas-tool-menu > summary').click();
+      const autoLayout = page.getByTestId('auto-layout-menu-btn');
+      await expect(autoLayout).toBeVisible();
       await autoLayout.click();
+      await page.getByTestId('auto-layout-opt-hierarchical').click();
       await expect(node).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
-      await expect(autoLayout).toHaveText('Auto-layout: Wł');
       await expect(autoLayout).toHaveClass(/btn-active/);
-      await expect(autoLayout).toHaveAttribute('aria-pressed', 'true');
-      await autoLayout.click();
+      await page.getByTestId('view-undo-btn').click();
       await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
-      await expect(autoLayout).toHaveText('Auto-layout');
-      await expect(autoLayout).toHaveAttribute('aria-pressed', 'false');
-      await page.getByRole('button', { name: 'Zapisz', exact: true }).click();
-      await expect.poll(async () => (await (await request.get(modelUrl)).json()).revision).toBe(2);
+      await expect(page.getByRole('button', { name: 'Zapisz', exact: true })).toBeDisabled();
       const saved = await (await request.get(modelUrl)).json();
-      expect(saved.model.components[0]).toMatchObject({ layout, properties: { cpu_cores: 4 } });
+      expect(saved.revision).toBe(1);
+      expect(saved.model.components[0]).toMatchObject({ properties: { cpu_cores: 4 } });
     } finally {
       await request.delete(`/api/v1/projects/${project.id}`);
     }
@@ -159,6 +154,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     });
 
     await page.goto('/');
+    await page.getByRole('button', { name: 'Bazy wiedzy' }).click();
     await page.getByRole('button', { name: 'Baza manuali' }).click();
     await page.getByRole('button', { name: 'Zmień masowo przez AI' }).click();
     const approve = page.getByRole('button', { name: /Zatwierdź wybrane/ });
@@ -188,7 +184,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    const { project, env, twins } = await createHierarchy(request, 'PW-Edge');
+    const { project, twins } = await createHierarchy(request, 'PW-Edge');
     const twinId = twins[0].id;
 
     try {
@@ -220,13 +216,15 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       });
       expect(seedRes.status()).toBe(200);
 
-      await selectContext(page, project.id, env.id, twinId);
+      await selectContext(page, project.id, twinId);
       await expect(page.locator('.studio-node')).toHaveCount(2);
 
       // Select HOSTED_ON relationship type on the canvas toolbar
+      await page.locator('.canvas-tool-menu > summary').click();
       const relSelect = page.locator('label', { hasText: 'Nowa relacja:' }).locator('select');
       await expect(relSelect).toBeVisible();
       await relSelect.selectOption('HOSTED_ON');
+      await page.locator('.canvas-tool-menu > summary').click();
 
       // Drag from PostgreSQL out-infra handle to Virtual Machine in-host handle
       const srcHandle = page
@@ -280,15 +278,15 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    const { project, env, twins } = await createHierarchy(request, 'PW-IaC');
+    const { project, twins } = await createHierarchy(request, 'PW-IaC');
     const twinId = twins[0].id;
 
     try {
-      await selectContext(page, project.id, env.id, twinId);
+      await selectContext(page, project.id, twinId);
 
       // Open Plik -> Import / Eksport IaC
       await page.getByRole('button', { name: /^Plik/i }).click();
-      await page.getByRole('button', { name: /Import \/ Eksport IaC/i }).click();
+      await page.getByRole('menuitem', { name: /Import \/ Eksport IaC/i }).click();
       await expect(page.getByText(/Import i Eksport IaC/i)).toBeVisible();
 
       // Click sample Docker Compose preset and wait for parse preview
@@ -301,7 +299,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
 
       // Re-open IaC modal and verify Export tab renders code
       await page.getByRole('button', { name: /^Plik/i }).click();
-      await page.getByRole('button', { name: /Import \/ Eksport IaC/i }).click();
+      await page.getByRole('menuitem', { name: /Import \/ Eksport IaC/i }).click();
       await page.getByRole('button', { name: /Eksportuj model jako IaC/i }).click();
       await expect(page.locator('.iac-modal pre, .iac-modal textarea').first()).toContainText(
         /services:/i
@@ -320,7 +318,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    const { project, env, twins } = await createHierarchy(request, 'PW-Diff', [
+    const { project, twins } = await createHierarchy(request, 'PW-Diff', [
       'Baseline',
       'Candidate',
     ]);
@@ -370,7 +368,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
         },
       });
 
-      await selectContext(page, project.id, env.id, candTwin.id);
+      await selectContext(page, project.id, candTwin.id);
       await page.getByRole('button', { name: /Porównaj/i }).click();
       await expect(page.getByText(/Porównywarka wariantów/i)).toBeVisible();
 
@@ -396,7 +394,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    const { project, env, twins } = await createHierarchy(request, 'PW-Security');
+    const { project, twins } = await createHierarchy(request, 'PW-Security');
     const twinId = twins[0].id;
 
     try {
@@ -440,7 +438,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       });
       await expect(seeded).toBeOK();
 
-      await selectContext(page, project.id, env.id, twinId);
+      await selectContext(page, project.id, twinId);
 
       await page.getByRole('button', { name: /Security Center/i }).click();
       const runBtn = page.getByRole('button', { name: /Uruchom pierwszą analizę|Uruchom analizę STRIDE/i }).first();
@@ -500,7 +498,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
   });
 
   test('shows a focused failure graph and switches the attack graph to saved positions', async ({ page, request }) => {
-    const { project, env, twins } = await createHierarchy(request, 'PW-SimGraphs');
+    const { project, twins } = await createHierarchy(request, 'PW-SimGraphs');
     const twinId = twins[0].id;
     try {
       const seed = await request.put(`/api/v1/twins/${twinId}/model`, {
@@ -519,7 +517,8 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
         },
       });
       await expect(seed).toBeOK();
-      await selectContext(page, project.id, env.id, twinId);
+      await selectContext(page, project.id, twinId);
+      await page.getByRole('button', { name: 'Symulacje' }).click();
       await page.getByRole('button', { name: 'Symulacja uszkodzeń' }).click();
       await page.getByRole('checkbox', { name: /Core database/ }).check();
       await page.getByRole('button', { name: 'Symuluj uszkodzenie' }).click();
@@ -529,6 +528,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await expect(graph.getByText('Core database')).toBeVisible();
       await expect(graph.getByText('Unrelated cache')).toHaveCount(0);
 
+      await page.getByRole('button', { name: 'Symulacje' }).click();
       await page.getByRole('button', { name: 'Symulacja ataków' }).click();
       await page.getByRole('button', { name: 'Uruchom symulację ataku' }).click();
       const gateway = graph.locator('.react-flow__node[data-id="gateway"]');
@@ -542,7 +542,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
 
   for (const { label, scopeType, connector, resource, properties, document } of discoveryImports) {
     test(`previews, applies and saves a ${label} inventory import`, async ({ page, request }) => {
-      const { project, env, twins } = await createHierarchy(request, 'PW-Discovery');
+      const { project, twins } = await createHierarchy(request, 'PW-Discovery');
       const modelUrl = `/api/v1/twins/${twins[0].id}/model`;
       const scopeId = 'import-scope';
 
@@ -563,7 +563,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
           },
         });
         await expect(seed).toBeOK();
-        await selectContext(page, project.id, env.id, twins[0].id);
+        await selectContext(page, project.id, twins[0].id);
         await page.getByRole('button', { name: /^Inwentarz$/ }).click();
         await page.locator('#inventory-scope').selectOption(scopeId);
         await page.getByRole('button', { name: 'Importuj zasoby', exact: true }).click();
@@ -612,7 +612,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    const { project, env, twins } = await createHierarchy(request, 'PW-Conflict');
+    const { project, twins } = await createHierarchy(request, 'PW-Conflict');
     const twinId = twins[0].id;
 
     try {
@@ -634,7 +634,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
         },
       });
 
-      await selectContext(page, project.id, env.id, twinId);
+      await selectContext(page, project.id, twinId);
       await expect(page.locator('.studio-node')).toHaveCount(1);
 
       // Concurrent external update bumps server revision to 2 behind the UI's back
@@ -658,6 +658,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       expect(bump.status()).toBe(200);
 
       // Make a local edit in UI and attempt to save against stale revision 1
+      await page.getByTestId('workspace-tool-catalog').click();
       const searchBox = page.locator('.dock-left input[placeholder*="Szukaj"]');
       await searchBox.fill('redis');
       await page.locator('.catalog-item:not(.module-item-btn)').first().click();

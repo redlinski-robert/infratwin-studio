@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Background,
   BackgroundVariant,
@@ -29,6 +30,7 @@ import {
   Redo2,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Undo2,
   Unlock,
@@ -62,7 +64,7 @@ import {
   useWorkspaceStore,
   workspaceStore,
 } from '../state/workspaceStore';
-import { computeBuiltinLayerCounts } from '../utils/builtinLayers';
+import { computeLayerCounts } from '../utils/builtinLayers';
 import { computeNeighborhoodHighlight, resolveCrossLayerEdges } from '../utils/crossLayerEdges';
 import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
 import {
@@ -82,6 +84,7 @@ import {
   computeLocalParentRollups,
   computeLocalVirtualMainEdges,
   getMainGraphComponents,
+  getMainGraphRepresentativeId,
 } from '../utils/hierarchy';
 import {
   AUTO_LAYOUT_MODES,
@@ -97,10 +100,13 @@ import {
 } from '../utils/ports';
 import { resolveGraphVisibility } from '../utils/visibilityEngine';
 import { mapOverlayEvaluationForPalette } from '../utils/themeTokens';
+import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
 import { GraphContextMenu, type GraphContextMenuState } from './GraphContextMenu';
+import { GraphDetailSelect, useGraphDetail } from './GraphDetailSelect';
+import { useI18n } from '../i18n';
 import { HostGroupNode } from './HostGroupNode';
 import { InfraNode, type InfraNodeData } from './InfraNode';
-import { LayerPanel } from './LayerPanel';
+import { LayerPanel, type LayerPanelProps } from './LayerPanel';
 import { OverlayPanel } from './OverlayPanel';
 import { StudioEdge, type StudioEdgeData } from './StudioEdge';
 
@@ -114,6 +120,7 @@ const EDGE_TYPES = {
 };
 
 const EMPTY_STRING_SET = new Set<string>();
+const GRAPH_FIT_OPTIONS = { maxZoom: GRAPH_FIT_MAX_ZOOM };
 
 interface GraphCanvasProps {
   tid: string;
@@ -129,6 +136,11 @@ interface GraphCanvasProps {
   activeSnapshotId?: string | null;
   dirty: boolean;
   busy: boolean;
+  dockHost?: HTMLElement | null;
+  graphFocus?: boolean;
+  onExitGraphFocus?: () => void;
+  layerManagement?: Pick<LayerPanelProps, 'customLayers' | 'canCreateCustomLayer' | 'canEditCustomLayer' | 'onSaveCustomLayer' | 'onSetCustomLayerMembership' | 'onInspectLayer' | 'customLayerRefreshError' | 'reloadCustomLayers'>;
+  onInspectOverlay?: (overlay: BuiltinOverlayDef) => void;
   graphState: string;
   liveAnalysis: AnalysisReport | null;
   activeImpact: ImpactResult | null;
@@ -208,6 +220,11 @@ export function GraphCanvas({
   activeSnapshotId,
   dirty,
   busy,
+  dockHost,
+  graphFocus = false,
+  onExitGraphFocus,
+  layerManagement,
+  onInspectOverlay,
   graphState,
   liveAnalysis,
   activeImpact,
@@ -266,7 +283,12 @@ export function GraphCanvas({
   onRevealInExplorer,
 }: GraphCanvasProps) {
   const flow = useReactFlow();
+  const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
+  const graphDetail = useGraphDetail(viewState.semanticZoomMode, !!tid);
+  const docked = dockHost !== undefined;
+  const [legendExpanded, setLegendExpanded] = useState(false);
+  useEffect(() => setLegendExpanded(false), [viewState.activeOverlayKey]);
   const domainSignature = useWorkspaceStore((s) => s.domain.domainSignature);
   const [showVirtualEdges, setShowVirtualEdges] = useState(true);
   const [activeVirtualEdge, setActiveVirtualEdge] = useState<VirtualMainEdge | null>(null);
@@ -443,13 +465,29 @@ export function GraphCanvas({
     return { root: activeImpact.component_id, affected, deps };
   }, [activeImpact]);
 
-  const cveCountByNode = useMemo(() => {
-    const map = new Map<string, number>();
+  const { cveCountByNode, misconfigurationCountByNode, criticalSecurityNodeIds } = useMemo(() => {
+    const cveCountByNode = new Map<string, number>();
+    const misconfigurationCountByNode = new Map<string, number>();
+    const criticalSecurityNodeIds = new Set<string>();
+    const markCritical = (nodeId: string) => {
+      criticalSecurityNodeIds.add(getMainGraphRepresentativeId(nodeId, allComponentsById, typeMap));
+    };
     for (const c of vulnMatch?.components ?? []) {
-      if (c.vulnerability_count > 0) map.set(c.component_id, c.vulnerability_count);
+      if (c.vulnerability_count > 0) cveCountByNode.set(c.component_id, c.vulnerability_count);
+      if ((c.max_cvss ?? 0) >= 9 || c.vulnerabilities?.some((v) => v.severity === 'CRITICAL')) {
+        markCritical(c.component_id);
+      }
     }
-    return map;
-  }, [vulnMatch]);
+    for (const issue of vulnMatch?.misconfigurations ?? []) {
+      const { component_id: id, severity } = issue;
+      misconfigurationCountByNode.set(id, (misconfigurationCountByNode.get(id) ?? 0) + 1);
+      if (severity === 'CRITICAL') markCritical(id);
+    }
+    for (const rollup of Object.values(vulnMatch?.parent_rollups ?? {})) {
+      if (rollup.propagated_cve_max_severity === 'CRITICAL') markCritical(rollup.component_id);
+    }
+    return { cveCountByNode, misconfigurationCountByNode, criticalSecurityNodeIds };
+  }, [allComponentsById, typeMap, vulnMatch]);
 
   const mainComponents = useMemo(
     () => getMainGraphComponents(domainModel, typeMap),
@@ -477,8 +515,8 @@ export function GraphCanvas({
 
   // VIEW-MS-B: Deterministic built-in layer counts, visibility, opacity, locks, cross-layer edges & neighborhood
   const layerCounts = useMemo(
-    () => computeBuiltinLayerCounts(mainComponents, typeMap, viewState.builtinLayersRegistry),
-    [mainComponents, typeMap, viewState.builtinLayersRegistry]
+    () => computeLayerCounts(mainComponents, typeMap, viewState.builtinLayersRegistry, viewState.customMembershipsByUid),
+    [mainComponents, typeMap, viewState.builtinLayersRegistry, viewState.customMembershipsByUid],
   );
 
   // VIEW-MS-C2 (INFRA-169): Active multidimensional SimulationVisualizationOutput & freshness check
@@ -966,6 +1004,9 @@ export function GraphCanvas({
         hasWarning: warningNodeIds.has(n.id),
         cveCount: cveCountByNode.get(n.id),
         propagatedCveCount: rollup?.propagatedCveCount,
+        securityFindingCount: (cveCountByNode.get(n.id) ?? 0) + (rollup?.propagatedCveCount ?? 0) +
+          (misconfigurationCountByNode.get(n.id) ?? 0) + (rollup?.propagatedMisconfigCount ?? 0),
+        criticalSecurity: criticalSecurityNodeIds.has(n.id),
         propagatedWarningCount: rollup?.propagatedWarningCount,
         stackCount: rstack ? rstack.filter((s) => s.enabled !== false).length : undefined,
         logicalCount: lbp ? lbp.nodes.length : undefined,
@@ -1001,6 +1042,8 @@ export function GraphCanvas({
     parentRollups,
     warningNodeIds,
     cveCountByNode,
+    misconfigurationCountByNode,
+    criticalSecurityNodeIds,
     impactLookup,
     onOpenBlueprint,
     handleToggleHiddenDepsForNode,
@@ -1058,6 +1101,7 @@ export function GraphCanvas({
         type: nodeType,
         position: pos,
         data,
+        ariaLabel: n.name,
         draggable: nodeDraggable,
         selected: isSelected,
         initialWidth: width,
@@ -1507,8 +1551,12 @@ export function GraphCanvas({
   };
 
   return (
-    <section className="canvas-pane">
+    <section className="canvas-pane" data-docked={docked}>
       <div className="canvas-toolbar">
+        {tid && !graphFocus && (
+        <details className="canvas-tool-menu" open={docked ? undefined : true}>
+          <summary className="btn-xs"><SlidersHorizontal size={13} /> {t('docks.graphTools')} <ChevronDown size={11} /></summary>
+          <div className="canvas-tool-options">
         <label
           className={`rel-picker${!tid ? ' is-disabled' : ''}`}
           title={!tid ? 'Otwórz lub utwórz model, aby wybierać typ nowych relacji' : 'Typ tworzonych połączeń między komponentami'}
@@ -1690,7 +1738,48 @@ export function GraphCanvas({
           </div>
         )}
 
-        <PresetSwitcher
+          <button
+            className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
+            disabled={!tid || busy}
+            onClick={onToggleGroupByHost}
+            title="Przełącz zagnieżdżanie wizualne komponentów wewnątrz hostów (HOSTED_ON)"
+          >
+            <Layers size={12} /> {groupByHost ? 'Grupy hostów: WŁ' : 'Grupy hostów'}
+          </button>
+          <button
+            className={`btn-xs${hideHostEdges ? ' btn-active' : ''}`}
+            disabled={!tid || groupByHost}
+            onClick={onToggleHideHostEdges}
+            title="Ukryj/pokaż linie HOSTED_ON dla większej czytelności"
+          >
+            {hideHostEdges || groupByHost ? <EyeOff size={12} /> : <Eye size={12} />}{' '}
+            {groupByHost ? 'HOSTED_ON = grupy' : hideHostEdges ? 'HOSTED_ON ukryte' : 'Pokaż HOSTED_ON'}
+          </button>
+          {virtualMainEdges.length > 0 && (
+            <button
+              className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
+              onClick={() => {
+                setShowVirtualEdges((v) => !v);
+                setActiveVirtualEdge(null);
+              }}
+              title="Pokaż lub ukryj zagregowane połączenia wynikające z relacji zasobów wewnętrznych (Cross-Blueprint)"
+            >
+              <Link2 size={12} /> Powiązania wew. ({virtualMainEdges.length})
+            </button>
+          )}
+          <button
+            className="btn-xs"
+            disabled={busy || dirty}
+            onClick={onCheckGraph}
+            title="Sprawdź, czy graf zależności odpowiada zapisanej rewizji modelu"
+          >
+            <RefreshCw size={11} /> Sprawdź aktualność grafu
+          </button>
+          </div>
+        </details>
+        )}
+
+        {!graphFocus && <PresetSwitcher
           projectId={projectId ?? ''}
           disabled={!tid}
           onApplyPreset={(preset) => {
@@ -1702,9 +1791,9 @@ export function GraphCanvas({
             }
           }}
           onCloneBuiltinPreset={onCloneBuiltinPreset}
-        />
+        />}
 
-        {projectId &&
+        {!graphFocus && projectId &&
           onSelectSavedView &&
           onCreateSavedView &&
           onUpdateActiveSavedView &&
@@ -1736,7 +1825,7 @@ export function GraphCanvas({
             />
           )}
 
-        <button
+        {!docked && <button
           type="button"
           className={`btn-xs${viewState.layerPanelOpen || activeLayerBadgeCount > 0 ? ' btn-active' : ''}`}
           disabled={!tid}
@@ -1746,9 +1835,9 @@ export function GraphCanvas({
           data-testid="toggle-layer-panel-btn"
         >
           <Layers size={12} /> Warstwy{activeLayerBadgeCount > 0 ? ` (${activeLayerBadgeCount})` : ''}
-        </button>
+        </button>}
 
-        <button
+        {!docked && <button
           type="button"
           className={`btn-xs${viewState.overlayPanelOpen || activeOverlayEval ? ' btn-active' : ''}`}
           disabled={!tid}
@@ -1758,49 +1847,9 @@ export function GraphCanvas({
           data-testid="toggle-overlay-panel-btn"
         >
           <Sparkles size={12} /> Nakladki{activeOverlayEval ? `: ${activeOverlayEval.overlay.name_pl}` : ''}
-        </button>
+        </button>}
 
-        <button
-          className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
-          disabled={!tid || busy}
-          onClick={onToggleGroupByHost}
-          title="Przełącz zagnieżdżanie wizualne komponentów wewnątrz hostów (HOSTED_ON)"
-        >
-          <Layers size={12} /> {groupByHost ? 'Grupy hostów: WŁ' : 'Grupy hostów'}
-        </button>
-
-        <button
-          className={`btn-xs${hideHostEdges ? ' btn-active' : ''}`}
-          disabled={!tid || groupByHost}
-          onClick={onToggleHideHostEdges}
-          title="Ukryj/pokaż linie HOSTED_ON dla większej czytelności"
-        >
-          {hideHostEdges || groupByHost ? <EyeOff size={12} /> : <Eye size={12} />}{' '}
-          {groupByHost ? 'HOSTED_ON = grupy' : hideHostEdges ? 'HOSTED_ON ukryte' : 'Pokaż HOSTED_ON'}
-        </button>
-
-        <button
-          className={`btn-xs${viewState.showMiniMap ? ' btn-active' : ''}`}
-          disabled={!tid}
-          onClick={() => workspaceStore.setShowMiniMap(!viewState.showMiniMap)}
-          title="Włącz lub wyłącz minimapę podglądu grafu"
-        >
-          <MapIcon size={12} /> {viewState.showMiniMap ? 'Minimapa: WŁ' : 'Minimapa: WYŁ'}
-        </button>
-
-        {virtualMainEdges.length > 0 && (
-          <button
-            className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
-            disabled={!tid}
-            onClick={() => {
-              setShowVirtualEdges((v) => !v);
-              setActiveVirtualEdge(null);
-            }}
-            title="Pokaż lub ukryj zagregowane połączenia wynikające z relacji zasobów wewnętrznych (Cross-Blueprint)"
-          >
-            <Link2 size={12} /> Powiązania wew. ({virtualMainEdges.length})
-          </button>
-        )}
+        {tid && <GraphDetailSelect mode={viewState.semanticZoomMode} onChange={(mode) => workspaceStore.setSemanticZoomMode(mode)} />}
 
         {activeImpact && (
           <div className="impact-legend-pill">
@@ -1814,13 +1863,7 @@ export function GraphCanvas({
           </div>
         )}
 
-        <span className="canvas-hint">
-          {canvasLocked
-            ? 'Płótno zablokowane - odblokuj kłódką, aby przesuwać lub łączyć węzły'
-            : groupByHost
-            ? 'Tryb zagnieżdżania hostów (wyłącz, aby swobodnie przeciągać węzły)'
-            : 'Przeciągnij komponent z katalogu i połącz uchwyty węzłów'}
-        </span>
+        {canvasLocked && <span className="canvas-hint"><Lock size={12} /> {t('docks.canvasLocked')}</span>}
       </div>
 
       {!tid ? (
@@ -1907,7 +1950,8 @@ export function GraphCanvas({
         </div>
       ) : (
         <div
-          className={`flow-container${canvasLocked ? ' is-canvas-locked' : ''}`}
+          className={`flow-container studio-canvas${canvasLocked ? ' is-canvas-locked' : ''}`}
+          data-graph-detail={graphDetail}
           onDragOver={(e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = canvasLocked ? 'none' : 'copy';
@@ -2069,6 +2113,7 @@ export function GraphCanvas({
             onlyRenderVisibleElements={flowNodes.length > 80}
             deleteKeyCode={null}
             fitView
+            fitViewOptions={GRAPH_FIT_OPTIONS}
             minZoom={0.2}
             maxZoom={2}
           >
@@ -2079,6 +2124,7 @@ export function GraphCanvas({
               color="var(--canvas-dot)"
             />
             <Controls
+              fitViewOptions={GRAPH_FIT_OPTIONS}
               onInteractiveChange={(interactive) => {
                 setCanvasLocked(!interactive);
                 setLiveA11yAnnouncement(
@@ -2138,9 +2184,12 @@ export function GraphCanvas({
             }}
             onOpenBlueprint={(nid) => onOpenBlueprint(nid, 'logical')}
             onRevealInExplorer={(nid) => {
-              onSelect({ kind: 'node', id: nid });
-              workspaceStore.setLeftSidebarMode('explorer');
-              onRevealInExplorer?.(nid);
+              onExitGraphFocus?.();
+              if (onRevealInExplorer) onRevealInExplorer(nid);
+              else {
+                onSelect({ kind: 'node', id: nid });
+                workspaceStore.setLeftSidebarMode('explorer');
+              }
             }}
             onHideNodesTemporarily={(nids) => {
               workspaceStore.pushViewHistory('Ukrycie w widoku');
@@ -2154,6 +2203,7 @@ export function GraphCanvas({
               else workspaceStore.togglePinComponent(nid);
             }}
             onExplainVisibility={(nid) => {
+              onExitGraphFocus?.();
               onSelect({ kind: 'node', id: nid });
               workspaceStore.setLayerPanelOpen(true);
             }}
@@ -2167,7 +2217,7 @@ export function GraphCanvas({
             }}
             onUndoView={onUndoView}
             onFitView={() => {
-              void flow.fitView({ padding: 0.16 });
+              void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
             }}
             onOpenSavedViews={() => {
               workspaceStore.setUiMode('advanced');
@@ -2307,8 +2357,10 @@ export function GraphCanvas({
 
           <SimulationTimelineBar timelineIndex={timelineIndex} />
 
-          {viewState.layerPanelOpen && (
+          {viewState.layerPanelOpen && renderViewDock(
             <LayerPanel
+              key={projectId ?? ''}
+              {...layerManagement}
               projectId={projectId}
               layerCounts={layerCounts}
               rtypes={rtypes}
@@ -2320,10 +2372,10 @@ export function GraphCanvas({
               }
               onCloneBuiltinLayer={onCloneBuiltinLayer}
               onClose={() => workspaceStore.setLayerPanelOpen(false)}
-            />
+            />, dockHost
           )}
 
-          {viewState.overlayPanelOpen && (
+          {viewState.overlayPanelOpen && renderViewDock(
             <OverlayPanel
               projectId={projectId ?? ''}
               activeOverlayEval={activeOverlayEval}
@@ -2335,30 +2387,35 @@ export function GraphCanvas({
               onPinFailureBaseline={simCacheKey ? () => workspaceStore.pinFailureBaseline(simCacheKey) : undefined}
               onCloneBuiltinOverlay={onCloneBuiltinOverlay}
               onTriggerQuickAction={onOverlayQuickAction}
+              onInspectOverlay={onInspectOverlay}
               onClose={() => workspaceStore.setOverlayPanelOpen(false)}
-            />
+            />, dockHost
           )}
 
-          {activeOverlayEval && !viewState.overlayPanelOpen && (
+          {activeOverlayEval && (!viewState.overlayPanelOpen || graphFocus) && (
             <div className="canvas-overlay-legend-bar" data-testid="canvas-overlay-legend-bar">
               <div className="canvas-overlay-legend-head">
                 <span className="overlay-dot" style={{ background: activeOverlayEval.overlay.color }} />
-                <strong>{activeOverlayEval.overlay.name_pl}</strong>
+                <strong>{locale === 'pl' ? activeOverlayEval.overlay.name_pl : activeOverlayEval.overlay.name}</strong>
+                <button type="button" className="btn-xs" aria-expanded={legendExpanded} onClick={() => setLegendExpanded((open) => !open)}>
+                  {t('docks.legend')} <ChevronDown size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => workspaceStore.setActiveOverlayKey(null)}
+                  aria-label={t('docks.disableOverlay')}
+                  title={t('docks.disableOverlay')}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+              {legendExpanded && <div className="canvas-overlay-legend-tags">
                 {activeOverlayEval.summaryMetrics.slice(0, 3).map((m) => (
                   <span key={m.label} className={`overlay-metric-chip tone-${m.tone ?? 'muted'}`}>
                     {m.label}: <strong>{m.value}</strong>
                   </span>
                 ))}
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => workspaceStore.setActiveOverlayKey(null)}
-                  title="Wylacz nakladke"
-                >
-                  <X size={12} />
-                </button>
-              </div>
-              <div className="canvas-overlay-legend-tags">
                 {activeOverlayEval.overlay.legend.map((item) => (
                   <span key={item.key} className="overlay-legend-mini">
                     <span className="overlay-legend-tag" style={{ borderColor: item.color, color: item.color }}>
@@ -2367,7 +2424,7 @@ export function GraphCanvas({
                     {item.label}
                   </span>
                 ))}
-              </div>
+              </div>}
             </div>
           )}
 
@@ -2441,6 +2498,7 @@ export function GraphCanvas({
           <button
             type="button"
             className="minimap-corner-toggle"
+            aria-pressed={viewState.showMiniMap}
             onClick={() => workspaceStore.setShowMiniMap(!viewState.showMiniMap)}
             title={viewState.showMiniMap ? 'Ukryj minimapę' : 'Pokaż minimapę'}
           >
@@ -2467,16 +2525,13 @@ export function GraphCanvas({
         </span>
         <div className="status-right">
           <span className="sync-status">{graphState || 'Brak aktywnego modelu'}</span>
-          <button
-            className="btn-xs"
-            disabled={!tid || busy || dirty}
-            onClick={onCheckGraph}
-            title="Sprawdź, czy graf zależności odpowiada zapisanej rewizji modelu"
-          >
-            <RefreshCw size={11} /> Sprawdź aktualność grafu
-          </button>
         </div>
       </div>
     </section>
   );
+}
+
+function renderViewDock(panel: React.ReactElement, host: HTMLElement | null | undefined) {
+  if (host === undefined) return panel;
+  return host ? createPortal(panel, host) : null;
 }

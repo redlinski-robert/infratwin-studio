@@ -7,6 +7,7 @@ import type {
   BuiltinLayersRegistryResponse,
   ComponentNode,
   ComponentTypeDef,
+  CustomLayerMembershipInput,
 } from '../types/infratwin';
 
 export const DEFAULT_FALLBACK_LAYER = 'applications_services';
@@ -509,6 +510,24 @@ export function computeBuiltinLayerCounts(
     const assigned = resolveComponentBuiltinLayers(comp.type_key, t?.category, comp.properties, registry);
     for (const item of assigned) {
       counts.set(item.layer_key, (counts.get(item.layer_key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+export function computeLayerCounts(
+  components: ComponentNode[],
+  typeMap: Map<string, ComponentTypeDef>,
+  registry: BuiltinLayersRegistryResponse | null,
+  customMemberships: Record<string, CustomLayerMembershipInput[]>,
+): Map<string, number> {
+  const counts = computeBuiltinLayerCounts(components, typeMap, registry);
+  for (const component of components) {
+    if (!component.component_uid) continue;
+    for (const membership of customMemberships[component.component_uid] ?? []) {
+      if (membership.mode === 'include') {
+        counts.set(membership.layer_id, (counts.get(membership.layer_id) ?? 0) + 1);
+      }
     }
   }
   return counts;

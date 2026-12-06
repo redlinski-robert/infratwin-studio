@@ -2,7 +2,7 @@
  * INFRA-17 (UI-01): Top Workspace Context Bar - Scope, Navigation History Breadcrumbs,
  * Contextual Dependencies Counter, Quick Graph Search (Ctrl+K), and Fit View.
  */
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -24,6 +24,7 @@ export interface WorkspaceContextBarProps {
   onFitView: () => void;
   onNavigateBack: () => void;
   onResetScope: () => void;
+  trailing?: ReactNode;
 }
 
 export function WorkspaceContextBar({
@@ -33,6 +34,7 @@ export function WorkspaceContextBar({
   onFitView,
   onNavigateBack,
   onResetScope,
+  trailing,
 }: WorkspaceContextBarProps) {
   const { locale, t } = useI18n();
   const focusScope = useWorkspaceStore((s) => s.view.focusScope);
@@ -257,6 +259,7 @@ export function WorkspaceContextBar({
         >
           <Maximize2 size={12} /> {t('context.fitView')}
         </button>
+        {trailing}
       </div>
     </div>
   );

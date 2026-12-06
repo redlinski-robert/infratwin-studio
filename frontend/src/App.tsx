@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useReactFlow, type Connection } from '@xyflow/react';
-import { X } from 'lucide-react';
+import { Box, Layers, Maximize, Minimize, PanelRight, RotateCcw, Rows3, Sparkles, X } from 'lucide-react';
 import { api } from './api/client';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AppModalsHost } from './components/AppModalsHost';
@@ -17,6 +17,7 @@ import { ProjectExplorer } from './components/ProjectExplorer';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { WorkspaceContextBar } from './components/WorkspaceContextBar';
 import { WorkspaceTabBar } from './components/WorkspaceTabBar';
+import { WorkspaceResizeHandle } from './components/WorkspaceResizeHandle';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { getDeleteSelectionLockError, useModelEditLock } from './hooks/useModelEditLock';
 import { useProjectTwinLifecycle } from './hooks/useProjectTwinLifecycle';
@@ -26,11 +27,13 @@ import { useI18n } from './i18n';
 import {
   buildSimulationCacheKey,
   computeDomainSignature,
+  useWorkspaceStore,
   workspaceStore,
 } from './state/workspaceStore';
 import type {
   AnalysisReport,
   BlueprintEditorTab,
+  BuiltinOverlayDef,
   ComponentNode,
   ComponentTypeDef,
   EventExplorerPreset,
@@ -49,8 +52,9 @@ import type {
   WorkspaceTab,
 } from './types/infratwin';
 import { downloadTextFile } from './utils/format';
+import { BUILTIN_LAYERS_FALLBACK, computeLayerCounts } from './utils/builtinLayers';
 import { describeGraphStatus } from './utils/graphStatus';
-import { getBlueprintOwnerId, getDescendants } from './utils/hierarchy';
+import { getBlueprintOwnerId, getDescendants, getMainGraphComponents } from './utils/hierarchy';
 import { autoLayoutModel } from './utils/layout';
 import {
   BUILTIN_MODULES,
@@ -61,6 +65,8 @@ import {
   type InfraModuleDef,
 } from './utils/modules';
 import { generateUuid } from './utils/uuid';
+import { GRAPH_FIT_MAX_ZOOM } from './utils/semanticZoom';
+import './styles/workspaceDocks.css';
 
 const emptyModel = (): InfraModel => ({
   schema_version: '0.1',
@@ -89,6 +95,13 @@ export function App() {
   const [notice, setNotice] = useState('');
 
   const [selection, setSelection] = useState<Selection>(null);
+  const [graphFocus, setGraphFocus] = useState(false);
+  const [inspectorRequested, setInspectorRequested] = useState(false);
+  const [dismissedInspectorSelection, setDismissedInspectorSelection] = useState<string | null>(null);
+  const [viewInspector, setViewInspector] = useState<
+    { kind: 'layer'; key: string } | { kind: 'overlay'; overlay: BuiltinOverlayDef } | null
+  >(null);
+  const [viewDockHost, setViewDockHost] = useState<HTMLDivElement | null>(null);
   const [relKind, setRelKind] = useState('REQUIRES');
   const [groupByHost, setGroupByHost] = useState(false);
   const [hideHostEdges, setHideHostEdges] = useState(false);
@@ -130,7 +143,32 @@ export function App() {
   const [observationVersion, setObservationVersion] = useState(0);
   const [customModules, setCustomModules] = useState<InfraModuleDef[]>(() => loadCustomModules());
 
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const leftSidebarMode = useWorkspaceStore((s) => s.view.leftSidebarMode);
+  const layerPanelOpen = useWorkspaceStore((s) => s.view.layerPanelOpen);
+  const overlayPanelOpen = useWorkspaceStore((s) => s.view.overlayPanelOpen);
+  const inspectorPinned = useWorkspaceStore((s) => s.view.inspectorPinned);
+  const dockSizes = useWorkspaceStore((s) => s.view.dockSizes);
+  const builtinLayersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
+  const customMembershipsByUid = useWorkspaceStore((s) => s.view.customMembershipsByUid);
+  const overlayActive = useWorkspaceStore((s) => s.view.activeOverlayKey !== null);
+  const selectionKey = selection ? `${selection.kind}:${selection.id}` : null;
+  const leftDockOpen = !graphFocus && Boolean(leftSidebarMode || (tid && (layerPanelOpen || overlayPanelOpen)));
+  const inspectorOpen = !graphFocus && (inspectorPinned || inspectorRequested || Boolean(selectionKey && selectionKey !== dismissedInspectorSelection));
+
+  useEffect(() => {
+    setDismissedInspectorSelection(null);
+    if (selectionKey) setViewInspector(null);
+  }, [selectionKey]);
+
+  useEffect(() => setViewInspector(null), [pid, tid]);
+
+  const closeInspector = () => {
+    setInspectorRequested(false);
+    setDismissedInspectorSelection(selectionKey);
+    setViewInspector(null);
+    if (inspectorPinned) workspaceStore.setInspectorPinned(false);
+  };
   const flow = useReactFlow();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const contextSearchInputRef = useRef<HTMLInputElement>(null);
@@ -269,6 +307,7 @@ export function App() {
 
   const focusComponentInEditor = useCallback(
     (componentId: string, fieldKey?: string, profile?: string) => {
+      setGraphFocus(false);
       setActiveTab('editor');
       setSelection({ kind: 'node', id: componentId });
       if (fieldKey || profile) {
@@ -316,6 +355,37 @@ export function App() {
     fail,
     run,
   });
+
+  const inspectedLayerInfo = useMemo(() => {
+    if (viewInspector?.kind !== 'layer') return null;
+    const key = viewInspector.key;
+    const custom = viewCtrl.customLayers.find((layer) => layer.id === key || layer.key === key);
+    const builtin = custom
+      ? undefined
+      : (builtinLayersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK).find((layer) => layer.key === key);
+    if (!custom && !builtin) return null;
+    const typeMap = new Map(types.map((type) => [`${type.key}@${type.version}`, type]));
+    const mainComponents = getMainGraphComponents(model, typeMap);
+    const counts = computeLayerCounts(mainComponents, typeMap, builtinLayersRegistry, customMembershipsByUid);
+    if (custom) {
+      return {
+        name: custom.name,
+        description: custom.description,
+        count: counts.get(custom.id) ?? 0,
+      };
+    }
+    return {
+      name: locale === 'pl' ? builtin!.name_pl : builtin!.name,
+      description: builtin!.description,
+      count: counts.get(builtin!.key) ?? 0,
+    };
+  }, [viewInspector, viewCtrl.customLayers, builtinLayersRegistry, types, model, customMembershipsByUid, locale]);
+
+  useEffect(() => {
+    if (viewInspector?.kind === 'layer' && !inspectedLayerInfo) {
+      setViewInspector(null);
+    }
+  }, [viewInspector, inspectedLayerInfo]);
 
   const { getComponentEditLock, selectedNodeEditLock } = useModelEditLock({
     latestModelRef,
@@ -443,6 +513,10 @@ export function App() {
       const cur = workspaceStore.getState().view.uiMode;
       workspaceStore.setUiMode(cur === 'basic' ? 'advanced' : 'basic');
     },
+    onToggleGraphFocus: activeTab === 'editor' && !dialog && !settingsOpen && !blueprintModal &&
+      !analysisOpen && !diffOpen && !templatesOpen && !graphExplorerOpen && !iacOpen && !accessModalOpen
+      ? () => setGraphFocus((value) => !value)
+      : undefined,
   });
 
   const handleAddModule = (mod: InfraModuleDef) => {
@@ -680,6 +754,22 @@ export function App() {
         busy={busy}
         dirty={dirty}
         revision={revision}
+        showRevision={activeTab !== 'editor'}
+        projectNavigation={(
+          <HierarchyBar
+            compact
+            projects={projects}
+            twins={twins}
+            pid={pid}
+            tid={tid}
+            busy={busy}
+            onSelectProject={lifecycle.handleSelectProject}
+            onSelectTwin={lifecycle.handleSelectTwin}
+            onCreate={lifecycle.handleCreateEntity}
+            onRename={lifecycle.handleRenameEntity}
+            onDelete={lifecycle.handleDeleteEntity}
+          />
+        )}
         aiOpen={aiOpen}
         onSave={() => void lifecycle.saveCurrentModel()}
         onToggleAi={() => setAiOpen((v) => !v)}
@@ -718,19 +808,6 @@ export function App() {
         }}
       />
 
-      <HierarchyBar
-        projects={projects}
-        twins={twins}
-        pid={pid}
-        tid={tid}
-        busy={busy}
-        onSelectProject={lifecycle.handleSelectProject}
-        onSelectTwin={lifecycle.handleSelectTwin}
-        onCreate={lifecycle.handleCreateEntity}
-        onRename={lifecycle.handleRenameEntity}
-        onDelete={lifecycle.handleDeleteEntity}
-      />
-
       <WorkspaceTabBar
         activeTab={activeTab}
         activeWorkspaceDef={navCtrl.activeWorkspaceDef}
@@ -760,14 +837,35 @@ export function App() {
       )}
 
       {activeTab === 'editor' && (
-        <div id="studio-main-workspace" className="studio-editor-shell">
+        <div
+          id="studio-main-workspace"
+          className={`studio-editor-shell studio-docked-editor${graphFocus ? ' is-graph-focused' : ''}`}
+          style={{ '--workspace-left-size': `${dockSizes.left}px`, '--workspace-right-size': `${dockSizes.right}px`, '--workspace-bottom-size': `${dockSizes.bottom}px` } as CSSProperties}
+        >
           <WorkspaceContextBar
             model={model}
             searchInputRef={contextSearchInputRef}
-            onSelectSearchResult={(nid) => navCtrl.handleFocusNodeScope(nid, 'component')}
+            onSelectSearchResult={(nid) => {
+              setGraphFocus(false);
+              navCtrl.handleFocusNodeScope(nid, 'component');
+            }}
+            trailing={(
+              <button
+                type="button"
+                className="btn-xs workspace-focus-toggle"
+                data-testid="workspace-focus-toggle"
+                aria-pressed={graphFocus}
+                aria-keyshortcuts="Alt+Shift+F"
+                title={`${t(graphFocus ? 'docks.exitFocus' : 'docks.focus')} (Alt+Shift+F)`}
+                onClick={() => setGraphFocus((value) => !value)}
+              >
+                {graphFocus ? <Minimize size={13} /> : <Maximize size={13} />}
+                {t(graphFocus ? 'docks.exitFocus' : 'docks.focus')}
+              </button>
+            )}
             onFitView={() => {
               try {
-                void flow.fitView({ padding: 0.16 });
+                void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
               } catch {
                 // ignore
               }
@@ -775,31 +873,58 @@ export function App() {
             onNavigateBack={navCtrl.handleNavigateScopeBack}
             onResetScope={navCtrl.handleResetScope}
           />
-          <main className="studio-workspace">
-            <div className="left-sidebar-shell">
-              <div className="left-sidebar-tabs" role="tablist" aria-label={t('a11y.leftSidebarAria')}>
+          <main className="studio-workspace" data-left-dock={leftDockOpen} data-right-dock={inspectorOpen}>
+            {!graphFocus && (
+              <nav className="workspace-tool-rail" aria-label={t('a11y.leftSidebarAria')}>
+                {([
+                  ['explorer', Rows3, t('context.sidebarExplorer')],
+                  ['catalog', Box, t('context.sidebarCatalog')],
+                  ['layers', Layers, t('layers.title')],
+                  ['overlays', Sparkles, t('docks.overlays')],
+                  ['inspector', PanelRight, t('docks.inspector')],
+                ] as const).map(([tool, Icon, label]) => {
+                  const pressed = tool === 'layers' ? layerPanelOpen : tool === 'overlays' ? overlayPanelOpen : tool === 'inspector' ? inspectorOpen : leftSidebarMode === tool;
+                  return (
+                    <button
+                      key={tool}
+                      type="button"
+                      className={`workspace-tool${tool === 'overlays' && overlayActive ? ' tool-overlay-active' : ''}`}
+                      data-testid={`workspace-tool-${tool}`}
+                      aria-label={tool === 'overlays' && overlayActive ? `${label} (${t('docks.active')})` : label}
+                      title={label}
+                      aria-pressed={pressed}
+                      disabled={(tool === 'layers' || tool === 'overlays') && !tid}
+                      onClick={() => {
+                        if (tool === 'layers') workspaceStore.toggleLayerPanel();
+                        else if (tool === 'overlays') workspaceStore.toggleOverlayPanel();
+                        else if (tool === 'inspector') {
+                          if (inspectorOpen) closeInspector();
+                          else setInspectorRequested(true);
+                        } else workspaceStore.setLeftSidebarMode(pressed ? null : tool);
+                      }}
+                    >
+                      <Icon size={17} />
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={navCtrl.leftSidebarMode === 'catalog'}
-                  className={`left-sidebar-tab${navCtrl.leftSidebarMode === 'catalog' ? ' is-active' : ''}`}
-                  data-testid="sidebar-tab-catalog"
-                  onClick={() => workspaceStore.setLeftSidebarMode('catalog')}
+                  className="workspace-tool workspace-layout-reset"
+                  data-testid="workspace-layout-reset"
+                  aria-label={t('docks.reset')}
+                  title={t('docks.reset')}
+                  onClick={() => {
+                    workspaceStore.resetWorkspaceDocks();
+                    closeInspector();
+                  }}
                 >
-                  {t('context.sidebarCatalog')}
+                  <RotateCcw size={15} />
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={navCtrl.leftSidebarMode === 'explorer'}
-                  className={`left-sidebar-tab${navCtrl.leftSidebarMode === 'explorer' ? ' is-active' : ''}`}
-                  data-testid="sidebar-tab-explorer"
-                  onClick={() => workspaceStore.setLeftSidebarMode('explorer')}
-                >
-                  {t('context.sidebarExplorer')}
-                </button>
-              </div>
-              {navCtrl.leftSidebarMode === 'explorer' ? (
+              </nav>
+            )}
+            {leftDockOpen && (
+              <div id="workspace-left-dock" className="left-sidebar-shell workspace-left-dock">
+              {leftSidebarMode === 'explorer' ? (
                 <ProjectExplorer
                   model={model}
                   types={types}
@@ -812,7 +937,7 @@ export function App() {
                   onShowDependents={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependents')}
                   onOpenBlueprint={(nid) => setBlueprintModal({ componentId: nid, tab: 'logical' })}
                 />
-              ) : (
+              ) : leftSidebarMode === 'catalog' ? (
                 <ComponentCatalog
                   types={types}
                   modules={allModules}
@@ -825,8 +950,10 @@ export function App() {
                   onDeleteCustomModule={handleDeleteCustomModule}
                   onRegisterCustomType={handleRegisterCustomType}
                 />
-              )}
-            </div>
+              ) : <div ref={setViewDockHost} className="workspace-view-dock" />}
+              <WorkspaceResizeHandle dock="left" size={dockSizes.left} controls="workspace-left-dock" label={t('docks.resizeLeft')} onResize={(size, save) => workspaceStore.setDockSize('left', size, save)} />
+              </div>
+            )}
 
             <GraphCanvas
               tid={tid}
@@ -841,6 +968,28 @@ export function App() {
               revision={revision}
               dirty={dirty}
               busy={busy}
+              dockHost={graphFocus ? null : viewDockHost}
+              graphFocus={graphFocus}
+              onExitGraphFocus={() => setGraphFocus(false)}
+              layerManagement={{
+                customLayers: viewCtrl.customLayers,
+                customLayerRefreshError: viewCtrl.customLayerRefreshError,
+                reloadCustomLayers: viewCtrl.reloadCustomLayers,
+                canCreateCustomLayer: viewCtrl.canCreateCustomLayer,
+                canEditCustomLayer: viewCtrl.canEditCustomLayer,
+                onSaveCustomLayer: viewCtrl.onSaveCustomLayer,
+                onSetCustomLayerMembership: viewCtrl.onSetCustomLayerMembership,
+                onInspectLayer: (key) => {
+                  setSelection(null);
+                  setViewInspector({ kind: 'layer', key });
+                  setInspectorRequested(true);
+                },
+              }}
+              onInspectOverlay={(overlay) => {
+                setSelection(null);
+                setViewInspector({ kind: 'overlay', overlay });
+                setInspectorRequested(true);
+              }}
               graphState={graphState}
               liveAnalysis={analysisResult?.domainSignature === domainSignature ? analysisResult.report : null}
               activeImpact={activeImpact}
@@ -934,6 +1083,9 @@ export function App() {
               onRevealInExplorer={navCtrl.handleRevealInExplorer}
             />
 
+            {inspectorOpen && (
+            <div id="workspace-right-dock" className="workspace-right-dock">
+              <WorkspaceResizeHandle dock="right" size={dockSizes.right} controls="workspace-right-dock" label={t('docks.resizeRight')} onResize={(size, save) => workspaceStore.setDockSize('right', size, save)} />
             <PropertiesPanel
               model={model}
               types={types}
@@ -943,6 +1095,18 @@ export function App() {
               hasTwin={!!tid}
               busy={busy}
               dirty={dirty}
+              pinned={inspectorPinned}
+              onTogglePinned={() => workspaceStore.setInspectorPinned(!inspectorPinned)}
+              onClose={closeInspector}
+              showOverview={inspectorRequested}
+              groupByHost={groupByHost}
+              context={!selection && viewInspector ? viewInspector.kind === 'layer' ? (inspectedLayerInfo ? {
+                title: inspectedLayerInfo.name,
+                content: <><p>{inspectedLayerInfo.description}</p><p>{t('docks.layerComponents')} <strong>{inspectedLayerInfo.count}</strong></p></>,
+              } : undefined) : {
+                title: locale === 'pl' ? viewInspector.overlay.name_pl : viewInspector.overlay.name,
+                content: <><p>{viewInspector.overlay.description}</p><ul>{viewInspector.overlay.legend.map((item) => <li key={item.key}>{item.label}</li>)}</ul></>,
+              } : undefined}
               activeImpact={activeImpact}
               vulnMatch={modelVulnMatch}
               focusField={focusFieldRequest}
@@ -1049,11 +1213,15 @@ export function App() {
               projectId={pid}
               onOpenEventExplorer={openEventExplorer}
             />
+            </div>
+            )}
           </main>
           <AnalysisDrawer
-            analysisReport={analysisResult?.report ?? null}
+            analysisReport={analysisResult?.domainSignature === domainSignature ? analysisResult.report : null}
             vulnMatch={modelVulnMatch}
             twinId={tid}
+            forcedCollapsed={graphFocus}
+            busy={busy}
             onFocusComponent={focusComponentInEditor}
             onRunAnalysis={handleRunAnalysis}
             onOpenEvents={() => setActiveTab('events')}
@@ -1159,7 +1327,10 @@ export function App() {
         onFocusComponentInEditor={focusComponentInEditor}
         onLoadTemplate={lifecycle.handleLoadTemplate}
         onOpenEventExplorer={openEventExplorer}
-        onAuthChanged={() => viewCtrl.resetAuthScopedViewState(reloadBootstrapData)}
+        onAuthChanged={() => {
+          navCtrl.resetAuthScopedWorkspace();
+          viewCtrl.resetAuthScopedViewState(reloadBootstrapData);
+        }}
       />
     </div>
   );

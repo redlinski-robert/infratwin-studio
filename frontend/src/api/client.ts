@@ -203,6 +203,9 @@ async function requestText(path: string, method = 'GET', body?: unknown): Promis
   return await res.text();
 }
 
+type LayerDefinitionPayload = Pick<LayerDefinitionItem, 'name' | 'description' | 'layer_kind' | 'parent_group_id' | 'rules'>;
+type LayerMembership = { id: string; layer_id: string; component_uid: string; mode: 'include' | 'exclude' };
+
 export const api = {
   // Hierarchy
   getHierarchyTree: () => request<HierarchyProjectTree[]>('/hierarchy/tree'),
@@ -677,10 +680,18 @@ export const api = {
       options
     ),
   listLayers: (projectId: string) => request<LayerDefinitionItem[]>(`/projects/${projectId}/layers`),
+  createLayer: (projectId: string, payload: LayerDefinitionPayload & Pick<LayerDefinitionItem, 'key' | 'scope'>) =>
+    request<LayerDefinitionItem>(`/projects/${projectId}/layers`, 'POST', payload),
+  updateLayer: (projectId: string, layerId: string, payload: LayerDefinitionPayload) =>
+    request<LayerDefinitionItem>(`/projects/${projectId}/layers/${layerId}`, 'PUT', payload),
   listLayerMemberships: (projectId: string, layerId: string) =>
-    request<{ id: string; layer_id: string; component_uid: string; mode: 'include' | 'exclude' }[]>(
-      `/projects/${projectId}/layers/${layerId}/memberships`
+    request<LayerMembership[]>(`/projects/${projectId}/layers/${layerId}/memberships`),
+  setLayerMembership: (projectId: string, layerId: string, componentUid: string, mode: LayerMembership['mode']) =>
+    request<LayerMembership>(
+      `/projects/${projectId}/layers/${layerId}/memberships`, 'POST', { component_uid: componentUid, mode }
     ),
+  deleteLayerMembership: (projectId: string, layerId: string, componentUid: string) =>
+    request<void>(`/projects/${projectId}/layers/${layerId}/memberships/${encodeURIComponent(componentUid)}`, 'DELETE'),
   listOverlays: (projectId: string) => request<OverlayDefinitionItem[]>(`/projects/${projectId}/overlays`),
   listViews: (projectId: string) => request<ViewDefinitionItem[]>(`/projects/${projectId}/views`),
   getViewDetail: (projectId: string, viewId: string) =>

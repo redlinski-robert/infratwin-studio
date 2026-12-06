@@ -35,30 +35,25 @@ test.describe('InfraTwin Studio P0 Smoke E2E (TEST stack)', () => {
       const twin = await tRes.json();
       twinId = twin.id;
 
-      // Open Studio UI and select Project -> Environment -> Twin
+      // The Studio selector opens the project's only variant automatically.
       await page.goto('/');
       await expect(page.locator('.brand')).toContainText('InfraTwin');
 
-      const selects = page.locator('.hierarchy-bar select');
-      await expect(selects).toHaveCount(3);
-
-      await expect(selects.nth(0).locator(`option[value="${projectId}"]`)).toBeAttached();
-      await selects.nth(0).selectOption(projectId);
-      await expect(selects.nth(1).locator(`option[value="${env.id}"]`)).toBeAttached();
-      await expect(selects.nth(1)).toBeEnabled();
-      await selects.nth(1).selectOption(env.id);
-      await expect(selects.nth(2).locator(`option[value="${twinId}"]`)).toBeAttached();
-      await expect(selects.nth(2)).toBeEnabled();
-      await selects.nth(2).selectOption(twinId);
+      const projectSelect = page.getByRole('combobox', { name: 'Projekt', exact: true });
+      const twinSelect = page.getByRole('combobox', { name: 'Wariant', exact: true });
+      await expect(projectSelect.locator(`option[value="${projectId}"]`)).toBeAttached();
+      await projectSelect.selectOption(projectId);
+      await expect(twinSelect).toHaveValue(twinId);
 
       // Add Virtual Machine and PostgreSQL from individual Component Catalog items
+      await page.getByTestId('workspace-tool-catalog').click();
       const searchBox = page.locator('.dock-left input[placeholder*="Szukaj"]');
       const singleCatalogItem = page.locator('.catalog-item:not(.module-item-btn)');
 
       await searchBox.fill('virtual_machine');
       const vmBtn = singleCatalogItem.first();
       await expect(vmBtn).toBeEnabled();
-      await vmBtn.click();
+      await vmBtn.dragTo(page.locator('.flow-container'), { targetPosition: { x: 180, y: 120 } });
 
       await searchBox.fill('postgresql');
       const pgBtn = singleCatalogItem.first();
@@ -85,12 +80,9 @@ test.describe('InfraTwin Studio P0 Smoke E2E (TEST stack)', () => {
 
       // Reload page and re-open the saved model to verify full persistence
       await page.reload();
-      await expect(selects.nth(0).locator(`option[value="${projectId}"]`)).toBeAttached();
-      await selects.nth(0).selectOption(projectId);
-      await expect(selects.nth(1).locator(`option[value="${env.id}"]`)).toBeAttached();
-      await selects.nth(1).selectOption(env.id);
-      await expect(selects.nth(2).locator(`option[value="${twinId}"]`)).toBeAttached();
-      await selects.nth(2).selectOption(twinId);
+      await expect(projectSelect.locator(`option[value="${projectId}"]`)).toBeAttached();
+      await projectSelect.selectOption(projectId);
+      await expect(twinSelect).toHaveValue(twinId);
       await expect(page.locator('.studio-node')).toHaveCount(2);
 
       expect(pageErrors).toEqual([]);

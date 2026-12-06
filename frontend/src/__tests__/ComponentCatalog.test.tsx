@@ -88,10 +88,12 @@ describe('ComponentCatalog', () => {
     fireEvent.click(screen.getByText('PostgreSQL'));
     expect(onAddComponent).toHaveBeenCalledWith(TYPES[1]);
 
-    // Clear search and click module + delete custom module
+    // Clear search, confirm modules stay collapsed by default, then expand and click/delete custom module
     fireEvent.change(screen.getByPlaceholderText('Szukaj technologii...'), {
       target: { value: '' },
     });
+    expect(screen.queryByText('Custom Web Trio')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Gotowe moduły/i }));
     fireEvent.click(screen.getByText('Custom Web Trio'));
     expect(onAddModule).toHaveBeenCalledWith(MODULES[0]);
 

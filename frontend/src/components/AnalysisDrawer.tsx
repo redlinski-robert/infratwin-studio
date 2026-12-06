@@ -16,11 +16,14 @@ import {
 import type { AnalysisReport, ModelVulnerabilityMatchResponse } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { formatCurrencyLocale, useI18n } from '../i18n';
+import { WorkspaceResizeHandle } from './WorkspaceResizeHandle';
 
 export interface AnalysisDrawerProps {
   analysisReport: AnalysisReport | null;
   vulnMatch: ModelVulnerabilityMatchResponse | null;
   twinId: string;
+  busy?: boolean;
+  forcedCollapsed?: boolean;
   onFocusComponent: (componentId: string) => void;
   onRunAnalysis: () => void;
   onOpenEvents: () => void;
@@ -32,12 +35,16 @@ export function AnalysisDrawer({
   analysisReport,
   vulnMatch,
   twinId,
+  busy = false,
+  forcedCollapsed = false,
   onFocusComponent,
   onRunAnalysis,
   onOpenEvents,
 }: AnalysisDrawerProps) {
   const { locale, t } = useI18n();
-  const isOpen = useWorkspaceStore((s) => s.view.analysisDrawerOpen);
+  const drawerOpen = useWorkspaceStore((s) => s.view.analysisDrawerOpen);
+  const height = useWorkspaceStore((s) => s.view.dockSizes.bottom);
+  const isOpen = drawerOpen && !forcedCollapsed;
   const displayCurrency = useWorkspaceStore((s) => s.view.displayCurrency);
   const latestSim = useWorkspaceStore((s) => (twinId ? s.latestSimByTwin[twinId] ?? null : null));
   const [tab, setTab] = useState<DrawerTab>('problems');
@@ -47,7 +54,9 @@ export function AnalysisDrawer({
   const misconfigs = vulnMatch?.misconfigurations ?? [];
   const cveTotal = vulnMatch?.summary.total_matched_cves ?? 0;
   const misconfigTotal = vulnMatch?.summary.misconfiguration_count ?? misconfigs.length;
-  const problemCount = issues.length + spofs.length + misconfigTotal;
+  const criticalCount = (vulnMatch?.summary.critical_cves ?? 0) +
+    [...issues, ...misconfigs].filter((issue) => /^(critical|error)$/i.test(issue.severity)).length;
+  const problemCount = issues.length + spofs.length + misconfigTotal + cveTotal;
   const hasDisplayCurrencyMismatch = displayCurrency !== 'PLN';
 
   return (
@@ -56,11 +65,15 @@ export function AnalysisDrawer({
       aria-label={t('drawer.toggleLabel')}
       data-testid="analysis-drawer"
     >
+      {isOpen && (
+        <WorkspaceResizeHandle dock="bottom" label={t('docks.resizeBottom')} controls="workspace-diagnostics-body" size={height} onResize={(size, save) => workspaceStore.setDockSize('bottom', size, save)} />
+      )}
       <div className="analysis-drawer-bar">
         <button
           type="button"
           className="drawer-collapse-btn"
           aria-expanded={isOpen}
+          disabled={forcedCollapsed}
           onClick={() => workspaceStore.setAnalysisDrawerOpen(!isOpen)}
           data-testid="analysis-drawer-toggle"
         >
@@ -68,11 +81,12 @@ export function AnalysisDrawer({
           <span>{t('drawer.toggleLabel')}</span>
         </button>
 
-        <div className="drawer-tabs" role="tablist">
+        {(!forcedCollapsed || problemCount > 0) && <div className="drawer-tabs" role="tablist" aria-label={t('drawer.toggleLabel')}>
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'problems'}
+            disabled={forcedCollapsed}
             className={tab === 'problems' ? 'is-active' : ''}
             onClick={() => {
               setTab('problems');
@@ -80,9 +94,10 @@ export function AnalysisDrawer({
             }}
           >
             <AlertTriangle size={12} /> {t('drawer.problems')}
-            {problemCount > 0 && <span className="drawer-badge">{problemCount}</span>}
+            {problemCount > 0 && <span className={`drawer-badge${criticalCount > 0 ? ' is-crit' : ''}`}>{problemCount}</span>}
+            {criticalCount > 0 && <span className="text-crit">{t('docks.critical')} {criticalCount}</span>}
           </button>
-          <button
+          {isOpen && <button
             type="button"
             role="tab"
             aria-selected={tab === 'analysis'}
@@ -93,11 +108,12 @@ export function AnalysisDrawer({
             }}
           >
             <Activity size={12} /> {t('drawer.analysis')}
-          </button>
+          </button>}
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'simulation'}
+            hidden={!isOpen}
             className={tab === 'simulation' ? 'is-active' : ''}
             onClick={() => {
               setTab('simulation');
@@ -111,6 +127,7 @@ export function AnalysisDrawer({
             type="button"
             role="tab"
             aria-selected={tab === 'events'}
+            hidden={forcedCollapsed}
             className={tab === 'events' ? 'is-active' : ''}
             onClick={() => {
               setTab('events');
@@ -119,11 +136,12 @@ export function AnalysisDrawer({
           >
             <Terminal size={12} /> {t('drawer.events')}
           </button>
-        </div>
+        </div>}
+        {busy && <span className="workspace-diagnostics-busy" role="status">{t('docks.working')}</span>}
       </div>
 
       {isOpen && (
-        <div className="analysis-drawer-body" role="tabpanel">
+        <div id="workspace-diagnostics-body" className="analysis-drawer-body" role="tabpanel">
           {tab === 'problems' && (
             <div className="drawer-list" data-testid="drawer-problems-list">
               {issues.length === 0 && spofs.length === 0 && misconfigs.length === 0 ? (

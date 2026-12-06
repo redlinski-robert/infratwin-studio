@@ -85,7 +85,9 @@ vi.mock('../components/GraphCanvas', () => ({
 
 vi.mock('../components/PropertiesPanel', () => ({ PropertiesPanel: () => <div /> }));
 vi.mock('../components/ComponentCatalog', () => ({ ComponentCatalog: () => <div /> }));
-vi.mock('../components/HeaderBar', () => ({ HeaderBar: () => <div /> }));
+vi.mock('../components/HeaderBar', () => ({
+  HeaderBar: ({ projectNavigation }: { projectNavigation?: React.ReactNode }) => <>{projectNavigation}</>,
+}));
 vi.mock('../components/HierarchyBar', () => ({
   HierarchyBar: ({
     projects,
