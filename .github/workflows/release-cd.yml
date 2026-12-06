@@ -1,0 +1,349 @@
+name: Release and Continuous Delivery
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to promote (e.g. v0.3.0 or v0.3.0-rc.1)'
+        required: true
+        type: string
+      source_sha:
+        description: 'Optional 12-char commit SHA of prebuilt GHCR candidate (defaults to current commit)'
+        required: false
+        default: ''
+        type: string
+      promote_production:
+        description: 'Also promote to production environment after staging verification'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-release-candidate:
+    name: Verify signatures, attestations and SBOM before promotion
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      backend_name: ${{ steps.meta.outputs.backend_name }}
+      frontend_name: ${{ steps.meta.outputs.frontend_name }}
+      backend_ref: ${{ steps.digests.outputs.backend_ref }}
+      frontend_ref: ${{ steps.digests.outputs.frontend_ref }}
+      backend_digest: ${{ steps.digests.outputs.backend_digest }}
+      frontend_digest: ${{ steps.digests.outputs.frontend_digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve release coordinates
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+          GIT_SHA: ${{ github.sha }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          owner_lower="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            rel_tag="$INPUT_TAG"
+          else
+            rel_tag="$REF_NAME"
+          fi
+          if ! printf '%s' "$rel_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid semver release tag: $rel_tag" >&2
+            exit 1
+          fi
+          short_sha="${INPUT_SHA:-${GIT_SHA:0:12}}"
+          short_sha="${short_sha:0:12}"
+          if ! printf '%s' "$short_sha" | grep -Eq '^[0-9a-f]{12}$'; then
+            echo "Invalid source SHA prefix: $short_sha" >&2
+            exit 1
+          fi
+          {
+            echo "release_tag=${rel_tag}"
+            echo "short_sha=${short_sha}"
+            echo "owner_lower=${owner_lower}"
+            echo "backend_name=ghcr.io/${owner_lower}/infratwin-backend"
+            echo "frontend_name=ghcr.io/${owner_lower}/infratwin-frontend"
+            if printf '%s' "$rel_tag" | grep -q '-'; then
+              echo "is_prerelease=true"
+            else
+              echo "is_prerelease=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve immutable @sha256 digests (build-once check)
+        id: digests
+        env:
+          BACKEND_NAME: ${{ steps.meta.outputs.backend_name }}
+          FRONTEND_NAME: ${{ steps.meta.outputs.frontend_name }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          resolve_digest() {
+            local img="$1"
+            docker buildx imagetools inspect "$img" | awk '/^Digest:/ {print $2; exit}'
+          }
+          be_digest="$(resolve_digest "${BACKEND_NAME}:sha-${SHORT_SHA}")"
+          fe_digest="$(resolve_digest "${FRONTEND_NAME}:sha-${SHORT_SHA}")"
+          if [ -z "$be_digest" ] || [ -z "$fe_digest" ]; then
+            echo "Pre-built candidate images for sha-${SHORT_SHA} were not found in GHCR." >&2
+            exit 1
+          fi
+          {
+            echo "backend_digest=${be_digest}"
+            echo "frontend_digest=${fe_digest}"
+            echo "backend_ref=${BACKEND_NAME}@${be_digest}"
+            echo "frontend_ref=${FRONTEND_NAME}@${fe_digest}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Verify Cosign OIDC signatures and GitHub attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          BACKEND_REF: ${{ steps.digests.outputs.backend_ref }}
+          FRONTEND_REF: ${{ steps.digests.outputs.frontend_ref }}
+        run: |
+          id_regex="^https://github.com/${REPO}/\.github/workflows/integration-and-supply-chain\.yml@refs/heads/main$"
+          for ref in "$BACKEND_REF" "$FRONTEND_REF"; do
+            cosign verify \
+              --certificate-identity-regexp "$id_regex" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "$ref"
+            gh attestation verify "oci://${ref}" --owner "$REPO_OWNER"
+          done
+
+      - name: Generate release SBOMs, run fresh Trivy SBOM CVE gate and assemble release bundle
+        env:
+          BACKEND_REF: ${{ steps.digests.outputs.backend_ref }}
+          FRONTEND_REF: ${{ steps.digests.outputs.frontend_ref }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-bundle"
+          chmod 0777 "$RUNNER_TEMP/release-bundle"
+          docker pull "$BACKEND_REF"
+          docker pull "$FRONTEND_REF"
+          for pair in "backend:$BACKEND_REF" "frontend:$FRONTEND_REF"; do
+            name="${pair%%:*}"
+            ref="${pair#*:}"
+            archive="$RUNNER_TEMP/${name}.tar"
+            sbom_file="infratwin-${name}-${RELEASE_TAG}.cdx.json"
+            docker image save --output "$archive" "$ref"
+            docker run --rm \
+              -v "$archive:/image.tar:ro" \
+              -v "$RUNNER_TEMP/release-bundle:/bundle" \
+              -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+              image --input /image.tar --format cyclonedx --output "/bundle/${sbom_file}"
+            docker run --rm \
+              -v "$RUNNER_TEMP/release-bundle:/bundle:ro" \
+              -v "$GITHUB_WORKSPACE/.github/security:/security:ro" \
+              -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+              sbom "/bundle/${sbom_file}" \
+              --config /security/trivy.yaml \
+              --ignorefile /security/trivyignore.yaml \
+              --severity CRITICAL \
+              --exit-code 1
+            rm -f "$archive"
+          done
+
+          cat > "$RUNNER_TEMP/release-bundle/compose.release.yml" <<EOF
+          # Immutable digest-pinned release override for InfraTwin Studio ${RELEASE_TAG}
+          # Usage: docker compose -f compose.yaml -f compose.release.yml up -d --no-build
+          services:
+            migrate:
+              image: ${BACKEND_REF}
+            api:
+              image: ${BACKEND_REF}
+            graph-worker:
+              image: ${BACKEND_REF}
+            frontend:
+              image: ${FRONTEND_REF}
+          EOF
+
+          cat > "$RUNNER_TEMP/release-bundle/release-digests.json" <<EOF
+          {
+            "release_tag": "${RELEASE_TAG}",
+            "backend": "${BACKEND_REF}",
+            "frontend": "${FRONTEND_REF}"
+          }
+          EOF
+
+          (
+            cd "$RUNNER_TEMP/release-bundle"
+            sha256sum ./*.cdx.json compose.release.yml release-digests.json > SHA256SUMS
+          )
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-bundle-${{ steps.meta.outputs.release_tag }}
+          path: ${{ runner.temp }}/release-bundle
+          retention-days: 90
+
+  promote-staging:
+    name: Promote verified digests to Staging
+    needs: [verify-release-candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag immutable digests for staging (no rebuild)
+        env:
+          BACKEND_NAME: ${{ needs.verify-release-candidate.outputs.backend_name }}
+          FRONTEND_NAME: ${{ needs.verify-release-candidate.outputs.frontend_name }}
+          BACKEND_REF: ${{ needs.verify-release-candidate.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.verify-release-candidate.outputs.frontend_ref }}
+          RELEASE_TAG: ${{ needs.verify-release-candidate.outputs.release_tag }}
+          IS_PRERELEASE: ${{ needs.verify-release-candidate.outputs.is_prerelease }}
+        run: |
+          docker buildx imagetools create -t "${BACKEND_NAME}:staging" "$BACKEND_REF"
+          docker buildx imagetools create -t "${FRONTEND_NAME}:staging" "$FRONTEND_REF"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            docker buildx imagetools create -t "${BACKEND_NAME}:${RELEASE_TAG}" "$BACKEND_REF"
+            docker buildx imagetools create -t "${FRONTEND_NAME}:${RELEASE_TAG}" "$FRONTEND_REF"
+          fi
+          {
+            echo "## Staging Promotion (${RELEASE_TAG})"
+            echo ""
+            echo "- Backend: \`${BACKEND_REF}\`"
+            echo "- Frontend: \`${FRONTEND_REF}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  promote-production:
+    name: Promote verified digests to Production (manual approval)
+    needs: [verify-release-candidate, promote-staging]
+    if: >-
+      (github.event_name == 'push' && needs.verify-release-candidate.outputs.is_prerelease == 'false') ||
+      (github.event_name == 'workflow_dispatch' && inputs.promote_production == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+    steps:
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Re-verify Cosign signatures and promote immutable production tags
+        env:
+          REPO: ${{ github.repository }}
+          BACKEND_NAME: ${{ needs.verify-release-candidate.outputs.backend_name }}
+          FRONTEND_NAME: ${{ needs.verify-release-candidate.outputs.frontend_name }}
+          BACKEND_REF: ${{ needs.verify-release-candidate.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.verify-release-candidate.outputs.frontend_ref }}
+          RELEASE_TAG: ${{ needs.verify-release-candidate.outputs.release_tag }}
+        run: |
+          id_regex="^https://github.com/${REPO}/\.github/workflows/integration-and-supply-chain\.yml@refs/heads/main$"
+          cosign verify --certificate-identity-regexp "$id_regex" --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$BACKEND_REF"
+          cosign verify --certificate-identity-regexp "$id_regex" --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$FRONTEND_REF"
+          docker buildx imagetools create -t "${BACKEND_NAME}:${RELEASE_TAG}" -t "${BACKEND_NAME}:latest" "$BACKEND_REF"
+          docker buildx imagetools create -t "${FRONTEND_NAME}:${RELEASE_TAG}" -t "${FRONTEND_NAME}:latest" "$FRONTEND_REF"
+          {
+            echo "## Production Promotion (${RELEASE_TAG})"
+            echo ""
+            echo "- Backend: \`${BACKEND_REF}\`"
+            echo "- Frontend: \`${FRONTEND_REF}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-github-release:
+    name: Publish GitHub Release with SBOM and signed checksums
+    needs: [verify-release-candidate, promote-production]
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-bundle-${{ needs.verify-release-candidate.outputs.release_tag }}
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Sign SHA256SUMS with Sigstore bundle and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.verify-release-candidate.outputs.release_tag }}
+          IS_PRERELEASE: ${{ needs.verify-release-candidate.outputs.is_prerelease }}
+          BACKEND_REF: ${{ needs.verify-release-candidate.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.verify-release-candidate.outputs.frontend_ref }}
+        run: |
+          cd "$RUNNER_TEMP/release-bundle"
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          prerelease_flag=""
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            prerelease_flag="--prerelease"
+          fi
+          cat > release-notes.md <<EOF
+          ## Immutable Container Digests
+          - Backend: \`${BACKEND_REF}\`
+          - Frontend: \`${FRONTEND_REF}\`
+
+          ## Supply Chain Artifacts
+          - CycloneDX SBOMs (\`*.cdx.json\`)
+          - Digest-pinned Compose override (\`compose.release.yml\`)
+          - Signed checksums (\`SHA256SUMS\`, \`SHA256SUMS.sigstore.json\`)
+          EOF
+          # shellcheck disable=SC2086
+          gh release create "$RELEASE_TAG" \
+            --repo "$REPO" \
+            --title "InfraTwin Studio ${RELEASE_TAG}" \
+            --notes-file release-notes.md \
+            --generate-notes \
+            $prerelease_flag \
+            ./*.cdx.json compose.release.yml release-digests.json SHA256SUMS SHA256SUMS.sigstore.json
