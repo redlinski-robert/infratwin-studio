@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '25 3 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -40,6 +43,34 @@ jobs:
         working-directory: backend
         run: python -m pytest -q --junitxml=backend-junit.xml
 
+      - name: Upload backend test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-test-reports
+          path: backend/backend-junit.xml
+          retention-days: 30
+  
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Review dependencies
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
   security-gates:
     name: Containerized security gates
     runs-on: ubuntu-latest
@@ -69,18 +100,60 @@ jobs:
             --config p/python --config p/typescript --config p/react --config p/security-audit \
             --exclude __tests__ --severity ERROR --json --output /tmp/semgrep.json backend/app frontend/src
 
-      - name: Scan backend and frontend images for critical vulnerabilities
+      - name: Scan container images and generate SBOM
         run: |
+          reports="$RUNNER_TEMP/security-reports"
+          mkdir -p "$reports"
+          scan_failed=0
+
           for target in backend frontend; do
             image="infratwin-ci-$target:qa"
             archive="$RUNNER_TEMP/infratwin-$target.tar"
+
+            echo "Building $target image"
+
             docker build -t "$image" "$target"
             docker image save --output "$archive" "$image"
-            docker run --rm -v "$archive:/image.tar:ro" -v trivy-ci-cache:/root/.cache/trivy \
-              aquasec/trivy:0.58.2 image --input /image.tar --scanners vuln --severity CRITICAL \
-              --exit-code 1 --format json --output /tmp/trivy.json
-            rm "$archive"
+
+            echo "Generating SBOM for $target"
+
+            docker run --rm \
+              -v "$archive:/image.tar:ro" \
+              -v "$reports:/reports" \
+              -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.58.2 image \
+              --input /image.tar \
+              --format cyclonedx \
+              --output "/reports/sbom-$target.cdx.json"
+
+            echo "Scanning $target for vulnerabilities"
+
+            docker run --rm \
+              -v "$archive:/image.tar:ro" \
+              -v "$reports:/reports" \
+              -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.58.2 image \
+              --input /image.tar \
+              --scanners vuln \
+              --severity CRITICAL \
+              --exit-code 1 \
+              --format json \
+              --output "/reports/trivy-$target.json" \
+              || scan_failed=1
+
+            rm -f "$archive"
           done
+
+          exit "$scan_failed"
+
+      - name: Upload SBOM and security reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: container-security-reports
+          path: ${{ runner.temp }}/security-reports/
+          retention-days: 30
+          if-no-files-found: warn
 
   frontend:
     name: Frontend typecheck, unit tests, and build
