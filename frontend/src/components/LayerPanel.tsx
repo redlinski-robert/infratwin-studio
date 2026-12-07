@@ -329,14 +329,14 @@ export function LayerPanel({
                             }
                             title={
                               lock.config
-                                ? 'Konfiguracja warstwy zablokowana'
+                                ? t('layers.configLockedTooltip')
                                 : mode === 'hidden'
-                                ? 'Pokaż warstwę (Visible)'
+                                ? t('layers.showLayerTooltip')
                                 : mode === 'ghost'
-                                ? 'Warstwa w trybie Ghost (kliknij, aby ukryć)'
-                                : 'Ukryj warstwę (Hidden)'
+                                ? t('layers.ghostHideTooltip')
+                                : t('layers.hideLayerTooltip')
                             }
-                            aria-label={`Widoczność ${layer.key}`}
+                            aria-label={`${t('layers.visibilityAriaPrefix')} ${layer.key}`}
                             aria-pressed={mode !== 'hidden'}
                           >
                             {mode === 'hidden' ? <EyeOff size={12} /> : mode === 'ghost' ? <Ghost size={12} /> : <Eye size={12} />}
@@ -355,7 +355,7 @@ export function LayerPanel({
                             </span>
                           )}
                           {anyLock && (
-                            <span className="compact-layer-state-icon is-locked" title="Warstwa zablokowana" aria-hidden="true">
+                            <span className="compact-layer-state-icon is-locked" title={t('layers.lockedIndicatorTooltip')} aria-hidden="true">
                               <Lock size={11} />
                             </span>
                           )}
@@ -388,7 +388,7 @@ export function LayerPanel({
                                 mode === 'ghost' ? 'visible' : 'ghost'
                               )
                             }
-                            title="Tryb Ghost (przygasi warstwę z zachowaniem kontekstu)"
+                            title={t('layers.ghostTooltip')}
                             aria-label={`Ghost ${layer.key}`}
                           >
                             <Ghost size={12} />
@@ -398,7 +398,7 @@ export function LayerPanel({
                             type="button"
                             className={`layer-act-btn${isSolo ? ' is-solo' : ''}`}
                             onClick={() => workspaceStore.toggleSoloLayer(target)}
-                            title="Tryb Solo (skup się na tej warstwie)"
+                            title={t('layers.soloTooltip')}
                             aria-label={`Solo ${layer.key}`}
                           >
                             <Focus size={12} />
@@ -418,10 +418,10 @@ export function LayerPanel({
                               }
                               title={
                                 anyLock
-                                  ? 'Odblokuj warstwę (układ, konfigurację i edycję)'
-                                  : 'Zablokuj warstwę (układ i edycję w tym widoku)'
+                                  ? t('layers.unlockLayerTooltip')
+                                  : t('layers.lockLayerTooltip')
                               }
-                              aria-label={`Blokada ${layer.key}`}
+                              aria-label={`${t('layers.legendLock')} ${layer.key}`}
                             >
                               {anyLock ? <Lock size={11} /> : <Unlock size={11} />}
                             </button>
@@ -461,7 +461,7 @@ export function LayerPanel({
                                       workspaceStore.setLayerLock(target, { layout: e.target.checked })
                                     }
                                   />
-                                  <span>Lock Layout (pozycje w widoku)</span>
+                                  <span>{t('layers.lockLayoutLabel')}</span>
                                 </label>
                                 <label className="layer-checkbox-row">
                                   <input
@@ -471,7 +471,7 @@ export function LayerPanel({
                                       workspaceStore.setLayerLock(target, { config: e.target.checked })
                                     }
                                   />
-                                  <span>Lock Config (ustawienia warstwy)</span>
+                                  <span>{t('layers.lockConfigLabel')}</span>
                                 </label>
                                 <label className="layer-checkbox-row">
                                   <input
@@ -481,7 +481,7 @@ export function LayerPanel({
                                       workspaceStore.setLayerLock(target, { edit: e.target.checked })
                                     }
                                   />
-                                  <span>Lock Edit (ochrona przed edycją w widoku)</span>
+                                  <span>{t('layers.lockEditLabel')}</span>
                                 </label>
                               </div>
 
@@ -491,7 +491,7 @@ export function LayerPanel({
                                   className="btn-xs"
                                   disabled={cloningKey === layer.key}
                                   onClick={() => handleClone(layer.builtin!)}
-                                  title="Wbudowane warstwy są tylko do odczytu - skopiuj jako własny szablon"
+                                  title={t('layers.cloneBuiltinTooltip')}
                                 >
                                   <Copy size={11} />{' '}
                                   {cloningKey === layer.key ? t('layers.cloning') : t('layers.cloneBtn')}
@@ -772,7 +772,7 @@ export function LayerPanel({
                   <ul>
                     {selectedNodeVisibility.member_layers.map((m) => (
                       <li key={m.layer_key}>
-                        {m.layer_name_pl} ({m.role}: <code>{m.configured_mode}</code>
+                        {locale === 'pl' ? m.layer_name_pl : m.layer_name} ({m.role}: <code>{m.configured_mode}</code>
                         {m.strict_exclude ? ', strict' : ''}
                         {m.lock_layout ? ', lock-layout' : ''}
                         {m.lock_edit ? ', lock-edit' : ''})

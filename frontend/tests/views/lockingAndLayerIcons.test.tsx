@@ -10,6 +10,7 @@ import type {
   ComponentTypeDef,
   InfraModel,
   RelationshipTypeDef,
+  ResolvedComponentVisibility,
 } from '../../src/types/infratwin';
 import { computeBuiltinLayerCounts } from '../../src/utils/builtinLayers';
 
@@ -320,5 +321,93 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
       'Aplikacje i usługi',
       'Dane i storage',
     ]);
+  });
+
+  it('localizes LayerPanel visibility, lock controls, tooltips and explain-visibility member layer names in EN locale', () => {
+    const model = makeModel();
+    const counts = computeBuiltinLayerCounts(model.components, TYPE_MAP);
+    const selectedNode = model.components[1];
+    const selectedNodeVisibility: ResolvedComponentVisibility = {
+      component_id: selectedNode.id,
+      component_uid: selectedNode.component_uid,
+      effective_visibility: 'visible',
+      node_opacity: 1,
+      label_opacity: 1,
+      temp_revealed: false,
+      solo_readonly: false,
+      winning_rule: 'default_visible',
+      reason_code: 'default_visible',
+      reason_text: 'Visible by default',
+      member_layers: [
+        {
+          layer_key: 'network',
+          layer_name: 'Network',
+          layer_name_pl: 'Sieć i ruch',
+          role: 'primary',
+          match_source: 'category',
+          configured_mode: 'visible',
+          strict_exclude: false,
+          lock_layout: false,
+          lock_config: true,
+          lock_edit: true,
+        },
+      ],
+      locks: {
+        layout_locked: false,
+        edit_locked: true,
+        locked_layout_by_layers: [],
+        locked_edit_by_layers: ['network'],
+        lock_note: 'Locked in view',
+      },
+    };
+
+    workspaceStore.setLocale('en');
+    workspaceStore.setUiMode('advanced');
+    workspaceStore.setLayerLock('network', { layout: false, config: true, edit: true });
+
+    render(
+      <LayerPanel
+        projectId="proj-1"
+        layerCounts={counts}
+        rtypes={RTYPES}
+        selectedNode={selectedNode}
+        selectedNodeVisibility={selectedNodeVisibility}
+        onCloneBuiltinLayer={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const visBtn = screen.getByLabelText('Visibility network');
+    expect(visBtn.getAttribute('title')).toBe('Layer configuration is locked');
+    expect(screen.getByTitle('Layer locked')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Layer options Network' }));
+
+    expect(screen.getByLabelText('Ghost network').getAttribute('title')).toBe(
+      'Ghost mode (dims layer while preserving context)'
+    );
+    expect(screen.getByLabelText('Solo network').getAttribute('title')).toBe(
+      'Solo mode (focus on this layer)'
+    );
+
+    const lockBtn = screen.getByLabelText('Lock network');
+    expect(lockBtn.getAttribute('title')).toBe('Unlock layer (layout, config, and edit)');
+    expect(screen.getByText('Lock Layout (positions in view)')).toBeTruthy();
+    expect(screen.getByText('Lock Config (layer settings)')).toBeTruthy();
+    expect(screen.getByText('Lock Edit (edit protection in view)')).toBeTruthy();
+    expect(
+      screen.getByTitle('Built-in layers are read-only - clone as a custom template')
+    ).toBeTruthy();
+
+    // Unlocking updates both lock button and visibility button tooltips in EN
+    fireEvent.click(lockBtn);
+    expect(lockBtn.getAttribute('title')).toBe('Lock layer (layout and edit in this view)');
+    expect(visBtn.getAttribute('title')).toBe('Hide layer (Hidden)');
+
+    // Explain visibility uses English member layer name
+    fireEvent.click(screen.getByTestId('explain-visibility-toggle'));
+    const explainBox = screen.getByTestId('explain-visibility-box');
+    expect(explainBox.textContent).toContain('Network (primary:');
+    expect(explainBox.textContent).not.toContain('Sieć i ruch');
   });
 });
