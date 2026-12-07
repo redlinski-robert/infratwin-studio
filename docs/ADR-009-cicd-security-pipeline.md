@@ -82,13 +82,13 @@ flowchart TB
 - **Wyzwalacze:** `pull_request` (cel `main`), `push` (`main`), `workflow_dispatch`.
 - **Uprawnienia:** top-level `permissions: contents: read`; `security-events: write` wyłącznie w jobach publikujących SARIF (jeśli Code Scanning jest dostępne).
 - **Joby:**
-  1. `pipeline-hygiene` - `actionlint`, `zizmor` (audyt bezpieczeństwa workflow), `hadolint` (`backend/Dockerfile`, `frontend/Dockerfile`), lekka kontrola polityki supply-chain (pinowanie 40-znakowych SHA dla Actions, `@sha256:` dla obrazów narzędziowych, brak `--extra-index-url`, spójność lockfile'i).
+  1. `pipeline-hygiene` - `actionlint`, `zizmor` (audyt bezpieczeństwa workflow), `hadolint` (`backend/Dockerfile`, `frontend/Dockerfile`, `scripts/ci/schemathesis.Dockerfile`), lekka kontrola polityki supply-chain (`scripts/ci/check_supply_chain_policy.py`: pinowanie 40-znakowych SHA dla Actions, `@sha256:` dla obrazów bazowych/narzędziowych, brak `--extra-index-url`, spójność lockfile'i, walidacja `expired_at` w `trivyignore.yaml` oraz blokada dyrektyw `templates`/`browse` w `frontend/Caddyfile`).
   2. `secrets-scan` - Gitleaks z `.github/security/gitleaks.toml` (`--redact`) na zakresie commitów PR oraz working tree.
   3. `backend-fast` - Python 3.12, deterministyczna instalacja z lockfile (`--require-hashes`), `ruff check` (`E9,F,B,S`), `pytest` (`backend/tests/`, w tym markery `security` i `perf_gate`) z publikacją artefaktu `backend-junit.xml`.
   4. `frontend-fast` - Node 22, `npm ci --ignore-scripts`, Vitest, `tsc --noEmit && vite build`, walidacja lockfile'a `tests/e2e/package-lock.json`.
-  5. `sast-and-pr-sca` - Semgrep (`p/python`, `p/typescript`, `p/react`, `p/security-audit` + własne reguły InfraTwin), Trivy `fs` (`vuln,misconfig,license` z blokadą na `CRITICAL` oraz naprawialne `HIGH` przy `--ignore-unfixed`), `actions/dependency-review-action` na diff PR.
+  5. `sast-and-pr-sca` - Semgrep (`p/python`, `p/typescript`, `p/react`, `p/security-audit` + własne reguły InfraTwin), Trivy `fs` (`vuln,misconfig,license` przy `--ignore-unfixed`, raport SARIF `HIGH+CRITICAL` i twarda blokada na `CRITICAL`), `actions/dependency-review-action` na diff PR (`fail-on-severity: high`).
   6. `db-migrations-integration` - uruchamiany przy zmianach w `backend/**` oraz zawsze na `main`; korzysta z usług `postgres:17-alpine` i `neo4j:5.26-community` do weryfikacji `alembic upgrade head`, `alembic check` oraz `pytest backend/tests_integration`.
-  7. `container-build-scan` - Buildx z cache `type=gha` dla `backend` i `frontend` (bez pusha) oraz `trivy image` (`CRITICAL` + fixable `HIGH`).
+  7. `container-build-scan` - Buildx z odczytem cache `type=gha` (zapis cache wyłącznie na `push` do `main`, co chroni przed cache poisoning z PR-ów) dla `backend` i `frontend` (bez pusha) oraz `trivy image` (SARIF `HIGH+CRITICAL`, blokada `CRITICAL`).
   8. `ci-gate` (`if: always()`, `needs: [...]`) - jedyny wymagany check w Branch Protection; akceptuje `success` oraz `skipped` (dla jobów z path-filterem), odrzuca `failure` i `cancelled`.
 
 #### 2.2. `.github/workflows/integration-and-supply-chain.yml` (`main` / `full-qa`, cel: 10-15 min)
@@ -97,7 +97,7 @@ flowchart TB
 - **Joby:**
   1. `build-publish-candidates` - jednorazowy build obrazów `backend` i `frontend` przez Buildx, publikacja do GHCR (`sha-<short>`) i wyeksportowanie digestów `@sha256:`.
   2. `sbom-and-attestations` - wygenerowanie **SBOM (CycloneDX JSON)** ze zbudowanych obrazów (obejmuje warstwy OS + Python + statyczne zasoby frontendu), przypięcie atestacji przez `actions/attest-sbom` oraz **SLSA Build Provenance** przez `actions/attest-build-provenance`, a także podpisanie digestów przez **Cosign** (keyless OIDC Sigstore).
-  3. `e2e-and-oracles` - uruchomienie `compose.test.yml` na zbudowanych digestach w trybie `single_user`, a następnie: `pytest backend/tests_reference`, Playwright (`smoke.spec.ts`, `workspace.spec.ts`, `regression.spec.ts`) oraz kontenerowy **OWASP ZAP Baseline** weryfikujący m.in. nagłówki bezpieczeństwa i CSP z `frontend/Caddyfile`.
+  3. `e2e-and-oracles` - uruchomienie `compose.test.yml` na zbudowanych digestach w trybie `single_user`, zrzut bazowy stanu DB (`scripts/ci/check_db_hygiene.py snapshot`), `pytest backend/tests_reference`, Playwright (`smoke.spec.ts`, `workspace.spec.ts`, `regression.spec.ts`), bramka higieny bazy (`scripts/ci/check_db_hygiene.py verify` wykrywająca pozostawione projekty/twiny/sekrety/użytkowników po testach) oraz kontenerowy **OWASP ZAP Baseline** weryfikujący m.in. nagłówki bezpieczeństwa i CSP z `frontend/Caddyfile`.
   4. `e2e-rbac-security` - uruchomienie przenośnego skryptu `scripts/ci/run_rbac_e2e.py` (dwuetapowy bootstrap: seed użytkowników i projektów w `single_user` -> przełączenie na `INFRATWIN_AUTH_MODE=rbac` z losowym `INFRATWIN_SECRETS_KEY` -> `alembic check` -> Playwright `tests/e2e/specs/rbac.spec.ts`).
   5. `api-fuzz-smoke` - uruchomienie efemerycznego `compose.fuzz.yml` (`tmpfs`, `INFRATWIN_ENV=fuzz`, jednorazowe poświadczenia w pamięci, guard `/health/ready`) oraz Schemathesis OpenAPI 3.1 (`--hypothesis-max-examples 5`).
 
@@ -124,7 +124,7 @@ flowchart TB
 |---|---|---|
 | **Secrets** | Pre-commit Gitleaks (`--staged`) + GitHub Push Protection + CI Gitleaks | Zapobieganie przed pushem; każdy wykryty sekret blokuje PR i wymaga rotacji |
 | **SAST** | Ruff (`E9,F,B,S`) + Semgrep (w tym reguły InfraTwin dla Cypher/YAML/RBAC/XSS) + opcjonalny CodeQL | `ERROR` blokuje PR; `WARNING` raportowane w SARIF / Job Summary |
-| **SCA & Licencje** | Lockfile'e z hashami + Trivy (`vuln,license`) + `dependency-review-action` + Renovate (`minimumReleaseAge: "7 days"`) | Blokada `CRITICAL`, naprawialnych `HIGH` oraz niezatwierdzonych licencji copyleft; 7-dniowy cooldown dla nowych wersji paczek |
+| **SCA & Licencje** | Lockfile'e z hashami + Trivy (`vuln,license`) + `dependency-review-action` + Renovate (`minimumReleaseAge: "7 days"`) | Raport SARIF `HIGH+CRITICAL`, blokada `CRITICAL` w Trivy (obraz `backend` = 0 naprawialnych `HIGH`/`CRITICAL`; w `frontend` 1 upstreamowe `HIGH` w binarce `caddy` kompensowane strażnikiem `Caddyfile`), `dependency-review` blokuje `HIGH` w diff PR oraz niezatwierdzone licencje copyleft; 7-dniowy cooldown dla nowych wersji paczek |
 | **Supply Chain & SBOM** | Trivy/Syft CycloneDX SBOM + `actions/attest-sbom` + `actions/attest-build-provenance` + Cosign keyless OIDC | Atestacje przypięte do digestu `@sha256:` w GHCR; weryfikowane przed deployem |
 | **IaC, Kontenery i CI** | `actionlint`, `zizmor`, `hadolint`, Trivy `misconfig` | Pinowanie SHA/digestów, non-root, brak sekretów w `ARG`/`ENV`; znany wyjątek `AVD-DS-0002` (Caddy na porcie `:80`) rozliczany przez czasowy wpis w `.github/security/trivyignore.yaml` lub migrację na nieuprzywilejowany port wewnętrzny (`:8080`) |
 | **DAST, Fuzzing & RBAC** | Schemathesis OpenAPI 3.1 + OWASP ZAP Baseline + Playwright `rbac.spec.ts` | Wykrywanie błędów 5xx, BOLA/IDOR, naruszeń izolacji projektów i regresji nagłówków CSP/CORS |
@@ -146,7 +146,7 @@ flowchart TB
 - Zmniejszenie obciążenia lokalnych stacji roboczych (profil `lite`).
 
 ### Koszty i kompromisy
-- Konieczność utrzymywania lockfile'a Pythona (`uv.lock` / `requirements.lock`) i okresowego odświeżania przypiętych digestów obrazów (mitigowane przez Renovate z 7-dniowym cooldownem).
+- Konieczność utrzymywania hashowanych lockfile'i Pythona (`backend/requirements-lock.txt`, `backend/requirements-dev-lock.txt`) i okresowego odświeżania przypiętych digestów obrazów (mitigowane przez Renovate z 7-dniowym cooldownem).
 - Wyższe zużycie minut GitHub Actions (szczególnie w jobach z PG 17, Neo4j 5.26 i Playwright) - ograniczane przez path-filtery, cache Buildx `type=gha` i rozdzielenie Poziomu 1 od Poziomu 2/4.
 - Testy `e2e-and-oracles`, `e2e-rbac-security` i `api-fuzz-smoke` działają domyślnie post-merge na `main` (lub na żądanie przez etykietę `full-qa`), co wymaga dyscypliny szybkiego reagowania na czerwony build na `main` (docelowo możliwe podpięcie GitHub Merge Queue).
 

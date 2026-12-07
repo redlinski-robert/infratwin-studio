@@ -68,7 +68,7 @@ def check_workflows(errors: list[str]) -> None:
                 errors.append(f"{rel}:{idx}: remote-pipe command detected")
 
             # Track run: blocks to catch direct ${{ github.event.* }} shell interpolation
-            if re.match(r"^\s*-?\s*run:\s*\|", line):
+            if re.match(r"^\s*-?\s*run:\s*[|>][+-]?\s*$", line):
                 in_run_block = True
                 run_indent = indent
             elif re.match(r"^\s*-?\s*run:\s+\S", line):
@@ -114,10 +114,11 @@ def check_workflows(errors: list[str]) -> None:
 
 def check_dockerfiles(errors: list[str]) -> None:
     dockerfiles = [
-        REPO_ROOT / "backend" / "Dockerfile",
-        REPO_ROOT / "frontend" / "Dockerfile",
+        (REPO_ROOT / "backend" / "Dockerfile", True),
+        (REPO_ROOT / "frontend" / "Dockerfile", True),
+        (REPO_ROOT / "scripts" / "ci" / "schemathesis.Dockerfile", False),
     ]
-    for df in dockerfiles:
+    for df, require_pip_hashes in dockerfiles:
         rel = df.relative_to(REPO_ROOT).as_posix()
         if not df.is_file():
             errors.append(f"{rel}: missing Dockerfile")
@@ -137,7 +138,7 @@ def check_dockerfiles(errors: list[str]) -> None:
                         errors.append(f"{rel}:{idx}: base image '{base}' must be pinned with @sha256:")
             if re.search(r"\bnpm\s+install\b", line):
                 errors.append(f"{rel}:{idx}: use 'npm ci --ignore-scripts' instead of 'npm install'")
-            if re.search(r"\bpip\s+install\b", line) and "--require-hashes" not in line:
+            if require_pip_hashes and re.search(r"\bpip\s+install\b", line) and "--require-hashes" not in line:
                 errors.append(f"{rel}:{idx}: pip install must enforce '--require-hashes'")
 
 

@@ -38,7 +38,7 @@ jobs:
             echo "backend=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git fetch --no-tags origin "$BASE_REF"
           changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
           if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|\.github/workflows/ci\.yml)'; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
@@ -77,7 +77,7 @@ jobs:
 
       - name: Lint Dockerfiles with Hadolint
         run: |
-          for df in backend/Dockerfile frontend/Dockerfile; do
+          for df in backend/Dockerfile frontend/Dockerfile scripts/ci/schemathesis.Dockerfile; do
             docker run --rm -i \
               -v "$GITHUB_WORKSPACE/.github/security/hadolint.yaml:/.config/hadolint.yaml:ro" \
               hadolint/hadolint:v2.12.0-alpine@sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199 \
@@ -387,7 +387,7 @@ jobs:
           load: true
           tags: infratwin-ci-${{ matrix.target }}:pr
           cache-from: type=gha,scope=ci-${{ matrix.target }}
-          cache-to: type=gha,mode=min,scope=ci-${{ matrix.target }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=min,scope=ci-{0}', matrix.target) || '' }}
 
       - name: Scan built image with Trivy
         env:
