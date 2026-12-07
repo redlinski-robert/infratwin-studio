@@ -11,6 +11,7 @@ Checks:
   3. Dependency lockfiles: hashed Python lockfiles, no --extra-index-url/--trusted-host,
      npm lockfileVersion >= 3.
   4. Time-boxed VEX exceptions in .github/security/trivyignore.yaml (non-expired expired_at).
+  5. Frontend Caddyfile hardening: forbid HTML/template parsing directives ('templates', 'browse').
 """
 from __future__ import annotations
 
@@ -33,6 +34,9 @@ REMOTE_PIPE_RE = re.compile(r"(?:curl|wget)\b[^\n|]*\|\s*(?:ba)?sh\b|Invoke-Expr
 EVENT_INJECT_RE = re.compile(r"\$\{\{\s*github\.event\.[^}]+\}\}")
 FROM_RE = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 EXPIRED_AT_RE = re.compile(r"^\s*expired_at:\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?\s*$")
+CADDY_FORBIDDEN_DIRECTIVE_RE = re.compile(
+    r"^\s*(?:templates|browse)(?:\s|\{|$)|^\s*file_server\b[^\n]*\bbrowse\b"
+)
 
 
 def check_workflows(errors: list[str]) -> None:
@@ -187,12 +191,29 @@ def check_trivy_exceptions(errors: list[str]) -> None:
         )
 
 
+def check_caddyfile(errors: list[str], caddyfile_path: Path | None = None) -> None:
+    path = caddyfile_path or (REPO_ROOT / "frontend" / "Caddyfile")
+    if not path.is_file():
+        errors.append("frontend/Caddyfile: missing Caddyfile")
+        return
+    rel = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
+    for idx, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        # Caddy treats '#' at line start or after whitespace as a comment.
+        line = re.sub(r"(?:^|\s)#.*$", "", raw_line)
+        if CADDY_FORBIDDEN_DIRECTIVE_RE.search(line):
+            errors.append(
+                f"{rel}:{idx}: forbidden Caddy HTML/template directive ('templates'/'browse' "
+                "disabled to keep Caddy strictly static SPA + reverse_proxy)"
+            )
+
+
 def main() -> int:
     errors: list[str] = []
     check_workflows(errors)
     check_dockerfiles(errors)
     check_lockfiles(errors)
     check_trivy_exceptions(errors)
+    check_caddyfile(errors)
 
     if errors:
         print("Supply-chain policy check FAILED:", file=sys.stderr)
