@@ -263,6 +263,13 @@ jobs:
             docker compose -p infratwin-test -f compose.test.yml up -d --build --wait --wait-timeout 180
           fi
 
+      - name: Capture DB hygiene baseline before reference and E2E suites
+        run: |
+          python scripts/ci/check_db_hygiene.py snapshot \
+            --compose-project infratwin-test \
+            --compose-file compose.test.yml \
+            --out "$RUNNER_TEMP/db-hygiene-baseline.json"
+
       - name: Run independent reference oracles
         working-directory: backend
         env:
@@ -282,6 +289,13 @@ jobs:
             -e PW_JUNIT_REPORT=/reports/playwright-junit.xml \
             mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5 \
             bash -lc 'set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts'
+
+      - name: Verify post-test DB hygiene (zero leftover test records)
+        run: |
+          python scripts/ci/check_db_hygiene.py verify \
+            --compose-project infratwin-test \
+            --compose-file compose.test.yml \
+            --baseline "$RUNNER_TEMP/db-hygiene-baseline.json"
 
       - name: Run OWASP ZAP Baseline scan against Caddy + API
         run: |
