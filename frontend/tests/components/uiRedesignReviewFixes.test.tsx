@@ -153,6 +153,9 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     // Left sidebar must fit CSS Grid track cleanly and reset .dock-left border/flex
     expect(studioCss).toMatch(/\.left-sidebar-shell\s*\{[^}]*width:\s*100%/);
     expect(studioCss).toContain('.left-sidebar-shell > .dock-left');
+    // Hierarchical blueprint ReactFlow canvas wrapper must define flex/height so nodes never collapse to 0px
+    expect(studioCss).toContain('.bp-flow-center');
+    expect(studioCss).toContain('.bp-flow-canvas');
     // Compact mode must be token-driven, never overriding all button/input paddings globally
     expect(studioCss).not.toContain(":root[data-density='compact'] button");
 

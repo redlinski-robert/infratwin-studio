@@ -859,10 +859,10 @@ export function HierarchicalBlueprintWorkspace({
                 setSelectedEdgeId(null);
               }}
               fitView
-              minZoom={0.35}
+              minZoom={0.2}
               maxZoom={1.8}
             >
-              <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="#263345" />
+              <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--canvas-dot)" />
               <Controls showInteractive={false} />
             </ReactFlow>
           </ReactFlowProvider>
