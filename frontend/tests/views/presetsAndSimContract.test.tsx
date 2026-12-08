@@ -125,6 +125,25 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
     expect(getBuiltinPresetByKey('security_engineering')?.readonly).toBe(true);
   });
 
+  it('localizes ViewSwitcher built-in view names and descriptions cleanly in EN and PL', () => {
+    workspaceStore.setLocale('en');
+    const { unmount } = render(<ViewSwitcher projectId="proj-1" />);
+    fireEvent.click(screen.getByTestId('view-switcher-btn'));
+    const menuEn = screen.getByTestId('view-switcher-menu');
+    expect(menuEn.textContent).toContain('Infrastructure Overview');
+    expect(menuEn.textContent).toContain('Full view of all key infrastructure and application layers');
+    expect(menuEn.textContent).not.toContain('nakladka');
+    expect(menuEn.textContent).not.toContain('infrastruktury');
+    unmount();
+
+    workspaceStore.setLocale('pl');
+    render(<ViewSwitcher projectId="proj-1" />);
+    fireEvent.click(screen.getByTestId('view-switcher-btn'));
+    const menuPl = screen.getByTestId('view-switcher-menu');
+    expect(menuPl.textContent).toContain('Przegląd infrastruktury');
+    expect(menuPl.textContent).toContain('Pełny widok wszystkich kluczowych warstw');
+  });
+
   it('INFRA-169: projects independent simulation dimensions without recomputing, flags stale_result on rev N+1, and enforces VIEW-SIM-20 confirmation', async () => {
     const model = makeModel();
     const sigRev1 = computeDomainSignature(model);

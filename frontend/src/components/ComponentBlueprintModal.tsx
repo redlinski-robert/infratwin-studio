@@ -70,6 +70,10 @@ import type {
 } from '../types/infratwin';
 import { downloadTextFile, formatCvss } from '../utils/format';
 import { getAllowedChildTypes, getDescendants } from '../utils/hierarchy';
+import {
+  getComponentIacProfile,
+  isIacImportFormatAllowed,
+} from '../utils/componentIacProfile';
 import { getInventoryImportSource, type InventoryImportSource } from '../utils/inventoryImport';
 import { DiscoveryChecklistModal, getConnectorSample } from './DiscoveryChecklistModal';
 import { HierarchicalBlueprintWorkspace } from './HierarchicalBlueprintWorkspace';
@@ -267,12 +271,18 @@ export function ComponentBlueprintModal({
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [showCompileDrawer, setShowCompileDrawer] = useState(false);
 
+  // Context-aware IaC profile per component type/category
+  const iacProfile = useMemo(
+    () => getComponentIacProfile(node?.type_key ?? '', nodeType?.category),
+    [node?.type_key, nodeType?.category]
+  );
+
   // Per-component IaC export/import state
-  const [iacExportFormat, setIacExportFormat] = useState<IacExportFormat>('docker_compose');
+  const [iacExportFormat, setIacExportFormat] = useState<IacExportFormat>(iacProfile.defaultExportFormat);
   const [iacExportRes, setIacExportRes] = useState<IacExportResult | null>(null);
   const [iacExportErr, setIacExportErr] = useState('');
   const [iacCopied, setIacCopied] = useState(false);
-  const [iacImportFmt, setIacImportFmt] = useState<IacImportFormat>('auto');
+  const [iacImportFmt, setIacImportFmt] = useState<IacImportFormat>(iacProfile.defaultImportFormat);
   const [iacImportText, setIacImportText] = useState('');
   const [iacImportMsg, setIacImportMsg] = useState('');
   const [iacImportErr, setIacImportErr] = useState('');
@@ -335,7 +345,11 @@ export function ComponentBlueprintModal({
 
   useEffect(() => {
     if (!open || !node) return;
-    setTab(initialTab);
+    const profile = getComponentIacProfile(node.type_key, nodeType?.category);
+    setTab(initialTab === 'iac' && !profile.tabVisible ? 'stack' : initialTab);
+    setIacExportFormat(profile.defaultExportFormat);
+    setIacExportRes(null);
+    setIacImportFmt(profile.defaultImportFormat);
     setDraftModel({
       ...model,
       components: model.components.map((c) => ({
@@ -417,7 +431,7 @@ export function ComponentBlueprintModal({
     setMisconfigDocUrls({ ...existingMisUrls });
     setMisSearch('');
     setMisSevFilter('ALL');
-  }, [open, node?.id, node?.type_key, initialTab, importOnly, inventorySource?.connector, observationTwinId]);
+  }, [open, node?.id, node?.type_key, nodeType?.category, initialTab, importOnly, inventorySource?.connector, observationTwinId]);
 
   // Live sync when AI Assistant mutates the currently open component's internals
   useEffect(() => {
@@ -484,7 +498,8 @@ export function ComponentBlueprintModal({
 
   // Live IaC generation for this component when on the IaC tab
   useEffect(() => {
-    if (!open || tab !== 'iac' || !node || !bp) return;
+    if (!open || tab !== 'iac' || !node || !bp || !iacProfile.tabVisible) return;
+    if (!iacProfile.exportFormats.some((f) => f.value === iacExportFormat)) return;
     let cancelled = false;
     setIacExportErr('');
     const base = draftModelTouched ? draftModel : model;
@@ -937,13 +952,16 @@ export function ComponentBlueprintModal({
             >
               <AlertTriangle size={14} /> Błędy konfig. ({activeMisconfigs.length})
             </button>
-            <button
-              type="button"
-              className={`bp-mode-btn${tab === 'iac' ? ' bp-mode-active' : ''}`}
-              onClick={() => setTab('iac')}
-            >
-              <Code2 size={14} /> IaC (Kod)
-            </button>
+            {iacProfile.tabVisible && (
+              <button
+                type="button"
+                className={`bp-mode-btn${tab === 'iac' ? ' bp-mode-active' : ''}`}
+                data-testid="bp-tab-iac"
+                onClick={() => setTab('iac')}
+              >
+                <Code2 size={14} /> IaC (Kod)
+              </button>
+            )}
             <button
               type="button"
               className={`bp-mode-btn${tab === 'sync' ? ' bp-mode-active' : ''}`}
@@ -1839,7 +1857,7 @@ export function ComponentBlueprintModal({
         })()}
 
         {/* TAB 3: PER-COMPONENT IaC EXPORT & IMPORT */}
-        {tab === 'iac' && (
+        {tab === 'iac' && iacProfile.tabVisible && (
           <div className="bp-iac-layout">
             <section className="bp-iac-col">
               <div className="bp-panel-head">
@@ -1878,21 +1896,14 @@ export function ComponentBlueprintModal({
               </div>
 
               <div className="bp-mode-tabs" style={{ alignSelf: 'flex-start' }}>
-                {(
-                  [
-                    ['docker_compose', 'Docker Compose'],
-                    ['kubernetes', 'Kubernetes YAML'],
-                    ['terraform', 'Terraform HCL'],
-                    ['component_config', 'Konfiguracja natywna'],
-                  ] as [IacExportFormat, string][]
-                ).map(([fmt, lbl]) => (
+                {iacProfile.exportFormats.map((fmtOpt) => (
                   <button
-                    key={fmt}
+                    key={fmtOpt.value}
                     type="button"
-                    className={`bp-mode-btn${iacExportFormat === fmt ? ' bp-mode-active' : ''}`}
-                    onClick={() => setIacExportFormat(fmt)}
+                    className={`bp-mode-btn${iacExportFormat === fmtOpt.value ? ' bp-mode-active' : ''}`}
+                    onClick={() => setIacExportFormat(fmtOpt.value)}
                   >
-                    {lbl}
+                    {fmtOpt.label}
                   </button>
                 ))}
               </div>
@@ -1910,7 +1921,7 @@ export function ComponentBlueprintModal({
                   <FileUp size={12} /> Plik...
                   <input
                     type="file"
-                    accept=".yml,.yaml,.tf,.json,.txt"
+                    accept={iacProfile.accept}
                     style={{ display: 'none' }}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1922,39 +1933,41 @@ export function ComponentBlueprintModal({
                   />
                 </label>
               </div>
-              <small className="field-hint">
-                Wklej definicję usługi z <code>docker-compose.yml</code>, manifest Kubernetes, zasób Terraform lub{' '}
-                <code>definitions.json</code> (RabbitMQ), aby wyciągnąć wersję, porty, sieci, stos i obiekty logiczne do{' '}
-                <strong>{node.name}</strong>.
+              <small className="field-hint" data-testid="bp-iac-import-hint">
+                {iacProfile.importHint} Dotyczy komponentu <strong>{node.name}</strong>.
               </small>
 
               <label className="prop-field">
                 <span>Format źródłowy</span>
                 <select
+                  data-testid="bp-iac-format-select"
                   value={iacImportFmt}
                   onChange={(e) => setIacImportFmt(e.target.value as IacImportFormat)}
                 >
-                  <option value="auto">Auto-detekcja</option>
-                  <option value="docker_compose">Docker Compose (.yml)</option>
-                  <option value="kubernetes">Kubernetes YAML</option>
-                  <option value="terraform">Terraform HCL</option>
-                  <option value="rabbitmq_definitions">RabbitMQ definitions.json</option>
+                  {iacProfile.allowAutoDetect && <option value="auto">Auto-detekcja</option>}
+                  {iacProfile.importFormats.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </label>
 
               <textarea
                 className="iac-code-area"
-                placeholder="Wklej kod IaC lub RabbitMQ definitions.json..."
+                data-testid="bp-iac-import-textarea"
+                placeholder={iacProfile.importPlaceholder}
                 value={iacImportText}
                 onChange={(e) => setIacImportText(e.target.value)}
               />
 
-              {iacImportErr && <div className="inline-error">{iacImportErr}</div>}
+              {iacImportErr && <div className="inline-error" data-testid="bp-iac-import-error">{iacImportErr}</div>}
               {iacImportMsg && <div className="bp-diag-ok">{iacImportMsg}</div>}
 
               <button
                 type="button"
                 className="btn-primary"
+                data-testid="bp-iac-import-submit"
                 disabled={!iacImportText.trim()}
                 onClick={async () => {
                   setIacImportErr('');
@@ -1965,6 +1978,13 @@ export function ComponentBlueprintModal({
                       content: iacImportText,
                       include_networks: false,
                     });
+                    if (!isIacImportFormatAllowed(iacProfile, res.format)) {
+                      const supportedLabels = iacProfile.importFormats.map((f) => f.label).join(', ');
+                      setIacImportErr(
+                        `Format „${res.format}” nie jest obsługiwany dla komponentu „${nodeType?.label ?? node.type_key}”. Użyj jednego z formatów: ${supportedLabels}.`
+                      );
+                      return;
+                    }
                     if (res.format === 'rabbitmq_definitions' && node.type_key === 'rabbitmq') {
                       setDiscConnector('rabbitmq_api');
                       setDiscMode('payload');
@@ -1979,7 +1999,7 @@ export function ComponentBlueprintModal({
                       res.model.components.find((c) => c.type_key === node.type_key) ??
                       res.model.components.find((c) => c.type_key !== 'subnet') ??
                       res.model.components[0];
-                    if (res.logical_blueprint) {
+                    if (res.logical_blueprint && res.format === 'rabbitmq_definitions') {
                       setBp(res.logical_blueprint);
                       setActiveGroup(res.logical_blueprint.groups[0] ?? 'default');
                       setIacImportMsg(

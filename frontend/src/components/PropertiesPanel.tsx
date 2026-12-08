@@ -62,6 +62,7 @@ import {
   getPortCapability,
   type PortPreset,
 } from '../utils/ports';
+import { getComponentIacProfile } from '../utils/componentIacProfile';
 import { ComponentEventsPanel } from './ComponentEventsPanel';
 import { ManualLinkControl } from './ManualLinkControl';
 import { useI18n, type I18nKey } from '../i18n';
@@ -795,20 +796,26 @@ export function PropertiesPanel({
                     </div>
                     <ChevronRight size={13} className="bp-launch-arrow" />
                   </button>
-                  <button
-                    type="button"
-                    className="bp-launch-btn bp-launch-iac"
-                    onClick={() => onOpenBlueprint(selectedNode.id, 'iac')}
-                  >
-                    <span className="bp-launch-icon bp-icon-iac">
-                      <Code2 size={14} />
-                    </span>
-                    <div className="bp-launch-text">
-                      <strong>Kod IaC i konfiguracja</strong>
-                      <small>Docker Compose, K8s, Terraform</small>
-                    </div>
-                    <ChevronRight size={13} className="bp-launch-arrow" />
-                  </button>
+                  {(() => {
+                    const iacProf = getComponentIacProfile(selectedNode.type_key, selectedType?.category);
+                    if (!iacProf.tabVisible) return null;
+                    return (
+                      <button
+                        type="button"
+                        className="bp-launch-btn bp-launch-iac"
+                        onClick={() => onOpenBlueprint(selectedNode.id, 'iac')}
+                      >
+                        <span className="bp-launch-icon bp-icon-iac">
+                          <Code2 size={14} />
+                        </span>
+                        <div className="bp-launch-text">
+                          <strong>Kod IaC i konfiguracja</strong>
+                          <small>{iacProf.importFormats.map((f) => f.label).join(', ')}</small>
+                        </div>
+                        <ChevronRight size={13} className="bp-launch-arrow" />
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     className="bp-launch-btn bp-launch-sync"

@@ -16,7 +16,34 @@ import type { BuiltinPresetDef, ViewDefinitionItem } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { getBuiltinPresetByKey, getEffectiveBuiltinPresets } from '../utils/builtinPresets';
 import { canEditSavedView } from '../utils/viewConfig';
-import { useI18n } from '../i18n';
+import { type I18nKey, useI18n } from '../i18n';
+
+const PRESET_I18N_KEYS: Record<string, { name: I18nKey; desc: I18nKey }> = {
+  infrastructure_overview: {
+    name: 'views.preset.infrastructure_overview.name',
+    desc: 'views.preset.infrastructure_overview.desc',
+  },
+  network_architecture: {
+    name: 'views.preset.network_architecture.name',
+    desc: 'views.preset.network_architecture.desc',
+  },
+  devops_engineering: {
+    name: 'views.preset.devops_engineering.name',
+    desc: 'views.preset.devops_engineering.desc',
+  },
+  security_engineering: {
+    name: 'views.preset.security_engineering.name',
+    desc: 'views.preset.security_engineering.desc',
+  },
+  failure_analysis: {
+    name: 'views.preset.failure_analysis.name',
+    desc: 'views.preset.failure_analysis.desc',
+  },
+  finops: {
+    name: 'views.preset.finops.name',
+    desc: 'views.preset.finops.desc',
+  },
+};
 
 export interface ViewSwitcherProps {
   projectId: string;
@@ -126,10 +153,22 @@ export function ViewSwitcher({
     }
   };
 
+  const getPresetName = (preset: BuiltinPresetDef) => {
+    const keys = PRESET_I18N_KEYS[preset.key];
+    if (keys) return t(keys.name);
+    return locale === 'pl' ? preset.name_pl : preset.name;
+  };
+
+  const getPresetDesc = (preset: BuiltinPresetDef) => {
+    const keys = PRESET_I18N_KEYS[preset.key];
+    if (keys) return t(keys.desc);
+    return preset.description;
+  };
+
   const activeLabel = activeSavedView
     ? activeSavedView.name
     : activePreset
-      ? (locale === 'pl' ? activePreset.name_pl : activePreset.name)
+      ? getPresetName(activePreset)
       : t('views.defaultLabel');
 
   const showSavedSection = Boolean(projectId && onSelectSavedView);
@@ -187,11 +226,11 @@ export function ViewSwitcher({
                     <div className="preset-row-body">
                       <div className="preset-row-top">
                         <span className="preset-row-name">
-                          {locale === 'pl' ? preset.name_pl : preset.name}
+                          {getPresetName(preset)}
                         </span>
                         <span className="preset-role-pill">{preset.role}</span>
                       </div>
-                      <small className="preset-row-desc">{preset.description}</small>
+                      <small className="preset-row-desc">{getPresetDesc(preset)}</small>
                     </div>
                     {isActive && <Check size={13} className="preset-check" />}
                   </button>

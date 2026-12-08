@@ -188,13 +188,22 @@
   flex-shrink: 0;
 }
 .compact-layer-color { flex: 0 0 7px; height: 7px; border-radius: 50%; }
-.view-switcher-menu { max-height: 75vh; overflow-y: auto; }
+.view-switcher-menu {
+  max-height: min(560px, 75vh);
+  overflow: hidden;
+  background: var(--bg-panel);
+}
 .view-switcher-saved-section {
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  overflow-x: hidden;
   border-top: 1px solid var(--border);
   padding: 8px 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  background: var(--bg-panel);
 }
 .view-switcher-saved-section .saved-views-header {
   padding: 0;
