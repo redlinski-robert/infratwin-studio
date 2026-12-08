@@ -5,9 +5,9 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from math import isfinite
 
-from pydantic import ConfigDict
+from app.domain.base_schemas import FrozenStrictModel
 
-from app.domain.semantics.domain_model import SemanticStrictModel
+
 
 MAX_FINITE_MAGNITUDE = Decimal("1e30")
 
@@ -57,9 +57,7 @@ class UnitConvention(str, Enum):
     BINARY_LEGACY = "binary_legacy"  # KB/MB/GB/TB = 1024^n for legacy binary-GB tools
 
 
-class UnitSpec(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class UnitSpec(FrozenStrictModel):
     symbol: str
     dimension: PhysicalDimension
     scale_to_base: Decimal

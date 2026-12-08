@@ -15,8 +15,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
+from app.domain.base_schemas import FrozenStrictArbitraryModel
 from app.domain.semantics.component_state import (
     AvailabilityState,
     CapabilityStatus,
@@ -30,7 +31,6 @@ from app.domain.semantics.component_state import (
     SecurityState,
     StateDimension,
 )
-from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.unknown_logic import TriState
 from app.domain.sim_engine.ast_dsl import SimEngineError
@@ -134,10 +134,8 @@ CAPABILITY_SEVERITY_RANK: dict[str, int] = {
 EffectTargetKind = Literal["dimension", "capability", "quantity", "property"]
 
 
-class ProposedSlotWrite(SemanticStrictModel):
+class ProposedSlotWrite(FrozenStrictArbitraryModel):
     """A single evaluated candidate write to a specific component state slot at a logical timestamp."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
 
     component_uid: str = Field(min_length=1, max_length=80)
     target_kind: EffectTargetKind
@@ -156,10 +154,8 @@ class ProposedSlotWrite(SemanticStrictModel):
         return (self.component_uid, self.target_kind, self.target_name)
 
 
-class EffectConflictRecord(SemanticStrictModel):
+class EffectConflictRecord(FrozenStrictArbitraryModel):
     """Structured audit record for every detected simultaneous effect conflict."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
 
     occurred_at_ms: Decimal
     component_uid: str

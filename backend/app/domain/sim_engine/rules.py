@@ -19,14 +19,14 @@ from enum import Enum
 from typing import Any, Literal
 
 import yaml
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_state import CapabilityStatus
 from app.domain.semantics.domain_model import (
     SafeNotes,
     SafeShortStr,
     SemanticId,
-    SemanticStrictModel,
     TransitionRuleDescriptor,
 )
 from app.domain.semantics.quantities import QuantityValue
@@ -82,10 +82,8 @@ class RuleType(str, Enum):
     CUSTOM = "custom"
 
 
-class ControlConditionSpec(SemanticStrictModel):
+class ControlConditionSpec(FrozenStrictModel):
     """Typed control predicate specifying whether an active control is required or blocks transition."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     control_id: str = Field(min_length=1, max_length=64)
     required_mode: str | None = Field(default=None, min_length=1, max_length=64)
@@ -98,10 +96,8 @@ class ControlConditionSpec(SemanticStrictModel):
         )
 
 
-class RuleApplicability(SemanticStrictModel):
+class RuleApplicability(FrozenStrictModel):
     """Static selector determining which components a TransitionRule applies to."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     component_uids: tuple[str, ...] = Field(default=(), max_length=MAX_COLLECTION_SIZE)
     type_keys: tuple[str, ...] = Field(default=(), max_length=MAX_COLLECTION_SIZE)
@@ -139,10 +135,8 @@ class RuleApplicability(SemanticStrictModel):
         return True
 
 
-class ConditionalEffect(SemanticStrictModel):
+class ConditionalEffect(FrozenStrictModel):
     """Guarded state effects applied only when their typed AST condition holds."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     condition: ConditionExpr
     effects: tuple[StateEffect, ...] = Field(min_length=1, max_length=MAX_COLLECTION_SIZE)
@@ -169,10 +163,8 @@ def _validate_time_quantity(q: QuantityValue, *, field_name: str, allow_zero: bo
     return ms
 
 
-class SecondaryEventTemplate(SemanticStrictModel):
+class SecondaryEventTemplate(FrozenStrictModel):
     """Declarative template for a follow-up event emitted when a TransitionRule executes."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     event_type: SemanticId
     target_mode: Literal[
@@ -235,10 +227,8 @@ class SecondaryEventTemplate(SemanticStrictModel):
         )
 
 
-class TransitionRule(SemanticStrictModel):
+class TransitionRule(FrozenStrictModel):
     """Formal versioned TransitionRule contract (SIM-ENG-01)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     schema_version: str = Field(default=AST_DSL_SCHEMA_VERSION, min_length=1, max_length=40)
     rule_id: SemanticId
@@ -365,10 +355,8 @@ class TransitionRule(SemanticStrictModel):
         )
 
 
-class ResolvedSecondaryEmission(SemanticStrictModel):
+class ResolvedSecondaryEmission(FrozenStrictModel):
     """Concrete follow-up event emission resolved during rule evaluation."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     event_type: SemanticId
     source_component_uid: str
@@ -381,10 +369,8 @@ class ResolvedSecondaryEmission(SemanticStrictModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-class RuleEvaluationReport(SemanticStrictModel):
+class RuleEvaluationReport(FrozenStrictModel):
     """Pure side-effect-free report of evaluating one TransitionRule on one component."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     rule_id: str
     rule_version: str
@@ -400,10 +386,8 @@ class RuleEvaluationReport(SemanticStrictModel):
     reversible: bool = False
 
 
-class SingleRuleExecutionResult(SemanticStrictModel):
+class SingleRuleExecutionResult(FrozenStrictModel):
     """Result of executing a single TransitionRule in isolation without full engine orchestration."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     report: RuleEvaluationReport
     applied_deltas: tuple[AppliedEffectDelta, ...] = ()

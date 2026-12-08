@@ -19,9 +19,10 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Iterable, Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
-from app.domain.semantics.domain_model import SafeShortStr, SemanticStrictModel
+from app.domain.base_schemas import FrozenStrictArbitraryModel, FrozenStrictModel
+from app.domain.semantics.domain_model import SafeShortStr
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.relationship_contracts import EventClass
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
@@ -92,10 +93,8 @@ def compute_transition_id(
     return "tr_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
-class TraceStepEntry(SemanticStrictModel):
+class TraceStepEntry(FrozenStrictModel):
     """Formal explainability record for one transition, propagation hop, or blocked/indeterminate check (SIM-ENG-22)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     step_index: int
     transition_id: str
@@ -131,10 +130,8 @@ class TraceStepEntry(SemanticStrictModel):
     rationale: str = ""
 
 
-class SimulationTrace(SemanticStrictModel):
+class SimulationTrace(FrozenStrictModel):
     """Complete serializable SimulationTrace contract (SIM-ENG-22, PORT-07, PROB-13)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     schema_version: str = TRACE_SCHEMA_VERSION
     trace_id: str
@@ -462,9 +459,7 @@ def build_trace_from_engine_run(
 # ---------------------------------------------------------------------------
 
 
-class CausalPath(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class CausalPath(FrozenStrictModel):
     path_id: str
     root_component_uid: str
     target_component_uid: str
@@ -473,10 +468,8 @@ class CausalPath(SemanticStrictModel):
     relationship_types: tuple[str, ...]
 
 
-class CausalPathAnalysis(SemanticStrictModel):
+class CausalPathAnalysis(FrozenStrictModel):
     """Structured propagation graph, alternative paths, cut vertices, controls, and missing-data blockers."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     root_components: tuple[str, ...] = ()
     impacted_components: tuple[str, ...] = ()
@@ -595,10 +588,8 @@ def analyze_causal_paths(
 # ---------------------------------------------------------------------------
 
 
-class AssumptionOverride(SemanticStrictModel):
+class AssumptionOverride(FrozenStrictArbitraryModel):
     """Explicit user/analyst assumption applied ONLY on an isolated hypothetical variant world."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
 
     target_kind: Literal["component_property", "component_quantity", "control", "relationship_property"]
     component_uid: str | None = Field(default=None, min_length=1, max_length=64)
@@ -608,10 +599,8 @@ class AssumptionOverride(SemanticStrictModel):
     justification: SafeShortStr
 
 
-class VariantRunOutcome(SemanticStrictModel):
+class VariantRunOutcome(FrozenStrictModel):
     """Result of one uncertainty variant carrying explicit hypothetical flag and assumption ledger."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     variant_kind: UncertaintyVariantKind
     variant_label: str
@@ -624,10 +613,8 @@ class VariantRunOutcome(SemanticStrictModel):
     causal_analysis: CausalPathAnalysis
 
 
-class UncertaintyVariantReport(SemanticStrictModel):
+class UncertaintyVariantReport(FrozenStrictModel):
     """Side-by-side comparison of confirmed conservative state vs hypothetical uncertainty variants."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     confirmed: VariantRunOutcome
     optimistic: VariantRunOutcome

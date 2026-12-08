@@ -4,8 +4,9 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.domain_model import SemanticStrictModel
 
 
@@ -194,7 +195,7 @@ class CapabilitySet(SemanticStrictModel):
         return bool(usable) and bool(broken)
 
 
-class ComponentState(SemanticStrictModel):
+class ComponentState(FrozenStrictModel):
     """Nine-dimensional component state decoupling operational availability from security posture.
 
     Invariants (ADR-006 / SIM-SEM-07):
@@ -203,8 +204,6 @@ class ComponentState(SemanticStrictModel):
     - `execution=crashed` or `execution=stopped` cannot coexist with `availability=operational`.
     - `data=lost` cannot coexist with `availability=operational`.
     """
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     component_uid: str = Field(min_length=1, max_length=36)
     type_key: str = Field(min_length=1, max_length=100)

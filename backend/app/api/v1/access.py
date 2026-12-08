@@ -8,7 +8,7 @@ import os
 import secrets as py_secrets
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,7 @@ from app.core.auth import (
 from app.core.config import get_auth_mode
 from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
+from app.domain.base_schemas import StrictModel
 from app.core.secrets import (
     encrypt_secret,
     is_external_master_key_configured,
@@ -97,10 +98,6 @@ SafeDescStr = Annotated[
     Field(max_length=1000),
     AfterValidator(validate_safe_multiline_text),
 ]
-
-
-class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
 
 class LoginRequest(StrictModel):

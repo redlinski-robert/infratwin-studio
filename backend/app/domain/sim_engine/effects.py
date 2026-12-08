@@ -15,8 +15,9 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Annotated, Any, Iterable, Literal, Union
 
-from pydantic import ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import Field, PrivateAttr, ValidationError, model_validator
 
+from app.domain.base_schemas import FrozenStrictArbitraryModel, FrozenStrictModel
 from app.domain.semantics.component_state import (
     DIMENSION_ALLOWED_VALUES,
     CapabilitySet,
@@ -24,7 +25,6 @@ from app.domain.semantics.component_state import (
     ComponentState,
     StateDimension,
 )
-from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.relationship_contracts import (
     get_relationship_contract,
@@ -66,10 +66,8 @@ class EffectApplicationError(SimEngineError):
     """Raised when applying or reverting a simulation effect violates state invariants or types."""
 
 
-class ComponentSnapshot(SemanticStrictModel):
+class ComponentSnapshot(FrozenStrictModel):
     """Immutable simulation snapshot of a single component integrating SIM MS-A ComponentState."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     state: ComponentState
     category: str = Field(default="Application", min_length=1, max_length=80)
@@ -109,10 +107,8 @@ class ComponentSnapshot(SemanticStrictModel):
         return self.state.type_key
 
 
-class RelationshipSnapshot(SemanticStrictModel):
+class RelationshipSnapshot(FrozenStrictModel):
     """Immutable canonicalized relationship edge in SimulationWorldState."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     relationship_id: str = Field(min_length=1, max_length=100)
     source_uid: str = Field(min_length=1, max_length=64)
@@ -154,10 +150,8 @@ class RelationshipSnapshot(SemanticStrictModel):
         }
 
 
-class ActorContext(SemanticStrictModel):
+class ActorContext(FrozenStrictModel):
     """Immutable actor posture for capability-aware security and operational rules."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     role: str = Field(default="system", min_length=1, max_length=64)
     capabilities: CapabilitySet = Field(default_factory=CapabilitySet)
@@ -174,10 +168,8 @@ class ActorContext(SemanticStrictModel):
         return self
 
 
-class SimulationWorldState(SemanticStrictModel):
+class SimulationWorldState(FrozenStrictModel):
     """Immutable, canonically sorted simulation world state isolated from baseline models."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     components: dict[str, ComponentSnapshot] = Field(default_factory=dict)
     relationships: tuple[RelationshipSnapshot, ...] = ()
@@ -343,9 +335,7 @@ class SimulationWorldState(SemanticStrictModel):
         )
 
 
-class SetDimensionEffect(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class SetDimensionEffect(FrozenStrictModel):
     kind: Literal["set_dimension"] = "set_dimension"
     dimension: StateDimension
     value: str = Field(min_length=1, max_length=64)
@@ -362,9 +352,7 @@ class SetDimensionEffect(SemanticStrictModel):
         return self
 
 
-class SetCapabilityEffect(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class SetCapabilityEffect(FrozenStrictModel):
     kind: Literal["set_capability"] = "set_capability"
     capability: str = Field(min_length=1, max_length=64)
     status: CapabilityStatus
@@ -377,9 +365,7 @@ class SetCapabilityEffect(SemanticStrictModel):
         return self
 
 
-class SetQuantityEffect(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class SetQuantityEffect(FrozenStrictModel):
     kind: Literal["set_quantity"] = "set_quantity"
     quantity_key: str = Field(min_length=1, max_length=64)
     expression: ValueExpr
@@ -393,9 +379,7 @@ class SetQuantityEffect(SemanticStrictModel):
         return self
 
 
-class AdjustQuantityEffect(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class AdjustQuantityEffect(FrozenStrictModel):
     kind: Literal["adjust_quantity"] = "adjust_quantity"
     quantity_key: str = Field(min_length=1, max_length=64)
     operation: Literal["add", "sub", "mul", "div"]
@@ -410,9 +394,7 @@ class AdjustQuantityEffect(SemanticStrictModel):
         return self
 
 
-class SetPropertyEffect(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class SetPropertyEffect(FrozenStrictModel):
     kind: Literal["set_property"] = "set_property"
     property_key: str = Field(min_length=1, max_length=64)
     expression: ValueExpr
@@ -438,10 +420,8 @@ StateEffect = Annotated[
 ]
 
 
-class AppliedEffectDelta(SemanticStrictModel):
+class AppliedEffectDelta(FrozenStrictArbitraryModel):
     """Exact immutable delta recorded when a simulation effect commits to SimulationWorldState."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
 
     delta_id: str
     component_uid: str

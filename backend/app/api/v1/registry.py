@@ -1,14 +1,14 @@
 """Component Registry & Relationship Registry endpoints."""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.api.v1.helpers import commit, type_view
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin
 from app.domain.manuals_db import get_component_manual_overrides
 from app.domain.misconfigurations import get_misconfigs_for_component_db
 from app.domain.schemas import TypeInput
-from app.domain.validation import InvalidModel, validate_custom_type
+from app.domain.validation import validate_custom_type
 from app.persistence.db import get_db
 from app.persistence.models import ComponentType, RelationshipType
 from app.registry.misconfigs import PRODUCT_MISCONFIGS
@@ -65,20 +65,15 @@ def register_component_type(
     actor: Actor = Depends(get_current_actor),
 ):
     require_admin(db, actor, resource_type="component_type", resource_id=body.key)
-    try:
-        validate_custom_type(body)
-    except InvalidModel as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    validate_custom_type(body)
     ctype = ComponentType(**body.model_dump(by_alias=True))
     db.add(ctype)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="registry.component.create",
-        resource_type="component_type",
-        resource_id=f"{body.key}@{body.version}",
+        actor,
+        "registry.component.create",
+        "component_type",
+        f"{body.key}@{body.version}",
         details={"category": body.category},
     )
     commit(db)

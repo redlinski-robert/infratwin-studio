@@ -18,8 +18,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Iterable, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_state import (
     AvailabilityState,
     CapabilityStatus,
@@ -28,7 +29,7 @@ from app.domain.semantics.component_state import (
     IntegrityState,
     ReplicationState,
 )
-from app.domain.semantics.domain_model import SemanticId, SemanticStrictModel
+from app.domain.semantics.domain_model import SemanticId
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.units import (
     IncompatibleUnitError,
@@ -97,10 +98,8 @@ class FailureDomainKind(str, Enum):
     CUSTOM = "custom"
 
 
-class FailureDomainSpec(SemanticStrictModel):
+class FailureDomainSpec(FrozenStrictModel):
     """Explicit failure domain grouping components sharing a common cause of failure."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     domain_id: SemanticId
     name: str = Field(min_length=1, max_length=120)
@@ -113,10 +112,8 @@ class FailureDomainSpec(SemanticStrictModel):
         return self
 
 
-class CommonCauseExpansionResult(SemanticStrictModel):
+class CommonCauseExpansionResult(FrozenStrictModel):
     """Result of expanding direct failures across shared FailureDomains."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     direct_failed_uids: tuple[str, ...]
     expanded_failed_uids: tuple[str, ...]
@@ -124,10 +121,8 @@ class CommonCauseExpansionResult(SemanticStrictModel):
     affected_by_domain: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
-class FailoverContract(SemanticStrictModel):
+class FailoverContract(FrozenStrictModel):
     """Formal directional failover specification for A = P OR (R AND F AND E) (SIM-FAIL-13)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     primary_uid: str = Field(min_length=1, max_length=80)
     standby_uid: str = Field(min_length=1, max_length=80)
@@ -176,10 +171,8 @@ class FailoverOutcome(str, Enum):
     INDETERMINATE = "indeterminate"
 
 
-class FailoverEvaluationResult(SemanticStrictModel):
+class FailoverEvaluationResult(FrozenStrictModel):
     """Structured result of evaluating A = P OR (R AND F AND E) under Kleene 3VL."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     primary_uid: str
     standby_uid: str
@@ -197,10 +190,8 @@ class FailoverEvaluationResult(SemanticStrictModel):
     rationale: str = ""
 
 
-class DependencyGroupSpec(SemanticStrictModel):
+class DependencyGroupSpec(FrozenStrictModel):
     """Formal specification of a component's dependency/redundancy group (SIM-FAIL-12,15,17)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     group_id: SemanticId
     consumer_uid: str = Field(min_length=1, max_length=80)
@@ -269,10 +260,8 @@ class DependencyGroupSpec(SemanticStrictModel):
         return self
 
 
-class DependencyGroupEvaluation(SemanticStrictModel):
+class DependencyGroupEvaluation(FrozenStrictModel):
     """Structured 3VL evaluation result of a DependencyGroupSpec."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     group_id: str
     consumer_uid: str
@@ -290,10 +279,8 @@ class DependencyGroupEvaluation(SemanticStrictModel):
     rationale: str = ""
 
 
-class SpofFinding(SemanticStrictModel):
+class SpofFinding(FrozenStrictModel):
     """Single Point of Failure finding covering both 1-to-1 chains and common-cause failure domains."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     component_uid: str
     kind: Literal["single_dependency", "shared_fan_in", "common_cause_domain"]

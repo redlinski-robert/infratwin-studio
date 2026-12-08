@@ -1,14 +1,35 @@
 """Common HTTP helpers for v1 API routers."""
-from fastapi import HTTPException
+from collections.abc import Iterator
+from contextlib import contextmanager
+from fastapi import Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
+from app.core.auth import Actor, get_current_actor, require_project_permission
 from app.domain.repository import RevisionConflictError, write_model
 from app.domain.schemas import Model
 from app.domain.validation import InvalidModel
-from app.persistence.models import ComponentType, Twin
+from app.persistence.db import get_db
+from app.persistence.models import ComponentType, Project, Twin
 from app.registry.manuals import get_component_manual_url
 from app.registry.versions import get_versions_for_type
+
+_DEFAULT_CONFLICT_DETAIL = "Name or identifier already exists, or constraint violated"
+
+
+def require_project_access(permission: str, *, resource_type: str):
+    """FastAPI dependency verifying project existence (404) and RBAC permission (403) before endpoint execution."""
+
+    def _dependency(
+        project_id: str,
+        db: Session = Depends(get_db),
+        actor: Actor = Depends(get_current_actor),
+    ) -> Actor:
+        found(db, Project, project_id)
+        require_project_permission(db, actor, project_id, permission, resource_type=resource_type)
+        return actor
+
+    return Depends(_dependency)
 
 
 def found(db: Session, cls, obj_id: str, lock: bool = False):
@@ -22,26 +43,27 @@ def found(db: Session, cls, obj_id: str, lock: bool = False):
     return obj
 
 
-def flush(db: Session) -> None:
+@contextmanager
+def integrity_conflict_guard(
+    db: Session,
+    detail: str = _DEFAULT_CONFLICT_DETAIL,
+) -> Iterator[None]:
+    """Convert SQLAlchemy IntegrityError inside a DB mutation/commit block into HTTP 409."""
     try:
+        yield
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=detail) from exc
+
+
+def flush(db: Session, *, conflict_detail: str = _DEFAULT_CONFLICT_DETAIL) -> None:
+    with integrity_conflict_guard(db, conflict_detail):
         db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Name or identifier already exists, or constraint violated",
-        ) from exc
 
 
-def commit(db: Session) -> None:
-    try:
+def commit(db: Session, *, conflict_detail: str = _DEFAULT_CONFLICT_DETAIL) -> None:
+    with integrity_conflict_guard(db, conflict_detail):
         db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Name or identifier already exists, or constraint violated",
-        ) from exc
 
 
 def named(obj) -> dict:

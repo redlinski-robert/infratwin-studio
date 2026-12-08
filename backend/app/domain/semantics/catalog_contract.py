@@ -4,8 +4,9 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.core.security import validate_safe_multiline_text, validate_safe_single_line_text
 from app.domain.semantics.domain_model import (
     DefinitionCategory,
@@ -368,14 +369,12 @@ CatalogCategorySpec = Annotated[
 ]
 
 
-class CatalogDefinitionEnvelope(SemanticStrictModel):
+class CatalogDefinitionEnvelope(FrozenStrictModel):
     """Unified versioned contract for all 5 catalog definition categories (SIM-SEM-13, SIM-SEM-15).
 
     Pydantic validation can grant at most `validation_status=SCHEMA_VALIDATED`.
     Promotion to `REFERENCE_TESTED` or `EXPERIMENTALLY_VALIDATED` requires explicit verified evidence.
     """
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     id: SemanticId
     name: SafeTitle300

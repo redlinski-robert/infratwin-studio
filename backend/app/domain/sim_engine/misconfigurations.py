@@ -19,8 +19,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Callable, Iterable, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.catalog_contract import (
     CatalogApplicability,
     CatalogDefinitionEnvelope,
@@ -39,7 +40,6 @@ from app.domain.semantics.domain_model import (
     SafeNotes,
     SafeShortStr,
     SemanticId,
-    SemanticStrictModel,
 )
 from app.domain.semantics.units import to_finite_decimal
 from app.domain.semantics.unknown_logic import TriState, UnknownDataPolicy
@@ -100,10 +100,8 @@ class MisconfigurationDetectionStatus(str, Enum):
     INDETERMINATE = "INDETERMINATE"
 
 
-class MitigationActionSpec(SemanticStrictModel):
+class MitigationActionSpec(FrozenStrictModel):
     """Formal declarative remediation action verified by re-simulation (MIT-01..04, MIT-12..15)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     action_id: SemanticId
     title: SafeShortStr
@@ -113,10 +111,8 @@ class MitigationActionSpec(SemanticStrictModel):
     verification_requires_resimulation: Literal[True] = True
 
 
-class MisconfigurationModelImpact(SemanticStrictModel):
+class MisconfigurationModelImpact(FrozenStrictModel):
     """Formal impact operation of a misconfiguration on the simulation model (replaces scalar exploit_bonus)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     impact_class: MisconfigurationImpactClass
     direct_compromise: Literal[False] = False
@@ -160,10 +156,8 @@ class MisconfigurationModelImpact(SemanticStrictModel):
         return self
 
 
-class MisconfigurationDefinition(SemanticStrictModel):
+class MisconfigurationDefinition(FrozenStrictModel):
     """Declarative MisconfigurationDefinition contract with AST detection and 6-class model impacts."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     id: SemanticId
     code: SemanticId
@@ -247,10 +241,8 @@ class MisconfigurationDefinition(SemanticStrictModel):
         return validate_catalog_definition(payload)
 
 
-class MisconfigurationEvaluationResult(SemanticStrictModel):
+class MisconfigurationEvaluationResult(FrozenStrictModel):
     """Pure 3VL detection result for one MisconfigurationDefinition on one component."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     definition_id: str
     code: str
@@ -270,10 +262,8 @@ class MisconfigurationEvaluationResult(SemanticStrictModel):
     mutates_state: Literal[False] = False
 
 
-class ModelSimulationModifiers(SemanticStrictModel):
+class ModelSimulationModifiers(FrozenStrictModel):
     """Aggregated declarative model modifiers derived from confirmed misconfigurations (never direct compromise)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     reachability_open_components: tuple[str, ...] = ()
     weak_auth_components: tuple[str, ...] = ()
@@ -286,10 +276,8 @@ class ModelSimulationModifiers(SemanticStrictModel):
     data_exposure_by_component: dict[str, tuple[DataAssetImpactScope, ...]] = Field(default_factory=dict)
 
 
-class WorldMisconfigurationReport(SemanticStrictModel):
+class WorldMisconfigurationReport(FrozenStrictModel):
     """Whole-world declarative misconfiguration evaluation separating confirmed vs indeterminate findings."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     confirmed: tuple[MisconfigurationEvaluationResult, ...] = ()
     indeterminate: tuple[MisconfigurationEvaluationResult, ...] = ()
@@ -299,10 +287,8 @@ class WorldMisconfigurationReport(SemanticStrictModel):
     direct_failure_triggered: Literal[False] = False
 
 
-class RemediationComparisonResult(SemanticStrictModel):
+class RemediationComparisonResult(FrozenStrictModel):
     """Deterministic before/after comparison produced by applying a MitigationAction and re-evaluating."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     definition_id: str
     code: str

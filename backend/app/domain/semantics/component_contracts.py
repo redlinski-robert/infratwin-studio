@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_state import (
     ALL_STATE_DIMENSIONS,
     AvailabilityState,
@@ -22,13 +23,10 @@ from app.domain.semantics.component_state import (
     SecurityState,
     StateDimension,
 )
-from app.domain.semantics.domain_model import SemanticStrictModel
 
 
-class ComponentContract(SemanticStrictModel):
+class ComponentContract(FrozenStrictModel):
     """Formal contract attached to a ComponentType via category inheritance and optional overrides."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     type_key: str = Field(min_length=1, max_length=100)
     category: str = Field(min_length=1, max_length=60)

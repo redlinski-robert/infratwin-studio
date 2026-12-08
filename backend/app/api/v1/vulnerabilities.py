@@ -11,7 +11,6 @@ from app.core.auth import (
     require_any_project_permission,
 )
 from app.domain.schemas import Model, VulnerabilityCreate, VulnerabilitySyncRequest
-from app.domain.validation import InvalidModel
 from app.domain.vulnerabilities import (
     PRODUCT_CATALOG,
     create_manual_vulnerability,
@@ -177,7 +176,4 @@ def match_vulnerabilities(
     require_any_project_permission(
         db, actor, "model:read", resource_type="vulnerability", resource_id="match"
     )
-    try:
-        return match_model_vulnerabilities(db, body)
-    except InvalidModel as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return match_model_vulnerabilities(db, body)

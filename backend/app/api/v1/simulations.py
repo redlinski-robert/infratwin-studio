@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import ConfigDict, Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.core.audit import record_audit
 from app.core.auth import (
     Actor,
@@ -24,7 +25,6 @@ from app.domain.attack_sim import simulate_attack
 from app.domain.failure_sim import simulate_failure
 from app.domain.repository import read_model
 from app.domain.schemas import AttackSimulationRequest, FailureSimulationRequest, Model
-from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.semantics.relationship_contracts import EventClass, RelationshipContractError
 from app.domain.semantics.units import QuantitySemanticError
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
@@ -60,10 +60,8 @@ project_router = APIRouter(prefix="/api/v1/projects/{project_id}/simulations", t
 _RUNTIME = SimulationRuntime()
 
 
-class ProjectSimulationExecuteRequest(SemanticStrictModel):
+class ProjectSimulationExecuteRequest(FrozenStrictModel):
     """Project-scoped request to execute an isolated, versioned simulation via SimulationRuntime (INFRA-110)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     # Exactly one input source: pinned snapshot, live twin read-only copy, or inline canonical world
     snapshot_id: str | None = Field(default=None, max_length=36)
@@ -358,10 +356,7 @@ def run_attack_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack"
     )
-    try:
-        result = simulate_attack(db, body)
-    except InvalidModel as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result = simulate_attack(db, body)
     record_audit(
         db,
         actor_id=actor.id,
@@ -389,10 +384,7 @@ def run_failure_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure"
     )
-    try:
-        result = simulate_failure(db, body)
-    except InvalidModel as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result = simulate_failure(db, body)
     record_audit(
         db,
         actor_id=actor.id,

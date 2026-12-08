@@ -3,15 +3,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.v1.helpers import commit, found
-from app.core.audit import record_audit
+from app.api.v1.helpers import commit, integrity_conflict_guard, require_project_access
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
-    require_project_permission,
     require_twin_permission,
 )
 from app.domain.dimensions import (
@@ -66,7 +64,6 @@ from app.domain.logical_org import (
     update_deployment_stage,
     update_system,
 )
-from app.domain.validation import InvalidModel
 from app.persistence.db import get_db
 from app.persistence.models import (
     Application,
@@ -75,7 +72,6 @@ from app.persistence.models import (
     DeploymentComponentAssignment,
     DeploymentStage,
     Location,
-    Project,
     ResourceGroup,
     SecurityZone,
     System,
@@ -89,14 +85,6 @@ def _project_scoped_found(db: Session, model_cls, row_id: str, project_id: str):
     if not row or getattr(row, "project_id", None) != project_id:
         raise HTTPException(status_code=404, detail="Resource not found in project")
     return row
-
-
-def _commit_or_409(db: Session, detail: str = "Name or key already exists in project") -> None:
-    try:
-        commit(db)
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=detail) from exc
 
 
 def _resync_project_auto_trust_boundaries(db: Session, project_id: str) -> None:
@@ -128,11 +116,9 @@ def get_deployment_stages(
     project_id: str,
     include_defaults: bool = Query(default=False),
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
     """Read-only listing of deployment stages; use POST .../seed-defaults to persist standard stages."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     return list_deployment_stages(db, project_id, include_defaults=include_defaults)
 
 
@@ -140,19 +126,15 @@ def get_deployment_stages(
 def post_seed_deployment_stages(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment_stage"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment_stage")
     rows = seed_default_deployment_stages(db, project_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment_stage.seed_defaults",
-        resource_type="deployment_stage",
-        resource_id=project_id,
+        actor,
+        "deployment_stage.seed_defaults",
+        "deployment_stage",
+        project_id,
         project_id=project_id,
         details={"count": len(rows)},
     )
@@ -165,27 +147,20 @@ def post_deployment_stage(
     project_id: str,
     body: DeploymentStageCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment_stage"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment_stage")
-    try:
+    with integrity_conflict_guard(db, "Deployment stage key already exists in project"):
         row = create_deployment_stage(db, project_id, body)
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Deployment stage key already exists in project") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment_stage.create",
-        resource_type="deployment_stage",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"key": row.key, "name": row.name},
-    )
-    _commit_or_409(db, "Deployment stage key already exists in project")
+        audit_action(
+            db,
+            actor,
+            "deployment_stage.create",
+            "deployment_stage",
+            row.id,
+            project_id=project_id,
+            details={"key": row.key, "name": row.name},
+        )
+        db.commit()
     return serialize_stage(row)
 
 
@@ -195,20 +170,16 @@ def put_deployment_stage(
     stage_id: str,
     body: DeploymentStageUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment_stage"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment_stage")
     row = _project_scoped_found(db, DeploymentStage, stage_id, project_id)
     update_deployment_stage(row, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment_stage.update",
-        resource_type="deployment_stage",
-        resource_id=row.id,
+        actor,
+        "deployment_stage.update",
+        "deployment_stage",
+        row.id,
         project_id=project_id,
         details={"key": row.key, "name": row.name},
     )
@@ -221,10 +192,8 @@ def delete_deployment_stage(
     project_id: str,
     stage_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment_stage"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment_stage")
     row = _project_scoped_found(db, DeploymentStage, stage_id, project_id)
     in_use = db.scalar(
         select(Deployment.id).where(Deployment.project_id == project_id, Deployment.stage_id == stage_id).limit(1)
@@ -233,14 +202,12 @@ def delete_deployment_stage(
         raise HTTPException(status_code=409, detail="Cannot delete deployment stage currently referenced by deployments")
     key = row.key
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment_stage.delete",
-        resource_type="deployment_stage",
-        resource_id=stage_id,
+        actor,
+        "deployment_stage.delete",
+        "deployment_stage",
+        stage_id,
         project_id=project_id,
         details={"key": key},
     )
@@ -255,10 +222,8 @@ def delete_deployment_stage(
 def get_systems(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     rows = db.scalars(select(System).where(System.project_id == project_id).order_by(System.name))
     return [serialize_system(r) for r in rows]
 
@@ -268,27 +233,20 @@ def post_system(
     project_id: str,
     body: SystemCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="system"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="system")
-    try:
+    with integrity_conflict_guard(db, "System name already exists in project"):
         row = create_system(db, project_id, body)
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="System name already exists in project") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="system.create",
-        resource_type="system",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"name": row.name},
-    )
-    _commit_or_409(db, "System name already exists in project")
+        audit_action(
+            db,
+            actor,
+            "system.create",
+            "system",
+            row.id,
+            project_id=project_id,
+            details={"name": row.name},
+        )
+        db.commit()
     return serialize_system(row)
 
 
@@ -298,24 +256,20 @@ def put_system(
     system_id: str,
     body: SystemUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="system"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="system")
     row = _project_scoped_found(db, System, system_id, project_id)
     update_system(row, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="system.update",
-        resource_type="system",
-        resource_id=row.id,
+        actor,
+        "system.update",
+        "system",
+        row.id,
         project_id=project_id,
         details={"name": row.name},
     )
-    _commit_or_409(db, "System name already exists in project")
+    commit(db, conflict_detail="System name already exists in project")
     return serialize_system(row)
 
 
@@ -324,21 +278,17 @@ def delete_system(
     project_id: str,
     system_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="system"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="system")
     row = _project_scoped_found(db, System, system_id, project_id)
     name = row.name
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="system.delete",
-        resource_type="system",
-        resource_id=system_id,
+        actor,
+        "system.delete",
+        "system",
+        system_id,
         project_id=project_id,
         details={"name": name},
     )
@@ -354,10 +304,8 @@ def get_applications(
     project_id: str,
     system_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     stmt = select(Application).where(Application.project_id == project_id)
     if system_id:
         stmt = stmt.where(Application.system_id == system_id)
@@ -370,30 +318,20 @@ def post_application(
     project_id: str,
     body: ApplicationCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="application"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="application")
-    try:
+    with integrity_conflict_guard(db, "Application name already exists in project"):
         row = create_application(db, project_id, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Application name already exists in project") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="application.create",
-        resource_type="application",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"name": row.name, "system_id": row.system_id},
-    )
-    _commit_or_409(db, "Application name already exists in project")
+        audit_action(
+            db,
+            actor,
+            "application.create",
+            "application",
+            row.id,
+            project_id=project_id,
+            details={"name": row.name, "system_id": row.system_id},
+        )
+        db.commit()
     return serialize_application(row)
 
 
@@ -403,28 +341,20 @@ def put_application(
     app_id: str,
     body: ApplicationUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="application"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="application")
     row = _project_scoped_found(db, Application, app_id, project_id)
-    try:
-        update_application(db, row, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    update_application(db, row, body)
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="application.update",
-        resource_type="application",
-        resource_id=row.id,
+        actor,
+        "application.update",
+        "application",
+        row.id,
         project_id=project_id,
         details={"name": row.name, "system_id": row.system_id},
     )
-    _commit_or_409(db, "Application name already exists in project")
+    commit(db, conflict_detail="Application name already exists in project")
     return serialize_application(row)
 
 
@@ -433,21 +363,17 @@ def delete_application(
     project_id: str,
     app_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="application"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="application")
     row = _project_scoped_found(db, Application, app_id, project_id)
     name = row.name
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="application.delete",
-        resource_type="application",
-        resource_id=app_id,
+        actor,
+        "application.delete",
+        "application",
+        app_id,
         project_id=project_id,
         details={"name": name},
     )
@@ -464,10 +390,8 @@ def get_deployments(
     application_id: str | None = Query(default=None),
     stage_key: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("model:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:read", resource_type="project")
     return list_deployments_enriched(db, project_id, application_id=application_id, stage_key=stage_key)
 
 
@@ -476,30 +400,20 @@ def post_deployment(
     project_id: str,
     body: DeploymentCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment")
-    try:
+    with integrity_conflict_guard(db, "Deployment name already exists for this application"):
         row = create_deployment(db, project_id, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Deployment name already exists for this application") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment.create",
-        resource_type="deployment",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"name": row.name, "application_id": row.application_id, "stage_id": row.stage_id},
-    )
-    _commit_or_409(db, "Deployment name already exists for this application")
+        audit_action(
+            db,
+            actor,
+            "deployment.create",
+            "deployment",
+            row.id,
+            project_id=project_id,
+            details={"name": row.name, "application_id": row.application_id, "stage_id": row.stage_id},
+        )
+        db.commit()
     enriched = list_deployments_enriched(db, project_id, application_id=row.application_id)
     return next(d for d in enriched if d["id"] == row.id)
 
@@ -510,28 +424,20 @@ def put_deployment(
     deployment_id: str,
     body: DeploymentUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment")
     row = _project_scoped_found(db, Deployment, deployment_id, project_id)
-    try:
-        update_deployment(db, row, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    update_deployment(db, row, body)
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment.update",
-        resource_type="deployment",
-        resource_id=row.id,
+        actor,
+        "deployment.update",
+        "deployment",
+        row.id,
         project_id=project_id,
         details={"name": row.name, "stage_id": row.stage_id},
     )
-    _commit_or_409(db, "Deployment name already exists for this application")
+    commit(db, conflict_detail="Deployment name already exists for this application")
     enriched = list_deployments_enriched(db, project_id, application_id=row.application_id)
     return next(d for d in enriched if d["id"] == row.id)
 
@@ -541,21 +447,17 @@ def delete_deployment(
     project_id: str,
     deployment_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment")
     row = _project_scoped_found(db, Deployment, deployment_id, project_id)
     name = row.name
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment.delete",
-        resource_type="deployment",
-        resource_id=deployment_id,
+        actor,
+        "deployment.delete",
+        "deployment",
+        deployment_id,
         project_id=project_id,
         details={"name": name},
     )
@@ -569,31 +471,21 @@ def post_assign_deployment_component(
     deployment_id: str,
     body: DeploymentComponentAssignRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment")
     dep = _project_scoped_found(db, Deployment, deployment_id, project_id)
-    try:
+    with integrity_conflict_guard(db, "Component already assigned to deployment with this role"):
         assign = assign_component_to_deployment(db, project_id, dep, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Component already assigned to deployment with this role") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment.component.assign",
-        resource_type="deployment",
-        resource_id=dep.id,
-        project_id=project_id,
-        details={"component_uid": assign.component_uid, "role": assign.role},
-    )
-    _commit_or_409(db, "Component already assigned to deployment with this role")
+        audit_action(
+            db,
+            actor,
+            "deployment.component.assign",
+            "deployment",
+            dep.id,
+            project_id=project_id,
+            details={"component_uid": assign.component_uid, "role": assign.role},
+        )
+        db.commit()
     return {
         "id": assign.id,
         "deployment_id": assign.deployment_id,
@@ -610,23 +502,19 @@ def delete_deployment_component_assignment(
     deployment_id: str,
     assignment_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="deployment"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="deployment")
     row = _project_scoped_found(db, DeploymentComponentAssignment, assignment_id, project_id)
     if row.deployment_id != deployment_id:
         raise HTTPException(status_code=404, detail="Assignment not found in deployment")
     cuid = row.component_uid
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="deployment.component.unassign",
-        resource_type="deployment",
-        resource_id=deployment_id,
+        actor,
+        "deployment.component.unassign",
+        "deployment",
+        deployment_id,
         project_id=project_id,
         details={"component_uid": cuid},
     )
@@ -641,10 +529,8 @@ def get_application_environments(
     application_id: str | None = Query(default=None),
     stage_key: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("model:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:read", resource_type="project")
     return build_application_environments_view(
         db, project_id, system_id=system_id, application_id=application_id, stage_key=stage_key
     )
@@ -657,10 +543,8 @@ def get_application_environments(
 def get_locations(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     rows = db.scalars(select(Location).where(Location.project_id == project_id).order_by(Location.key))
     return [serialize_location(r) for r in rows]
 
@@ -670,30 +554,20 @@ def post_location(
     project_id: str,
     body: LocationCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="location"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="location")
-    try:
+    with integrity_conflict_guard(db, "Location key already exists in project"):
         row = create_location(db, project_id, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Location key already exists in project") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="location.create",
-        resource_type="location",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"key": row.key, "name": row.name, "location_kind": row.location_kind},
-    )
-    _commit_or_409(db, "Location key already exists in project")
+        audit_action(
+            db,
+            actor,
+            "location.create",
+            "location",
+            row.id,
+            project_id=project_id,
+            details={"key": row.key, "name": row.name, "location_kind": row.location_kind},
+        )
+        db.commit()
     return serialize_location(row)
 
 
@@ -703,24 +577,16 @@ def put_location(
     location_id: str,
     body: LocationUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="location"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="location")
     row = _project_scoped_found(db, Location, location_id, project_id)
-    try:
-        update_location(db, row, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    update_location(db, row, body)
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="location.update",
-        resource_type="location",
-        resource_id=row.id,
+        actor,
+        "location.update",
+        "location",
+        row.id,
         project_id=project_id,
         details={"key": row.key, "name": row.name},
     )
@@ -733,10 +599,8 @@ def delete_location(
     project_id: str,
     location_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="location"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="location")
     row = _project_scoped_found(db, Location, location_id, project_id)
     key = row.key
     for m in db.scalars(
@@ -748,14 +612,12 @@ def delete_location(
     ):
         db.delete(m)
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="location.delete",
-        resource_type="location",
-        resource_id=location_id,
+        actor,
+        "location.delete",
+        "location",
+        location_id,
         project_id=project_id,
         details={"key": key},
     )
@@ -770,10 +632,8 @@ def delete_location(
 def get_resource_groups(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     rows = db.scalars(
         select(ResourceGroup).where(ResourceGroup.project_id == project_id).order_by(ResourceGroup.name)
     )
@@ -785,27 +645,20 @@ def post_resource_group(
     project_id: str,
     body: ResourceGroupCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="resource_group"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="resource_group")
-    try:
+    with integrity_conflict_guard(db, "Resource group name already exists in project"):
         row = create_resource_group(db, project_id, body)
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Resource group name already exists in project") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="resource_group.create",
-        resource_type="resource_group",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"name": row.name, "group_kind": row.group_kind},
-    )
-    _commit_or_409(db, "Resource group name already exists in project")
+        audit_action(
+            db,
+            actor,
+            "resource_group.create",
+            "resource_group",
+            row.id,
+            project_id=project_id,
+            details={"name": row.name, "group_kind": row.group_kind},
+        )
+        db.commit()
     return serialize_resource_group(row)
 
 
@@ -815,24 +668,20 @@ def put_resource_group(
     group_id: str,
     body: ResourceGroupUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="resource_group"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="resource_group")
     row = _project_scoped_found(db, ResourceGroup, group_id, project_id)
     update_resource_group(row, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="resource_group.update",
-        resource_type="resource_group",
-        resource_id=row.id,
+        actor,
+        "resource_group.update",
+        "resource_group",
+        row.id,
         project_id=project_id,
         details={"name": row.name},
     )
-    _commit_or_409(db, "Resource group name already exists in project")
+    commit(db, conflict_detail="Resource group name already exists in project")
     return serialize_resource_group(row)
 
 
@@ -841,10 +690,8 @@ def delete_resource_group(
     project_id: str,
     group_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="resource_group"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="resource_group")
     row = _project_scoped_found(db, ResourceGroup, group_id, project_id)
     name = row.name
     for m in db.scalars(
@@ -856,14 +703,12 @@ def delete_resource_group(
     ):
         db.delete(m)
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="resource_group.delete",
-        resource_type="resource_group",
-        resource_id=group_id,
+        actor,
+        "resource_group.delete",
+        "resource_group",
+        group_id,
         project_id=project_id,
         details={"name": name},
     )
@@ -878,10 +723,8 @@ def delete_resource_group(
 def get_security_zones(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("security:read", resource_type="security_zone"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "security:read", resource_type="security_zone")
     rows = db.scalars(select(SecurityZone).where(SecurityZone.project_id == project_id).order_by(SecurityZone.key))
     return [serialize_security_zone(r) for r in rows]
 
@@ -891,27 +734,24 @@ def post_security_zone(
     project_id: str,
     body: SecurityZoneCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="security_zone"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="security_zone")
-    try:
+    with integrity_conflict_guard(db, "Security zone key already exists in project"):
         row = create_security_zone(db, project_id, body)
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Security zone key already exists in project") from exc
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="security_zone.create",
-        resource_type="security_zone",
-        resource_id=row.id,
-        project_id=project_id,
-        details={"key": row.key, "trust_boundary_type": row.trust_boundary_type, "isolation_status": row.isolation_status},
-    )
-    _commit_or_409(db, "Security zone key already exists in project")
+        audit_action(
+            db,
+            actor,
+            "security_zone.create",
+            "security_zone",
+            row.id,
+            project_id=project_id,
+            details={
+                "key": row.key,
+                "trust_boundary_type": row.trust_boundary_type,
+                "isolation_status": row.isolation_status,
+            },
+        )
+        db.commit()
     return serialize_security_zone(row)
 
 
@@ -921,22 +761,18 @@ def put_security_zone(
     zone_id: str,
     body: SecurityZoneUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="security_zone"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="security_zone")
     row = _project_scoped_found(db, SecurityZone, zone_id, project_id)
     update_security_zone(row, body)
     db.flush()
     _resync_project_auto_trust_boundaries(db, project_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="security_zone.update",
-        resource_type="security_zone",
-        resource_id=row.id,
+        actor,
+        "security_zone.update",
+        "security_zone",
+        row.id,
         project_id=project_id,
         details={"key": row.key, "isolation_status": row.isolation_status},
     )
@@ -949,10 +785,8 @@ def delete_security_zone(
     project_id: str,
     zone_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="security_zone"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="security_zone")
     row = _project_scoped_found(db, SecurityZone, zone_id, project_id)
     key = row.key
     for m in db.scalars(
@@ -966,14 +800,12 @@ def delete_security_zone(
     db.delete(row)
     db.flush()
     _resync_project_auto_trust_boundaries(db, project_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="security_zone.delete",
-        resource_type="security_zone",
-        resource_id=zone_id,
+        actor,
+        "security_zone.delete",
+        "security_zone",
+        zone_id,
         project_id=project_id,
         details={"key": key},
     )
@@ -991,10 +823,8 @@ def get_dimension_memberships(
     dimension_kind: str | None = Query(default=None),
     dimension_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("model:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:read", resource_type="project")
     return list_dimension_memberships(
         db,
         project_id,
@@ -1009,37 +839,27 @@ def post_dimension_membership(
     project_id: str,
     body: DimensionMembershipCreate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="dimension_membership"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="dimension_membership")
-    try:
+    with integrity_conflict_guard(db, "Component already assigned to this dimension"):
         row = create_dimension_membership(db, project_id, body)
-    except InvalidModel as exc:
-        db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Component already assigned to this dimension") from exc
-    if row.dimension_kind == "security_zone":
-        _resync_project_auto_trust_boundaries(db, project_id)
-    record_audit(
-        db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="dimension_membership.create",
-        resource_type="dimension_membership",
-        resource_id=row.id,
-        project_id=project_id,
-        details={
-            "component_uid": row.component_uid,
-            "dimension_kind": row.dimension_kind,
-            "dimension_id": row.dimension_id,
-            "assertion_status": row.assertion_status,
-        },
-    )
-    _commit_or_409(db, "Component already assigned to this dimension")
+        if row.dimension_kind == "security_zone":
+            _resync_project_auto_trust_boundaries(db, project_id)
+        audit_action(
+            db,
+            actor,
+            "dimension_membership.create",
+            "dimension_membership",
+            row.id,
+            project_id=project_id,
+            details={
+                "component_uid": row.component_uid,
+                "dimension_kind": row.dimension_kind,
+                "dimension_id": row.dimension_id,
+                "assertion_status": row.assertion_status,
+            },
+        )
+        db.commit()
     return serialize_membership(row)
 
 
@@ -1048,10 +868,8 @@ def delete_dimension_membership(
     project_id: str,
     membership_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="dimension_membership"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="dimension_membership")
     row = _project_scoped_found(db, ComponentDimensionMembership, membership_id, project_id)
     dim_kind = row.dimension_kind
     details = {"component_uid": row.component_uid, "dimension_kind": dim_kind, "dimension_id": row.dimension_id}
@@ -1059,14 +877,12 @@ def delete_dimension_membership(
     db.flush()
     if dim_kind == "security_zone":
         _resync_project_auto_trust_boundaries(db, project_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
-        action="dimension_membership.delete",
-        resource_type="dimension_membership",
-        resource_id=membership_id,
+        actor,
+        "dimension_membership.delete",
+        "dimension_membership",
+        membership_id,
         project_id=project_id,
         details=details,
     )

@@ -353,6 +353,50 @@ def record_audit(
     return entry
 
 
+def audit_action(
+    db: Session,
+    actor: Any,
+    action: str,
+    resource_type: str,
+    resource_id: str | None = None,
+    *,
+    project_id: str | None = None,
+    revision: int | None = None,
+    outcome: str = "allowed",
+    details: dict[str, Any] | None = None,
+    actor_type: str | None = None,
+    before_ref: dict[str, Any] | None = None,
+    after_ref: dict[str, Any] | None = None,
+    correlation_id: str | None = None,
+    request_id: str | None = None,
+    operation_id: str | None = None,
+    parent_event_id: str | None = None,
+    lock_timeout_ms: int | None = None,
+) -> AuditLog:
+    """Convenience wrapper over `record_audit` unpacking `actor.id`, `actor.username`, and `actor.global_role`."""
+    return record_audit(
+        db,
+        actor_id=actor.id,
+        actor_name=actor.username,
+        actor_role=actor.global_role,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        project_id=project_id,
+        revision=revision,
+        outcome=outcome,
+        details=details,
+        actor_type=actor_type,
+        before_ref=before_ref,
+        after_ref=after_ref,
+        correlation_id=correlation_id,
+        request_id=request_id,
+        operation_id=operation_id,
+        parent_event_id=parent_event_id,
+        lock_timeout_ms=lock_timeout_ms,
+    )
+
+
 def record_audit_durable(
     *,
     bind: Any | None = None,

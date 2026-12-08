@@ -22,8 +22,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Iterable, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.catalog_contract import (
     CatalogApplicability,
     CatalogDefinitionEnvelope,
@@ -48,7 +49,6 @@ from app.domain.semantics.domain_model import (
     SafeNotes,
     SafeShortStr,
     SemanticId,
-    SemanticStrictModel,
 )
 from app.domain.semantics.relationship_contracts import get_relationship_contract
 from app.domain.semantics.units import to_finite_decimal
@@ -226,10 +226,8 @@ class DataConfidentialityStage(str, Enum):
     FULL_EXFILTRATION = "full_exfiltration"
 
 
-class DataAssetImpactScope(SemanticStrictModel):
+class DataAssetImpactScope(FrozenStrictModel):
     """Explicit bounded impact scope on DataAsset (component compromise never implies all stored data)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     confidentiality_stage: DataConfidentialityStage = DataConfidentialityStage.NONE
     integrity_impact: Literal["none", "partial_tampering", "full_corruption"] = "none"
@@ -248,10 +246,8 @@ class DataAssetImpactScope(SemanticStrictModel):
         return self
 
 
-class AccountImpactScope(SemanticStrictModel):
+class AccountImpactScope(FrozenStrictModel):
     """Explicit bounded impact scope on AccountState (component compromise never implies all accounts)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     compromise_level: Literal[
         "none",
@@ -266,10 +262,8 @@ class AccountImpactScope(SemanticStrictModel):
     all_accounts_implied: Literal[False] = False
 
 
-class ProbabilityAssessmentRef(SemanticStrictModel):
+class ProbabilityAssessmentRef(FrozenStrictModel):
     """Optional link to DEC MODULE F ProbabilityAssessment (PROB-04); never required for deterministic runs."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     assessment_id: SemanticId
     model_version: str = Field(default="1.0.0", min_length=1, max_length=40)
@@ -277,10 +271,8 @@ class ProbabilityAssessmentRef(SemanticStrictModel):
     deterministic_required: Literal[False] = False
 
 
-class ProbabilityOverrideRef(SemanticStrictModel):
+class ProbabilityOverrideRef(FrozenStrictModel):
     """Optional link to ProbabilityOverride (PROB-05); decoupled from formal deterministic transitions."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     override_id: SemanticId
     rationale: SafeShortStr
@@ -288,10 +280,8 @@ class ProbabilityOverrideRef(SemanticStrictModel):
     deterministic_required: Literal[False] = False
 
 
-class VulnerabilityStandardMetadata(SemanticStrictModel):
+class VulnerabilityStandardMetadata(FrozenStrictModel):
     """Strict separation of security standards metadata from deterministic transition rules (SIM-VULN-07)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     cve_id: SemanticId
     cwe_ids: tuple[str, ...] = Field(default=(), max_length=20)
@@ -346,10 +336,8 @@ class VulnerabilityStandardMetadata(SemanticStrictModel):
         return self
 
 
-class VulnerabilityEffectSpec(SemanticStrictModel):
+class VulnerabilityEffectSpec(FrozenStrictModel):
     """Formal state-effect bundle tagged with one of the 14 VulnerabilityEffectClass categories."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     effect_class: VulnerabilityEffectClass
     state_effects: tuple[StateEffect, ...] = Field(min_length=1, max_length=MAX_COLLECTION_SIZE)
@@ -403,10 +391,8 @@ class VulnerabilityEffectSpec(SemanticStrictModel):
         return self
 
 
-class ConditionalVulnerabilityEffect(SemanticStrictModel):
+class ConditionalVulnerabilityEffect(FrozenStrictModel):
     """Conditional vulnerability effect applied only when its typed AST condition evaluates TRUE."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     condition: ConditionExpr
     effects: tuple[VulnerabilityEffectSpec, ...] = Field(min_length=1, max_length=MAX_COLLECTION_SIZE)
@@ -436,10 +422,8 @@ class VersionMatchStatus(str, Enum):
     INDETERMINATE = "INDETERMINATE"
 
 
-class VersionMatchResult(SemanticStrictModel):
+class VersionMatchResult(FrozenStrictModel):
     """Structured result of deterministic version/lifecycle matching."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     status: VersionMatchStatus
     verification_status: Literal["confirmed", "not_affected", "needs_verification"]
@@ -653,10 +637,8 @@ def evaluate_version_match(
     )
 
 
-class VulnerabilityDetectionRule(SemanticStrictModel):
+class VulnerabilityDetectionRule(FrozenStrictModel):
     """Detection-only criteria separating vulnerability matching from exploitation simulation."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     product_keys: tuple[str, ...] = Field(min_length=1, max_length=MAX_COLLECTION_SIZE)
     affected_versions: str = Field(default="*", min_length=1, max_length=255)
@@ -677,10 +659,8 @@ class VulnerabilityDetectionRule(SemanticStrictModel):
         return self
 
 
-class VulnerabilityDetectionOutcome(SemanticStrictModel):
+class VulnerabilityDetectionOutcome(FrozenStrictModel):
     """Pure detection result (never mutates component state or executes exploitation)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     cve_id: str
     definition_id: str
@@ -694,10 +674,8 @@ class VulnerabilityDetectionOutcome(SemanticStrictModel):
     mutates_state: Literal[False] = False
 
 
-class VulnerabilityDefinition(SemanticStrictModel):
+class VulnerabilityDefinition(FrozenStrictModel):
     """Formal deterministic VulnerabilityDefinition contract (SIM-VULN-01..08)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     id: SemanticId
     cve_id: SemanticId
@@ -1107,10 +1085,8 @@ def evaluate_vulnerability_detection(
     )
 
 
-class VulnerabilityEvaluationReport(SemanticStrictModel):
+class VulnerabilityEvaluationReport(FrozenStrictModel):
     """Complete deterministic evaluation report separating detection, preconditions, controls, and scope."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     cve_id: str
     definition_id: str

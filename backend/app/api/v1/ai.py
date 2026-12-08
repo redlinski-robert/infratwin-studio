@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_accessible_project_ids,
@@ -15,7 +15,6 @@ from app.core.auth import (
 from app.core.secrets import resolve_secret_plaintext, sanitize_model_dict_for_export
 from app.domain.ai_assistant import resolve_manual_with_ai, run_ai_assistant
 from app.domain.schemas import AiAssistRequest, AiResolveManualRequest, Model
-from app.domain.validation import InvalidModel
 from app.persistence.db import get_db
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
@@ -46,11 +45,9 @@ def _resolve_ai_secret(
     try:
         return resolve_secret_plaintext(db, secret_id, allowed_project_ids=allowed)
     except PermissionError as exc:
-        record_audit(
+        audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="auth.denied",
             resource_type="secret",
             resource_id=secret_id,
@@ -77,11 +74,9 @@ def ai_assist(
 
     for pat in _FORBIDDEN_AI_PATTERNS:
         if pat.search(body.prompt):
-            record_audit(
+            audit_action(
                 db,
-                actor_id=actor.id,
-                actor_name=actor.username,
-                actor_role=actor.global_role,
+                actor,
                 action="ai.blocked",
                 resource_type="ai",
                 project_id=body.project_id,
@@ -107,26 +102,21 @@ def ai_assist(
         update={"api_key": resolved_key, "model": effective_model}
     )
 
-    try:
-        res = run_ai_assistant(db, effective_body)
-        record_audit(
-            db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
-            action="ai.assist",
-            resource_type="ai",
-            project_id=body.project_id,
-            details={
-                "provider": body.provider,
-                "used_vault_secret": bool(body.secret_id),
-                "context": body.active_context or "editor",
-            },
-        )
-        db.commit()
-        return res
-    except InvalidModel as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    res = run_ai_assistant(db, effective_body)
+    audit_action(
+        db,
+        actor,
+        "ai.assist",
+        "ai",
+        project_id=body.project_id,
+        details={
+            "provider": body.provider,
+            "used_vault_secret": bool(body.secret_id),
+            "context": body.active_context or "editor",
+        },
+    )
+    db.commit()
+    return res
 
 
 @router.post("/resolve-manual")
@@ -137,7 +127,4 @@ def ai_resolve_manual(
 ):
     resolved_key = _resolve_ai_secret(db, actor, body.secret_id, body.project_id, body.api_key)
     effective_body = body.model_copy(update={"api_key": resolved_key})
-    try:
-        return resolve_manual_with_ai(effective_body)
-    except InvalidModel as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return resolve_manual_with_ai(effective_body)

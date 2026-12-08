@@ -6,13 +6,13 @@ from enum import Enum
 from fractions import Fraction
 from typing import Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.domain_model import (
     ObservationFreshness,
     ObservationUncertainty,
     SafeShortStr,
-    SemanticStrictModel,
     VerificationStatus,
 )
 from app.domain.semantics.units import (
@@ -58,10 +58,8 @@ _METHODS_BY_PROVENANCE = {
 }
 
 
-class QuantityProvenance(SemanticStrictModel):
+class QuantityProvenance(FrozenStrictModel):
     """Provenance, freshness, and uncertainty metadata attached to a quantitative property."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     source: ValueOrigin = ValueOrigin.DECLARED
     freshness: ObservationFreshness = Field(default_factory=ObservationFreshness)
@@ -69,7 +67,7 @@ class QuantityProvenance(SemanticStrictModel):
     collector: SafeShortStr = "manual"
 
 
-class QuantityValue(SemanticStrictModel):
+class QuantityValue(FrozenStrictModel):
     """Exact Decimal quantity with physical unit and explicit unknown (`None`) propagation.
 
     Hard invariants (SIM-SEM-08/09):
@@ -77,8 +75,6 @@ class QuantityValue(SemanticStrictModel):
     - Mixing incompatible dimensions raises `IncompatibleUnitError`.
     - `NaN`, `Infinity`, overflow, and division by zero raise controlled semantic errors.
     """
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     value: Decimal | None = None
     unit: str = Field(min_length=1, max_length=32)
@@ -266,10 +262,8 @@ class QuantityValue(SemanticStrictModel):
         return self.sub(other)
 
 
-class EffectiveQuantity(SemanticStrictModel):
+class EffectiveQuantity(FrozenStrictModel):
     """Read representation of a selected quantity and its provenance."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     quantity: QuantityValue
     category: ValueProvenance | None
@@ -311,10 +305,8 @@ class EffectiveQuantity(SemanticStrictModel):
         return self
 
 
-class QuantitativeProperty(SemanticStrictModel):
+class QuantitativeProperty(FrozenStrictModel):
     """Typed quantitative infrastructure property contract with provenance and range validation (SIM-SEM-08)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     property_id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
     data_type: Literal["integer", "decimal", "float"] = "decimal"

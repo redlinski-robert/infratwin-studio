@@ -327,26 +327,46 @@ SafeConfigDict = Annotated[dict[str, Any], AfterValidator(lambda d: validate_saf
 SafeChannelsList = Annotated[list[dict[str, Any]], AfterValidator(lambda xs: validate_safe_json_structure(xs, "channels"))]
 
 
+ViewScope = Literal["private", "project", "org"]
+LayerKind = Literal["static", "dynamic", "hybrid", "group"]
+OverlaySourceKind = Literal[
+    "domain_property",
+    "security_context",
+    "simulation_result",
+    "analysis_metric",
+    "custom",
+]
+ViewMode = Literal["live", "snapshot", "simulation", "comparison"]
+ViewPerspective = Literal[
+    "architecture",
+    "environment",
+    "location",
+    "security",
+    "cloud",
+    "business",
+    "ownership",
+    "custom",
+]
+BoundedCoord = Annotated[float, Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)]
+
 # ================= Layer Schemas =================
 
 
-class LayerCreate(Strict):
+class LayerBase(Strict):
+    name: SafeViewName
+    layer_kind: LayerKind = "static"
+    parent_group_id: UuidRef | None = None
+    description: SafeViewDesc = ""
+    rules: SafeRulesDict = Field(default_factory=dict)
+
+
+class LayerCreate(LayerBase):
     key: ViewKey
-    name: SafeViewName
-    layer_kind: Literal["static", "dynamic", "hybrid", "group"] = "static"
-    scope: Literal["private", "project", "org"] = "private"
-    parent_group_id: UuidRef | None = None
-    description: SafeViewDesc = ""
-    rules: SafeRulesDict = Field(default_factory=dict)
+    scope: ViewScope = "private"
 
 
-class LayerUpdate(Strict):
-    name: SafeViewName
-    layer_kind: Literal["static", "dynamic", "hybrid", "group"] = "static"
-    scope: Literal["private", "project", "org"] | None = None
-    parent_group_id: UuidRef | None = None
-    description: SafeViewDesc = ""
-    rules: SafeRulesDict = Field(default_factory=dict)
+class LayerUpdate(LayerBase):
+    scope: ViewScope | None = None
 
 
 class LayerMembershipUpsert(Strict):
@@ -357,94 +377,55 @@ class LayerMembershipUpsert(Strict):
 # ================= Overlay Schemas =================
 
 
-class OverlayCreate(Strict):
+class OverlayBase(Strict):
+    name: SafeViewName
+    source_kind: OverlaySourceKind = "domain_property"
+    description: SafeViewDesc = ""
+    data_binding: SafeConfigDict = Field(default_factory=dict)
+    visual_mapping: SafeConfigDict = Field(default_factory=dict)
+    channels: SafeChannelsList = Field(default_factory=list, max_length=12)
+    legend: SafeConfigDict = Field(default_factory=dict)
+
+
+class OverlayCreate(OverlayBase):
     key: ViewKey
-    name: SafeViewName
-    source_kind: Literal[
-        "domain_property",
-        "security_context",
-        "simulation_result",
-        "analysis_metric",
-        "custom",
-    ] = "domain_property"
-    scope: Literal["private", "project", "org"] = "private"
-    description: SafeViewDesc = ""
-    data_binding: SafeConfigDict = Field(default_factory=dict)
-    visual_mapping: SafeConfigDict = Field(default_factory=dict)
-    channels: SafeChannelsList = Field(default_factory=list, max_length=12)
-    legend: SafeConfigDict = Field(default_factory=dict)
+    scope: ViewScope = "private"
 
 
-class OverlayUpdate(Strict):
-    name: SafeViewName
-    source_kind: Literal[
-        "domain_property",
-        "security_context",
-        "simulation_result",
-        "analysis_metric",
-        "custom",
-    ] = "domain_property"
-    scope: Literal["private", "project", "org"] | None = None
-    description: SafeViewDesc = ""
-    data_binding: SafeConfigDict = Field(default_factory=dict)
-    visual_mapping: SafeConfigDict = Field(default_factory=dict)
-    channels: SafeChannelsList = Field(default_factory=list, max_length=12)
-    legend: SafeConfigDict = Field(default_factory=dict)
+class OverlayUpdate(OverlayBase):
+    scope: ViewScope | None = None
     validation_status: Literal["draft", "valid", "deprecated"] = "valid"
 
 
 # ================= View & Layout Schemas =================
 
 
-class ViewCreate(Strict):
+class ViewBase(Strict):
+    name: SafeViewName
+    view_mode: ViewMode = "live"
+    perspective: ViewPerspective = "architecture"
+    snapshot_id: UuidRef | None = None
+    simulation_run_id: UuidRef | None = None
+    description: SafeViewDesc = ""
+    config: SafeConfigDict = Field(default_factory=dict)
+    is_default: bool = False
+
+
+class ViewCreate(ViewBase):
     key: ViewKey
-    name: SafeViewName
     twin_id: UuidRef | None = None
-    view_mode: Literal["live", "snapshot", "simulation", "comparison"] = "live"
-    perspective: Literal[
-        "architecture",
-        "environment",
-        "location",
-        "security",
-        "cloud",
-        "business",
-        "ownership",
-        "custom",
-    ] = "architecture"
-    scope: Literal["private", "project", "org"] = "private"
-    snapshot_id: UuidRef | None = None
-    simulation_run_id: UuidRef | None = None
-    description: SafeViewDesc = ""
-    config: SafeConfigDict = Field(default_factory=dict)
-    is_default: bool = False
+    scope: ViewScope = "private"
 
 
-class ViewUpdate(Strict):
+class ViewUpdate(ViewBase):
     expected_view_version: int = Field(ge=1)
-    name: SafeViewName
-    view_mode: Literal["live", "snapshot", "simulation", "comparison"] = "live"
-    perspective: Literal[
-        "architecture",
-        "environment",
-        "location",
-        "security",
-        "cloud",
-        "business",
-        "ownership",
-        "custom",
-    ] = "architecture"
-    scope: Literal["private", "project", "org"] | None = None
-    snapshot_id: UuidRef | None = None
-    simulation_run_id: UuidRef | None = None
-    description: SafeViewDesc = ""
-    config: SafeConfigDict = Field(default_factory=dict)
-    is_default: bool = False
+    scope: ViewScope | None = None
 
 
 class ViewLayoutEntry(Strict):
     component_uid: UuidRef
-    x: float = Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
-    y: float = Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
+    x: BoundedCoord
+    y: BoundedCoord
     width: float | None = Field(default=None, allow_inf_nan=False, ge=20, le=20000)
     height: float | None = Field(default=None, allow_inf_nan=False, ge=20, le=20000)
     collapsed: bool = False
@@ -492,8 +473,8 @@ class ViewLayoutPatchRequest(Strict):
 
 
 class TwinLayoutPosition(Strict):
-    x: float = Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
-    y: float = Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
+    x: BoundedCoord
+    y: BoundedCoord
 
 
 class TwinLayoutUpdateRequest(Strict):
@@ -518,38 +499,28 @@ class UserViewPreferenceUpdate(Strict):
     preferences: SafeConfigDict = Field(default_factory=dict)
 
 
-class BuiltinLayerCloneRequest(Strict):
+class ScopedCloneRequest(Strict):
     key: ViewKey | None = None
     name: SafeViewName | None = None
-    scope: Literal["private", "project", "org"] = "private"
+    scope: ViewScope = "private"
 
 
-class BuiltinOverlayCloneRequest(Strict):
-    key: ViewKey | None = None
-    name: SafeViewName | None = None
-    scope: Literal["private", "project", "org"] = "private"
+BuiltinLayerCloneRequest = ScopedCloneRequest
+BuiltinOverlayCloneRequest = ScopedCloneRequest
+ViewDuplicateRequest = ScopedCloneRequest
 
 
 class OverlayEvaluateRequest(Strict):
     overlay_key: ViewKey
 
 
-class BuiltinPresetCloneRequest(Strict):
-    key: ViewKey | None = None
-    name: SafeViewName | None = None
+class BuiltinPresetCloneRequest(ScopedCloneRequest):
     twin_id: UuidRef | None = None
-    scope: Literal["private", "project", "org"] = "private"
-
-
-class ViewDuplicateRequest(Strict):
-    key: ViewKey | None = None
-    name: SafeViewName | None = None
-    scope: Literal["private", "project", "org"] = "private"
 
 
 class ViewShareRequest(Strict):
     expected_view_version: int = Field(ge=1)
-    scope: Literal["private", "project", "org"]
+    scope: ViewScope
 
 
 RefId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]

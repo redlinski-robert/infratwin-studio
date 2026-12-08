@@ -50,14 +50,23 @@ def _validate_no_secrets_recursive(obj: Any, path: str = "metadata") -> Any:
 SafeMetadataDict = Annotated[dict[str, Any], AfterValidator(_validate_no_secrets_recursive)]
 
 
+CriticalityLevel = Literal["", "low", "medium", "high", "critical"]
+LocationKind = Literal[
+    "region",
+    "availability_zone",
+    "data_center",
+    "site",
+    "cloud_region",
+    "edge",
+    "custom",
+]
+ResourceGroupKind = Literal["organizational", "team", "cost_center", "compliance", "custom"]
+SecurityZoneKind = Literal["dmz", "internal", "restricted", "management", "custom"]
+TrustBoundaryType = Literal["internet_dmz", "app_internal", "data_restricted", "management", "custom"]
+IsolationStatus = Literal["declared", "verified_by_evidence", "unverified", "disputed"]
+
+
 # ================= DOM-02: Deployment Stages, Systems, Applications, Deployments =================
-
-
-class DeploymentStageCreate(Strict):
-    key: StageKey
-    name: Name
-    description: SafeText2000 = ""
-    sort_order: int = Field(default=100, ge=0, le=10000)
 
 
 class DeploymentStageUpdate(Strict):
@@ -66,57 +75,50 @@ class DeploymentStageUpdate(Strict):
     sort_order: int = Field(default=100, ge=0, le=10000)
 
 
-class SystemCreate(Strict):
+class DeploymentStageCreate(DeploymentStageUpdate):
+    key: StageKey
+
+
+class SystemUpsert(Strict):
     name: Name
     description: SafeText4000 = ""
     owner: SafeOptionalLine120 = ""
-    criticality: Literal["", "low", "medium", "high", "critical"] = ""
+    criticality: CriticalityLevel = ""
     metadata: SafeMetadataDict = Field(default_factory=dict)
 
 
-class SystemUpdate(Strict):
-    name: Name
-    description: SafeText4000 = ""
-    owner: SafeOptionalLine120 = ""
-    criticality: Literal["", "low", "medium", "high", "critical"] = ""
-    metadata: SafeMetadataDict = Field(default_factory=dict)
+SystemCreate = SystemUpsert
+SystemUpdate = SystemUpsert
 
 
-class ApplicationCreate(Strict):
-    name: Name
-    system_id: UuidRef | None = None
-    description: SafeText4000 = ""
-    owner: SafeOptionalLine120 = ""
-    criticality: Literal["", "low", "medium", "high", "critical"] = ""
-    metadata: SafeMetadataDict = Field(default_factory=dict)
-
-
-class ApplicationUpdate(Strict):
+class ApplicationUpsert(Strict):
     name: Name
     system_id: UuidRef | None = None
     description: SafeText4000 = ""
     owner: SafeOptionalLine120 = ""
-    criticality: Literal["", "low", "medium", "high", "critical"] = ""
+    criticality: CriticalityLevel = ""
     metadata: SafeMetadataDict = Field(default_factory=dict)
 
 
-class DeploymentCreate(Strict):
+ApplicationCreate = ApplicationUpsert
+ApplicationUpdate = ApplicationUpsert
+
+
+class DeploymentBase(Strict):
+    name: Name
+    location_id: UuidRef | None = None
+    security_zone_id: UuidRef | None = None
+    description: SafeText4000 = ""
+    parameters: SafeMetadataDict = Field(default_factory=dict)
+
+
+class DeploymentCreate(DeploymentBase):
     application_id: UuidRef
     stage_id: UuidRef
-    name: Name
-    location_id: UuidRef | None = None
-    security_zone_id: UuidRef | None = None
-    description: SafeText4000 = ""
-    parameters: SafeMetadataDict = Field(default_factory=dict)
 
 
-class DeploymentUpdate(Strict):
+class DeploymentUpdate(DeploymentBase):
     stage_id: UuidRef | None = None
-    name: Name
-    location_id: UuidRef | None = None
-    security_zone_id: UuidRef | None = None
-    description: SafeText4000 = ""
-    parameters: SafeMetadataDict = Field(default_factory=dict)
 
 
 class DeploymentComponentAssignRequest(Strict):
@@ -136,76 +138,43 @@ class DeploymentComponentAssignRequest(Strict):
 # ================= DOM-03: Locations, Resource Groups, Security Zones, Memberships =================
 
 
-class LocationCreate(Strict):
-    key: DimensionKey
-    name: Name
-    location_kind: Literal[
-        "region",
-        "availability_zone",
-        "data_center",
-        "site",
-        "cloud_region",
-        "edge",
-        "custom",
-    ] = "region"
-    parent_id: UuidRef | None = None
-    provider: SafeProvider = ""
-    description: SafeText2000 = ""
-    metadata: SafeMetadataDict = Field(default_factory=dict)
-
-
 class LocationUpdate(Strict):
     name: Name
-    location_kind: Literal[
-        "region",
-        "availability_zone",
-        "data_center",
-        "site",
-        "cloud_region",
-        "edge",
-        "custom",
-    ] = "region"
+    location_kind: LocationKind = "region"
     parent_id: UuidRef | None = None
     provider: SafeProvider = ""
     description: SafeText2000 = ""
     metadata: SafeMetadataDict = Field(default_factory=dict)
 
 
-class ResourceGroupCreate(Strict):
-    name: Name
-    group_kind: Literal["organizational", "team", "cost_center", "compliance", "custom"] = "organizational"
-    owner: SafeOptionalLine120 = ""
-    description: SafeText2000 = ""
-    metadata: SafeMetadataDict = Field(default_factory=dict)
-
-
-class ResourceGroupUpdate(Strict):
-    name: Name
-    group_kind: Literal["organizational", "team", "cost_center", "compliance", "custom"] = "organizational"
-    owner: SafeOptionalLine120 = ""
-    description: SafeText2000 = ""
-    metadata: SafeMetadataDict = Field(default_factory=dict)
-
-
-class SecurityZoneCreate(Strict):
+class LocationCreate(LocationUpdate):
     key: DimensionKey
+
+
+class ResourceGroupUpsert(Strict):
     name: Name
-    zone_kind: Literal["dmz", "internal", "restricted", "management", "custom"] = "internal"
-    trust_boundary_type: Literal["internet_dmz", "app_internal", "data_restricted", "management", "custom"] = "app_internal"
-    isolation_status: Literal["declared", "verified_by_evidence", "unverified", "disputed"] = "declared"
-    isolation_evidence_ref: SafeOptionalLine255 = ""
+    group_kind: ResourceGroupKind = "organizational"
+    owner: SafeOptionalLine120 = ""
     description: SafeText2000 = ""
     metadata: SafeMetadataDict = Field(default_factory=dict)
+
+
+ResourceGroupCreate = ResourceGroupUpsert
+ResourceGroupUpdate = ResourceGroupUpsert
 
 
 class SecurityZoneUpdate(Strict):
     name: Name
-    zone_kind: Literal["dmz", "internal", "restricted", "management", "custom"] = "internal"
-    trust_boundary_type: Literal["internet_dmz", "app_internal", "data_restricted", "management", "custom"] = "app_internal"
-    isolation_status: Literal["declared", "verified_by_evidence", "unverified", "disputed"] = "declared"
+    zone_kind: SecurityZoneKind = "internal"
+    trust_boundary_type: TrustBoundaryType = "app_internal"
+    isolation_status: IsolationStatus = "declared"
     isolation_evidence_ref: SafeOptionalLine255 = ""
     description: SafeText2000 = ""
     metadata: SafeMetadataDict = Field(default_factory=dict)
+
+
+class SecurityZoneCreate(SecurityZoneUpdate):
+    key: DimensionKey
 
 
 class DimensionMembershipCreate(Strict):

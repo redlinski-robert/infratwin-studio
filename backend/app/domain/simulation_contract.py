@@ -19,8 +19,9 @@ import json
 from collections import deque
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
+from app.domain.base_schemas import StrictModel
 from app.domain.schemas import Model
 from app.domain.validation import InvalidModel
 
@@ -75,8 +76,7 @@ def compute_model_domain_signature(model: Model) -> str:
     return json.dumps({"comps": comps, "rels": rels}, separators=(",", ":"), ensure_ascii=False)
 
 
-class _ContractBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+_ContractBase = StrictModel
 
 
 class SimulationDimensions(_ContractBase):

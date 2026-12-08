@@ -16,8 +16,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.catalog_contract import (
     CatalogApplicability,
     CatalogDefinitionEnvelope,
@@ -37,7 +38,6 @@ from app.domain.semantics.domain_model import (
     SafeNotes,
     SafeShortStr,
     SemanticId,
-    SemanticStrictModel,
 )
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.relationship_contracts import EventClass
@@ -93,10 +93,8 @@ class FailureModeNotFoundError(KeyError):
     """Raised when a requested failure mode ID or legacy key is not registered."""
 
 
-class FailureModeDefinition(SemanticStrictModel):
+class FailureModeDefinition(FrozenStrictModel):
     """Versioned declarative failure mode contract shared by quick simulations and SimulationEngine (SIM-FAIL-01)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     id: SemanticId
     mode_code: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")

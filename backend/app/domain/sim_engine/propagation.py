@@ -21,8 +21,8 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Callable, Iterable, Literal
 
-from pydantic import ConfigDict
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_state import (
     ALL_STATE_DIMENSIONS,
     AvailabilityState,
@@ -32,7 +32,6 @@ from app.domain.semantics.component_state import (
     SecurityState,
     StateDimension,
 )
-from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.semantics.relationship_contracts import (
     AVAILABILITY_BLAST_RADIUS_REL_KINDS,
     RELATIONSHIP_CONTRACTS,
@@ -111,10 +110,8 @@ class TerminationStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
-class PropagationHopRecord(SemanticStrictModel):
+class PropagationHopRecord(FrozenStrictModel):
     """Structured audit record for one contract-driven propagation evaluation or transition."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     step_index: int
     sim_time_ms: Decimal = Decimal("0")
@@ -145,10 +142,8 @@ class PropagationHopRecord(SemanticStrictModel):
     rationale: str = ""
 
 
-class PropagationResult(SemanticStrictModel):
+class PropagationResult(FrozenStrictModel):
     """Complete deterministic output of PropagationEngine.propagate()."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     event_class: EventClass
     initial_trigger_uids: tuple[str, ...]

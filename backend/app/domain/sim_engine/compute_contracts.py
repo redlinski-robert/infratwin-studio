@@ -14,11 +14,11 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.core.config import APP_VERSION
 from app.domain.semantics.component_state import ComponentState
-from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.semantics.relationship_contracts import EventClass
 from app.domain.semantics.units import to_finite_decimal
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
@@ -62,10 +62,8 @@ class DataPresenceState(str, Enum):
     LIMIT_REACHED = "limit_reached"
 
 
-class TypedMetricEnvelope(SemanticStrictModel):
+class TypedMetricEnvelope(FrozenStrictModel):
     """Lossless exact-Decimal metric wrapper preserving explicit presence semantics across JSON boundaries."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     presence: DataPresenceState
     value: Decimal | None = None
@@ -122,10 +120,8 @@ class TypedMetricEnvelope(SemanticStrictModel):
         return cls(presence=presence, value=None, unit=unit, reason=reason)
 
 
-class DeterminismSpec(SemanticStrictModel):
+class DeterminismSpec(FrozenStrictModel):
     """Formal cross-implementation determinism, tolerance, and PRNG contract (INFRA-378 Section 13)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     contract_version: str = COMPUTE_CONTRACT_VERSION
     event_ordering_rule: str = (
@@ -150,10 +146,8 @@ class DeterminismSpec(SemanticStrictModel):
     prng_stream_seed: int | None = None
 
 
-class ResourceLimits(SemanticStrictModel):
+class ResourceLimits(FrozenStrictModel):
     """Hard resource and DoS protection limits enforced cooperatively by SimulationRuntime (INFRA-110)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     max_wall_time_ms: int = Field(default=30_000, ge=1, le=3_600_000)
     max_memory_mb: int = Field(default=512, ge=16, le=16_384)
@@ -174,10 +168,8 @@ ComputationMethod = Literal[
 ]
 
 
-class ExecutionVersionManifest(SemanticStrictModel):
+class ExecutionVersionManifest(FrozenStrictModel):
     """Mandatory 12-attribute reproducibility & cache versioning manifest (INFRA-378 Sec. 14 / INFRA-110)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     engine_version: str = COMPUTE_ENGINE_VERSION
     execution_implementation_id: str = EXECUTION_IMPLEMENTATION_ID
@@ -218,10 +210,8 @@ class ExecutionVersionManifest(SemanticStrictModel):
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-class ComputeExecutionRequest(SemanticStrictModel):
+class ComputeExecutionRequest(FrozenStrictModel):
     """Layer 1 API-boundary declarative compute request built strictly on canonical 9-dim ComponentState."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     contract_version: str = COMPUTE_CONTRACT_VERSION
     mode: Literal["propagation", "discrete_events"] = "propagation"
@@ -387,10 +377,8 @@ def prepare_execution_plan(request: ComputeExecutionRequest) -> PreparedExecutio
     )
 
 
-class ComputeExecutionResult(SemanticStrictModel):
+class ComputeExecutionResult(FrozenStrictModel):
     """Layer 7 canonical versioned simulation result envelope (INFRA-378 / INFRA-110)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     execution_id: str
     status: ExecutionStatus

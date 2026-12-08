@@ -4,10 +4,10 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_state import StateDimension
-from app.domain.semantics.domain_model import SemanticStrictModel
 
 
 class RelationshipCategory(str, Enum):
@@ -46,9 +46,7 @@ class RelationshipContractError(ValueError):
     """Raised when a relationship violates endpoint, cardinality, direction, or contract rules."""
 
 
-class EdgePropagationDecision(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class EdgePropagationDecision(FrozenStrictModel):
     type_key: str
     event_class: EventClass
     outcome: PropagationOutcome
@@ -57,10 +55,8 @@ class EdgePropagationDecision(SemanticStrictModel):
     missing_inputs: tuple[str, ...] = ()
 
 
-class RelationshipContract(SemanticStrictModel):
+class RelationshipContract(FrozenStrictModel):
     """Single source of truth for relationship semantics, validation, Neo4j projection, and simulation (REL-01 / SIM-SEM-11)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,59}$")
     category: RelationshipCategory
@@ -98,17 +94,13 @@ class RelationshipContract(SemanticStrictModel):
     default_event_matrix: dict[EventClass, PropagationOutcome] = Field(default_factory=dict)
 
 
-class LegacyAliasSpec(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class LegacyAliasSpec(FrozenStrictModel):
     canonical_key: str
     reverse_direction: bool = False
     note: str = ""
 
 
-class NormalizedRelationship(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class NormalizedRelationship(FrozenStrictModel):
     source: str
     target: str
     type_key: str

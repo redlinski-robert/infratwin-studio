@@ -23,10 +23,11 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Callable, Iterable, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_state import StateDimension
-from app.domain.semantics.domain_model import SemanticId, SemanticStrictModel
+from app.domain.semantics.domain_model import SemanticId
 from app.domain.semantics.pre_run_validator import MAX_SAFE_EVENTS
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.units import (
@@ -186,10 +187,8 @@ def deterministic_event_id(
     return "evt_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
-class SimulationEvent(SemanticStrictModel):
+class SimulationEvent(FrozenStrictModel):
     """Formal immutable discrete simulation event (SIM-ENG-06)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     event_id: str = Field(default="", max_length=128)
     event_type: SemanticId
@@ -413,10 +412,8 @@ class SimulationClock:
         return self._current_ms
 
 
-class SimulationStepTrace(SemanticStrictModel):
+class SimulationStepTrace(FrozenStrictModel):
     """Immutable deterministic trace entry for one simultaneous simulation wave."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     step_index: int
     sim_time_ms: Decimal
@@ -429,10 +426,8 @@ class SimulationStepTrace(SemanticStrictModel):
     scheduled_followup_event_ids: tuple[str, ...] = ()
 
 
-class SimulationRunResult(SemanticStrictModel):
+class SimulationRunResult(FrozenStrictModel):
     """Complete deterministic output of a SimulationEngine run."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     mode: SimulationMode
     initial_world: SimulationWorldState

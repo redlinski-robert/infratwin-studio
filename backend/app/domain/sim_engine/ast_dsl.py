@@ -20,8 +20,9 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol, Union
 
 import yaml
-from pydantic import ConfigDict, Field, TypeAdapter, field_serializer, model_validator
+from pydantic import Field, TypeAdapter, field_serializer, model_validator
 
+from app.domain.base_schemas import FrozenStrictArbitraryModel, FrozenStrictModel
 from app.domain.semantics.component_state import (
     ALL_STATE_DIMENSIONS,
     CapabilitySet,
@@ -29,7 +30,6 @@ from app.domain.semantics.component_state import (
     ComponentState,
     StateDimension,
 )
-from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.semantics.quantities import QuantityValue
 from app.domain.semantics.relationship_contracts import (
     EventClass,
@@ -226,9 +226,7 @@ def validate_dsl_path(path: str) -> str:
 ScalarLiteral = Union[str, int, Decimal, bool, None]
 
 
-class LiteralScalarExpr(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class LiteralScalarExpr(FrozenStrictModel):
     kind: Literal["literal"] = "literal"
     value: ScalarLiteral
     value_type: Literal["decimal"] | None = None
@@ -266,9 +264,7 @@ class LiteralScalarExpr(SemanticStrictModel):
         return self
 
 
-class LiteralQuantityExpr(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class LiteralQuantityExpr(FrozenStrictModel):
     kind: Literal["quantity"] = "quantity"
     value: Decimal | None = None
     unit: str = Field(min_length=1, max_length=32)
@@ -293,9 +289,7 @@ class LiteralQuantityExpr(SemanticStrictModel):
         return QuantityValue(value=self.value, unit=self.unit, convention=self.convention)
 
 
-class FieldRefExpr(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class FieldRefExpr(FrozenStrictModel):
     kind: Literal["ref"] = "ref"
     path: str
 
@@ -305,9 +299,7 @@ class FieldRefExpr(SemanticStrictModel):
         return self
 
 
-class ArithBinaryExpr(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class ArithBinaryExpr(FrozenStrictModel):
     kind: Literal["arith"] = "arith"
     op: Literal["add", "sub", "mul", "div", "min", "max"]
     left: "ValueExpr"
@@ -319,9 +311,7 @@ class ArithBinaryExpr(SemanticStrictModel):
         return self
 
 
-class ClampExpr(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class ClampExpr(FrozenStrictModel):
     kind: Literal["clamp"] = "clamp"
     value: "ValueExpr"
     min_value: "ValueExpr"
@@ -333,9 +323,7 @@ class ClampExpr(SemanticStrictModel):
         return self
 
 
-class ConvertUnitExpr(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class ConvertUnitExpr(FrozenStrictModel):
     kind: Literal["convert_unit"] = "convert_unit"
     value: "ValueExpr"
     target_unit: str = Field(min_length=1, max_length=32)
@@ -361,16 +349,12 @@ ValueExpr = Annotated[
 ]
 
 
-class ConstCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class ConstCondition(FrozenStrictModel):
     op: Literal["const"] = "const"
     value: TriState
 
 
-class AllCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class AllCondition(FrozenStrictModel):
     op: Literal["all"] = "all"
     children: tuple["ConditionExpr", ...] = Field(default=(), max_length=MAX_COLLECTION_SIZE)
 
@@ -380,9 +364,7 @@ class AllCondition(SemanticStrictModel):
         return self
 
 
-class AnyCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class AnyCondition(FrozenStrictModel):
     op: Literal["any"] = "any"
     children: tuple["ConditionExpr", ...] = Field(default=(), max_length=MAX_COLLECTION_SIZE)
 
@@ -392,9 +374,7 @@ class AnyCondition(SemanticStrictModel):
         return self
 
 
-class NotCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class NotCondition(FrozenStrictModel):
     op: Literal["not"] = "not"
     child: "ConditionExpr"
 
@@ -404,9 +384,7 @@ class NotCondition(SemanticStrictModel):
         return self
 
 
-class CompareCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class CompareCondition(FrozenStrictModel):
     op: Literal["eq", "ne", "lt", "lte", "gt", "gte"]
     left: ValueExpr
     right: ValueExpr
@@ -417,9 +395,7 @@ class CompareCondition(SemanticStrictModel):
         return self
 
 
-class MembershipCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class MembershipCondition(FrozenStrictModel):
     op: Literal["in", "not_in"]
     target: ValueExpr
     values: tuple[Union[LiteralScalarExpr, LiteralQuantityExpr], ...] = Field(
@@ -432,9 +408,7 @@ class MembershipCondition(SemanticStrictModel):
         return self
 
 
-class PresenceCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class PresenceCondition(FrozenStrictModel):
     op: Literal["exists", "is_known", "is_unknown"]
     path: str
 
@@ -444,9 +418,7 @@ class PresenceCondition(SemanticStrictModel):
         return self
 
 
-class HasCapabilityCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class HasCapabilityCondition(FrozenStrictModel):
     op: Literal["has_capability"] = "has_capability"
     subject: Literal["component", "actor"] = "component"
     capability: str = Field(min_length=1, max_length=64)
@@ -459,9 +431,7 @@ class HasCapabilityCondition(SemanticStrictModel):
         return self
 
 
-class ControlActiveCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class ControlActiveCondition(FrozenStrictModel):
     op: Literal["control_active"] = "control_active"
     control_id: str = Field(min_length=1, max_length=64)
     required_mode: str | None = Field(default=None, min_length=1, max_length=64)
@@ -475,9 +445,7 @@ class ControlActiveCondition(SemanticStrictModel):
         return self
 
 
-class RelationshipCondition(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class RelationshipCondition(FrozenStrictModel):
     op: Literal["relationship"] = "relationship"
     rel_type: str | None = Field(default=None, min_length=1, max_length=60)
     direction: Literal["any", "outgoing", "incoming"] = "any"
@@ -616,10 +584,8 @@ def condition_from_yaml(raw: str) -> ConditionExpr:
     return CONDITION_EXPR_ADAPTER.validate_python(parsed)
 
 
-class ControlRecord(SemanticStrictModel):
+class ControlRecord(FrozenStrictModel):
     """Explicit 3VL control posture on a component."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     control_id: str = Field(min_length=1, max_length=64)
     active: TriState = TriState.UNKNOWN
@@ -646,10 +612,8 @@ def _unfreeze_mapping(obj: Any) -> Any:
     return obj
 
 
-class EvaluationContext(SemanticStrictModel):
+class EvaluationContext(FrozenStrictArbitraryModel):
     """Read-only evaluation context passed to AST evaluators (guarantees zero state mutation)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
 
     component_state: ComponentState
     component_category: str = "Application"
@@ -702,17 +666,13 @@ class EvaluationContext(SemanticStrictModel):
         return res
 
 
-class ValueEvalResult(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True, arbitrary_types_allowed=True)
-
+class ValueEvalResult(FrozenStrictArbitraryModel):
     value: Any = None
     is_unknown: bool = False
     missing_inputs: tuple[str, ...] = ()
 
 
-class ConditionEvalResult(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class ConditionEvalResult(FrozenStrictModel):
     truth: TriState
     missing_inputs: tuple[str, ...] = ()
 

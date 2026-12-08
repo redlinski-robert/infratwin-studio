@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.catalog_contract import (
     DefinitionValidationStatus,
     ExperimentalLabEvidence,
@@ -12,7 +13,7 @@ from app.domain.semantics.catalog_contract import (
     SchemaComplianceStatus,
     SimulationSupportStatus,
 )
-from app.domain.semantics.domain_model import SemanticId, SemanticStrictModel
+from app.domain.semantics.domain_model import SemanticId
 from app.domain.semantics.pre_run_validator import PreRunValidationReport
 
 
@@ -26,9 +27,7 @@ class CorrectnessLevel(str, Enum):
     EMPIRICAL = "empirical"
 
 
-class SimulationModelPublicationCandidate(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class SimulationModelPublicationCandidate(FrozenStrictModel):
     model_id: SemanticId
     version: str = Field(default="1.0.0", min_length=1, max_length=40)
     methodology_class: str = Field(min_length=2, max_length=80)
@@ -39,18 +38,14 @@ class SimulationModelPublicationCandidate(SemanticStrictModel):
     limitations: tuple[str, ...] = ()
 
 
-class QualityGateEvidence(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class QualityGateEvidence(FrozenStrictModel):
     pre_run_report: PreRunValidationReport | None = None
     reference_oracle_evidence: ReferenceOracleEvidence | None = None
     experimental_lab_evidence: ExperimentalLabEvidence | None = None
     limitations_reviewed: bool = False
 
 
-class QualityGateDecision(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class QualityGateDecision(FrozenStrictModel):
     model_id: str
     target_status: DefinitionValidationStatus
     approved: bool
@@ -161,9 +156,7 @@ def evaluate_publication_gate(
     )
 
 
-class RequirementCoverageEntry(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class RequirementCoverageEntry(FrozenStrictModel):
     requirement_id: str
     plane_issue: str
     test_file: str

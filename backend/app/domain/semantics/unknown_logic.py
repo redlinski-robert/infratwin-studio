@@ -5,9 +5,10 @@ from enum import Enum
 from functools import lru_cache
 from typing import Any, Collection
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
-from app.domain.semantics.domain_model import SemanticStrictModel
+from app.domain.base_schemas import FrozenStrictModel
+
 
 
 class TriState(str, Enum):
@@ -79,10 +80,8 @@ def tri_in(actual: Any, allowed: Collection[Any]) -> TriState:
     return TriState.TRUE if actual in allowed else TriState.FALSE
 
 
-class RuleEvaluationOutcome(SemanticStrictModel):
+class RuleEvaluationOutcome(FrozenStrictModel):
     """Result of evaluating rule applicability and transition preconditions (without executing an event)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     status: RuleEvaluationStatus
     applicable: bool
@@ -95,10 +94,8 @@ class RuleEvaluationOutcome(SemanticStrictModel):
     rationale: str = Field(default="", max_length=1000)
 
 
-class EventExecutionDecision(SemanticStrictModel):
+class EventExecutionDecision(FrozenStrictModel):
     """Explicit execution decision decoupled from rule reachability evaluation."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     should_execute: bool
     evaluation_status: RuleEvaluationStatus

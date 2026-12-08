@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.component_contracts import resolve_component_contract
 from app.domain.semantics.component_state import DIMENSION_ALLOWED_VALUES, StateDimension
 from app.domain.semantics.domain_model import SemanticStrictModel
@@ -67,9 +68,7 @@ class PreRunErrorCode(str, Enum):
     DIVISION_BY_ZERO = "DIVISION_BY_ZERO"
 
 
-class PreRunValidationIssue(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class PreRunValidationIssue(FrozenStrictModel):
     code: PreRunErrorCode
     severity: ValidationSeverity = ValidationSeverity.ERROR
     entity_id: str | None = None
@@ -77,9 +76,7 @@ class PreRunValidationIssue(SemanticStrictModel):
     message: str
 
 
-class PreRunValidationReport(SemanticStrictModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-
+class PreRunValidationReport(FrozenStrictModel):
     valid: bool
     issues: tuple[PreRunValidationIssue, ...] = ()
     checked_components_count: int = 0

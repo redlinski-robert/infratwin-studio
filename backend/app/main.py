@@ -32,6 +32,9 @@ from app.core.structured_logging import (
 )
 from app.domain.manuals_db import seed_manuals
 from app.domain.misconfigurations import seed_misconfigurations
+from app.domain.repository import RevisionConflictError
+from app.domain.validation import InvalidModel
+from app.domain.views import ViewConflictError
 from app.domain.vulnerabilities import seed_vulnerabilities
 from app.persistence.db import Base, SessionLocal, engine
 from app.persistence.neo4j_graph import close_shared_driver
@@ -132,6 +135,23 @@ async def _handle_request_validation_error(_request: Request, exc: RequestValida
     return JSONResponse(
         status_code=422,
         content={"detail": _json_safe_validation_value(exc.errors())},
+    )
+
+
+@app.exception_handler(InvalidModel)
+async def _handle_invalid_model(_request: Request, exc: InvalidModel):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": str(exc)},
+    )
+
+
+@app.exception_handler(ViewConflictError)
+@app.exception_handler(RevisionConflictError)
+async def _handle_domain_conflict(_request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=409,
+        content={"detail": str(exc)},
     )
 
 

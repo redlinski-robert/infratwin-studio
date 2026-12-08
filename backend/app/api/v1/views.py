@@ -10,8 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.v1.helpers import commit, found
-from app.core.audit import record_audit
+from app.api.v1.helpers import commit, found, integrity_conflict_guard, require_project_access
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
@@ -176,13 +176,6 @@ def _get_accessible_def(db: Session, model_cls, row_id: str, project_id: str, ac
     return row
 
 
-def _commit_or_409(db: Session, detail: str = "Key already exists in this scope") -> None:
-    try:
-        commit(db)
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=detail) from exc
-
 
 def _clear_dangling_default_prefs(
     db: Session,
@@ -220,11 +213,9 @@ def put_twin_layout(
     twin, project_id = require_twin_permission(db, actor, twin_id, "model:write")
     raw_positions = {k: {"x": pos.x, "y": pos.y} for k, pos in body.positions.items()}
     updated_count = update_twin_layout_in_place(db, twin.id, raw_positions)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="twin.layout.update",
         resource_type="twin",
         resource_id=twin.id,
@@ -248,10 +239,8 @@ def put_twin_layout(
 def list_layers(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="layer"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="layer")
     rows = db.scalars(
         select(LayerDefinition).where(LayerDefinition.project_id == project_id).order_by(LayerDefinition.name)
     )
@@ -280,18 +269,17 @@ def post_layer(
     except (ViewConflictError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Layer key already exists in this scope") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="layer.create",
         resource_type="layer",
         resource_id=row.id,
         project_id=project_id,
         details={"key": row.key, "scope": row.scope, "layer_kind": row.layer_kind},
     )
-    _commit_or_409(db, "Layer key already exists in this scope")
+    with integrity_conflict_guard(db, "Layer key already exists in this scope"):
+        commit(db)
     return serialize_layer(row)
 
 
@@ -320,18 +308,17 @@ def put_layer(
     except (ViewConflictError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Layer key conflict in target scope") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="layer.update",
         resource_type="layer",
         resource_id=row.id,
         project_id=project_id,
         details={"key": row.key, "scope": row.scope, "version": row.version},
     )
-    _commit_or_409(db, "Layer key conflict in target scope")
+    with integrity_conflict_guard(db, "Layer key conflict in target scope"):
+        commit(db)
     return serialize_layer(row)
 
 
@@ -352,11 +339,9 @@ def delete_layer(
     _require_scope_write_permission(db, actor, project_id, row.scope, resource_type="layer")
     key, scope = row.key, row.scope
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="layer.delete",
         resource_type="layer",
         resource_id=layer_id,
@@ -372,10 +357,8 @@ def list_layer_memberships(
     project_id: str,
     layer_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="layer"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="layer")
     layer = _get_accessible_def(db, LayerDefinition, layer_id, project_id, actor)
     rows = db.scalars(
         select(LayerMembership)
@@ -413,18 +396,17 @@ def post_layer_membership(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Concurrent layer membership conflict") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="layer.membership.upsert",
         resource_type="layer",
         resource_id=layer.id,
         project_id=project_id,
         details={"component_uid": row.component_uid, "mode": row.mode},
     )
-    _commit_or_409(db, "Concurrent layer membership conflict")
+    with integrity_conflict_guard(db, "Concurrent layer membership conflict"):
+        commit(db)
     return {
         "id": row.id,
         "layer_id": row.layer_id,
@@ -455,11 +437,9 @@ def delete_layer_membership(
     if not row:
         raise HTTPException(status_code=404, detail="Membership not found")
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="layer.membership.delete",
         resource_type="layer",
         resource_id=layer.id,
@@ -475,10 +455,8 @@ def get_layer_summary(
     project_id: str,
     layer_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="layer"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="layer")
     layer = _get_accessible_def(db, LayerDefinition, layer_id, project_id, actor)
     return summarize_layer_memberships(db, project_id, layer)
 
@@ -490,10 +468,8 @@ def get_layer_summary(
 def list_overlays(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="overlay"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="overlay")
     rows = db.scalars(
         select(OverlayDefinition).where(OverlayDefinition.project_id == project_id).order_by(OverlayDefinition.name)
     )
@@ -522,18 +498,17 @@ def post_overlay(
     except (ViewConflictError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Overlay key already exists in this scope") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="overlay.create",
         resource_type="overlay",
         resource_id=row.id,
         project_id=project_id,
         details={"key": row.key, "scope": row.scope, "source_kind": row.source_kind},
     )
-    _commit_or_409(db, "Overlay key already exists in this scope")
+    with integrity_conflict_guard(db, "Overlay key already exists in this scope"):
+        commit(db)
     return serialize_overlay(row)
 
 
@@ -556,18 +531,17 @@ def put_overlay(
     except (ViewConflictError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Overlay key conflict in target scope") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="overlay.update",
         resource_type="overlay",
         resource_id=row.id,
         project_id=project_id,
         details={"key": row.key, "scope": row.scope, "version": row.version},
     )
-    _commit_or_409(db, "Overlay key conflict in target scope")
+    with integrity_conflict_guard(db, "Overlay key conflict in target scope"):
+        commit(db)
     return serialize_overlay(row)
 
 
@@ -583,11 +557,9 @@ def delete_overlay(
     _require_scope_write_permission(db, actor, project_id, row.scope, resource_type="overlay", is_overlay=True)
     key, scope = row.key, row.scope
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="overlay.delete",
         resource_type="overlay",
         resource_id=overlay_id,
@@ -605,10 +577,8 @@ def delete_overlay(
 def list_views(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     rows = db.scalars(
         select(ViewDefinition).where(ViewDefinition.project_id == project_id).order_by(ViewDefinition.name)
     )
@@ -637,18 +607,17 @@ def post_view(
     except (ViewConflictError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc) if isinstance(exc, ViewConflictError) else "View key or default conflict in this scope") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.create",
         resource_type="view",
         resource_id=row.id,
         project_id=project_id,
         details={"key": row.key, "scope": row.scope, "view_mode": row.view_mode},
     )
-    _commit_or_409(db, "View key or default conflict in this scope")
+    with integrity_conflict_guard(db, "View key or default conflict in this scope"):
+        commit(db)
     return serialize_view(row)
 
 
@@ -657,11 +626,9 @@ def get_view_detail(
     project_id: str,
     view_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
     """VIEW-PRESET-13..16 (INFRA-176): Retrieve a single saved view with strict private isolation."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     row = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     return serialize_view(row)
 
@@ -672,11 +639,9 @@ def duplicate_view_endpoint(
     view_id: str,
     body: ViewDuplicateRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
     """VIEW-PRESET-13 (INFRA-176): Duplicate an accessible saved view safely with private anti-leak."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     src = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     _require_scope_write_permission(db, actor, project_id, body.scope, resource_type="view")
 
@@ -747,18 +712,17 @@ def duplicate_view_endpoint(
     except (InvalidModel, ValidationError, ValueError) as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.duplicate",
         resource_type="view",
         resource_id=row.id,
         project_id=project_id,
         details={"source_view_id": src.id, "key": row.key, "scope": row.scope},
     )
-    _commit_or_409(db, "View key already exists in this scope")
+    with integrity_conflict_guard(db, "View key already exists in this scope"):
+        commit(db)
     return serialize_view(row)
 
 
@@ -768,11 +732,9 @@ def share_view_endpoint(
     view_id: str,
     body: ViewShareRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
     """VIEW-PRESET-15 (INFRA-176): Share or unshare a saved view with owner/RBAC guard, view_version 409 & AuditLog."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     row = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     _require_scope_change_permission(db, actor, project_id, row, body.scope, resource_type="view")
     if row.view_version != body.expected_view_version:
@@ -788,11 +750,9 @@ def share_view_endpoint(
         ) from exc
     if old_scope != "private" and row.scope == "private":
         _clear_dangling_default_prefs(db, project_id, row.id, keep_user_id=row.owner_user_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.share",
         resource_type="view",
         resource_id=row.id,
@@ -805,7 +765,8 @@ def share_view_endpoint(
             "view_version": row.view_version,
         },
     )
-    _commit_or_409(db, "View key conflict in target scope")
+    with integrity_conflict_guard(db, "View key conflict in target scope"):
+        commit(db)
     return serialize_view(row)
 
 
@@ -814,11 +775,9 @@ def set_default_view_endpoint(
     project_id: str,
     view_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:write_personal", resource_type="view_preference"),
 ):
     """VIEW-PRESET-14 (INFRA-176): Set an accessible saved view as the current user's default view."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:write_personal", resource_type="view_preference")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     existing = db.scalar(
         select(UserViewPreference).where(
@@ -841,18 +800,17 @@ def set_default_view_endpoint(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Concurrent view preferences update conflict") from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.set_default",
         resource_type="view",
         resource_id=view.id,
         project_id=project_id,
         details={"key": view.key, "scope": view.scope},
     )
-    _commit_or_409(db, "Concurrent view preferences update conflict")
+    with integrity_conflict_guard(db, "Concurrent view preferences update conflict"):
+        commit(db)
     return serialize_preference(pref)
 
 
@@ -881,18 +839,17 @@ def put_view(
         raise HTTPException(status_code=409, detail=str(exc) if isinstance(exc, ViewConflictError) else "View key or default conflict in target scope") from exc
     if old_scope != "private" and row.scope == "private":
         _clear_dangling_default_prefs(db, project_id, row.id, keep_user_id=row.owner_user_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.share" if old_scope != row.scope else "view.update",
         resource_type="view",
         resource_id=row.id,
         project_id=project_id,
         details={"key": row.key, "old_scope": old_scope, "scope": row.scope, "view_version": row.view_version},
     )
-    _commit_or_409(db, "View key or default conflict in target scope")
+    with integrity_conflict_guard(db, "View key or default conflict in target scope"):
+        commit(db)
     return serialize_view(row)
 
 
@@ -910,11 +867,9 @@ def delete_view(
     # Clear any user preferences pointing to the deleted view (never touches domain model)
     _clear_dangling_default_prefs(db, project_id, view_id)
     db.delete(row)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.delete",
         resource_type="view",
         resource_id=view_id,
@@ -930,10 +885,8 @@ def get_view_layout(
     project_id: str,
     view_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     rows = db.scalars(
         select(ViewLayout)
@@ -956,10 +909,8 @@ def put_view_layout(
     view_id: str,
     body: ViewLayoutUpdateRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     _require_scope_write_permission(db, actor, project_id, view.scope, resource_type="view")
     try:
@@ -970,7 +921,8 @@ def put_view_layout(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Concurrent view layout write conflict") from exc
-    _commit_or_409(db, "Concurrent view layout write conflict")
+    with integrity_conflict_guard(db, "Concurrent view layout write conflict"):
+        commit(db)
     cfg = view.config_json or {}
     return {
         "view_id": view.id,
@@ -987,11 +939,9 @@ def patch_view_layout_endpoint(
     view_id: str,
     body: ViewLayoutPatchRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
     """VIEW-PRESET-17..20 (INFRA-177): Lightweight incremental layout/pin/camera patch on drag-stop or auto-layout."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     _require_scope_write_permission(db, actor, project_id, view.scope, resource_type="view")
     try:
@@ -1005,7 +955,8 @@ def patch_view_layout_endpoint(
             status_code=409,
             detail=str(exc) if isinstance(exc, ViewConflictError) else "Concurrent view layout write conflict",
         ) from exc
-    _commit_or_409(db, "Concurrent view layout write conflict")
+    with integrity_conflict_guard(db, "Concurrent view layout write conflict"):
+        commit(db)
     cfg = view.config_json or {}
     return {
         "view_id": view.id,
@@ -1021,19 +972,15 @@ def delete_view_layout_endpoint(
     project_id: str,
     view_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
     """VIEW-PRESET-21 (INFRA-177): Reset per-view layout overrides back to base twin coordinates."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     _require_scope_write_permission(db, actor, project_id, view.scope, resource_type="view")
     removed_count = reset_view_layout(db, project_id, view)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.layout_reset",
         resource_type="view",
         resource_id=view.id,
@@ -1072,20 +1019,16 @@ def export_view_bundle(
     project_id: str,
     view_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view"),
 ):
     """VIEW-PRESET-16 (INFRA-176 / INFRA-369): Export a portable, raw-importable ViewImportRequest bundle
     without internal IDs/owner PII. Supports both GET and POST and deduplicates rapid repeat audit entries."""
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view")
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     bundle = serialize_view_for_export(view)
     if _should_record_export_audit(actor.id, view.id):
-        record_audit(
+        audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="view.export",
             resource_type="view",
             resource_id=view.id,
@@ -1148,11 +1091,9 @@ def import_view_bundle(
             detail=str(exc) if isinstance(exc, ViewConflictError) else "Duplicate key in imported view/layer/overlay definitions",
         ) from exc
 
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.import",
         resource_type="view",
         resource_id=project_id,
@@ -1163,7 +1104,8 @@ def import_view_bundle(
             "views_created": created_views,
         },
     )
-    _commit_or_409(db, "Duplicate key in imported view/layer/overlay definitions")
+    with integrity_conflict_guard(db, "Duplicate key in imported view/layer/overlay definitions"):
+        commit(db)
     return {
         "layers_created": created_layers,
         "overlays_created": created_overlays,
@@ -1178,10 +1120,8 @@ def import_view_bundle(
 def get_view_preferences(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:read", resource_type="view_preference"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:read", resource_type="view_preference")
     row = db.scalar(
         select(UserViewPreference).where(
             UserViewPreference.project_id == project_id,
@@ -1206,10 +1146,8 @@ def put_view_preferences(
     project_id: str,
     body: UserViewPreferenceUpdate,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("view:write_personal", resource_type="view_preference"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "view:write_personal", resource_type="view_preference")
     try:
         row = upsert_user_view_preference(db, project_id, actor, body)
     except InvalidModel as exc:
@@ -1218,7 +1156,8 @@ def put_view_preferences(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Concurrent view preferences update conflict") from exc
-    _commit_or_409(db, "Concurrent view preferences update conflict")
+    with integrity_conflict_guard(db, "Concurrent view preferences update conflict"):
+        commit(db)
     return serialize_preference(row)
 
 
@@ -1290,18 +1229,17 @@ def clone_builtin_layer_endpoint(
     except (InvalidModel, ValidationError, ValueError) as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="layer.clone_builtin",
         resource_type="layer",
         resource_id=row.id,
         project_id=project_id,
         details={"source_builtin_key": builtin_key, "key": row.key, "scope": row.scope},
     )
-    _commit_or_409(db, "Layer key already exists in this scope")
+    with integrity_conflict_guard(db, "Layer key already exists in this scope"):
+        commit(db)
     return serialize_layer(row)
 
 
@@ -1545,18 +1483,17 @@ def clone_builtin_overlay_endpoint(
     except (InvalidModel, ValidationError, ValueError) as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="overlay.clone_builtin",
         resource_type="overlay",
         resource_id=row.id,
         project_id=project_id,
         details={"source_builtin_key": builtin_key, "key": row.key, "scope": row.scope},
     )
-    _commit_or_409(db, "Overlay key already exists in this scope")
+    with integrity_conflict_guard(db, "Overlay key already exists in this scope"):
+        commit(db)
     return serialize_overlay(row)
 
 
@@ -1687,18 +1624,17 @@ def clone_builtin_preset_endpoint(
     except (InvalidModel, ValidationError, ValueError) as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="view.clone_builtin",
         resource_type="view",
         resource_id=row.id,
         project_id=project_id,
         details={"source_builtin_key": builtin_key, "key": row.key, "scope": row.scope},
     )
-    _commit_or_409(db, "View key already exists in this scope")
+    with integrity_conflict_guard(db, "View key already exists in this scope"):
+        commit(db)
     return serialize_view(row)
 
 
@@ -1806,11 +1742,9 @@ def visualize_twin_simulation_endpoint(
         visibility_by_component_id=dict(body.visibility_by_component_id),
         allowed_component_ids=allowed_component_ids,
     )
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="simulation.visualize",
         resource_type="twin",
         resource_id=twin.id,

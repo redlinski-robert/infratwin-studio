@@ -6,11 +6,16 @@ from enum import Enum
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from app.core.security import (
     validate_safe_multiline_text,
     validate_safe_single_line_text,
+)
+from app.domain.base_schemas import (
+    FrozenStrictArbitraryModel,
+    FrozenStrictModel,
+    StrictModel,
 )
 
 _SAFE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]+$"
@@ -53,8 +58,8 @@ CANONICAL_DOMAIN_GLOSSARY: tuple[str, ...] = (
 )
 
 
-class SemanticStrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+# Backwards-compatible alias for the shared strict Pydantic base model.
+SemanticStrictModel = StrictModel
 
 
 class ProjectIsolationError(ValueError):

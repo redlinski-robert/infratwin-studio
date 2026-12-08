@@ -1,8 +1,9 @@
 """Pydantic v2 request/response contracts for InfraTwin."""
 from datetime import datetime
 from typing import Annotated, Literal
-from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, AliasChoices, Field, StringConstraints
 from app.core.security import validate_safe_multiline_text, validate_safe_single_line_text
+from app.domain.base_schemas import StrictModel
 
 _SAFE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]+$"
 
@@ -55,8 +56,8 @@ SafeText4000 = Annotated[str, Field(max_length=4000), AfterValidator(validate_sa
 SafeText8000 = Annotated[str, Field(max_length=8000), AfterValidator(validate_safe_multiline_text)]
 
 
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+# Backwards-compatible alias for the shared strict Pydantic base model.
+Strict = StrictModel
 
 
 class Named(Strict):
@@ -340,30 +341,38 @@ class ApplyManualAiUpdates(Strict):
     changes: list[ManualAiUpdate] = Field(min_length=1, max_length=50)
 
 
+MisconfigSeverity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+MisconfigAutoHint = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=80),
+    AfterValidator(validate_safe_single_line_text),
+]
+
+
 class MisconfigurationCreate(Strict):
     code: CatalogCode
     product_key: ProductKeyOrWildcard
     title: SafeTitle300
-    severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"] = "HIGH"
+    severity: MisconfigSeverity = "HIGH"
     area: SafeArea80 = "Konfiguracja"
     source_ref: SafeOptionalLine200 = "Własny standard bezpieczeństwa"
     detail: SafeText4000 = ""
     remediation: SafeText4000 = ""
     exploit_bonus: float = Field(default=0.25, ge=0.01, le=0.65)
     impact_types: list[str] = Field(default_factory=lambda: ["auth_bypass"])
-    auto_hint: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80), AfterValidator(validate_safe_single_line_text)] | None = None
+    auto_hint: MisconfigAutoHint | None = None
     doc_url: str = Field(default="", max_length=1000)
 
 
 class MisconfigurationUpdate(Strict):
     product_key: ProductKeyOrWildcard | None = None
     title: SafeTitle300 | None = None
-    severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"] | None = None
+    severity: MisconfigSeverity | None = None
     area: SafeArea80 | None = None
     source_ref: SafeOptionalLine200 | None = None
     detail: SafeText4000 | None = None
     remediation: SafeText4000 | None = None
     exploit_bonus: float | None = Field(default=None, ge=0.01, le=0.65)
     impact_types: list[str] | None = None
-    auto_hint: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80), AfterValidator(validate_safe_single_line_text)] | None = None
+    auto_hint: MisconfigAutoHint | None = None
     doc_url: str | None = Field(default=None, max_length=1000)

@@ -24,8 +24,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Iterable, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.catalog_contract import (
     CatalogApplicability,
     CatalogDefinitionEnvelope,
@@ -45,7 +46,6 @@ from app.domain.semantics.domain_model import (
     SafeNotes,
     SafeShortStr,
     SemanticId,
-    SemanticStrictModel,
 )
 from app.domain.semantics.units import to_finite_decimal
 from app.domain.semantics.unknown_logic import (
@@ -98,10 +98,8 @@ _CATALOG_CLASS_MAP: dict[ControlActionClass, Literal["preventive", "detective", 
 }
 
 
-class ControlCostItem(SemanticStrictModel):
+class ControlCostItem(FrozenStrictModel):
     """Exact Decimal implementation & maintenance cost item (INFRA-217,218; replaces flat float)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     currency: Literal["PLN", "EUR", "USD"] = "PLN"
     implementation_cost: Decimal = Decimal("0.00")
@@ -128,10 +126,8 @@ class ControlCostItem(SemanticStrictModel):
         return self
 
 
-class ProbabilisticControlEffectiveness(SemanticStrictModel):
+class ProbabilisticControlEffectiveness(FrozenStrictModel):
     """Optional analytical probability parameters (PROB-07) strictly decoupled from deterministic blocking."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     p_bypass_given_control: Decimal | None = None
     p_detect_given_control: Decimal | None = None
@@ -160,10 +156,8 @@ class ProbabilisticControlEffectiveness(SemanticStrictModel):
         return self
 
 
-class DataAccountProtectionEffect(SemanticStrictModel):
+class DataAccountProtectionEffect(FrozenStrictModel):
     """Formal data & account protection semantics (POP-IMPACT-01, POP-PROTECTION-01; replaces 0.25 multiplier)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     protects_data_confidentiality: bool = False
     requires_isolated_kms: bool = False
@@ -174,10 +168,8 @@ class DataAccountProtectionEffect(SemanticStrictModel):
     protects_availability_only: bool = False
 
 
-class ControlEvidenceRecord(SemanticStrictModel):
+class ControlEvidenceRecord(FrozenStrictModel):
     """Domain contract bridging persisted SecurityEvidence rows to formal verification evaluation."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     evidence_id: str = Field(min_length=1, max_length=64)
     control_instance_id: str | None = Field(default=None, max_length=64)
@@ -188,10 +180,8 @@ class ControlEvidenceRecord(SemanticStrictModel):
     collected_at: datetime | None = None
 
 
-class ControlVerificationTestRecord(SemanticStrictModel):
+class ControlVerificationTestRecord(FrozenStrictModel):
     """Domain contract bridging persisted SecurityVerificationTest rows to formal verification evaluation."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     test_id: str = Field(min_length=1, max_length=64)
     control_instance_id: str | None = Field(default=None, max_length=64)
@@ -200,10 +190,8 @@ class ControlVerificationTestRecord(SemanticStrictModel):
     executed_at: datetime | None = None
 
 
-class ControlSixStageStatus(SemanticStrictModel):
+class ControlSixStageStatus(FrozenStrictModel):
     """Six orthogonal control readiness/verification stages (SIM-CTRL-04)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     declared: TriState
     configured: TriState
@@ -226,10 +214,8 @@ class ControlSixStageStatus(SemanticStrictModel):
         )
 
 
-class SecurityControlDefinition(SemanticStrictModel):
+class SecurityControlDefinition(FrozenStrictModel):
     """Formal versioned SecurityControlDefinition contract (SIM-CTRL-01..08)."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     id: SemanticId
     version: SemVerStr = "1.0.0"
@@ -344,10 +330,8 @@ class SecurityControlDefinition(SemanticStrictModel):
         return validate_catalog_definition(payload)
 
 
-class SecurityControlInstanceSpec(SemanticStrictModel):
+class SecurityControlInstanceSpec(FrozenStrictModel):
     """Scoped instance of a SecurityControlDefinition bound explicitly to components, edges, or boundaries."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     instance_id: str = Field(min_length=1, max_length=64)
     control_id: SemanticId
@@ -370,10 +354,8 @@ class SecurityControlInstanceSpec(SemanticStrictModel):
         return self
 
 
-class ControlEvaluationResult(SemanticStrictModel):
+class ControlEvaluationResult(FrozenStrictModel):
     """Formal deterministic evaluation of a control instance against a specific target and event class."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 
     control_id: str
     instance_id: str
