@@ -149,38 +149,37 @@ def _validate_component_internals(properties: dict, where: str) -> None:
         _validate_deployment_spec(dep_spec, where)
 
 
-_ALLOWED_DEPLOYMENT_MODES: frozenset[str] = frozenset(
-    {
-        "container",
-        "kubernetes_workload",
-        "os_service",
-        "vm_workload",
-        "virtual_machine",
-        "bare_metal",
-        "hypervisor",
-        "hypervisor_cluster",
-        "appliance",
-        "virtual_appliance",
-        "managed_cloud",
-        "external_service",
-        "network_segment",
-        "storage_volume",
-        "logical_only",
-    }
+ALLOWED_DEPLOYMENT_MODES: tuple[str, ...] = (
+    "container",
+    "kubernetes_workload",
+    "os_service",
+    "vm_workload",
+    "virtual_machine",
+    "bare_metal",
+    "hypervisor",
+    "hypervisor_cluster",
+    "appliance",
+    "virtual_appliance",
+    "managed_cloud",
+    "external_service",
+    "network_segment",
+    "storage_volume",
+    "logical_only",
 )
-_ALLOWED_NETWORK_KINDS: frozenset[str] = frozenset(
-    {
-        "internal",
-        "vlan",
-        "physical",
-        "hypervisor",
-        "cloud_vpc",
-        "dmz",
-        "docker_bridge",
-        "docker_external",
-        "docker_overlay",
-    }
+_ALLOWED_DEPLOYMENT_MODES: frozenset[str] = frozenset(ALLOWED_DEPLOYMENT_MODES)
+
+ALLOWED_NETWORK_KINDS: tuple[str, ...] = (
+    "internal",
+    "vlan",
+    "physical",
+    "hypervisor",
+    "cloud_vpc",
+    "dmz",
+    "docker_bridge",
+    "docker_external",
+    "docker_overlay",
 )
+_ALLOWED_NETWORK_KINDS: frozenset[str] = frozenset(ALLOWED_NETWORK_KINDS)
 _ALLOWED_DEPLOYMENT_SPEC_KEYS: frozenset[str] = frozenset(
     {
         "deployment_mode",
@@ -318,10 +317,126 @@ def _validate_deployment_spec(dep_spec: Any, where: str) -> None:
         if val is not None and (not isinstance(val, list) or len(val) > 64):
             raise InvalidModel(f"{where}: deployment_spec.{list_key} must be a list (max 64 items)")
 
+    def _validate_port_num(raw_port: Any, field: str) -> None:
+        if isinstance(raw_port, bool):
+            raise InvalidModel(f"{where}: {field} must be an integer port (1-65535)")
+        if isinstance(raw_port, int):
+            pnum = raw_port
+        elif isinstance(raw_port, str) and raw_port.strip().isdigit():
+            pnum = int(raw_port.strip())
+        else:
+            raise InvalidModel(f"{where}: {field} must be an integer port (1-65535)")
+        if not (1 <= pnum <= 65535):
+            raise InvalidModel(f"{where}: {field} must be between 1 and 65535")
+
+    if isinstance(dep_spec.get("ports"), list):
+        _PORT_OBJ_KEYS = {"container_port", "host_port", "protocol", "publish", "host_ip"}
+        for idx, item in enumerate(dep_spec["ports"]):
+            if isinstance(item, bool):
+                raise InvalidModel(f"{where}: deployment_spec.ports[{idx}] invalid boolean port")
+            if isinstance(item, int):
+                _validate_port_num(item, f"deployment_spec.ports[{idx}]")
+            elif isinstance(item, str):
+                if not item.strip() or len(item) > 64 or _CTRL_OR_NEWLINE_RE.search(item):
+                    raise InvalidModel(f"{where}: deployment_spec.ports[{idx}] invalid port specification string")
+            elif isinstance(item, dict):
+                extra_p = set(item.keys()) - _PORT_OBJ_KEYS
+                if extra_p:
+                    raise InvalidModel(
+                        f"{where}: deployment_spec.ports[{idx}] unsupported keys: {', '.join(sorted(extra_p))}"
+                    )
+                if "container_port" not in item:
+                    raise InvalidModel(f"{where}: deployment_spec.ports[{idx}] missing required 'container_port'")
+                _validate_port_num(item["container_port"], f"deployment_spec.ports[{idx}].container_port")
+                if item.get("host_port") is not None:
+                    _validate_port_num(item["host_port"], f"deployment_spec.ports[{idx}].host_port")
+                if item.get("protocol") is not None:
+                    proto = item["protocol"]
+                    if not isinstance(proto, str) or proto.lower() not in ("tcp", "udp", "sctp"):
+                        raise InvalidModel(f"{where}: deployment_spec.ports[{idx}].protocol must be tcp, udp, or sctp")
+                if item.get("publish") is not None and not isinstance(item["publish"], bool):
+                    raise InvalidModel(f"{where}: deployment_spec.ports[{idx}].publish must be a boolean")
+                if item.get("host_ip") is not None:
+                    hip = item["host_ip"]
+                    if not isinstance(hip, str) or len(hip) > 64 or _CTRL_OR_NEWLINE_RE.search(hip):
+                        raise InvalidModel(f"{where}: deployment_spec.ports[{idx}].host_ip must be a valid string")
+            else:
+                raise InvalidModel(f"{where}: deployment_spec.ports[{idx}] must be an int, string, or object")
+
+    if isinstance(dep_spec.get("volumes"), list):
+        _VOL_OBJ_KEYS = {"source", "target", "type", "read_only", "name", "mount_path"}
+        for idx, item in enumerate(dep_spec["volumes"]):
+            if isinstance(item, str):
+                if not item.strip() or len(item) > 300 or _CTRL_OR_NEWLINE_RE.search(item):
+                    raise InvalidModel(f"{where}: deployment_spec.volumes[{idx}] invalid volume string")
+            elif isinstance(item, dict):
+                extra_v = set(item.keys()) - _VOL_OBJ_KEYS
+                if extra_v:
+                    raise InvalidModel(
+                        f"{where}: deployment_spec.volumes[{idx}] unsupported keys: {', '.join(sorted(extra_v))}"
+                    )
+                for vk, vv in item.items():
+                    if vk == "read_only":
+                        if not isinstance(vv, bool):
+                            raise InvalidModel(f"{where}: deployment_spec.volumes[{idx}].read_only must be boolean")
+                    elif vv is not None and (not isinstance(vv, str) or len(vv) > 300 or _CTRL_OR_NEWLINE_RE.search(vv)):
+                        raise InvalidModel(f"{where}: deployment_spec.volumes[{idx}].{vk} must be a safe string")
+            else:
+                raise InvalidModel(f"{where}: deployment_spec.volumes[{idx}] must be a string or object")
+
+    if isinstance(dep_spec.get("env_file"), list):
+        for idx, item in enumerate(dep_spec["env_file"]):
+            if not isinstance(item, str) or not item.strip() or len(item) > 300 or _CTRL_OR_NEWLINE_RE.search(item):
+                raise InvalidModel(f"{where}: deployment_spec.env_file[{idx}] must be a valid file path string")
+
+    for ref_list_key in ("secrets", "configs"):
+        if isinstance(dep_spec.get(ref_list_key), list):
+            _REF_OBJ_KEYS = {"source", "target", "uid", "gid", "mode"}
+            for idx, item in enumerate(dep_spec[ref_list_key]):
+                if isinstance(item, str):
+                    if not item.strip() or len(item) > 128 or _CTRL_OR_NEWLINE_RE.search(item):
+                        raise InvalidModel(f"{where}: deployment_spec.{ref_list_key}[{idx}] must be a valid name")
+                elif isinstance(item, dict):
+                    extra_r = set(item.keys()) - _REF_OBJ_KEYS
+                    if extra_r:
+                        raise InvalidModel(
+                            f"{where}: deployment_spec.{ref_list_key}[{idx}] unsupported keys: {', '.join(sorted(extra_r))}"
+                        )
+                    src = item.get("source")
+                    if not isinstance(src, str) or not src.strip() or len(src) > 128 or _CTRL_OR_NEWLINE_RE.search(src):
+                        raise InvalidModel(
+                            f"{where}: deployment_spec.{ref_list_key}[{idx}].source must be a non-empty string"
+                        )
+                    for opt_k in ("target", "uid", "gid"):
+                        ov = item.get(opt_k)
+                        if ov is not None and (not isinstance(ov, str) or len(ov) > 256 or _CTRL_OR_NEWLINE_RE.search(ov)):
+                            raise InvalidModel(
+                                f"{where}: deployment_spec.{ref_list_key}[{idx}].{opt_k} must be a safe string"
+                            )
+                    mv = item.get("mode")
+                    if mv is not None and (
+                        isinstance(mv, bool)
+                        or not (isinstance(mv, int) or (isinstance(mv, str) and len(mv) <= 16 and not _CTRL_OR_NEWLINE_RE.search(mv)))
+                    ):
+                        raise InvalidModel(
+                            f"{where}: deployment_spec.{ref_list_key}[{idx}].mode must be an integer or mode string"
+                        )
+                else:
+                    raise InvalidModel(f"{where}: deployment_spec.{ref_list_key}[{idx}] must be a string or object")
+
     for dict_key in ("environment", "healthcheck", "resource_limits", "resource_reservations", "terraform_vars"):
         val = dep_spec.get(dict_key)
         if val is not None and (not isinstance(val, dict) or len(val) > 100):
             raise InvalidModel(f"{where}: deployment_spec.{dict_key} must be an object (max 100 keys)")
+
+    if isinstance(dep_spec.get("environment"), dict):
+        for ek, ev in dep_spec["environment"].items():
+            if not isinstance(ek, str) or not ek.strip() or len(ek) > 128 or _CTRL_OR_NEWLINE_RE.search(ek):
+                raise InvalidModel(f"{where}: deployment_spec.environment key '{ek}' is invalid")
+            if ev is not None and not isinstance(ev, (str, int, float, bool)):
+                raise InvalidModel(f"{where}: deployment_spec.environment['{ek}'] must be a scalar value")
+            if isinstance(ev, str) and has_null_byte(ev):
+                raise InvalidModel(f"{where}: deployment_spec.environment['{ek}'] contains null byte")
 
     for cmd_key in ("command", "entrypoint"):
         val = dep_spec.get(cmd_key)

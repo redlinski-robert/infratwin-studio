@@ -243,15 +243,8 @@ class IacEvaluateRequest(Strict):
     project_id: str | None = Field(default=None, max_length=36)
 
 
-class IacExportRequest(Strict):
-    model: Model
-    format: Literal["docker_compose", "kubernetes", "terraform", "component_config"] = "docker_compose"
-    component_id: str | None = None
+class IacExportRequest(IacEvaluateRequest):
     mode: Literal["compatible_only", "strict"] = "compatible_only"
-    scope_type: IacExportScopeType = "project"
-    scope_id: str | None = Field(default=None, max_length=120)
-    component_ids: list[str] | None = Field(default=None, max_length=2000)
-    project_id: str | None = Field(default=None, max_length=36)
 
 
 class DiscoveryInput(Strict):

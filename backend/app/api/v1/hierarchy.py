@@ -5,10 +5,10 @@ from sqlalchemy.orm import Session
 from app.api.v1.helpers import (
     commit,
     flush,
-    found,
     named,
     require_env_access,
     require_project_access,
+    require_project_entity,
     require_twin_access,
     twin_view,
 )
@@ -131,9 +131,9 @@ def update_project(
     project_id: str,
     body: ProjectInput,
     db: Session = Depends(get_db),
-    actor: Actor = require_project_access("project:write", resource_type="project"),
+    access: tuple[Actor, Project] = require_project_entity("project:write", resource_type="project"),
 ):
-    p = found(db, Project, project_id)
+    actor, p = access
     p.name = body.name
     p.description = body.description
     audit_action(
@@ -153,9 +153,9 @@ def update_project(
 def delete_project(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = require_project_access("project:delete", resource_type="project"),
+    access: tuple[Actor, Project] = require_project_entity("project:delete", resource_type="project"),
 ):
-    p = found(db, Project, project_id)
+    actor, p = access
     proj_name = p.name
     twins = db.scalars(
         select(Twin).where(Twin.project_id == project_id)

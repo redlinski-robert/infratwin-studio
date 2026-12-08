@@ -1123,3 +1123,344 @@ def test_review_hardening_edge_cases(sync_db: Session):
     assert res_ngx["report"]["validation"]["syntax_valid"] is True
     assert "return 200" not in res_ngx["code"]
 
+
+def test_terraform_catalog_emitted_contract_and_disabled_types(sync_db: Session):
+    """Every catalog Terraform adapter must emit real HCL; disabled types & build-only containers must not silently drop."""
+    from app.domain.iac import _EMITTED_TERRAFORM_RESOURCE_TYPES
+    from app.domain.iac_catalog import TERRAFORM_RESOURCE_CATALOG
+
+    # Contract: zero silent-drop entries in TERRAFORM_RESOURCE_CATALOG
+    missing_emitters = {
+        tk: spec.resource_type
+        for tk, spec in TERRAFORM_RESOURCE_CATALOG.items()
+        if spec.resource_type not in _EMITTED_TERRAFORM_RESOURCE_TYPES
+    }
+    assert missing_emitters == {}, f"Terraform catalog entries lack HCL emitters: {missing_emitters}"
+
+    # Temporarily disabled types evaluate honestly as UNSUPPORTED even with explicit terraform_provider
+    m_disabled = Model(
+        schema_version="0.1",
+        components=[
+            _node("fg", "fg1", "fortigate", props={"version": "7.0", "deployment_spec": {"terraform_provider": "fortios"}}),
+            _node("fn", "fn1", "serverless_faas", props={"version": "1.0", "deployment_spec": {"terraform_provider": "aws"}}),
+            _node("cf", "cf1", "cloudflare_waf", props={"version": "1.0", "deployment_spec": {"terraform_provider": "cloudflare"}}),
+            _node("pn", "pn1", "proxmox_network", props={"deployment_spec": {"terraform_provider": "proxmox"}}),
+        ],
+        relationships=[],
+    )
+    ev_tf = evaluate_iac(sync_db, IacEvaluateRequest(model=m_disabled, format="terraform"))
+    by_id = {c["id"]: c for c in ev_tf["components"]}
+    for cid in ("fg", "fn", "cf", "pn"):
+        assert by_id[cid]["status"] == CompatibilityStatus.UNSUPPORTED.value
+        assert by_id[cid]["included_in_compatible_only"] is False
+
+    # Container with build_context only (no OCI image) must NOT silently enter Terraform included_components
+    m_build = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "app1",
+                "app-build",
+                "fastapi",
+                props={
+                    "version": "0.115",
+                    "deployment_mode": "container",
+                    "deployment_spec": {"deployment_mode": "container", "build_context": "./app"},
+                },
+            )
+        ],
+        relationships=[],
+    )
+    ev_build = evaluate_iac(sync_db, IacEvaluateRequest(model=m_build, format="terraform"))
+    assert ev_build["components"][0]["status"] == CompatibilityStatus.INSUFFICIENT_CONFIGURATION.value
+    assert ev_build["components"][0]["included_in_compatible_only"] is False
+
+
+def test_iac_hcl_and_sql_injection_hardening(sync_db: Session):
+    """Rejects HCL block breakout in deployment_spec and strips newlines from SQL/conf comment lines."""
+    from app.domain.validation import InvalidModel
+
+    # 1. Malicious terraform_resource_type is rejected by validate_model
+    m_bad_tf = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "ext",
+                "ext1",
+                "aws_rds",
+                props={
+                    "version": "16.4",
+                    "deployment_spec": {
+                        "terraform_mode": "data",
+                        "terraform_provider": "aws",
+                        "terraform_resource_type": 'aws_db_instance" "x" {}\nresource "local_file" "pwn',
+                    },
+                },
+            )
+        ],
+        relationships=[],
+    )
+    with pytest.raises(InvalidModel, match="deployment_spec"):
+        validate_model(sync_db, m_bad_tf)
+
+    # 2. Malicious terraform_provider is rejected by validate_model
+    m_bad_prov = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "ext2",
+                "ext2",
+                "aws_rds",
+                props={
+                    "version": "16.4",
+                    "deployment_spec": {"terraform_provider": 'aws" {}'},
+                },
+            )
+        ],
+        relationships=[],
+    )
+    with pytest.raises(InvalidModel, match="terraform_provider"):
+        validate_model(sync_db, m_bad_prov)
+
+    # 3. SQL comment newline injection in blueprint database label is neutralized
+    m_sql = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "pg",
+                "pg1",
+                "postgresql",
+                props={
+                    "version": "16.4",
+                    "logical_blueprint": {
+                        "preset": "postgres_db",
+                        "groups": ["default"],
+                        "nodes": [
+                            {
+                                "id": "d1",
+                                "kind": "database",
+                                "label": "app\nDROP TABLE users; --",
+                                "group": "default",
+                                "x": 0,
+                                "y": 0,
+                                "config": {},
+                            }
+                        ],
+                        "wires": [],
+                        "variables": [],
+                    },
+                },
+            )
+        ],
+        relationships=[],
+    )
+    res_sql = export_iac(sync_db, IacExportRequest(model=m_sql, format="component_config", component_id="pg"))
+    assert "\nDROP TABLE" not in res_sql["code"]
+    assert res_sql["report"]["validation"]["syntax_valid"] is True
+
+
+def test_api_iac_rbac_enforcement_and_audit_project_id(client, monkeypatch):
+    """Enforces RBAC on /iac/import, /iac/evaluate, /iac/export even without project_id and records project_id in AuditLog."""
+    from sqlalchemy import select
+
+    from app.core.auth import hash_password
+    from app.db import SessionLocal
+    from app.persistence.models import AuditLog, ProjectMembership, User
+
+    proj = client.post("/api/v1/projects", json={"name": "IacRbacProj", "description": ""}).json()
+    pid = proj["id"]
+
+    with SessionLocal() as db:
+        for role in ("viewer", "architect"):
+            u = User(
+                username=f"iac_rbac_{role}",
+                display_name=role.title(),
+                password_hash=hash_password("StrongPass123!"),
+                global_role="member",
+            )
+            db.add(u)
+            db.flush()
+            db.add(ProjectMembership(project_id=pid, user_id=u.id, role=role))
+        db.commit()
+
+    monkeypatch.setenv("INFRATWIN_AUTH_MODE", "rbac")
+    hdrs: dict[str, dict[str, str]] = {}
+    for role in ("viewer", "architect"):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"username": f"iac_rbac_{role}", "password": "StrongPass123!"},
+        )
+        assert r.status_code == 200, r.text
+        hdrs[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    model_dict = {
+        "schema_version": "0.1",
+        "components": [
+            {
+                "id": "pg-1",
+                "name": "pg-1",
+                "type_key": "postgresql",
+                "type_version": 1,
+                "properties": {"version": "16.4", "deployment_mode": "container"},
+                "layout": {"x": 0, "y": 0},
+            }
+        ],
+        "relationships": [],
+    }
+    sample_compose = "services:\n  web:\n    image: nginx:1.27-alpine\n"
+
+    # Viewer can evaluate (read-only) both with and without project_id
+    assert (
+        client.post("/api/v1/iac/evaluate", json={"model": model_dict, "format": "docker_compose", "project_id": pid}, headers=hdrs["viewer"]).status_code
+        == 200
+    )
+    assert (
+        client.post("/api/v1/iac/evaluate", json={"model": model_dict, "format": "docker_compose"}, headers=hdrs["viewer"]).status_code
+        == 200
+    )
+
+    # Viewer is blocked (403) from export and import both WITH and WITHOUT project_id
+    assert (
+        client.post("/api/v1/iac/export", json={"model": model_dict, "format": "docker_compose", "project_id": pid}, headers=hdrs["viewer"]).status_code
+        == 403
+    )
+    assert (
+        client.post("/api/v1/iac/export", json={"model": model_dict, "format": "docker_compose"}, headers=hdrs["viewer"]).status_code
+        == 403
+    )
+    assert (
+        client.post("/api/v1/iac/import", json={"format": "docker_compose", "content": sample_compose, "project_id": pid}, headers=hdrs["viewer"]).status_code
+        == 403
+    )
+    assert (
+        client.post("/api/v1/iac/import", json={"format": "docker_compose", "content": sample_compose}, headers=hdrs["viewer"]).status_code
+        == 403
+    )
+
+    # Architect can import and export; export writes project-scoped AuditLog entry
+    assert (
+        client.post("/api/v1/iac/import", json={"format": "docker_compose", "content": sample_compose, "project_id": pid}, headers=hdrs["architect"]).status_code
+        == 200
+    )
+    ex = client.post(
+        "/api/v1/iac/export",
+        json={"model": model_dict, "format": "docker_compose", "project_id": pid},
+        headers=hdrs["architect"],
+    )
+    assert ex.status_code == 200, ex.text
+
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(AuditLog).where(AuditLog.action == "iac.export", AuditLog.project_id == pid)
+        ).all()
+        assert len(rows) >= 1
+
+
+def test_deployment_spec_lists_k8s_mapping_multi_config_and_enum_parity(sync_db: Session):
+    """Regression suite for P1-2, P2-2, P2-3, P2-4: strict port/secret validation, K8s spec mapping, multi component_config, enum parity."""
+    from sqlalchemy import select
+
+    from app.domain.validation import ALLOWED_DEPLOYMENT_MODES, ALLOWED_NETWORK_KINDS, InvalidModel
+    from app.persistence.models import ComponentType
+
+    # P1-2: malformed port & unknown secret key fail validation cleanly (never unhandled ValueError)
+    m_bad_port = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "w",
+                "w1",
+                "nginx",
+                props={
+                    "version": "1.27-alpine",
+                    "deployment_mode": "container",
+                    "deployment_spec": {"ports": [{"container_port": "not_an_int"}]},
+                },
+            )
+        ],
+        relationships=[],
+    )
+    with pytest.raises(InvalidModel, match="container_port"):
+        validate_model(sync_db, m_bad_port)
+
+    m_bad_sec = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "w2",
+                "w2",
+                "nginx",
+                props={
+                    "version": "1.27-alpine",
+                    "deployment_mode": "container",
+                    "deployment_spec": {"secrets": [{"source": "db_pass", "evil_key": "x"}]},
+                },
+            )
+        ],
+        relationships=[],
+    )
+    with pytest.raises(InvalidModel, match="unsupported keys"):
+        validate_model(sync_db, m_bad_sec)
+
+    # P2-2: component_config with component_id=None emits artifacts for ALL compatible components
+    m_multi = Model(
+        schema_version="0.1",
+        components=[
+            _node("pg1", "pg1", "postgresql", props={"version": "16.4"}),
+            _node("rmq1", "rmq1", "rabbitmq", props={"version": "3.13.7"}),
+        ],
+        relationships=[],
+    )
+    r_multi = export_iac(sync_db, IacExportRequest(model=m_multi, format="component_config", mode="compatible_only"))
+    assert len(r_multi["artifacts"]) == 2
+    assert {a["path"] for a in r_multi["artifacts"]} == {"pg1-init.sql", "rmq1-definitions.json"}
+    assert all(c["artifact_path"] is not None for c in r_multi["report"]["included_components"])
+
+    # P2-3: Kubernetes export maps ports, env (with secretKeyRef redaction), command, entrypoint, and volumes
+    m_k8s = Model(
+        schema_version="0.1",
+        components=[
+            _node(
+                "app",
+                "billing-api",
+                "nginx",
+                props={
+                    "version": "1.27-alpine",
+                    "deployment_mode": "kubernetes_workload",
+                    "deployment_spec": {
+                        "deployment_mode": "kubernetes_workload",
+                        "ports": [{"container_port": 8080}, {"container_port": 9090}],
+                        "entrypoint": ["/usr/bin/env"],
+                        "command": ["nginx", "-g", "daemon off;"],
+                        "environment": {"APP_ENV": "prod", "DB_PASSWORD": "PlaintextShouldNeverLeak99!"},
+                        "volumes": ["app_cache:/var/cache/nginx:ro"],
+                    },
+                },
+            )
+        ],
+        relationships=[],
+    )
+    r_k8s = export_iac(sync_db, IacExportRequest(model=m_k8s, format="kubernetes", mode="compatible_only"))
+    assert "PlaintextShouldNeverLeak99!" not in r_k8s["code"]
+    assert r_k8s["report"]["validation"]["syntax_valid"] is True
+    assert r_k8s["report"]["validation"]["semantic_valid"] is True
+    docs = [d for d in yaml.safe_load_all(r_k8s["code"]) if isinstance(d, dict)]
+    dep = next(d for d in docs if d["kind"] == "Deployment")
+    cnt = dep["spec"]["template"]["spec"]["containers"][0]
+    assert [p["containerPort"] for p in cnt["ports"]] == [8080, 9090]
+    assert cnt["command"] == ["/usr/bin/env"]
+    assert cnt["args"] == ["nginx", "-g", "daemon off;"]
+    env_by_name = {e["name"]: e for e in cnt["env"]}
+    assert env_by_name["APP_ENV"] == {"name": "APP_ENV", "value": "prod"}
+    assert "valueFrom" in env_by_name["DB_PASSWORD"] and "secretKeyRef" in env_by_name["DB_PASSWORD"]["valueFrom"]
+    assert any(vm["mountPath"] == "/var/cache/nginx" and vm.get("readOnly") is True for vm in cnt["volumeMounts"])
+    assert len(dep["spec"]["template"]["spec"]["volumes"]) == 1
+
+    # P2-4: Registry JSON Schema enums match validation.py constants
+    pg_ct = sync_db.scalar(select(ComponentType).where(ComponentType.key == "postgresql"))
+    sub_ct = sync_db.scalar(select(ComponentType).where(ComponentType.key == "subnet"))
+    assert set(pg_ct.schema["properties"]["deployment_mode"]["enum"]) == set(ALLOWED_DEPLOYMENT_MODES)
+    assert set(sub_ct.schema["properties"]["network_kind"]["enum"]) == set(ALLOWED_NETWORK_KINDS)
+
+
+

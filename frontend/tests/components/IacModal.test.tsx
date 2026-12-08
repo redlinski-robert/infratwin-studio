@@ -265,7 +265,7 @@ describe('IacModal compatibility matrix, multi-artifact & strict mode', () => {
     );
   });
 
-  it('displays pre-generation compatibility summary, multi-artifact switcher, and honest generation report', async () => {
+  it('separates automatic compatibility evaluation from explicit audited export, supports multi-artifact switcher & strict mode', async () => {
     render(
       <IacModal
         open
@@ -278,13 +278,22 @@ describe('IacModal compatibility matrix, multi-artifact & strict mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Eksportuj model jako IaC/i }));
 
+    // Opening export tab calls ONLY read-only evaluateIac — never exportIac automatically
     await waitFor(() => {
       expect(evaluateIacMock).toHaveBeenCalledTimes(1);
+    });
+    expect(exportIacMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('iac-eval-summary')).toBeTruthy();
+    expect(screen.getByTestId('iac-generate-prompt')).toBeTruthy();
+    expect(screen.queryByTestId('iac-report-card')).toBeNull();
+
+    // Explicit click on Generate IaC triggers audited exportIac
+    fireEvent.click(screen.getByTestId('iac-generate-btn'));
+    await waitFor(() => {
       expect(exportIacMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('iac-report-card')).toBeTruthy();
     });
 
-    expect(screen.getByTestId('iac-eval-summary')).toBeTruthy();
-    expect(screen.getByTestId('iac-report-card')).toBeTruthy();
     expect(screen.getByTestId('iac-download-report')).toBeTruthy();
     expect(screen.getAllByText(/postgres:16\.4/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Poprawność składni NIE oznacza gotowości produkcyjnej/i)).toBeTruthy();
@@ -295,13 +304,80 @@ describe('IacModal compatibility matrix, multi-artifact & strict mode', () => {
     fireEvent.click(screen.getByRole('button', { name: /compose\/dk_2\/docker-compose\.yml/i }));
     expect(screen.getByText(/nginx:1\.27-alpine/)).toBeTruthy();
 
-    // Switch to Strict mode -> displays blocked banner instead of fake YAML
+    // Switch to Strict mode -> clears stale generated output without auto-exporting
     fireEvent.change(screen.getByTestId('iac-mode-select'), { target: { value: 'strict' } });
+    expect(screen.queryByTestId('iac-report-card')).toBeNull();
+    expect(screen.getByTestId('iac-generate-prompt')).toBeTruthy();
+    expect(exportIacMock).toHaveBeenCalledTimes(1);
+
+    // Explicit click generates in Strict mode -> displays blocked banner instead of fake YAML
+    fireEvent.click(screen.getByTestId('iac-generate-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('iac-blocked-banner')).toBeTruthy();
     });
+    expect(exportIacMock).toHaveBeenCalledTimes(2);
     expect(exportIacMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ mode: 'strict', format: 'docker_compose' })
     );
+  });
+
+  it('keeps compatibility summary intact and avoids stale output when export returns 403 (viewer role)', async () => {
+    exportIacMock.mockRejectedValueOnce(new Error('403 Forbidden: missing model:export'));
+
+    render(
+      <IacModal
+        open
+        hasTwin
+        projectId="proj-1"
+        model={MIXED_MODEL}
+        onClose={vi.fn()}
+        onApplyImportedModel={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Eksportuj model jako IaC/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('iac-eval-summary')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('iac-generate-btn'));
+    await waitFor(() => {
+      expect(screen.getByText(/403 Forbidden/i)).toBeTruthy();
+    });
+    expect(screen.getByTestId('iac-eval-summary')).toBeTruthy();
+    expect(screen.queryByTestId('iac-report-card')).toBeNull();
+  });
+
+  it('passes the newly selected format (not stale closure state) when clicking import preset buttons', async () => {
+    importIacMock.mockResolvedValue({
+      format: 'docker_compose',
+      model: MIXED_MODEL,
+      warnings: [],
+    });
+
+    render(
+      <IacModal
+        open
+        hasTwin
+        projectId="proj-1"
+        model={MIXED_MODEL}
+        onClose={vi.fn()}
+        onApplyImportedModel={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Terraform HCL/i }));
+    await waitFor(() => {
+      expect(importIacMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ format: 'terraform', project_id: 'proj-1' })
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Docker Compose \(sieci/i }));
+    await waitFor(() => {
+      expect(importIacMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ format: 'docker_compose', project_id: 'proj-1' })
+      );
+    });
   });
 });

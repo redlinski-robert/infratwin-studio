@@ -141,7 +141,7 @@ def _link_outbox_parent(db: Session, twin_id: str, revision: int, event_id: str)
 def get_model(
     twin_id: str,
     db: Session = Depends(get_db),
-    access: tuple[Actor, Twin, str] = require_twin_access("model:read", lock=True),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:read"),
 ):
     _, t, _ = access
     return {**twin_view(t), "model": read_model(db, twin_id).model_dump()}

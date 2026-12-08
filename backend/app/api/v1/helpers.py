@@ -39,6 +39,21 @@ def require_project_access(permission: str, *, resource_type: str):
     return Depends(_dependency)
 
 
+def require_project_entity(permission: str, *, resource_type: str):
+    """FastAPI dependency verifying project existence (404) + RBAC (403) and returning `(Actor, Project)`."""
+
+    def _dependency(
+        project_id: str,
+        db: Session = Depends(get_db),
+        actor: Actor = Depends(get_current_actor),
+    ) -> tuple[Actor, Project]:
+        project = found(db, Project, project_id)
+        require_project_permission(db, actor, project_id, permission, resource_type=resource_type)
+        return actor, project
+
+    return Depends(_dependency)
+
+
 def require_twin_access(permission: str, *, lock: bool = False):
     """FastAPI dependency verifying twin existence (404), project RBAC (403), and optional FOR UPDATE lock."""
 

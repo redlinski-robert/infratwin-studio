@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -220,12 +220,15 @@ export function IacModal({
   const [exportMode, setExportMode] = useState<IacGenerationMode>('compatible_only');
   const [scopeChoice, setScopeChoice] = useState<string>('project');
   const [evalRes, setEvalRes] = useState<IacEvaluateResult | null>(null);
+  const [evalBusy, setEvalBusy] = useState(false);
+  const [evalErr, setEvalErr] = useState('');
   const [exportRes, setExportRes] = useState<IacExportResult | null>(null);
   const [activeArtifactIdx, setActiveArtifactIdx] = useState(0);
   const [showCompatDetails, setShowCompatDetails] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportErr, setExportErr] = useState('');
   const [copied, setCopied] = useState(false);
+  const exportReqIdRef = useRef(0);
 
   // Derive available scope options strictly from the current model without duplicating compatibility rules
   const scopeOptions = useMemo(() => {
@@ -285,47 +288,58 @@ export function IacModal({
     }
   }, [scopeOptions, scopeChoice]);
 
-  useEffect(() => {
-    if (!open || tab !== 'export') return;
-    if (model.components.length === 0) {
-      setEvalRes(null);
-      setExportRes(null);
-      return;
-    }
-    let cancelled = false;
-    setExportBusy(true);
-    setExportErr('');
-    const scopePayload = {
+  const scopePayload = useMemo(
+    () => ({
       model,
       format: exportFormat,
       scope_type: activeScope.scopeType,
       scope_id: activeScope.scopeId ?? null,
       component_id: activeScope.scopeType === 'component' ? activeScope.scopeId ?? null : null,
       project_id: projectId ?? null,
-    };
+    }),
+    [model, exportFormat, activeScope, projectId]
+  );
 
-    Promise.all([
-      api.evaluateIac(scopePayload),
-      api.exportIac({ ...scopePayload, mode: exportMode }),
-    ])
-      .then(([ev, ex]) => {
+  // Automatic, read-only compatibility evaluation (never writes AuditLog or requires model:export)
+  useEffect(() => {
+    if (!open || tab !== 'export') return;
+    if (model.components.length === 0) {
+      setEvalRes(null);
+      setEvalErr('');
+      return;
+    }
+    let cancelled = false;
+    setEvalBusy(true);
+    setEvalErr('');
+
+    api
+      .evaluateIac(scopePayload)
+      .then((ev) => {
         if (cancelled) return;
         setEvalRes(ev);
-        setExportRes(ex);
-        setActiveArtifactIdx(0);
       })
       .catch((e) => {
         if (!cancelled) {
-          setExportErr(e instanceof Error ? e.message : String(e));
+          setEvalRes(null);
+          setEvalErr(e instanceof Error ? e.message : String(e));
         }
       })
       .finally(() => {
-        if (!cancelled) setExportBusy(false);
+        if (!cancelled) setEvalBusy(false);
       });
 
     return () => {
       cancelled = true;
     };
+  }, [open, tab, scopePayload, model.components.length]);
+
+  // Invalidate previously generated artifacts whenever target parameters change or modal closes
+  useEffect(() => {
+    exportReqIdRef.current += 1;
+    setExportRes(null);
+    setExportErr('');
+    setExportBusy(false);
+    setActiveArtifactIdx(0);
   }, [open, tab, exportFormat, exportMode, activeScope, projectId, model]);
 
   useEffect(() => {
@@ -354,19 +368,41 @@ export function IacModal({
     evalRes?.counts.EXTERNAL_DEPENDENCY ?? 0
   );
 
-  const runParsePreview = async (overrideText?: string) => {
+  const runGenerateExport = async () => {
+    if (model.components.length === 0) return;
+    const reqId = ++exportReqIdRef.current;
+    setExportBusy(true);
+    setExportErr('');
+    setExportRes(null);
+    try {
+      const ex = await api.exportIac({ ...scopePayload, mode: exportMode });
+      if (exportReqIdRef.current !== reqId) return;
+      setExportRes(ex);
+      setActiveArtifactIdx(0);
+    } catch (e) {
+      if (exportReqIdRef.current !== reqId) return;
+      setExportRes(null);
+      setExportErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (exportReqIdRef.current === reqId) setExportBusy(false);
+    }
+  };
+
+  const runParsePreview = async (overrideText?: string, overrideFormat?: IacImportFormat) => {
     const content = (overrideText ?? importText).trim();
+    const effectiveFormat = overrideFormat ?? importFormat;
     if (!content) {
-      setImportErr('Wklej kod IaC lub wczytaj plik (docker-compose.yml, k8s.yaml, main.tf).');
+      setImportErr(t('iac.importEmptyErr'));
       return;
     }
     setBusy(true);
     setImportErr('');
     try {
       const res = await api.importIac({
-        format: importFormat,
+        format: effectiveFormat,
         content,
         include_networks: includeNetworks,
+        project_id: projectId ?? null,
       });
       setImportPreview(res);
     } catch (e) {
@@ -433,12 +469,12 @@ export function IacModal({
           <div className="iac-body">
             <div className="iac-controls-row">
               <label className="prop-field" style={{ minWidth: 200 }}>
-                <span>Format wejściowy</span>
+                <span>{t('iac.importFormat')}</span>
                 <select
                   value={importFormat}
                   onChange={(e) => setImportFormat(e.target.value as IacImportFormat)}
                 >
-                  <option value="auto">Auto-detekcja</option>
+                  <option value="auto">{t('iac.formatAuto')}</option>
                   <option value="docker_compose">Docker Compose (.yml)</option>
                   <option value="kubernetes">Kubernetes Manifests (.yaml)</option>
                   <option value="terraform">Terraform HCL (.tf)</option>
@@ -447,13 +483,13 @@ export function IacModal({
               </label>
 
               <label className="prop-field" style={{ minWidth: 190 }}>
-                <span>Sposób załadowania</span>
+                <span>{t('iac.importMode')}</span>
                 <select
                   value={importMode}
                   onChange={(e) => setImportMode(e.target.value as 'replace' | 'merge')}
                 >
-                  <option value="replace">Zastąp bieżący model</option>
-                  <option value="merge">Dołącz do bieżącego modelu</option>
+                  <option value="replace">{t('iac.importModeReplace')}</option>
+                  <option value="merge">{t('iac.importModeMerge')}</option>
                 </select>
               </label>
 
@@ -463,11 +499,11 @@ export function IacModal({
                   checked={includeNetworks}
                   onChange={(e) => setIncludeNetworks(e.target.checked)}
                 />
-                <span>Importuj sieci Docker jako podsieci</span>
+                <span>{t('iac.includeNetworks')}</span>
               </label>
 
               <label className="btn-xs iac-file-btn" style={{ alignSelf: 'flex-end' }}>
-                <FileUp size={12} /> Wczytaj plik...
+                <FileUp size={12} /> {t('iac.loadFile')}
                 <input
                   type="file"
                   accept=".yml,.yaml,.tf,.json,.txt"
@@ -482,7 +518,7 @@ export function IacModal({
 
             <div className="preset-chips">
               <span className="muted-text" style={{ fontSize: 11 }}>
-                Przykłady:
+                {t('iac.examples')}
               </span>
               <button
                 type="button"
@@ -490,10 +526,10 @@ export function IacModal({
                 onClick={() => {
                   setImportFormat('docker_compose');
                   setImportText(SAMPLE_COMPOSE);
-                  void runParsePreview(SAMPLE_COMPOSE);
+                  void runParsePreview(SAMPLE_COMPOSE, 'docker_compose');
                 }}
               >
-                Docker Compose (sieci + RMQ + DB + Redis)
+                {t('iac.sampleCompose')}
               </button>
               <button
                 type="button"
@@ -501,10 +537,10 @@ export function IacModal({
                 onClick={() => {
                   setImportFormat('kubernetes');
                   setImportText(SAMPLE_K8S);
-                  void runParsePreview(SAMPLE_K8S);
+                  void runParsePreview(SAMPLE_K8S, 'kubernetes');
                 }}
               >
-                Kubernetes (Ingress + Deployment + StatefulSet)
+                {t('iac.sampleK8s')}
               </button>
               <button
                 type="button"
@@ -512,16 +548,16 @@ export function IacModal({
                 onClick={() => {
                   setImportFormat('terraform');
                   setImportText(SAMPLE_TF);
-                  void runParsePreview(SAMPLE_TF);
+                  void runParsePreview(SAMPLE_TF, 'terraform');
                 }}
               >
-                Terraform HCL (Subnet + ALB + RDS + MQ)
+                {t('iac.sampleTf')}
               </button>
             </div>
 
             <textarea
               className="iac-code-area"
-              placeholder="Wklej tutaj docker-compose.yml (z sekcjami services, networks, volumes, ports, depends_on), manifesty Kubernetes YAML lub zasoby Terraform .tf..."
+              placeholder={t('iac.importPlaceholder')}
               value={importText}
               onChange={(e) => {
                 setImportText(e.target.value);
@@ -535,8 +571,9 @@ export function IacModal({
               <div className="iac-preview-bar">
                 <div>
                   <strong>
-                    Rozpoznano: {importPreview.format} · {importPreview.model.components.length} komponentów ·{' '}
-                    {importPreview.model.relationships.length} relacji
+                    {t('iac.detected')} {importPreview.format} · {importPreview.model.components.length}{' '}
+                    {t('iac.componentsLabel')} · {importPreview.model.relationships.length}{' '}
+                    {t('iac.relationsLabel')}
                   </strong>
                   <div className="muted-text" style={{ fontSize: 11.5 }}>
                     {importPreview.model.components.map((c) => `${c.name} (${c.type_key})`).join(', ')}
@@ -552,13 +589,16 @@ export function IacModal({
                   className="btn-primary"
                   disabled={!hasTwin}
                   onClick={() => {
-                    const summaryText = `Zaimportowano ${importPreview.model.components.length} komponentów i ${importPreview.model.relationships.length} relacji z ${importPreview.format}.`;
+                    const summaryText = t('iac.importedSummary')
+                      .replace('{components}', String(importPreview.model.components.length))
+                      .replace('{relationships}', String(importPreview.model.relationships.length))
+                      .replace('{format}', importPreview.format);
                     onApplyImportedModel(importPreview.model, importMode, summaryText);
                     onClose();
                   }}
                 >
                   <Play size={13} />{' '}
-                  {importMode === 'replace' ? 'Wczytaj jako model' : 'Dołącz do modelu'}
+                  {importMode === 'replace' ? t('iac.applyReplace') : t('iac.applyMerge')}
                 </button>
               </div>
             )}
@@ -570,7 +610,7 @@ export function IacModal({
                 disabled={busy || !importText.trim()}
                 onClick={() => void runParsePreview()}
               >
-                <Code2 size={13} /> {busy ? 'Parsowanie...' : 'Przeanalizuj kod IaC'}
+                <Code2 size={13} /> {busy ? t('iac.parsing') : t('iac.parseAction')}
               </button>
             </div>
           </div>
@@ -598,6 +638,15 @@ export function IacModal({
               <div className="bp-topbar-actions">
                 <button
                   type="button"
+                  className="btn-xs btn-primary"
+                  data-testid="iac-generate-btn"
+                  disabled={exportBusy || model.components.length === 0}
+                  onClick={() => void runGenerateExport()}
+                >
+                  <Play size={12} /> {exportBusy ? t('iac.generating') : t('iac.generate')}
+                </button>
+                <button
+                  type="button"
                   className="btn-xs"
                   disabled={exportBusy || !activeCode}
                   onClick={() => void handleCopy()}
@@ -607,7 +656,7 @@ export function IacModal({
                 </button>
                 <button
                   type="button"
-                  className="btn-xs btn-primary"
+                  className="btn-xs"
                   disabled={exportBusy || !activeCode}
                   onClick={() => {
                     if (activeCode) downloadTextFile(activeFilename, activeCode, 'text/plain');
@@ -666,12 +715,18 @@ export function IacModal({
               </div>
             )}
 
+            {evalErr && <div className="inline-error">{evalErr}</div>}
             {exportErr && <div className="inline-error">{exportErr}</div>}
 
             {model.components.length === 0 ? (
               <div className="empty-card">{t('iac.emptyModel')}</div>
             ) : (
               <>
+                {evalBusy && !evalRes && (
+                  <div className="empty-card" data-testid="iac-eval-loading">
+                    {t('iac.evaluating')}
+                  </div>
+                )}
                 {evalRes && (
                   <div className="iac-eval-card" data-testid="iac-eval-summary">
                     <div className="iac-eval-header">
@@ -784,10 +839,16 @@ export function IacModal({
                     </strong>
                     <div className="muted-text">{report?.validation.readiness_note}</div>
                   </div>
+                ) : exportBusy ? (
+                  <pre className="iac-code-preview">{t('iac.generating')}</pre>
+                ) : exportRes ? (
+                  <pre className="iac-code-preview">{activeCode}</pre>
                 ) : (
-                  <pre className="iac-code-preview">
-                    {exportBusy ? t('iac.generating') : activeCode || t('iac.generating')}
-                  </pre>
+                  <div className="empty-card" data-testid="iac-generate-prompt">
+                    <div className="muted-text" style={{ marginBottom: 8 }}>
+                      {t('iac.generateHint')}
+                    </div>
+                  </div>
                 )}
 
                 {report && (

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import uuid
 from collections import defaultdict
 from typing import Any
@@ -1745,6 +1746,97 @@ def _sanitize_comment(val: Any) -> str:
     return re.sub(r"[\r\n\x00-\x1f\x7f]+", " ", str(val or "")).strip()
 
 
+def _safe_int(
+    raw: Any,
+    default: int | None = None,
+    *,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int | None:
+    """Parse integer defensively without crashing on malformed user inputs."""
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        val = int(round(float(raw))) if isinstance(raw, float) else int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    if min_val is not None and val < min_val:
+        return default
+    if max_val is not None and val > max_val:
+        return default
+    return val
+
+
+def _sanitize_k8s_env(
+    raw_env: dict[str, Any],
+    kname: str,
+    warnings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Map deployment_spec.environment to Kubernetes env list, redirecting secrets to secretKeyRef."""
+    out: list[dict[str, Any]] = []
+    for k, v in sorted(raw_env.items()):
+        ks = str(k).strip()
+        if not ks:
+            continue
+        vs = "" if v is None else str(v)
+        if _is_secret_key_name(ks):
+            if vs and not (vs.startswith("${") and vs.endswith("}")):
+                warnings.append(
+                    {
+                        "code": "SECRET_REDACTED_TO_PLACEHOLDER",
+                        "severity": "warning",
+                        "component_id": kname,
+                        "message": f"Zastąpiono jawną wartość sekretu '{ks}' w kontenerze '{kname}' referencją `secretKeyRef`.",
+                    }
+                )
+            out.append(
+                {
+                    "name": ks,
+                    "valueFrom": {
+                        "secretKeyRef": {
+                            "name": f"{kname}-secrets",
+                            "key": ks,
+                        }
+                    },
+                }
+            )
+        else:
+            out.append({"name": ks, "value": redact_text_secrets(vs)})
+    return out
+
+
+def _parse_k8s_ports(dep_spec: dict[str, Any], default_port: int) -> list[int]:
+    """Extract deduplicated container ports from deployment_spec.ports (or fallback to default_port)."""
+    explicit = dep_spec.get("ports") if isinstance(dep_spec.get("ports"), list) else []
+    ports: list[int] = []
+    for pe in explicit:
+        cport: int | None = None
+        if isinstance(pe, dict):
+            cport = _safe_int(pe.get("container_port"), min_val=1, max_val=65535)
+        elif isinstance(pe, int) and not isinstance(pe, bool):
+            cport = _safe_int(pe, min_val=1, max_val=65535)
+        elif isinstance(pe, str):
+            raw_p = pe.strip().split("/", 1)[0]
+            tail = raw_p.split(":")[-1]
+            cport = _safe_int(tail, min_val=1, max_val=65535)
+        if cport is not None and cport not in ports:
+            ports.append(cport)
+    return ports or [default_port]
+
+
+def _normalize_k8s_argv(raw: Any) -> list[str] | None:
+    if isinstance(raw, list):
+        items = [str(x) for x in raw if x is not None]
+        return items or None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parts = shlex.split(raw)
+            return parts or None
+        except ValueError:
+            return [raw]
+    return None
+
+
 _EMITTED_TERRAFORM_RESOURCE_TYPES: frozenset[str] = frozenset(
     {
         "docker_network",
@@ -1978,12 +2070,14 @@ def _generate_docker_compose_artifacts(
             explicit_ports = dep_spec.get("ports") if isinstance(dep_spec.get("ports"), list) else []
             if explicit_ports:
                 for pe in explicit_ports:
-                    if isinstance(pe, dict) and pe.get("container_port"):
-                        cport = int(pe["container_port"])
+                    if isinstance(pe, dict) and pe.get("container_port") is not None:
+                        cport = _safe_int(pe.get("container_port"), min_val=1, max_val=65535)
+                        if cport is None:
+                            continue
                         proto = str(pe.get("protocol") or "tcp").lower()
                         proto_suffix = "" if proto == "tcp" else f"/{proto}"
                         if pe.get("publish", True):
-                            hport = int(pe.get("host_port") or cport)
+                            hport = _safe_int(pe.get("host_port"), default=cport, min_val=1, max_val=65535)
                             hip = pe.get("host_ip")
                             if hip:
                                 ports_out.append(f"{hip}:{hport}:{cport}{proto_suffix}")
@@ -1991,7 +2085,7 @@ def _generate_docker_compose_artifacts(
                                 ports_out.append(f"{hport}:{cport}{proto_suffix}")
                         else:
                             expose_out.append(f"{cport}{proto_suffix}")
-                    elif isinstance(pe, (int, str)):
+                    elif isinstance(pe, (int, str)) and not isinstance(pe, bool):
                         ports_out.append(str(pe))
             else:
                 default_port = TYPE_DEFAULT_PORT.get(node.type_key)
@@ -2085,6 +2179,7 @@ def _generate_docker_compose_artifacts(
             if isinstance(dep_spec.get("env_file"), list) and dep_spec["env_file"]:
                 svc["env_file"] = [str(x) for x in dep_spec["env_file"]]
 
+            _SAFE_REF_KEYS = ("source", "target", "uid", "gid", "mode")
             if isinstance(dep_spec.get("secrets"), list) and dep_spec["secrets"]:
                 svc_sec_list: list[Any] = []
                 for sec_item in dep_spec["secrets"]:
@@ -2092,9 +2187,11 @@ def _generate_docker_compose_artifacts(
                         sname = sec_item.strip()
                         svc_sec_list.append(sname)
                         top_secrets.setdefault(sname, {"file": f"./secrets/{_slug(sname)}.txt"})
-                    elif isinstance(sec_item, dict) and sec_item.get("source"):
-                        sname = str(sec_item["source"])
-                        svc_sec_list.append(sec_item)
+                    elif isinstance(sec_item, dict) and isinstance(sec_item.get("source"), str) and sec_item["source"].strip():
+                        sname = sec_item["source"].strip()
+                        safe_sec = {k: sec_item[k] for k in _SAFE_REF_KEYS if k in sec_item and sec_item[k] is not None}
+                        safe_sec["source"] = sname
+                        svc_sec_list.append(safe_sec)
                         top_secrets.setdefault(sname, {"file": f"./secrets/{_slug(sname)}.txt"})
                 if svc_sec_list:
                     svc["secrets"] = svc_sec_list
@@ -2106,9 +2203,11 @@ def _generate_docker_compose_artifacts(
                         cname = cfg_item.strip()
                         svc_cfg_list.append(cname)
                         top_configs.setdefault(cname, {"file": f"./configs/{_slug(cname)}"})
-                    elif isinstance(cfg_item, dict) and cfg_item.get("source"):
-                        cname = str(cfg_item["source"])
-                        svc_cfg_list.append(cfg_item)
+                    elif isinstance(cfg_item, dict) and isinstance(cfg_item.get("source"), str) and cfg_item["source"].strip():
+                        cname = cfg_item["source"].strip()
+                        safe_cfg = {k: cfg_item[k] for k in _SAFE_REF_KEYS if k in cfg_item and cfg_item[k] is not None}
+                        safe_cfg["source"] = cname
+                        svc_cfg_list.append(safe_cfg)
                         top_configs.setdefault(cname, {"file": f"./configs/{_slug(cname)}"})
                 if svc_cfg_list:
                     svc["configs"] = svc_cfg_list
@@ -2352,7 +2451,7 @@ def _generate_kubernetes_artifacts(
 
         if node.type_key == "k8s_service":
             stype = str(p.get("service_type") or "ClusterIP")
-            port = int(p.get("port") or 80)
+            port = _safe_int(p.get("port"), default=80, min_val=1, max_val=65535) or 80
             if stype == "Ingress":
                 docs.append(
                     {
@@ -2385,7 +2484,7 @@ def _generate_kubernetes_artifacts(
                         "spec": {
                             "type": stype if stype in ("ClusterIP", "NodePort", "LoadBalancer") else "ClusterIP",
                             "selector": {"app": kname},
-                            "ports": [{"port": port, "targetPort": int(p.get("target_port") or port)}],
+                            "ports": [{"port": port, "targetPort": _safe_int(p.get("target_port"), default=port, min_val=1, max_val=65535) or port}],
                         },
                     }
                 )
@@ -2396,14 +2495,28 @@ def _generate_kubernetes_artifacts(
         if not img:
             continue
         spec_cat = CONTAINER_IMAGE_REGISTRY.get(node.type_key)
-        port = TYPE_DEFAULT_PORT.get(node.type_key, 8080)
-        replicas = int(p.get("replica_count") or 1)
+        default_port = TYPE_DEFAULT_PORT.get(node.type_key, 8080)
+        k8s_ports = _parse_k8s_ports(dep_spec, default_port)
+        port = k8s_ports[0]
+        replicas = _safe_int(p.get("replica_count"), default=1, min_val=1, max_val=1000) or 1
 
         container: dict[str, Any] = {
             "name": kname,
             "image": img,
-            "ports": [{"containerPort": port}],
+            "ports": [{"containerPort": cp} for cp in k8s_ports],
         }
+        k8s_entrypoint = _normalize_k8s_argv(dep_spec.get("entrypoint"))
+        if k8s_entrypoint:
+            container["command"] = k8s_entrypoint
+        k8s_command = _normalize_k8s_argv(dep_spec.get("command"))
+        if k8s_command:
+            container["args"] = k8s_command
+        user_env = dep_spec.get("environment") if isinstance(dep_spec.get("environment"), dict) else {}
+        if user_env:
+            k8s_env = _sanitize_k8s_env(user_env, kname, extra_warnings)
+            if k8s_env:
+                container["env"] = k8s_env
+
         # Only emit container resources when explicitly present in deployment_spec (no capacity-sizing bleed!)
         lim: dict[str, str] = {}
         explicit_limits = dep_spec.get("resource_limits") if isinstance(dep_spec.get("resource_limits"), dict) else {}
@@ -2424,9 +2537,48 @@ def _generate_kubernetes_artifacts(
         if sec_ctx:
             container["securityContext"] = sec_ctx
 
+        pod_volumes: list[dict[str, Any]] = []
+        vol_mounts: list[dict[str, Any]] = []
+        seen_mount_paths: set[str] = set()
+        if kind == "StatefulSet" and spec_cat and spec_cat.data_mount_path:
+            vol_mounts.append({"name": "data", "mountPath": spec_cat.data_mount_path})
+            seen_mount_paths.add(spec_cat.data_mount_path)
+        if isinstance(dep_spec.get("volumes"), list):
+            for vidx, v_item in enumerate(dep_spec["volumes"]):
+                v_src = ""
+                v_target = ""
+                v_ro = False
+                if isinstance(v_item, str) and ":" in v_item:
+                    vparts = v_item.split(":")
+                    v_src = vparts[0].strip()
+                    v_target = vparts[1].strip()
+                    v_ro = len(vparts) >= 3 and "ro" in vparts[2].split(",")
+                elif isinstance(v_item, dict):
+                    v_src = str(v_item.get("source") or v_item.get("name") or "").strip()
+                    v_target = str(v_item.get("target") or v_item.get("mount_path") or "").strip()
+                    v_ro = bool(v_item.get("read_only", False))
+                if not v_target or v_target in seen_mount_paths:
+                    continue
+                seen_mount_paths.add(v_target)
+                vname = _k8s_name(f"vol-{vidx}-{v_src or 'data'}")
+                mount_entry: dict[str, Any] = {"name": vname, "mountPath": v_target}
+                if v_ro:
+                    mount_entry["readOnly"] = True
+                vol_mounts.append(mount_entry)
+                if v_src and not v_src.startswith(("/", ".")):
+                    pod_volumes.append({"name": vname, "persistentVolumeClaim": {"claimName": _k8s_name(v_src)}})
+                else:
+                    pod_volumes.append({"name": vname, "emptyDir": {}})
+        if vol_mounts:
+            container["volumeMounts"] = vol_mounts
+
+        pod_spec_dict: dict[str, Any] = {"containers": [container]}
+        if pod_volumes:
+            pod_spec_dict["volumes"] = pod_volumes
+
         pod_template: dict[str, Any] = {
             "metadata": {"labels": {"app": kname}},
-            "spec": {"containers": [container]},
+            "spec": pod_spec_dict,
         }
 
         if kind == "Job":
@@ -2476,7 +2628,6 @@ def _generate_kubernetes_artifacts(
             wl_spec["serviceName"] = kname
             pvc_size = str(dep_spec.get("pvc_size") or (f"{int(round(float(p['storage_gb'])))}Gi" if isinstance(p.get("storage_gb"), (int, float)) and p["storage_gb"] > 0 else "10Gi"))
             if spec_cat and spec_cat.data_mount_path:
-                container["volumeMounts"] = [{"name": "data", "mountPath": spec_cat.data_mount_path}]
                 wl_spec["volumeClaimTemplates"] = [
                     {
                         "metadata": {"name": "data"},
@@ -2500,9 +2651,14 @@ def _generate_kubernetes_artifacts(
             }
         )
 
+        svc_ports = (
+            [{"name": f"port-{cp}", "port": cp, "targetPort": cp} for cp in k8s_ports]
+            if len(k8s_ports) > 1
+            else [{"port": port, "targetPort": port}]
+        )
         svc_spec: dict[str, Any] = {
             "selector": {"app": kname},
-            "ports": [{"port": port, "targetPort": port}],
+            "ports": svc_ports,
         }
         if kind == "StatefulSet":
             svc_spec["clusterIP"] = "None"
@@ -2718,9 +2874,11 @@ def _generate_terraform_artifacts(
             explicit_ports = dep_spec.get("ports") if isinstance(dep_spec.get("ports"), list) else []
             if explicit_ports:
                 for pe in explicit_ports:
-                    if isinstance(pe, dict) and pe.get("container_port") and pe.get("publish", True):
-                        cport = int(pe["container_port"])
-                        hport = int(pe.get("host_port") or cport)
+                    if isinstance(pe, dict) and pe.get("container_port") is not None and pe.get("publish", True):
+                        cport = _safe_int(pe.get("container_port"), min_val=1, max_val=65535)
+                        if cport is None:
+                            continue
+                        hport = _safe_int(pe.get("host_port"), default=cport, min_val=1, max_val=65535)
                         hip = str(pe.get("host_ip") or "127.0.0.1")
                         body_lines.extend(
                             [
@@ -2973,150 +3131,165 @@ def _generate_component_config_artifacts(
     extra_assumptions: list[dict[str, Any]] = []
     artifact_by_comp: dict[str, str] = {}
 
-    target_id = component_id if (component_id and component_id in eval_summary.included_ids) else (eval_summary.included_ids[0] if eval_summary.included_ids else None)
-    if not target_id or target_id not in nodes_map:
+    if component_id:
+        target_ids = [component_id] if (component_id in eval_summary.included_ids and component_id in nodes_map) else []
+    else:
+        target_ids = sorted(
+            (cid for cid in eval_summary.included_ids if cid in nodes_map),
+            key=lambda x: (nodes_map[x].name.lower(), x),
+        )
+    if not target_ids:
         return [], extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
 
-    node = nodes_map[target_id]
-    p = node.properties or {}
-    bp = p.get("logical_blueprint") if isinstance(p.get("logical_blueprint"), dict) else {}
-    rstack = p.get("runtime_stack") if isinstance(p.get("runtime_stack"), list) else []
-    bp_nodes = bp.get("nodes") if isinstance(bp.get("nodes"), list) else []
-    bp_wires = bp.get("wires") if isinstance(bp.get("wires"), list) else []
-    bp_groups = bp.get("groups") if isinstance(bp.get("groups"), list) else ["default"]
+    artifacts: list[dict[str, Any]] = []
+    used_fnames: set[str] = set()
+    for target_id in target_ids:
+        node = nodes_map[target_id]
+        p = node.properties or {}
+        bp = p.get("logical_blueprint") if isinstance(p.get("logical_blueprint"), dict) else {}
+        rstack = p.get("runtime_stack") if isinstance(p.get("runtime_stack"), list) else []
+        bp_nodes = bp.get("nodes") if isinstance(bp.get("nodes"), list) else []
+        bp_wires = bp.get("wires") if isinstance(bp.get("wires"), list) else []
+        bp_groups = bp.get("groups") if isinstance(bp.get("groups"), list) else ["default"]
 
-    if node.type_key in ("rabbitmq", "queue_basic"):
-        definitions = export_rabbitmq_topology(model, node)
-        if definitions is not None:
-            content = json.dumps(definitions, indent=2, ensure_ascii=False)
-            fname = f"{_slug(node.name)}-definitions.json"
-            lang = "json"
-        else:
-            node_by_id = {str(x.get("id")): x for x in bp_nodes if isinstance(x, dict)}
-            exchanges = [
-                {
-                    "name": str(x.get("label")),
-                    "vhost": str(x.get("group") or "/"),
-                    "type": str((x.get("config") or {}).get("exchange_type") or "topic"),
-                    "durable": bool((x.get("config") or {}).get("durable", True)),
-                    "auto_delete": bool((x.get("config") or {}).get("auto_delete", False)),
-                }
-                for x in bp_nodes
-                if isinstance(x, dict) and x.get("kind") in ("exchange", "dlx")
-            ]
-            queues = []
-            for x in bp_nodes:
-                if not isinstance(x, dict) or x.get("kind") != "queue":
-                    continue
-                cfg = x.get("config") if isinstance(x.get("config"), dict) else {}
-                dlx_wire = next(
-                    (w for w in bp_wires if isinstance(w, dict) and w.get("source") == x.get("id") and w.get("pinType") == "dlx"),
-                    None,
-                )
-                args: dict[str, Any] = {"x-queue-type": str(cfg.get("queue_type") or "quorum")}
-                if cfg.get("max_length"):
-                    args["x-max-length"] = int(cfg["max_length"])
-                if cfg.get("ttl_ms"):
-                    args["x-message-ttl"] = int(cfg["ttl_ms"])
-                if dlx_wire and str(dlx_wire.get("target")) in node_by_id:
-                    args["x-dead-letter-exchange"] = str(node_by_id[str(dlx_wire["target"])].get("label"))
-                queues.append(
+        if node.type_key in ("rabbitmq", "queue_basic"):
+            definitions = export_rabbitmq_topology(model, node)
+            if definitions is not None:
+                content = json.dumps(definitions, indent=2, ensure_ascii=False)
+                base_fname = f"{_slug(node.name)}-definitions"
+                ext = ".json"
+                lang = "json"
+            else:
+                node_by_id = {str(x.get("id")): x for x in bp_nodes if isinstance(x, dict)}
+                exchanges = [
                     {
                         "name": str(x.get("label")),
                         "vhost": str(x.get("group") or "/"),
-                        "durable": bool(cfg.get("durable", True)),
-                        "arguments": args,
+                        "type": str((x.get("config") or {}).get("exchange_type") or "topic"),
+                        "durable": bool((x.get("config") or {}).get("durable", True)),
+                        "auto_delete": bool((x.get("config") or {}).get("auto_delete", False)),
                     }
-                )
-            bindings = []
-            for w in bp_wires:
-                if not isinstance(w, dict) or w.get("pinType") == "dlx":
-                    continue
-                src = node_by_id.get(str(w.get("source")))
-                dst = node_by_id.get(str(w.get("target")))
-                if src and dst and src.get("kind") in ("exchange", "dlx") and dst.get("kind") in ("queue", "exchange", "dlx"):
-                    bindings.append(
+                    for x in bp_nodes
+                    if isinstance(x, dict) and x.get("kind") in ("exchange", "dlx")
+                ]
+                queues = []
+                for x in bp_nodes:
+                    if not isinstance(x, dict) or x.get("kind") != "queue":
+                        continue
+                    cfg = x.get("config") if isinstance(x.get("config"), dict) else {}
+                    dlx_wire = next(
+                        (w for w in bp_wires if isinstance(w, dict) and w.get("source") == x.get("id") and w.get("pinType") == "dlx"),
+                        None,
+                    )
+                    args: dict[str, Any] = {"x-queue-type": str(cfg.get("queue_type") or "quorum")}
+                    max_len = _safe_int(cfg.get("max_length"), min_val=1)
+                    if max_len is not None:
+                        args["x-max-length"] = max_len
+                    ttl_ms = _safe_int(cfg.get("ttl_ms"), min_val=1)
+                    if ttl_ms is not None:
+                        args["x-message-ttl"] = ttl_ms
+                    if dlx_wire and str(dlx_wire.get("target")) in node_by_id:
+                        args["x-dead-letter-exchange"] = str(node_by_id[str(dlx_wire["target"])].get("label"))
+                    queues.append(
                         {
-                            "source": str(src.get("label")),
-                            "vhost": str(src.get("group") or "/"),
-                            "destination": str(dst.get("label")),
-                            "destination_type": "queue" if dst.get("kind") == "queue" else "exchange",
-                            "routing_key": str(w.get("label") or "#"),
+                            "name": str(x.get("label")),
+                            "vhost": str(x.get("group") or "/"),
+                            "durable": bool(cfg.get("durable", True)),
+                            "arguments": args,
                         }
                     )
-            defs = {
-                "rabbit_version": str(p.get("version") or "3.13"),
-                "vhosts": [{"name": str(g)} for g in bp_groups],
-                "exchanges": exchanges,
-                "queues": queues,
-                "bindings": bindings,
+                bindings = []
+                for w in bp_wires:
+                    if not isinstance(w, dict) or w.get("pinType") == "dlx":
+                        continue
+                    src = node_by_id.get(str(w.get("source")))
+                    dst = node_by_id.get(str(w.get("target")))
+                    if src and dst and src.get("kind") in ("exchange", "dlx") and dst.get("kind") in ("queue", "exchange", "dlx"):
+                        bindings.append(
+                            {
+                                "source": str(src.get("label")),
+                                "vhost": str(src.get("group") or "/"),
+                                "destination": str(dst.get("label")),
+                                "destination_type": "queue" if dst.get("kind") == "queue" else "exchange",
+                                "routing_key": str(w.get("label") or "#"),
+                            }
+                        )
+                defs = {
+                    "rabbit_version": str(p.get("version") or "3.13"),
+                    "vhosts": [{"name": str(g)} for g in bp_groups],
+                    "exchanges": exchanges,
+                    "queues": queues,
+                    "bindings": bindings,
+                }
+                content = json.dumps(defs, indent=2, ensure_ascii=False)
+                base_fname = f"{_slug(node.name)}-definitions"
+                ext = ".json"
+                lang = "json"
+        elif types[(node.type_key, node.type_version)].category == "Database" or node.type_key == "database_basic":
+            lines = [
+                f"-- InfraTwin Studio SQL Bootstrap for {_sanitize_comment(node.name)} "
+                f"({_sanitize_comment(node.type_key)} {_sanitize_comment(p.get('version') or '')})"
+            ]
+            for g in bp_groups:
+                lines.append(f"CREATE DATABASE {re.sub(r'[^a-zA-Z0-9_]', '_', str(g))};")
+            for x in bp_nodes:
+                if not isinstance(x, dict):
+                    continue
+                if x.get("kind") == "role":
+                    cfg = x.get("config") or {}
+                    opts = "SUPERUSER" if cfg.get("superuser") else "NOSUPERUSER LOGIN"
+                    lines.append(f"CREATE ROLE {re.sub(r'[^a-zA-Z0-9_]', '_', str(x.get('label')))} WITH {opts};")
+                elif x.get("kind") == "database":
+                    rls = bool((x.get("config") or {}).get("row_level_security", True))
+                    lines.append(f"-- Schema / obiekt: {_sanitize_comment(x.get('label'))} (RLS: {rls})")
+            for s in rstack:
+                if isinstance(s, dict) and s.get("role") == "extension" and s.get("enabled"):
+                    lines.append(f"CREATE EXTENSION IF NOT EXISTS {re.sub(r'[^a-zA-Z0-9_]', '_', str(s.get('key')))};")
+            content = "\n".join(lines) + "\n"
+            base_fname = f"{_slug(node.name)}-init"
+            ext = ".sql"
+            lang = "sql"
+        else:
+            # HTTP Reverse Proxy (.conf) — strictly only for supported proxy components!
+            lines = [
+                f"# InfraTwin Studio Reverse Proxy Config - {_sanitize_comment(node.name)} "
+                f"({_sanitize_comment(node.type_key)})"
+            ]
+            lines.append("server {")
+            lines.append(f"    listen {'443 ssl http2' if p.get('tls_enabled', True) else '80'};")
+            lines.append(f"    server_name {_slug(node.name).lower()}.local;")
+            for x in bp_nodes:
+                if isinstance(x, dict) and x.get("kind") in ("route", "fw_rule"):
+                    safe_loc = re.sub(r"[\s{};\x00-\x1f\x7f]+", "", str(x.get("label") or "/")) or "/"
+                    lines.append(f"    location {safe_loc} {{")
+                    lines.append("        proxy_pass http://upstream_backend;")
+                    lines.append("    }")
+            lines.append("}")
+            content = "\n".join(lines) + "\n"
+            base_fname = _slug(node.name)
+            ext = ".conf"
+            lang = "conf"
+
+        fname = f"{_unique_key(base_fname, used_fnames)}{ext}"
+        content = redact_text_secrets(content)
+        val = validate_native_config_artifact(content, fname)
+        extra_errors.extend(val["errors"])
+        artifact_by_comp[target_id] = fname
+        artifacts.append(
+            {
+                "path": fname,
+                "filename": fname,
+                "format": "component_config",
+                "language": lang,
+                "boundary_id": f"component:{target_id}",
+                "boundary_label": node.name,
+                "scope_label": eval_summary.scope.scope_label,
+                "component_ids": [target_id],
+                "service_count": 1,
+                "content": content,
+                "validation": val,
             }
-            content = json.dumps(defs, indent=2, ensure_ascii=False)
-            fname = f"{_slug(node.name)}-definitions.json"
-            lang = "json"
-    elif types[(node.type_key, node.type_version)].category == "Database" or node.type_key == "database_basic":
-        lines = [
-            f"-- InfraTwin Studio SQL Bootstrap for {_sanitize_comment(node.name)} "
-            f"({_sanitize_comment(node.type_key)} {_sanitize_comment(p.get('version') or '')})"
-        ]
-        for g in bp_groups:
-            lines.append(f"CREATE DATABASE {re.sub(r'[^a-zA-Z0-9_]', '_', str(g))};")
-        for x in bp_nodes:
-            if not isinstance(x, dict):
-                continue
-            if x.get("kind") == "role":
-                cfg = x.get("config") or {}
-                opts = "SUPERUSER" if cfg.get("superuser") else "NOSUPERUSER LOGIN"
-                lines.append(f"CREATE ROLE {re.sub(r'[^a-zA-Z0-9_]', '_', str(x.get('label')))} WITH {opts};")
-            elif x.get("kind") == "database":
-                rls = bool((x.get("config") or {}).get("row_level_security", True))
-                lines.append(f"-- Schema / obiekt: {_sanitize_comment(x.get('label'))} (RLS: {rls})")
-        for s in rstack:
-            if isinstance(s, dict) and s.get("role") == "extension" and s.get("enabled"):
-                lines.append(f"CREATE EXTENSION IF NOT EXISTS {re.sub(r'[^a-zA-Z0-9_]', '_', str(s.get('key')))};")
-        content = "\n".join(lines) + "\n"
-        fname = f"{_slug(node.name)}-init.sql"
-        lang = "sql"
-    else:
-        # HTTP Reverse Proxy (.conf) — strictly only for supported proxy components!
-        lines = [
-            f"# InfraTwin Studio Reverse Proxy Config - {_sanitize_comment(node.name)} "
-            f"({_sanitize_comment(node.type_key)})"
-        ]
-        lines.append("server {")
-        lines.append(f"    listen {'443 ssl http2' if p.get('tls_enabled', True) else '80'};")
-        lines.append(f"    server_name {_slug(node.name).lower()}.local;")
-        for x in bp_nodes:
-            if isinstance(x, dict) and x.get("kind") in ("route", "fw_rule"):
-                safe_loc = re.sub(r"[\s{};\x00-\x1f\x7f]+", "", str(x.get("label") or "/")) or "/"
-                lines.append(f"    location {safe_loc} {{")
-                lines.append("        proxy_pass http://upstream_backend;")
-                lines.append("    }")
-        lines.append("}")
-        content = "\n".join(lines) + "\n"
-        fname = f"{_slug(node.name)}.conf"
-        lang = "conf"
-
-    content = redact_text_secrets(content)
-    val = validate_native_config_artifact(content, fname)
-    extra_errors.extend(val["errors"])
-    artifact_by_comp[target_id] = fname
-
-    artifacts = [
-        {
-            "path": fname,
-            "filename": fname,
-            "format": "component_config",
-            "language": lang,
-            "boundary_id": f"component:{target_id}",
-            "boundary_label": node.name,
-            "scope_label": eval_summary.scope.scope_label,
-            "component_ids": [target_id],
-            "service_count": 1,
-            "content": content,
-            "validation": val,
-        }
-    ]
+        )
     return artifacts, extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
 
 

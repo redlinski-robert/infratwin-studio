@@ -4,6 +4,7 @@ from pathlib import Path
 import yaml
 from sqlalchemy.orm import Session
 from app.core.config import REGISTRY_DIR
+from app.domain.validation import ALLOWED_DEPLOYMENT_MODES, ALLOWED_NETWORK_KINDS
 from app.persistence.models import ComponentType, RelationshipType
 
 log = logging.getLogger("infratwin.registry")
@@ -187,20 +188,7 @@ def _common_props_for_component(
         "description": _string("Opis", profile="identity"),
         "deployment_mode": _enum(
             "Sposób wdrożenia",
-            [
-                "container",
-                "kubernetes_workload",
-                "os_service",
-                "vm_workload",
-                "virtual_machine",
-                "bare_metal",
-                "hypervisor",
-                "hypervisor_cluster",
-                "appliance",
-                "virtual_appliance",
-                "managed_cloud",
-                "external_service",
-            ],
+            list(ALLOWED_DEPLOYMENT_MODES),
             profile="configuration",
             description="Określa faktyczny sposób wdrożenia produktu niezależnie od jego nazwy (np. kontener vs usługa systemowa vs chmura zarządzana)",
         ),
@@ -791,16 +779,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             "cidr": _string("CIDR", profile="network"),
             "network_kind": _enum(
                 "Rodzaj sieci",
-                [
-                    "internal",
-                    "vlan",
-                    "physical",
-                    "hypervisor",
-                    "cloud_vpc",
-                    "dmz",
-                    "docker_bridge",
-                    "docker_external",
-                ],
+                list(ALLOWED_NETWORK_KINDS),
                 profile="network",
                 description="Odróżnia sieci kontenerowe Docker od fizycznych VLAN, DMZ, sieci hypervisora i chmurowych VPC",
             ),

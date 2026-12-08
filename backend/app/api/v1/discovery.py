@@ -125,7 +125,7 @@ def get_proxmox_observations(
     scope_id: Key,
     observation_id: Key | None = None,
     db: Session = Depends(get_db),
-    access: tuple[Actor, Twin, str] = require_twin_access("model:read", lock=True),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:read"),
 ):
     _, twin, _ = access
     scope = _saved_proxmox_scope(db, twin_id, scope_id)
