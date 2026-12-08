@@ -1740,6 +1740,27 @@ def _hcl_str(val: Any) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
+def _sanitize_comment(val: Any) -> str:
+    """Strip newlines and control characters so comment lines cannot break out into executable statements."""
+    return re.sub(r"[\r\n\x00-\x1f\x7f]+", " ", str(val or "")).strip()
+
+
+_EMITTED_TERRAFORM_RESOURCE_TYPES: frozenset[str] = frozenset(
+    {
+        "docker_network",
+        "docker_volume",
+        "docker_container",
+        "aws_subnet",
+        "aws_db_instance",
+        "aws_s3_bucket",
+        "aws_instance",
+        "aws_eks_cluster",
+        "proxmox_virtual_environment_vm",
+        "proxmox_virtual_environment_container",
+    }
+)
+
+
 def _unique_key(base: str, used: set[str]) -> str:
     if base not in used:
         used.add(base)
@@ -2593,19 +2614,30 @@ def _generate_terraform_artifacts(
     ordered_included = sorted(eval_summary.included_ids, key=lambda x: (nodes_map[x].name.lower(), x))
     for cid in ordered_included:
         assess = eval_summary.assessments[cid]
-        if assess.terraform_provider and assess.terraform_provider in TERRAFORM_PROVIDER_VERSIONS:
-            used_providers.add(assess.terraform_provider)
         ident = _unique_hcl_ident(_hcl_ident(nodes_map[cid].name), used_idents)
         ident_by_id[cid] = ident
         if assess.terraform_mode == "module":
             tf_ref_by_id[cid] = f"module.{ident}"
+            if assess.terraform_provider and assess.terraform_provider in TERRAFORM_PROVIDER_VERSIONS:
+                used_providers.add(assess.terraform_provider)
         elif assess.terraform_mode == "data" and assess.terraform_resource_type:
-            tf_ref_by_id[cid] = f"data.{assess.terraform_resource_type}.{ident}"
-        elif assess.terraform_resource_type:
+            safe_data_type = _hcl_ident(assess.terraform_resource_type, max_len=128)
+            tf_ref_by_id[cid] = f"data.{safe_data_type}.{ident}"
+            if assess.terraform_provider and assess.terraform_provider in TERRAFORM_PROVIDER_VERSIONS:
+                used_providers.add(assess.terraform_provider)
+        elif assess.terraform_resource_type in _EMITTED_TERRAFORM_RESOURCE_TYPES:
+            if assess.terraform_resource_type == "docker_container" and not (
+                assess.resolved_image and assess.resolved_image.reference
+            ):
+                continue
             tf_ref_by_id[cid] = f"{assess.terraform_resource_type}.{ident}"
+            if assess.terraform_provider and assess.terraform_provider in TERRAFORM_PROVIDER_VERSIONS:
+                used_providers.add(assess.terraform_provider)
 
     body_lines: list[str] = []
     for cid in ordered_included:
+        if cid not in tf_ref_by_id:
+            continue
         node = nodes_map[cid]
         cls = eval_summary.classifications[cid]
         assess = eval_summary.assessments[cid]
@@ -2629,9 +2661,10 @@ def _generate_terraform_artifacts(
 
         # Data source mode
         if assess.terraform_mode == "data" and assess.terraform_resource_type:
+            safe_data_type = _hcl_ident(assess.terraform_resource_type, max_len=128)
             body_lines.extend(
                 [
-                    f'data "{assess.terraform_resource_type}" "{ident}" {{',
+                    f'data "{safe_data_type}" "{ident}" {{',
                     f"  name = {_hcl_str(node.name)}",
                     "}",
                     "",
@@ -3022,7 +3055,10 @@ def _generate_component_config_artifacts(
             fname = f"{_slug(node.name)}-definitions.json"
             lang = "json"
     elif types[(node.type_key, node.type_version)].category == "Database" or node.type_key == "database_basic":
-        lines = [f"-- InfraTwin Studio SQL Bootstrap for {node.name} ({node.type_key} {p.get('version') or ''})"]
+        lines = [
+            f"-- InfraTwin Studio SQL Bootstrap for {_sanitize_comment(node.name)} "
+            f"({_sanitize_comment(node.type_key)} {_sanitize_comment(p.get('version') or '')})"
+        ]
         for g in bp_groups:
             lines.append(f"CREATE DATABASE {re.sub(r'[^a-zA-Z0-9_]', '_', str(g))};")
         for x in bp_nodes:
@@ -3033,7 +3069,8 @@ def _generate_component_config_artifacts(
                 opts = "SUPERUSER" if cfg.get("superuser") else "NOSUPERUSER LOGIN"
                 lines.append(f"CREATE ROLE {re.sub(r'[^a-zA-Z0-9_]', '_', str(x.get('label')))} WITH {opts};")
             elif x.get("kind") == "database":
-                lines.append(f"-- Schema / obiekt: {x.get('label')} (RLS: {(x.get('config') or {}).get('row_level_security', True)})")
+                rls = bool((x.get("config") or {}).get("row_level_security", True))
+                lines.append(f"-- Schema / obiekt: {_sanitize_comment(x.get('label'))} (RLS: {rls})")
         for s in rstack:
             if isinstance(s, dict) and s.get("role") == "extension" and s.get("enabled"):
                 lines.append(f"CREATE EXTENSION IF NOT EXISTS {re.sub(r'[^a-zA-Z0-9_]', '_', str(s.get('key')))};")
@@ -3042,7 +3079,10 @@ def _generate_component_config_artifacts(
         lang = "sql"
     else:
         # HTTP Reverse Proxy (.conf) — strictly only for supported proxy components!
-        lines = [f"# InfraTwin Studio Reverse Proxy Config - {node.name} ({node.type_key})"]
+        lines = [
+            f"# InfraTwin Studio Reverse Proxy Config - {_sanitize_comment(node.name)} "
+            f"({_sanitize_comment(node.type_key)})"
+        ]
         lines.append("server {")
         lines.append(f"    listen {'443 ssl http2' if p.get('tls_enabled', True) else '80'};")
         lines.append(f"    server_name {_slug(node.name).lower()}.local;")

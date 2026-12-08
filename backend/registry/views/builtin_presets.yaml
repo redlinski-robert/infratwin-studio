@@ -46,7 +46,7 @@ presets:
     edge_mode: all
     layout_preference: layered
     show_legend: true
-    active_overlay_key: arch_dataflow_ownership
+    active_overlay_key: sec_trust_boundaries
     layer_visibility:
       physical_infrastructure: ghost
       network: visible
@@ -74,7 +74,7 @@ presets:
     color: "#8b5cf6"
     order: 3
     version: 1
-    edge_mode: cross_layer
+    edge_mode: all
     layout_preference: group_by_host
     show_legend: true
     active_overlay_key: perf_utilization

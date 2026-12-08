@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import AfterValidator, AliasChoices, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin
 from app.core.security import validate_safe_multiline_text
 from app.domain.manuals_db import (
@@ -75,11 +75,9 @@ def sync_manuals_catalog(
 ) -> dict[str, int]:
     require_admin(db, actor, resource_type="manual", resource_id="sync-catalog")
     result = seed_manuals(db)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="manual.sync_catalog",
         resource_type="manual",
         resource_id="sync-catalog",
@@ -96,11 +94,9 @@ def post_check_manuals_health(
 ) -> dict[str, Any]:
     require_admin(db, actor, resource_type="manual", resource_id="check-health")
     result = check_manuals_health(db, manual_ids=body.manual_ids, limit=body.limit)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="manual.check_health",
         resource_type="manual",
         resource_id="check-health",
@@ -130,11 +126,9 @@ def post_bulk_ai_resolve(
         dry_run=body.dry_run,
         limit=body.limit,
     )
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="manual.bulk_ai_resolve",
         resource_type="manual",
         resource_id="bulk-ai-resolve",
@@ -152,11 +146,9 @@ def post_apply_ai_updates(
 ) -> dict[str, Any]:
     require_admin(db, actor, resource_type="manual", resource_id="apply-ai-updates")
     result = apply_manual_ai_updates(db, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="manual.apply_ai_updates",
         resource_type="manual",
         resource_id="apply-ai-updates",
@@ -175,11 +167,9 @@ def reset_manual(
 ) -> dict[str, Any]:
     require_admin(db, actor, resource_type="manual", resource_id=manual_id)
     result = reset_manual_entry(db, manual_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="manual.reset",
         resource_type="manual",
         resource_id=manual_id,
@@ -197,11 +187,9 @@ def put_manual(
 ) -> dict[str, Any]:
     require_admin(db, actor, resource_type="manual", resource_id=manual_id)
     result = update_manual_entry(db, manual_id, body.doc_url, body.notes)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="manual.update",
         resource_type="manual",
         resource_id=manual_id,

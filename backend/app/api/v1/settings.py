@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.api.v1.helpers import commit, found
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin, require_project_permission
 from app.db import get_db
 from app.domain.settings import (
@@ -139,11 +139,9 @@ def put_setting_entry(
     except SettingValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if body.scope in ("installation", "project", "simulation"):
-        record_audit(
+        audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="settings.upsert",
             resource_type="settings",
             resource_id=f"{row.scope}:{row.scope_id}:{row.setting_key}",
@@ -180,11 +178,9 @@ def remove_setting_entry(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if deleted:
         if scope in ("installation", "project", "simulation"):
-            record_audit(
+            audit_action(
                 db,
-                actor_id=actor.id,
-                actor_name=actor.username,
-                actor_role=actor.global_role,
+                actor,
                 action="settings.delete",
                 resource_type="settings",
                 resource_id=f"{scope}:{normalized_scope_id}:{key}",
@@ -208,11 +204,9 @@ def pin_settings_for_snapshot(
         raise HTTPException(status_code=404, detail="Snapshot not found in specified project.")
     require_project_permission(db, actor, snap_project_id, "project:write", resource_type="settings")
     count = pin_snapshot_settings(db, actor=actor, snapshot_id=snap.id, project_id=snap_project_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="settings.snapshot_pin",
         resource_type="settings",
         resource_id=snap.id,

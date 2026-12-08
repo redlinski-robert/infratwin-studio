@@ -511,12 +511,25 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
       nodePath.resolve('src/components/HierarchicalBlueprintWorkspace.tsx'),
       'utf8'
     );
+    const modalSrc = nodeFs.readFileSync(
+      nodePath.resolve('src/components/ComponentBlueprintModal.tsx'),
+      'utf8'
+    );
+    const canvasSrc = nodeFs.readFileSync(
+      nodePath.resolve('src/components/GraphCanvas.tsx'),
+      'utf8'
+    );
     const threatSrc = nodeFs.readFileSync(
       nodePath.resolve('src/components/ThreatDiagramCanvas.tsx'),
       'utf8'
     );
     expect(catalogSrc).not.toContain('#bae6fd');
     expect(bpSrc).not.toContain('#93c5fd');
+    expect(bpSrc).not.toContain('#fbbf24');
+    expect(bpSrc).not.toContain('#fde047');
+    expect(modalSrc).not.toContain('#1b2638');
+    expect(modalSrc).not.toContain("'#ffffff'");
+    expect(canvasSrc).not.toContain('#fde047');
     expect(threatSrc).not.toContain('bgColor="#0d1522"');
 
     // Render LayerPanel, OverlayPanel & ProjectExplorer in English locale

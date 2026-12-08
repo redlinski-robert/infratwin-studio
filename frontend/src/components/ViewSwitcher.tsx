@@ -174,7 +174,7 @@ export function ViewSwitcher({
   const showSavedSection = Boolean(projectId && onSelectSavedView);
 
   return (
-    <div className="view-switcher-root preset-switcher-root" ref={rootRef}>
+    <div className="toolbar-popover-wrap view-switcher-root" ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -197,17 +197,17 @@ export function ViewSwitcher({
 
       {open && (
         <div
-          className="view-switcher-menu preset-switcher-menu"
+          className="toolbar-popover-menu view-switcher-menu"
           data-testid="view-switcher-menu"
           role="dialog"
           aria-label={t('views.switcherTitle')}
         >
-          <div className="preset-switcher-head">
+          <div className="toolbar-popover-head">
             <strong>{t('views.builtinHeading')} ({presets.length})</strong>
             <small>{t('views.builtinSubnote')}</small>
           </div>
 
-          <div className="preset-switcher-list">
+          <div className="toolbar-popover-list">
             {presets.map((preset) => {
               const isActive = !activeSavedView && activePresetKey === preset.key;
               return (
@@ -218,21 +218,21 @@ export function ViewSwitcher({
                 >
                   <button
                     type="button"
-                    className="preset-row-main"
+                    className={`toolbar-popover-item${isActive ? ' is-active' : ''}`}
                     data-testid={`preset-item-${preset.key}`}
                     onClick={() => handleSelectPreset(preset)}
                   >
                     <span className="preset-dot" style={{ background: preset.color }} />
-                    <div className="preset-row-body">
+                    <div className="toolbar-popover-item-body">
                       <div className="preset-row-top">
-                        <span className="preset-row-name">
+                        <span className="toolbar-popover-item-title">
                           {getPresetName(preset)}
                         </span>
                         <span className="preset-role-pill">{preset.role}</span>
                       </div>
-                      <small className="preset-row-desc">{getPresetDesc(preset)}</small>
+                      <small className="toolbar-popover-item-desc">{getPresetDesc(preset)}</small>
                     </div>
-                    {isActive && <Check size={13} className="preset-check" />}
+                    {isActive && <Check size={13} className="toolbar-popover-check" />}
                   </button>
                 </div>
               );

@@ -159,7 +159,7 @@ function ExternalPortalNode({ data }: NodeProps) {
           type="source"
           position={Position.Right}
           className="bp-pin bp-pin-tunnel"
-          style={{ background: '#34d399' }}
+          style={{ background: 'var(--ok)' }}
         />
       ) : (
         <Handle
@@ -167,7 +167,7 @@ function ExternalPortalNode({ data }: NodeProps) {
           type="target"
           position={Position.Left}
           className="bp-pin bp-pin-tunnel"
-          style={{ background: '#f59e0b' }}
+          style={{ background: 'var(--warn-strong)' }}
         />
       )}
     </div>
@@ -338,7 +338,7 @@ export function HierarchicalBlueprintWorkspace({
     // Internal first-class child nodes
     visibleChildren.forEach((ch, idx) => {
       const ct = typeMap.get(`${ch.type_key}@${ch.type_version}`);
-      const color = ct?.hierarchy_rules?.color ?? '#38bdf8';
+      const color = ct?.hierarchy_rules?.color ?? 'var(--accent)';
       const par = ch.parent_id && ch.parent_id !== parentNode.id ? nodesById.get(ch.parent_id) : undefined;
       const summaryParts: string[] = [];
       for (const [k, v] of Object.entries(ch.properties)) {
@@ -419,8 +419,14 @@ export function HierarchicalBlueprintWorkspace({
         label: e.properties.rabbitmq_routes ? 'Routing' : e.type_key,
         selected: isSel,
         animated: e.type_key === 'ROUTES_TO',
-        markerEnd: { type: MarkerType.ArrowClosed, color: isSel ? '#7dd3fc' : '#38bdf8' },
-        style: { stroke: isSel ? '#7dd3fc' : '#38bdf8', strokeWidth: isSel ? 2.6 : 1.8 },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: isSel ? 'var(--accent-soft)' : 'var(--accent)',
+        },
+        style: {
+          stroke: isSel ? 'var(--accent-soft)' : 'var(--accent)',
+          strokeWidth: isSel ? 2.6 : 1.8,
+        },
       });
     }
 
@@ -432,7 +438,7 @@ export function HierarchicalBlueprintWorkspace({
         ext.direction === 'incoming' ? `portal-in-${ext.remoteNode.id}` : ext.localNode.id;
       const tgt =
         ext.direction === 'incoming' ? ext.localNode.id : `portal-out-${ext.remoteNode.id}`;
-      const col = ext.isCrossBlueprint ? '#c084fc' : '#34d399';
+      const col = ext.isCrossBlueprint ? 'var(--purple)' : 'var(--ok)';
       edges.push({
         id: ext.edge.id,
         source: src,
@@ -440,9 +446,9 @@ export function HierarchicalBlueprintWorkspace({
         label: `${ext.edge.type_key}${ext.isCrossBlueprint ? ' (cross-BP)' : ''}`,
         selected: isSel,
         animated: true,
-        markerEnd: { type: MarkerType.ArrowClosed, color: isSel ? '#fde047' : col },
+        markerEnd: { type: MarkerType.ArrowClosed, color: isSel ? 'var(--warn)' : col },
         style: {
-          stroke: isSel ? '#fde047' : col,
+          stroke: isSel ? 'var(--warn)' : col,
           strokeWidth: isSel ? 2.6 : 2,
           strokeDasharray: '6 4',
         },
@@ -685,8 +691,8 @@ export function HierarchicalBlueprintWorkspace({
         </small>
 
         {hasLegacyBlueprintToMigrate && onMigrateLegacy && (
-          <div className="bp-cve-preview" style={{ borderColor: '#f59e0b' }}>
-            <strong style={{ fontSize: 11, color: '#fbbf24' }}>
+          <div className="bp-cve-preview" style={{ borderColor: 'var(--warn-border)' }}>
+            <strong style={{ fontSize: 11, color: 'var(--warn-text)' }}>
               Wykryto starszy format blueprintu
             </strong>
             <small className="muted-text">
@@ -716,7 +722,7 @@ export function HierarchicalBlueprintWorkspace({
             >
               <span
                 className="rel-dot"
-                style={{ background: ct.hierarchy_rules?.color ?? '#38bdf8' }}
+                style={{ background: ct.hierarchy_rules?.color ?? 'var(--accent)' }}
               />
               <span>{ct.label}</span>
               <Plus size={12} style={{ marginLeft: 'auto', opacity: 0.7 }} />

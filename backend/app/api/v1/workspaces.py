@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.v1.helpers import commit, found
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin, require_project_permission
 from app.db import get_db
 from app.domain.workspaces import (
@@ -54,11 +54,9 @@ def put_workspace_preferences(
         require_admin(db, actor, resource_type="workspace")
     result = upsert_user_workspace_preferences(db, actor, body)
     if "org_default_workspace_key" in body.model_fields_set:
-        record_audit(
+        audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="workspace.org_default_update",
             resource_type="workspace",
             resource_id="global",

@@ -3,13 +3,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.api.v1.helpers import commit, found
-from app.core.audit import record_audit
+from app.api.v1.helpers import commit, found, require_twin_access
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_accessible_project_ids,
     get_current_actor,
-    require_twin_permission,
 )
 from app.core.secrets import resolve_secret_plaintext
 from app.domain.discovery import probe_component_discovery
@@ -58,11 +57,9 @@ def _resolve_discovery_secret(
     try:
         plaintext = resolve_secret_plaintext(db, body.secret_id, allowed_project_ids=allowed)
     except PermissionError as exc:
-        record_audit(
+        audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="auth.denied",
             resource_type="secret",
             resource_id=body.secret_id,
@@ -91,9 +88,9 @@ def capture_proxmox_observation(
     scope_id: Key,
     body: DiscoveryInput,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("discovery:run"),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "discovery:run")
+    actor, _, project_id = access
     _saved_proxmox_scope(db, twin_id, scope_id)
     effective_body = _resolve_discovery_secret(db, actor, body, project_id=project_id)
     db.rollback()
@@ -102,11 +99,9 @@ def capture_proxmox_observation(
     twin = found(db, Twin, twin_id, lock=True)
     scope = _saved_proxmox_scope(db, twin_id, scope_id)
     save_observation(db, twin, scope, observation)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="discovery.proxmox_observation",
         resource_type="twin",
         resource_id=twin_id,
@@ -130,10 +125,9 @@ def get_proxmox_observations(
     scope_id: Key,
     observation_id: Key | None = None,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:read", lock=True),
 ):
-    require_twin_permission(db, actor, twin_id, "model:read")
-    twin = found(db, Twin, twin_id, lock=True)
+    _, twin, _ = access
     scope = _saved_proxmox_scope(db, twin_id, scope_id)
     result = view_observations(db, twin, scope, observation_id)
     if result is None:
@@ -150,11 +144,9 @@ def run_discovery_probe(
     effective_body = _resolve_discovery_secret(db, actor, body)
     try:
         res = probe_component_discovery(db, effective_body)
-        record_audit(
+        audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="discovery.probe",
             resource_type="discovery",
             resource_id=body.component_id,

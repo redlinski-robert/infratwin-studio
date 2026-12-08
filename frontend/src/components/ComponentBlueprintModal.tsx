@@ -137,7 +137,7 @@ interface BpNodeRenderData {
 
 function BlueprintInnerNode({ data, selected }: NodeProps) {
   const d = data as BpNodeRenderData;
-  const pinColor = PIN_STYLES[d.pinType]?.color ?? '#38bdf8';
+  const pinColor = PIN_STYLES[d.pinType]?.color ?? 'var(--accent)';
   return (
     <div
       className={`bp-flow-node${selected ? ' bp-node-selected' : ''}${d.hasWarning ? ' bp-node-warn' : ''}`}
@@ -206,7 +206,7 @@ function BlueprintTunnelNode({ data }: NodeProps) {
           type="source"
           position={Position.Right}
           className="bp-pin bp-pin-tunnel"
-          style={{ background: '#34d399' }}
+          style={{ background: 'var(--ok)' }}
           title="Połącz z obiektem wewnątrz Blueprintu"
         />
       ) : (
@@ -215,7 +215,7 @@ function BlueprintTunnelNode({ data }: NodeProps) {
           type="target"
           position={Position.Left}
           className="bp-pin bp-pin-tunnel"
-          style={{ background: '#f59e0b' }}
+          style={{ background: 'var(--warn-strong)' }}
           title="Wyprowadź przepływ do komponentu na głównym grafie"
         />
       )}
@@ -431,7 +431,25 @@ export function ComponentBlueprintModal({
     setMisconfigDocUrls({ ...existingMisUrls });
     setMisSearch('');
     setMisSevFilter('ALL');
-  }, [open, node?.id, node?.type_key, nodeType?.category, initialTab, importOnly, inventorySource?.connector, observationTwinId]);
+  }, [open, node?.id, initialTab, importOnly, inventorySource?.connector, observationTwinId]);
+
+  // Keep IaC tab/format selections valid if type metadata resolves asynchronously without resetting form drafts
+  useEffect(() => {
+    if (!open || !node) return;
+    const profile = getComponentIacProfile(node.type_key, nodeType?.category, nodeType?.iac_profile);
+    setIacExportFormat((prev) =>
+      profile.exportFormats.some((opt) => opt.value === prev) ? prev : profile.defaultExportFormat
+    );
+    setIacImportFmt((prev) =>
+      (prev === 'auto' && profile.allowAutoDetect) ||
+      profile.importFormats.some((opt) => opt.value === prev)
+        ? prev
+        : profile.defaultImportFormat
+    );
+    if (!profile.tabVisible) {
+      setTab((prev) => (prev === 'iac' ? 'stack' : prev));
+    }
+  }, [open, node?.id, node?.type_key, nodeType?.category, nodeType?.iac_profile]);
 
   // Live sync when AI Assistant mutates the currently open component's internals
   useEffect(() => {
@@ -607,7 +625,7 @@ export function ComponentBlueprintModal({
         data: {
           label: bn.label,
           kindLabel: def?.label ?? bn.kind,
-          color: def?.color ?? '#38bdf8',
+          color: def?.color ?? 'var(--accent)',
           pinType: def?.pinType ?? 'message',
           summary: summaryParts.join(' · '),
           hasDlxPin: bn.kind === 'queue' || bn.kind === 'consumer_group',
@@ -644,9 +662,9 @@ export function ComponentBlueprintModal({
           label: w.label || pinMeta.label,
           selected: isSel,
           animated: w.pinType === 'message' || w.pinType === 'route',
-          markerEnd: { type: MarkerType.ArrowClosed, color: isSel ? '#ffffff' : pinMeta.color },
+          markerEnd: { type: MarkerType.ArrowClosed, color: isSel ? 'var(--text-strong)' : pinMeta.color },
           style: {
-            stroke: isSel ? '#ffffff' : pinMeta.color,
+            stroke: isSel ? 'var(--text-strong)' : pinMeta.color,
             strokeWidth: isSel ? 2.6 : 2,
             strokeDasharray: w.pinType === 'dlx' || w.pinType === 'policy' ? '5 4' : undefined,
           },
@@ -1071,7 +1089,7 @@ export function ComponentBlueprintModal({
                     (v) => v.matched_product_key === (item.cve_product || item.key)
                   );
                   const isSel = selectedStackId === item.id;
-                  const roleCol = RUNTIME_ROLE_COLORS[item.role] ?? '#94a3b8';
+                  const roleCol = RUNTIME_ROLE_COLORS[item.role] ?? 'var(--text-muted)';
                   return (
                     <div
                       key={item.id}
@@ -1508,7 +1526,7 @@ export function ComponentBlueprintModal({
                     minZoom={0.35}
                     maxZoom={1.6}
                   >
-                    <Background variant={BackgroundVariant.Lines} gap={24} color="#1b2638" />
+                    <Background variant={BackgroundVariant.Lines} gap={24} color="var(--canvas-dot)" />
                     <Controls showInteractive={false} />
                   </ReactFlow>
                 </ReactFlowProvider>

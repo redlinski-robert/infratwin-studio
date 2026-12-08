@@ -5,13 +5,19 @@ from fastapi import Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
-from app.core.auth import Actor, get_current_actor, require_project_permission
+from app.core.auth import (
+    Actor,
+    get_current_actor,
+    require_env_permission,
+    require_project_permission,
+    require_twin_permission,
+)
 from app.domain.iac_catalog import get_type_iac_profile
 from app.domain.repository import RevisionConflictError, write_model
 from app.domain.schemas import Model
 from app.domain.validation import InvalidModel
 from app.persistence.db import get_db
-from app.persistence.models import ComponentType, Project, Twin
+from app.persistence.models import ComponentType, Environment, Project, Twin
 from app.registry.manuals import get_component_manual_url
 from app.registry.versions import get_versions_for_type
 
@@ -29,6 +35,36 @@ def require_project_access(permission: str, *, resource_type: str):
         found(db, Project, project_id)
         require_project_permission(db, actor, project_id, permission, resource_type=resource_type)
         return actor
+
+    return Depends(_dependency)
+
+
+def require_twin_access(permission: str, *, lock: bool = False):
+    """FastAPI dependency verifying twin existence (404), project RBAC (403), and optional FOR UPDATE lock."""
+
+    def _dependency(
+        twin_id: str,
+        db: Session = Depends(get_db),
+        actor: Actor = Depends(get_current_actor),
+    ) -> tuple[Actor, Twin, str]:
+        twin, project_id = require_twin_permission(db, actor, twin_id, permission)
+        if lock:
+            twin = found(db, Twin, twin_id, lock=True)
+        return actor, twin, project_id
+
+    return Depends(_dependency)
+
+
+def require_env_access(permission: str):
+    """FastAPI dependency verifying environment existence (404) and project RBAC (403)."""
+
+    def _dependency(
+        env_id: str,
+        db: Session = Depends(get_db),
+        actor: Actor = Depends(get_current_actor),
+    ) -> tuple[Actor, Environment, str]:
+        env, project_id = require_env_permission(db, actor, env_id, permission)
+        return actor, env, project_id
 
     return Depends(_dependency)
 

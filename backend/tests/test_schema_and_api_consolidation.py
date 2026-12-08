@@ -34,7 +34,13 @@ from app.domain.repository import RevisionConflictError
 from app.domain.schemas import Strict
 from app.domain.semantics.domain_model import SemanticStrictModel
 from app.domain.sim_engine.effects import AppliedEffectDelta, SetDimensionEffect
-from app.domain.simulation_contract import _ContractBase
+from app.domain.simulation_contract import (
+    SimulationComponentState,
+    SimulationDimensions,
+    SimulationRelationshipTrace,
+    SimulationTraceStep,
+    SimulationVisualizationOutput,
+)
 from app.domain.validation import InvalidModel
 from app.domain.view_schemas import (
     BuiltinLayerCloneRequest,
@@ -47,17 +53,28 @@ from app.domain.view_schemas import (
     ScopedCloneRequest,
     ViewCreate,
     ViewDuplicateRequest,
+    ViewLayoutCamera,
+    ViewLayoutPatchEntry,
     ViewUpdate,
 )
 from app.domain.views import ViewConflictError
-from app.main import app
+from app.main import InputValidationError, ValidationIssue, app
 
 
 @pytest.mark.contract
 def test_unified_strict_base_model_hierarchy():
     assert Strict is StrictModel
     assert SemanticStrictModel is StrictModel
-    assert _ContractBase is StrictModel
+    for contract_cls in (
+        SimulationDimensions,
+        SimulationComponentState,
+        SimulationRelationshipTrace,
+        SimulationTraceStep,
+        SimulationVisualizationOutput,
+        ValidationIssue,
+        InputValidationError,
+    ):
+        assert issubclass(contract_cls, StrictModel)
 
     assert issubclass(FrozenStrictModel, StrictModel)
     assert issubclass(FrozenStrictArbitraryModel, FrozenStrictModel)
@@ -69,6 +86,13 @@ def test_unified_strict_base_model_hierarchy():
     assert StrictModel.model_config.get("allow_inf_nan") is False
     assert FrozenStrictModel.model_config.get("frozen") is True
     assert FrozenStrictArbitraryModel.model_config.get("arbitrary_types_allowed") is True
+
+    # ViewLayoutCamera & ViewLayoutPatchEntry reuse BoundedCoord limits
+    assert ViewLayoutCamera(x=10.5, y=-20.0, zoom=1.0).x == 10.5
+    with pytest.raises(ValidationError):
+        ViewLayoutCamera(x=2_000_000, y=0.0, zoom=1.0)
+    with pytest.raises(ValidationError):
+        ViewLayoutPatchEntry(component_uid="00000000-0000-4000-8000-000000000001", x=float("inf"))
 
 
 @pytest.mark.contract

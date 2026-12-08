@@ -2,10 +2,17 @@
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.api.v1.helpers import commit, found, named, safe_write, twin_view
-from app.core.audit import record_audit
+from app.api.v1.helpers import (
+    commit,
+    flush,
+    found,
+    named,
+    require_twin_access,
+    safe_write,
+    twin_view,
+)
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
@@ -134,10 +141,9 @@ def _link_outbox_parent(db: Session, twin_id: str, revision: int, event_id: str)
 def get_model(
     twin_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:read", lock=True),
 ):
-    require_twin_permission(db, actor, twin_id, "model:read")
-    t = found(db, Twin, twin_id, lock=True)
+    _, t, _ = access
     return {**twin_view(t), "model": read_model(db, twin_id).model_dump()}
 
 
@@ -146,11 +152,10 @@ def save_model(
     twin_id: str,
     body: SaveModel,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
+    actor, t, project_id = access
     update_correlation_context(project_id=project_id)
-    t = found(db, Twin, twin_id, lock=True)
     if t.revision != body.expected_revision:
         raise HTTPException(status_code=409, detail="Model changed; reload before saving")
     prev_revision = t.revision
@@ -160,11 +165,9 @@ def save_model(
     safe_write(db, t, new_model, expected_revision=prev_revision)
 
     if domain_diff["has_domain_changes"] or prev_revision == 0:
-        audit_entry = record_audit(
+        audit_entry = audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="model.save",
             resource_type="twin",
             resource_id=t.id,
@@ -266,9 +269,9 @@ def get_component_subtree(
     twin_id: str,
     component_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:read"),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:read")
+    _, _, project_id = access
     update_correlation_context(project_id=project_id, component_id=component_id)
     model = read_model(db, twin_id)
     if not any(c.id == component_id for c in model.components):
@@ -289,21 +292,18 @@ def get_component_subtree(
 def migrate_twin_legacy_blueprints(
     twin_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
     """Idempotently migrate legacy `logical_blueprint` blobs into first-class child components & relationships."""
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
-    t = found(db, Twin, twin_id, lock=True)
+    actor, t, project_id = access
     current = read_model(db, twin_id)
     types = {(ct.key, ct.version): ct for ct in db.scalars(select(ComponentType))}
     migrated, stats = bridge_legacy_logical_blueprints(current, types)
     if stats["components_created"] > 0 or stats["relationships_created"] > 0:
         safe_write(db, t, migrated)
-        audit_entry = record_audit(
+        audit_entry = audit_action(
             db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=actor.global_role,
+            actor,
             action="model.migrate_blueprints",
             resource_type="twin",
             resource_id=t.id,
@@ -320,15 +320,13 @@ def migrate_twin_legacy_blueprints(
 def export_model_json(
     twin_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:export"),
 ):
-    t, project_id = require_twin_permission(db, actor, twin_id, "model:export")
+    actor, t, project_id = access
     exported = model_to_export_dict(read_model(db, twin_id))
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="model.export",
         resource_type="twin",
         resource_id=twin_id,
@@ -344,15 +342,13 @@ def export_model_json(
 def export_model_yaml(
     twin_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:export"),
 ):
-    t, project_id = require_twin_permission(db, actor, twin_id, "model:export")
+    actor, t, project_id = access
     yaml_text = model_to_yaml(read_model(db, twin_id))
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="model.export",
         resource_type="twin",
         resource_id=twin_id,
@@ -391,10 +387,9 @@ def clone_twin(
     twin_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
-    original = found(db, Twin, twin_id, lock=True)
+    actor, original, project_id = access
     m = read_model(db, twin_id)
     t = Twin(
         project_id=original.project_id,
@@ -403,17 +398,11 @@ def clone_twin(
         name=body.name,
     )
     db.add(t)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Name already exists") from exc
+    flush(db, conflict_detail="Name already exists")
     safe_write(db, t, m)
-    audit_entry = record_audit(
+    audit_entry = audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="twin.clone",
         resource_type="twin",
         resource_id=t.id,
@@ -430,9 +419,8 @@ def clone_twin(
 def list_snapshots(
     twin_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _access: tuple[Actor, Twin, str] = require_twin_access("model:read"),
 ):
-    require_twin_permission(db, actor, twin_id, "model:read")
     return [
         {**named(s), "revision": s.revision, "created_at": s.created_at}
         for s in db.scalars(
@@ -448,10 +436,9 @@ def create_snapshot(
     twin_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
-    t = found(db, Twin, twin_id, lock=True)
+    actor, t, project_id = access
     s = Snapshot(
         twin_id=twin_id,
         name=body.name,
@@ -461,11 +448,9 @@ def create_snapshot(
     db.add(s)
     db.flush()
     update_correlation_context(project_id=project_id, snapshot_id=s.id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="snapshot.create",
         resource_type="snapshot",
         resource_id=s.id,
@@ -483,9 +468,8 @@ def get_snapshot(
     twin_id: str,
     snapshot_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _access: tuple[Actor, Twin, str] = require_twin_access("model:read"),
 ):
-    require_twin_permission(db, actor, twin_id, "model:read")
     s = found(db, Snapshot, snapshot_id)
     if s.twin_id != twin_id:
         raise HTTPException(status_code=404, detail="Not found")

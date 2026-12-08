@@ -9295,21 +9295,20 @@ textarea:focus {
 }
 
 
-/* ================= VIEW-MS-C2: Built-in Presets Switcher & Simulation Context Bar ================= */
+/* ================= Shared Toolbar Popover Menus (ViewSwitcher & Auto-layout) ================= */
 
-.preset-switcher-root {
+.toolbar-popover-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 4px;
 }
 
-.preset-switcher-menu {
+.toolbar-popover-menu {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   z-index: 45;
-  width: min(372px, calc(100vw - 24px));
-  max-height: min(520px, 75vh);
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
@@ -9319,7 +9318,17 @@ textarea:focus {
   overflow: hidden;
 }
 
-.preset-switcher-head {
+.view-switcher-menu {
+  width: min(372px, calc(100vw - 24px));
+  max-height: min(560px, 75vh);
+}
+
+.auto-layout-menu {
+  z-index: 60;
+  width: min(300px, calc(100vw - 24px));
+}
+
+.toolbar-popover-head {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -9328,19 +9337,19 @@ textarea:focus {
   flex-shrink: 0;
 }
 
-.preset-switcher-head strong {
+.toolbar-popover-head strong {
   font-size: 12px;
   color: var(--text-strong);
 }
 
-.preset-switcher-head small {
+.toolbar-popover-head small {
   font-size: 11px;
   color: var(--text-muted);
   white-space: normal;
   line-height: 1.35;
 }
 
-.preset-switcher-list {
+.toolbar-popover-list {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -9351,29 +9360,7 @@ textarea:focus {
   gap: 4px;
 }
 
-.preset-row {
-  display: flex;
-  align-items: stretch;
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-}
-
-.preset-row:hover {
-  border-color: var(--accent-border);
-  background: var(--bg-hover);
-}
-
-.preset-row.is-active {
-  border-color: var(--accent-border-strong);
-  background: var(--accent-bg);
-}
-
-.preset-row-main {
-  flex: 1 1 auto;
+.toolbar-popover-item {
   width: 100%;
   min-width: 0;
   display: flex;
@@ -9382,11 +9369,58 @@ textarea:focus {
   white-space: normal;
   gap: 8px;
   padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
   background: transparent;
-  border: none;
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.toolbar-popover-item:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+.toolbar-popover-item.is-active {
+  border-color: var(--accent-border-strong);
+  background: var(--accent-bg);
+}
+
+.toolbar-popover-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.toolbar-popover-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toolbar-popover-item-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.toolbar-popover-check {
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.preset-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
 }
 
 .preset-dot {
@@ -9397,28 +9431,12 @@ textarea:focus {
   flex-shrink: 0;
 }
 
-.preset-row-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
 .preset-row-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-}
-
-.preset-row-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-strong);
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .preset-role-pill {
@@ -9429,29 +9447,6 @@ textarea:focus {
   color: var(--accent-text);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.preset-row-desc {
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.35;
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-
-.preset-check {
-  color: var(--accent);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.preset-clone-btn {
-  margin-right: 4px;
-  opacity: 0.78;
-}
-
-.preset-clone-btn:hover {
-  opacity: 1;
 }
 
 .sim-context-bar {
@@ -9927,134 +9922,6 @@ textarea:focus {
   gap: 6px;
 }
 
-/* VIEW-MS-D2 (INFRA-177): Auto-layout menu, position pinning, and view undo/redo */
-.auto-layout-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.auto-layout-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 60;
-  width: min(300px, calc(100vw - 24px));
-  border-radius: 10px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.auto-layout-menu-head {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.auto-layout-menu-head strong {
-  font-size: 12px;
-  color: var(--text-strong);
-}
-
-.auto-layout-menu-head small {
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: normal;
-  line-height: 1.35;
-}
-
-.auto-layout-list {
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.auto-layout-item {
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-  white-space: normal;
-  gap: 8px;
-  padding: 7px 8px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.auto-layout-item:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent-border);
-}
-
-.auto-layout-item.is-active,
-.auto-layout-item.active {
-  background: var(--accent-bg);
-  border-color: var(--accent-border-strong);
-}
-
-.auto-layout-item-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.auto-layout-item strong {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.auto-layout-item span {
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.35;
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-
-.auto-layout-reset-btn {
-  margin-top: 2px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
-  color: var(--accent-text);
-  font-size: 11.5px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-}
-
-.auto-layout-reset-btn:hover {
-  border-color: var(--warn);
-  color: var(--warn-text);
-}
-
-.view-history-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-
 /* ============================================================================
  * INFRA-182: Light Theme, High-Contrast Theme, Okabe-Ito Colorblind Palette,
  * Density, Reduced Motion, and Keyboard Accessibility (WCAG AA/AAA)
@@ -10091,165 +9958,6 @@ textarea:focus {
 
 .skip-to-content-link:focus {
   left: 8px;
-}
-
-/* ============================================================================
- * INFRA-329: Role-Based Workspace Switcher & Mode Toggle Pill
- * ============================================================================ */
-.workspace-switcher {
-  position: relative;
-}
-
-.workspace-switcher-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  font-weight: 600;
-}
-
-.ws-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.workspace-switcher-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 1200;
-  width: min(640px, calc(100vw - 24px));
-  background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: var(--shadow-md);
-  padding: 12px;
-}
-
-@media (max-width: 680px) {
-  .workspace-switcher-menu {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    top: 56px;
-    width: auto;
-  }
-  .ws-menu-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.ws-menu-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 10px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.ws-menu-header small {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.ws-apply-preset-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 4px;
-  cursor: pointer;
-}
-
-.ws-menu-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-
-.ws-menu-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  white-space: normal;
-  padding: 8px 10px;
-  gap: 4px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.ws-menu-item.is-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.ws-item-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  font-weight: 600;
-}
-
-.ws-item-check {
-  margin-left: auto;
-  color: var(--accent);
-}
-
-.ws-item-role {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.ws-pop-pill {
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  color: var(--accent);
-}
-
-.ws-item-desc {
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.35;
-}
-
-.mode-toggle-pill {
-  padding: 5px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-}
-
-.mode-toggle-pill.is-advanced {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.workspace-tabs-filter-wrap {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-}
-
-.workspace-tab.is-ws-primary {
-  box-shadow: inset 0 -2px 0 var(--glow-accent);
 }
 
 /* ============================================================================

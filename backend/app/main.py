@@ -8,7 +8,6 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from sqlalchemy.exc import DataError, IntegrityError
 from app.api.v1.router import api_router
 from app.core.audit import AuditLockTimeoutError
@@ -30,6 +29,7 @@ from app.core.structured_logging import (
     emit_event_safe,
     sanitize_string,
 )
+from app.domain.base_schemas import StrictModel
 from app.domain.manuals_db import seed_manuals
 from app.domain.misconfigurations import seed_misconfigurations
 from app.domain.repository import RevisionConflictError
@@ -42,13 +42,13 @@ from app.registry.loader import seed
 from app.registry.security_loader import seed_security_catalog
 
 
-class ValidationIssue(BaseModel):
+class ValidationIssue(StrictModel):
     loc: list[str | int]
     msg: str
     type: str
 
 
-class InputValidationError(BaseModel):
+class InputValidationError(StrictModel):
     detail: str | list[ValidationIssue]
 
 

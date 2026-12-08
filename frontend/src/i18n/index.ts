@@ -492,7 +492,11 @@ export const PL_MESSAGES = {
   'iac.copied': 'Skopiowano',
   'iac.download': 'Pobierz',
   'iac.imageLabel': 'Obraz',
+  'iac.generate': 'Generuj kod IaC',
+  'iac.evaluating': 'Ocenianie kompatybilności...',
   'iac.generating': 'Generowanie IaC...',
+  'iac.generateHint':
+    'Kliknij „Generuj kod IaC”, aby wygenerować i zwalidować artefakty dla wybranego formatu, zakresu i trybu (akcja jest rejestrowana w dzienniku audytu).',
   'iac.emptyModel': 'Dodaj najpierw komponenty na graf, aby wygenerować kod IaC.',
 
   // Common
@@ -987,7 +991,11 @@ export const EN_MESSAGES: Record<I18nKey, string> = {
   'iac.copied': 'Copied',
   'iac.download': 'Download',
   'iac.imageLabel': 'Image',
+  'iac.generate': 'Generate IaC',
+  'iac.evaluating': 'Evaluating compatibility...',
   'iac.generating': 'Generating IaC...',
+  'iac.generateHint':
+    'Click "Generate IaC" to generate and validate artifacts for the selected format, scope, and mode (recorded in the audit log).',
   'iac.emptyModel': 'Add components to the graph first to generate IaC.',
 
   // Common

@@ -234,6 +234,7 @@ export function GraphCanvas({
   const [canvasLocked, setCanvasLocked] = useState(false);
   const [liveA11yAnnouncement, setLiveA11yAnnouncement] = useState('');
   const layoutMenuRef = useRef<HTMLDivElement | null>(null);
+  const layoutMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!layoutMenuOpen) return;
@@ -242,8 +243,19 @@ export function GraphCanvas({
         setLayoutMenuOpen(false);
       }
     };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setLayoutMenuOpen(false);
+        layoutMenuTriggerRef.current?.focus();
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [layoutMenuOpen]);
 
   const triggerGlobalResetView = useCallback(() => {
@@ -1076,7 +1088,7 @@ export function GraphCanvas({
 
     const directEdges: FlowEdge[] = visibleCombined.map((resolved) => {
       const e = resolved.edge;
-      const styleDef = EDGE_STYLES[e.type_key] ?? { color: '#60a5fa' };
+      const styleDef = EDGE_STYLES[e.type_key] ?? { color: 'var(--accent)' };
       const isSelected = selection?.kind === 'edge' && selection.id === e.id;
       const isCausalHit = causalRevealActive && causalEdgeIds.has(e.id);
       const proto = typeof e.properties.protocol === 'string' && e.properties.protocol ? e.properties.protocol : '';
@@ -1110,9 +1122,9 @@ export function GraphCanvas({
       const isDimmed = causalDimOthers ? !isCausalHit : isNeighborDimmed;
       const ovEdge = activeOverlayEval?.edges.get(e.id);
       const effectiveStroke = isCausalHit
-        ? '#f97316'
+        ? 'var(--orange)'
         : isSelected
-          ? '#7dd3fc'
+          ? 'var(--accent-soft)'
           : ovEdge?.stroke ?? styleDef.color;
       const effectiveWidth = isCausalHit
         ? 3.2
@@ -1157,7 +1169,7 @@ export function GraphCanvas({
               (e.type_key === 'REPLICATES_TO' || e.type_key === 'ROUTES_TO'),
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isCausalHit ? '#f97316' : isNeighborHit ? '#38bdf8' : effectiveStroke,
+          color: isCausalHit ? 'var(--orange)' : isNeighborHit ? 'var(--accent)' : effectiveStroke,
         },
         style: {
           stroke: effectiveStroke,
@@ -1194,10 +1206,10 @@ export function GraphCanvas({
           animated: !viewState.overlayReducedMotion,
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: isActive ? '#fde047' : '#c084fc',
+            color: isActive ? 'var(--warn)' : 'var(--purple)',
           },
           style: {
-            stroke: isActive ? '#fde047' : '#c084fc',
+            stroke: isActive ? 'var(--warn)' : 'var(--purple)',
             strokeWidth: isActive ? 2.8 : 1.9,
             strokeDasharray: '5 4',
           },
@@ -1456,8 +1468,9 @@ export function GraphCanvas({
             )}
 
             {tid && onApplyAutoLayout && (
-              <div className="auto-layout-wrap" ref={layoutMenuRef}>
+              <div className="toolbar-popover-wrap auto-layout-wrap" ref={layoutMenuRef}>
                 <button
+                  ref={layoutMenuTriggerRef}
                   type="button"
                   className={`btn-xs${viewState.layoutAlgorithm !== 'manual' ? ' btn-active' : ''}`}
                   disabled={!tid || busy}
@@ -1483,12 +1496,16 @@ export function GraphCanvas({
                 </button>
 
                 {layoutMenuOpen && (
-                  <div className="auto-layout-menu" data-testid="auto-layout-menu" role="menu">
-                    <div className="auto-layout-menu-head">
+                  <div
+                    className="toolbar-popover-menu auto-layout-menu"
+                    data-testid="auto-layout-menu"
+                    role="menu"
+                  >
+                    <div className="toolbar-popover-head">
                       <strong>{t('canvas.autoLayoutTitle')}</strong>
                       <small>{t('canvas.autoLayoutSubnote')}</small>
                     </div>
-                    <div className="auto-layout-list">
+                    <div className="toolbar-popover-list">
                       {AUTO_LAYOUT_MODES.map((m) => {
                         const isActive = viewState.layoutAlgorithm === m.key;
                         const label =
@@ -1509,7 +1526,7 @@ export function GraphCanvas({
                             type="button"
                             role="menuitemradio"
                             aria-checked={isActive}
-                            className={`auto-layout-item${isActive ? ' is-active' : ''}`}
+                            className={`toolbar-popover-item auto-layout-item${isActive ? ' is-active' : ''}`}
                             data-testid={`auto-layout-opt-${m.key}`}
                             disabled={autoLayoutRunning}
                             onClick={() => {
@@ -1517,11 +1534,11 @@ export function GraphCanvas({
                               void onApplyAutoLayout(m.key);
                             }}
                           >
-                            <div className="auto-layout-item-body">
-                              <strong>{label}</strong>
-                              <span>{desc}</span>
+                            <div className="toolbar-popover-item-body">
+                              <strong className="toolbar-popover-item-title">{label}</strong>
+                              <span className="toolbar-popover-item-desc">{desc}</span>
                             </div>
-                            {isActive && <Check size={13} className="preset-check" />}
+                            {isActive && <Check size={13} className="toolbar-popover-check" />}
                           </button>
                         );
                       })}
@@ -1888,7 +1905,7 @@ export function GraphCanvas({
                   const d = n.data as InfraNodeData;
                   if (n.selected) return 'var(--accent)';
                   if (n.type === 'hostGroup') return 'var(--purple-bg-soft)';
-                  return CATEGORY_COLORS[d?.category] ?? '#60a5fa';
+                  return CATEGORY_COLORS[d?.category] ?? 'var(--accent)';
                 }}
               />
             )}

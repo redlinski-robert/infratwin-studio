@@ -1226,7 +1226,7 @@ export function PropertiesPanel({
                             const tpl = RELATIONSHIP_FUNCTION_CATALOG.find((t) => t.key === fn.key);
                             const catMeta = REL_FUNC_CATEGORY_META[fn.category] ?? {
                               label: fn.category,
-                              color: '#60a5fa',
+                              color: 'var(--accent)',
                             };
                             return (
                               <div

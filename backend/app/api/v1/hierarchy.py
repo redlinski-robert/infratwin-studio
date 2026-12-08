@@ -1,18 +1,23 @@
 """CRUD endpoints for Projects, Environments, and Digital Twins (with SEC-01 RBAC & Audit Log)."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.api.v1.helpers import commit, found, named, twin_view
-from app.core.audit import record_audit
+from app.api.v1.helpers import (
+    commit,
+    flush,
+    found,
+    named,
+    require_env_access,
+    require_project_access,
+    require_twin_access,
+    twin_view,
+)
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_accessible_project_ids,
     get_current_actor,
     require_admin,
-    require_env_permission,
-    require_project_permission,
-    require_twin_permission,
 )
 from app.core.correlation import build_outbox_correlation_fields
 from app.domain.identity import check_import_collisions, list_project_identities
@@ -107,19 +112,10 @@ def create_project(
     require_admin(db, actor, resource_type="project")
     p = Project(**body.model_dump())
     db.add(p)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Name or identifier already exists, or constraint violated",
-        ) from exc
-    record_audit(
+    flush(db)
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="project.create",
         resource_type="project",
         resource_id=p.id,
@@ -135,17 +131,14 @@ def update_project(
     project_id: str,
     body: ProjectInput,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("project:write", resource_type="project"),
 ):
     p = found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:write", resource_type="project")
     p.name = body.name
     p.description = body.description
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="project.update",
         resource_type="project",
         resource_id=p.id,
@@ -160,19 +153,16 @@ def update_project(
 def delete_project(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("project:delete", resource_type="project"),
 ):
     p = found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:delete", resource_type="project")
     proj_name = p.name
     twins = db.scalars(
         select(Twin).where(Twin.project_id == project_id)
     ).all()
-    audit_entry = record_audit(
+    audit_entry = audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="project.delete",
         resource_type="project",
         resource_id=project_id,
@@ -196,10 +186,8 @@ def delete_project(
 def list_project_twins(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("model:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:read", resource_type="project")
     return [
         twin_view(t)
         for t in db.scalars(
@@ -215,22 +203,14 @@ def create_project_twin(
     project_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("model:write", resource_type="twin"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:write", resource_type="twin")
     t = Twin(project_id=project_id, environment_id=None, name=body.name)
     db.add(t)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Name already exists") from exc
-    audit_entry = record_audit(
+    flush(db, conflict_detail="Name already exists")
+    audit_entry = audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="twin.create",
         resource_type="twin",
         resource_id=t.id,
@@ -253,10 +233,8 @@ def create_project_twin(
 def get_project_identities(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("model:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:read", resource_type="project")
     return list_project_identities(db, project_id)
 
 
@@ -265,10 +243,8 @@ def post_check_identity_collisions(
     project_id: str,
     body: IdentityCollisionCheckRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("model:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "model:read", resource_type="project")
     if body.target_twin_id:
         target = db.get(Twin, body.target_twin_id)
         if not target or target.project_id != project_id:
@@ -282,10 +258,8 @@ def post_check_identity_collisions(
 def get_project_migration_dry_run(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     return run_project_migration_dry_run(db, project_id)
 
 
@@ -293,16 +267,12 @@ def get_project_migration_dry_run(
 def post_project_migration_backfill(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("project:write", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:write", resource_type="project")
     report = run_project_identity_backfill(db, project_id)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="project.migration.backfill",
         resource_type="project",
         resource_id=project_id,
@@ -317,10 +287,8 @@ def post_project_migration_backfill(
 def list_environments(
     project_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _actor: Actor = require_project_access("project:read", resource_type="project"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:read", resource_type="project")
     return [
         named(e)
         for e in db.scalars(
@@ -336,25 +304,14 @@ def create_environment(
     project_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    actor: Actor = require_project_access("project:write", resource_type="environment"),
 ):
-    found(db, Project, project_id)
-    require_project_permission(db, actor, project_id, "project:write", resource_type="environment")
     e = Environment(project_id=project_id, name=body.name)
     db.add(e)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Name or identifier already exists, or constraint violated",
-        ) from exc
-    record_audit(
+    flush(db)
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="environment.create",
         resource_type="environment",
         resource_id=e.id,
@@ -370,15 +327,13 @@ def rename_environment(
     env_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Environment, str] = require_env_access("project:write"),
 ):
-    e, project_id = require_env_permission(db, actor, env_id, "project:write")
+    actor, e, project_id = access
     e.name = body.name
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="environment.update",
         resource_type="environment",
         resource_id=e.id,
@@ -393,16 +348,14 @@ def rename_environment(
 def delete_environment(
     env_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Environment, str] = require_env_access("project:write"),
 ):
-    e, project_id = require_env_permission(db, actor, env_id, "project:write")
+    actor, e, project_id = access
     env_name = e.name
     twins = list(db.scalars(select(Twin).where(Twin.environment_id == env_id)))
-    audit_entry = record_audit(
+    audit_entry = audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="environment.delete",
         resource_type="environment",
         resource_id=env_id,
@@ -426,9 +379,8 @@ def delete_environment(
 def list_twins(
     env_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    _access: tuple[Actor, Environment, str] = require_env_access("model:read"),
 ):
-    require_env_permission(db, actor, env_id, "model:read")
     return [
         twin_view(t)
         for t in db.scalars(
@@ -442,9 +394,9 @@ def create_twin(
     env_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Environment, str] = require_env_access("model:write"),
 ):
-    env_obj, project_id = require_env_permission(db, actor, env_id, "model:write")
+    actor, env_obj, project_id = access
     t = Twin(
         project_id=project_id,
         environment_id=env_id,
@@ -452,16 +404,10 @@ def create_twin(
         name=body.name,
     )
     db.add(t)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Name already exists") from exc
-    audit_entry = record_audit(
+    flush(db, conflict_detail="Name already exists")
+    audit_entry = audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="twin.create",
         resource_type="twin",
         resource_id=t.id,
@@ -485,16 +431,13 @@ def rename_twin(
     twin_id: str,
     body: Named,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
-    t = found(db, Twin, twin_id, lock=True)
+    actor, t, project_id = access
     t.name = body.name
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="twin.update",
         resource_type="twin",
         resource_id=t.id,
@@ -510,17 +453,14 @@ def rename_twin(
 def delete_twin(
     twin_id: str,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
-    _, project_id = require_twin_permission(db, actor, twin_id, "model:write")
-    t = found(db, Twin, twin_id, lock=True)
+    actor, t, project_id = access
     twin_name = t.name
     rev = t.revision
-    audit_entry = record_audit(
+    audit_entry = audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="twin.delete",
         resource_type="twin",
         resource_id=twin_id,

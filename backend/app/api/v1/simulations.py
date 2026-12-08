@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.base_schemas import FrozenStrictModel
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
@@ -356,14 +356,13 @@ def run_attack_simulation(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack"
     )
     result = simulate_attack(db, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=role,
+        actor,
         action="simulation.attack.run",
         resource_type="simulation",
         resource_id="attack",
+        actor_role=role,
         details={
             "components_count": len(body.model.components),
             "relationships_count": len(body.model.relationships),
@@ -384,14 +383,13 @@ def run_failure_simulation(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure"
     )
     result = simulate_failure(db, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=role,
+        actor,
         action="simulation.failure.run",
         resource_type="simulation",
         resource_id="failure",
+        actor_role=role,
         details={
             "components_count": len(body.model.components),
             "failed_component_ids_count": len(body.failed_component_ids),
@@ -598,14 +596,13 @@ def execute_project_simulation(
             correlation_id=corr_id,
         )
         persist_db.add(exec_row)
-        record_audit(
+        audit_action(
             persist_db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=role,
+            actor,
             action="simulation.runtime.execute",
             resource_type="simulation_execution",
             resource_id=result.execution_id,
+            actor_role=role,
             project_id=project_id,
             revision=model_revision,
             details={
@@ -758,14 +755,13 @@ def replay_project_simulation_execution(
 
     reproducible = replayed.result_digest == orig_digest
     with SessionLocal() as persist_db:
-        record_audit(
+        audit_action(
             persist_db,
-            actor_id=actor.id,
-            actor_name=actor.username,
-            actor_role=role,
+            actor,
             action="simulation.runtime.replay",
             resource_type="simulation_execution",
             resource_id=execution_id,
+            actor_role=role,
             project_id=project_id,
             revision=orig_model_revision,
             details={

@@ -76,10 +76,7 @@ def compute_model_domain_signature(model: Model) -> str:
     return json.dumps({"comps": comps, "rels": rels}, separators=(",", ":"), ensure_ascii=False)
 
 
-_ContractBase = StrictModel
-
-
-class SimulationDimensions(_ContractBase):
+class SimulationDimensions(StrictModel):
     availability: Literal["operational", "degraded", "failed", "unknown"] = "operational"
     confidentiality: Literal["intact", "at_risk", "breached", "unknown"] = "intact"
     integrity: Literal["intact", "at_risk", "compromised", "unknown"] = "intact"
@@ -89,7 +86,7 @@ class SimulationDimensions(_ContractBase):
     recoverability: Literal["recoverable", "degraded_rto", "unrecoverable", "unknown"] = "unknown"
 
 
-class SimulationComponentState(_ContractBase):
+class SimulationComponentState(StrictModel):
     component_id: str
     component_uid: str | None = None
     name: str
@@ -102,7 +99,7 @@ class SimulationComponentState(_ContractBase):
     assumptions: list[str] = Field(default_factory=list)
 
 
-class SimulationRelationshipTrace(_ContractBase):
+class SimulationRelationshipTrace(StrictModel):
     relationship_id: str
     relationship_uid: str | None = None
     source_id: str
@@ -113,7 +110,7 @@ class SimulationRelationshipTrace(_ContractBase):
     rule_label: str = ""
 
 
-class SimulationTraceStep(_ContractBase):
+class SimulationTraceStep(StrictModel):
     step_index: int
     source_id: str | None = None
     target_id: str
@@ -125,7 +122,7 @@ class SimulationTraceStep(_ContractBase):
     dimension_changes: dict[str, str] = Field(default_factory=dict)
 
 
-class SimulationVisualizationOutput(_ContractBase):
+class SimulationVisualizationOutput(StrictModel):
     schema_version: str = "1.0"
     simulation_kind: Literal["attack", "failure", "impact", "custom"]
     twin_id: str

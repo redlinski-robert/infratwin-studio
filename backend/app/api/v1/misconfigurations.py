@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.core.audit import record_audit
+from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin
 from app.domain.misconfigurations import (
     create_misconfiguration,
@@ -47,11 +47,9 @@ def add_misconfiguration(
 ):
     require_admin(db, actor, resource_type="misconfiguration", resource_id=body.code)
     result = create_misconfiguration(db, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="misconfiguration.create",
         resource_type="misconfiguration",
         resource_id=result.get("code") or body.code,
@@ -70,11 +68,9 @@ def edit_misconfiguration(
 ):
     require_admin(db, actor, resource_type="misconfiguration", resource_id=code)
     result = update_misconfiguration(db, code, body)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="misconfiguration.update",
         resource_type="misconfiguration",
         resource_id=code,
@@ -91,11 +87,9 @@ def reset_builtin_misconfiguration(
 ):
     require_admin(db, actor, resource_type="misconfiguration", resource_id=code)
     result = reset_misconfiguration(db, code)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="misconfiguration.reset",
         resource_type="misconfiguration",
         resource_id=code,
@@ -112,11 +106,9 @@ def remove_misconfiguration(
 ):
     require_admin(db, actor, resource_type="misconfiguration", resource_id=code)
     delete_misconfiguration(db, code)
-    record_audit(
+    audit_action(
         db,
-        actor_id=actor.id,
-        actor_name=actor.username,
-        actor_role=actor.global_role,
+        actor,
         action="misconfiguration.delete",
         resource_type="misconfiguration",
         resource_id=code,

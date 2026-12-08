@@ -449,15 +449,15 @@ LayoutAlgorithm = Literal[
 
 
 class ViewLayoutCamera(Strict):
-    x: float = Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
-    y: float = Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
+    x: BoundedCoord
+    y: BoundedCoord
     zoom: float = Field(allow_inf_nan=False, gt=0.05, le=10.0)
 
 
 class ViewLayoutPatchEntry(Strict):
     component_uid: UuidRef
-    x: float | None = Field(default=None, allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
-    y: float | None = Field(default=None, allow_inf_nan=False, ge=-1_000_000, le=1_000_000)
+    x: BoundedCoord | None = None
+    y: BoundedCoord | None = None
     width: float | None = Field(default=None, allow_inf_nan=False, ge=20, le=20000)
     height: float | None = Field(default=None, allow_inf_nan=False, ge=20, le=20000)
     collapsed: bool | None = None

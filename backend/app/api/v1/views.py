@@ -10,13 +10,18 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.v1.helpers import commit, found, integrity_conflict_guard, require_project_access
+from app.api.v1.helpers import (
+    commit,
+    found,
+    integrity_conflict_guard,
+    require_project_access,
+    require_twin_access,
+)
 from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
     require_project_permission,
-    require_twin_permission,
 )
 from app.domain.analysis import analyze
 from app.domain.attack_sim import simulate_attack
@@ -203,14 +208,14 @@ def put_twin_layout(
     twin_id: str,
     body: TwinLayoutUpdateRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("model:write"),
 ):
     """VIEW-ARCH-04: Save shared presentation x/y layout coordinates without incrementing twin.revision or emitting Outbox.
 
     Requires `model:write` because this mutates shared `Component.layout` visible to all project members.
     Read-only roles (`viewer`, `auditor`) persist personal layouts via `PUT /projects/{id}/views/{view_id}/layout`.
     """
-    twin, project_id = require_twin_permission(db, actor, twin_id, "model:write")
+    actor, twin, project_id = access
     raw_positions = {k: {"x": pos.x, "y": pos.y} for k, pos in body.positions.items()}
     updated_count = update_twin_layout_in_place(db, twin.id, raw_positions)
     audit_action(
@@ -389,13 +394,11 @@ def post_layer_membership(
     layer = _get_accessible_def(db, LayerDefinition, layer_id, project_id, actor)
     _require_scope_write_permission(db, actor, project_id, layer.scope, resource_type="layer")
     try:
-        row = upsert_layer_membership(db, project_id, layer, body)
+        with integrity_conflict_guard(db, "Concurrent layer membership conflict"):
+            row = upsert_layer_membership(db, project_id, layer, body)
     except InvalidModel as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Concurrent layer membership conflict") from exc
     audit_action(
         db,
         actor,
@@ -793,13 +796,11 @@ def set_default_view_endpoint(
         preferences=dict(existing.preferences_json or {}) if existing else {},
     )
     try:
-        pref = upsert_user_view_preference(db, project_id, actor, pref_req)
+        with integrity_conflict_guard(db, "Concurrent view preferences update conflict"):
+            pref = upsert_user_view_preference(db, project_id, actor, pref_req)
     except InvalidModel as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Concurrent view preferences update conflict") from exc
     audit_action(
         db,
         actor,
@@ -914,13 +915,11 @@ def put_view_layout(
     view = _get_accessible_def(db, ViewDefinition, view_id, project_id, actor)
     _require_scope_write_permission(db, actor, project_id, view.scope, resource_type="view")
     try:
-        rows = replace_view_layout(db, project_id, view, body)
+        with integrity_conflict_guard(db, "Concurrent view layout write conflict"):
+            rows = replace_view_layout(db, project_id, view, body)
     except InvalidModel as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Concurrent view layout write conflict") from exc
     with integrity_conflict_guard(db, "Concurrent view layout write conflict"):
         commit(db)
     cfg = view.config_json or {}
@@ -1149,13 +1148,11 @@ def put_view_preferences(
     actor: Actor = require_project_access("view:write_personal", resource_type="view_preference"),
 ):
     try:
-        row = upsert_user_view_preference(db, project_id, actor, body)
+        with integrity_conflict_guard(db, "Concurrent view preferences update conflict"):
+            row = upsert_user_view_preference(db, project_id, actor, body)
     except InvalidModel as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Concurrent view preferences update conflict") from exc
     with integrity_conflict_guard(db, "Concurrent view preferences update conflict"):
         commit(db)
     return serialize_preference(row)
@@ -1249,11 +1246,11 @@ def resolve_twin_visibility_endpoint(
     twin_id: str,
     body: VisibilityResolveRequest,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
+    access: tuple[Actor, Twin, str] = require_twin_access("view:read"),
 ):
     """VIEW-LAYER-05..16 / VIEW-REL-01..09: Read-only deterministic visibility, lock, explain & cross-layer edge resolver."""
     found(db, Project, project_id)
-    twin, twin_project_id = require_twin_permission(db, actor, twin_id, "view:read")
+    actor, twin, twin_project_id = access
     if twin_project_id != project_id:
         raise HTTPException(status_code=404, detail="Twin not found in project")
     model = read_model(db, twin.id)

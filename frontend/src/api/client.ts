@@ -344,8 +344,12 @@ export const api = {
     request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
 
   // IaC Import, Compatibility Evaluation & Export (Docker Compose, Kubernetes, Terraform, Native Component Config)
-  importIac: (payload: { format: IacImportFormat; content: string; include_networks?: boolean }) =>
-    request<IacImportResult>('/iac/import', 'POST', payload),
+  importIac: (payload: {
+    format: IacImportFormat;
+    content: string;
+    include_networks?: boolean;
+    project_id?: string | null;
+  }) => request<IacImportResult>('/iac/import', 'POST', payload),
   evaluateIac: (payload: {
     model: InfraModel;
     format: IacExportFormat;
