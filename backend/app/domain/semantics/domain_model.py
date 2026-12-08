@@ -12,11 +12,7 @@ from app.core.security import (
     validate_safe_multiline_text,
     validate_safe_single_line_text,
 )
-from app.domain.base_schemas import (
-    FrozenStrictArbitraryModel,
-    FrozenStrictModel,
-    StrictModel,
-)
+from app.domain.base_schemas import StrictModel
 
 _SAFE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]+$"
 

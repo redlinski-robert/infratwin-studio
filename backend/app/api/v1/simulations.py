@@ -50,7 +50,6 @@ from app.domain.sim_engine.runtime import (
     SimulationRuntime,
     world_and_uid_map_from_domain_model,
 )
-from app.domain.validation import InvalidModel
 from app.persistence.db import SessionLocal, get_db
 from app.persistence.models import ComponentType, Project, SimulationExecution, Snapshot, Twin
 
