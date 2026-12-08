@@ -446,10 +446,14 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
 
 
 def test_architecture_adr_numbering_is_unique_and_sequential():
-    """Verify docs/ARCHITECTURE.md resolves ADR-006 collision with unique sequential ADR-001..ADR-008."""
+    """Verify docs/ARCHITECTURE.md keeps unique sequential ADR numbering starting at ADR-001."""
     arch_text = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     adr_headings = re.findall(r"^## (ADR-\d+):", arch_text, flags=re.MULTILINE)
-    assert adr_headings == [f"ADR-{i:03d}" for i in range(1, 9)], f"Unexpected ADR sequence: {adr_headings}"
+    assert len(adr_headings) >= 10, f"Expected at least ADR-001..ADR-010, got: {adr_headings}"
+    expected = [f"ADR-{i:03d}" for i in range(1, len(adr_headings) + 1)]
+    assert adr_headings == expected, f"Unexpected ADR sequence: {adr_headings}"
     assert "ADR-006-simulation-semantics-domain-model.md" in arch_text
     assert "## ADR-007: rozdzielenie 4 obszarow odpowiedzialnosci" in arch_text
     assert "## ADR-008: audyt renderera @xyflow/react" in arch_text
+    assert "## ADR-009:" in arch_text
+    assert "## ADR-010: Rozdzielenie modelu infrastruktury od modelu wdrożenia" in arch_text
