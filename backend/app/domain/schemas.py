@@ -218,12 +218,40 @@ class IacImportRequest(Strict):
     format: Literal["auto", "docker_compose", "kubernetes", "terraform", "rabbitmq_definitions"] = "auto"
     content: str = Field(min_length=1, max_length=5_000_000)
     include_networks: bool = True
+    project_id: str | None = Field(default=None, max_length=36)
+
+
+IacExportScopeType = Literal[
+    "project",
+    "component",
+    "group",
+    "application",
+    "environment",
+    "host",
+    "vm",
+    "compose_project",
+]
+
+
+class IacEvaluateRequest(Strict):
+    model: Model
+    format: Literal["docker_compose", "kubernetes", "terraform", "component_config"] = "docker_compose"
+    scope_type: IacExportScopeType = "project"
+    scope_id: str | None = Field(default=None, max_length=120)
+    component_id: str | None = None
+    component_ids: list[str] | None = Field(default=None, max_length=2000)
+    project_id: str | None = Field(default=None, max_length=36)
 
 
 class IacExportRequest(Strict):
     model: Model
     format: Literal["docker_compose", "kubernetes", "terraform", "component_config"] = "docker_compose"
     component_id: str | None = None
+    mode: Literal["compatible_only", "strict"] = "compatible_only"
+    scope_type: IacExportScopeType = "project"
+    scope_id: str | None = Field(default=None, max_length=120)
+    component_ids: list[str] | None = Field(default=None, max_length=2000)
+    project_id: str | None = Field(default=None, max_length=36)
 
 
 class DiscoveryInput(Strict):

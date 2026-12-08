@@ -1,4 +1,8 @@
-import type { IacExportFormat, IacImportFormat } from '../types/infratwin';
+import type {
+  ComponentTypeIacProfile,
+  IacExportFormat,
+  IacImportFormat,
+} from '../types/infratwin';
 
 export type ConcreteIacImportFormat = Exclude<IacImportFormat, 'auto'>;
 
@@ -15,6 +19,8 @@ export interface ComponentIacExportOption {
 export interface ComponentIacProfile {
   /** Whether the component-level IaC tab applies to this component type */
   tabVisible: boolean;
+  /** Whether backend declares this type container-capable (when explicitly configured) */
+  containerCapable: boolean;
   /** Concrete IaC import formats that make sense for this component */
   importFormats: ComponentIacImportOption[];
   /** Expose Auto-detection only when at least 2 concrete formats apply */
@@ -33,90 +39,72 @@ export interface ComponentIacProfile {
   importPlaceholder: string;
 }
 
-const FMT_DOCKER_COMPOSE: ComponentIacImportOption = {
-  value: 'docker_compose',
-  label: 'Docker Compose (.yml)',
-};
-const FMT_KUBERNETES: ComponentIacImportOption = {
-  value: 'kubernetes',
-  label: 'Kubernetes YAML',
-};
-const FMT_TERRAFORM: ComponentIacImportOption = {
-  value: 'terraform',
-  label: 'Terraform HCL (.tf)',
-};
-const FMT_RABBITMQ_DEFS: ComponentIacImportOption = {
-  value: 'rabbitmq_definitions',
-  label: 'RabbitMQ definitions.json',
+const IMPORT_OPTIONS: Record<ConcreteIacImportFormat, ComponentIacImportOption> = {
+  docker_compose: { value: 'docker_compose', label: 'Docker Compose (.yml)' },
+  kubernetes: { value: 'kubernetes', label: 'Kubernetes YAML' },
+  terraform: { value: 'terraform', label: 'Terraform HCL (.tf)' },
+  rabbitmq_definitions: { value: 'rabbitmq_definitions', label: 'RabbitMQ definitions.json' },
 };
 
-const NO_IAC_CATEGORIES = new Set(['Business', 'Endpoints & OT', 'Blueprint Resource']);
+const EXPORT_LABELS: Record<Exclude<IacExportFormat, 'component_config'>, string> = {
+  docker_compose: 'Docker Compose',
+  kubernetes: 'Kubernetes YAML',
+  terraform: 'Terraform HCL',
+};
 
-const NO_IAC_TYPES = new Set([
-  'physical_server',
-  'bare_metal',
-  'core_switch',
-  'switch_basic',
-  'mikrotik_routeros',
-]);
+const NON_TECHNICAL_CATEGORIES = new Set(['Business', 'Endpoints & OT', 'Blueprint Resource']);
 
-const RABBITMQ_TYPES = new Set(['rabbitmq', 'queue_basic']);
-
-const KUBERNETES_PLATFORM_TYPES = new Set(['kubernetes', 'openshift', 'k3s', 'rancher']);
-
-const DOCKER_PLATFORM_TYPES = new Set(['docker', 'docker_host', 'container_host']);
-
-const TERRAFORM_ONLY_TYPES = new Set([
-  'virtual_machine',
-  'cloud_instance',
-  'server_basic',
-  'proxmox',
-  'vmware_esxi',
-  'subnet',
-  'vpc',
-  'firewall',
-  'firewall_basic',
-  'fortigate',
-  'palo_alto',
-  'cisco_asa',
-  'vpn',
-  'vpn_basic',
-  'object_storage',
-  'backup_storage',
-  'storage',
-  'storage_basic',
-  'cdn',
-  'serverless_faas',
-]);
-
-const TERRAFORM_ONLY_CATEGORIES = new Set(['Compute', 'Operating system']);
-
-function nativeExportLabel(typeKey: string, category?: string): string {
-  if (RABBITMQ_TYPES.has(typeKey)) return 'RabbitMQ definitions.json';
-  if (category === 'Database' || typeKey === 'database_basic') return 'SQL bootstrap (init.sql)';
-  if (
-    category === 'Network' ||
-    category === 'Security' ||
-    typeKey === 'proxy_basic' ||
-    typeKey === 'waf_basic'
-  ) {
-    return 'Konfiguracja sieci (.conf)';
+function acceptFromImportFormats(formats: ConcreteIacImportFormat[]): string {
+  const exts = new Set<string>();
+  for (const fmt of formats) {
+    if (fmt === 'rabbitmq_definitions') exts.add('.json');
+    if (fmt === 'docker_compose' || fmt === 'kubernetes') {
+      exts.add('.yml');
+      exts.add('.yaml');
+    }
+    if (fmt === 'terraform') exts.add('.tf');
   }
-  return 'Konfiguracja natywna (YAML)';
+  return Array.from(exts).join(',');
 }
 
-/**
- * Resolves which IaC import & export formats genuinely apply to a specific component.
- * Prevents irrelevant importers (e.g., RabbitMQ definitions.json on Nginx, or Compose/K8s on a
- * business process, physical server, or VM) from cluttering component-level configuration.
- */
-export function getComponentIacProfile(
-  typeKey: string,
-  category?: string
-): ComponentIacProfile {
-  if (NO_IAC_TYPES.has(typeKey) || (category && NO_IAC_CATEGORIES.has(category))) {
+function buildHintsForFormats(formats: ConcreteIacImportFormat[]): {
+  importHint: string;
+  importPlaceholder: string;
+} {
+  if (formats.length === 0) {
+    return {
+      importHint:
+        'Ten typ komponentu nie obsługuje bezpośredniego importu IaC — weryfikuj kompatybilność w modalnym oknie IaC.',
+      importPlaceholder: '',
+    };
+  }
+  if (formats.includes('rabbitmq_definitions')) {
+    return {
+      importHint:
+        'Wklej plik definitions.json z RabbitMQ (vhosty, exchange, kolejki, bindingi) lub definicję usługi z docker-compose.yml, Kubernetes YAML albo Terraform HCL.',
+      importPlaceholder:
+        'Wklej RabbitMQ definitions.json, docker-compose.yml, manifest Kubernetes lub Terraform HCL...',
+    };
+  }
+  if (formats.length === 1 && formats[0] === 'terraform') {
+    return {
+      importHint:
+        'Wklej definicję zasobu Terraform HCL (resource "..." "..." { ... }), aby wyciągnąć wersję, CIDR, szyfrowanie i parametry infrastruktury.',
+      importPlaceholder: 'Wklej zasób Terraform HCL (.tf)...',
+    };
+  }
+  const labels = formats.map((f) => IMPORT_OPTIONS[f].label).join(', ');
+  return {
+    importHint: `Wklej kod w jednym z obsługiwanych formatów (${labels}), aby wyciągnąć wersję, porty, sieci i parametry wdrożenia.`,
+    importPlaceholder: `Wklej kod (${labels})...`,
+  };
+}
+
+function fromBackendProfile(profile: ComponentTypeIacProfile): ComponentIacProfile {
+  if (!profile.tab_visible) {
     return {
       tabVisible: false,
+      containerCapable: false,
       importFormats: [],
       allowAutoDetect: false,
       defaultImportFormat: 'auto',
@@ -128,113 +116,95 @@ export function getComponentIacProfile(
     };
   }
 
-  if (RABBITMQ_TYPES.has(typeKey)) {
-    return {
-      tabVisible: true,
-      importFormats: [FMT_RABBITMQ_DEFS, FMT_DOCKER_COMPOSE, FMT_KUBERNETES, FMT_TERRAFORM],
-      allowAutoDetect: true,
-      defaultImportFormat: 'auto',
-      exportFormats: [
-        { value: 'component_config', label: nativeExportLabel(typeKey, category) },
-        { value: 'docker_compose', label: 'Docker Compose' },
-        { value: 'kubernetes', label: 'Kubernetes YAML' },
-        { value: 'terraform', label: 'Terraform HCL' },
-      ],
-      defaultExportFormat: 'component_config',
-      accept: '.json,.yml,.yaml,.tf',
-      importHint:
-        'Wklej plik definitions.json z RabbitMQ (vhosty, exchange, kolejki, bindingi) lub definicję usługi z docker-compose.yml, Kubernetes YAML albo Terraform HCL.',
-      importPlaceholder:
-        'Wklej RabbitMQ definitions.json, docker-compose.yml, manifest Kubernetes lub Terraform HCL...',
-    };
-  }
+  const importFormats = profile.import_formats
+    .filter((f): f is ConcreteIacImportFormat => f in IMPORT_OPTIONS)
+    .map((f) => IMPORT_OPTIONS[f]);
 
-  if (KUBERNETES_PLATFORM_TYPES.has(typeKey)) {
-    return {
-      tabVisible: true,
-      importFormats: [FMT_KUBERNETES, FMT_TERRAFORM],
-      allowAutoDetect: true,
-      defaultImportFormat: 'auto',
-      exportFormats: [
-        { value: 'kubernetes', label: 'Kubernetes YAML' },
-        { value: 'terraform', label: 'Terraform HCL' },
-      ],
-      defaultExportFormat: 'kubernetes',
-      accept: '.yml,.yaml,.tf',
-      importHint:
-        'Wklej manifest Kubernetes YAML lub zasób klastra Terraform HCL, aby wyciągnąć parametry klastra i obciążeń.',
-      importPlaceholder: 'Wklej manifest Kubernetes YAML lub zasób Terraform HCL...',
-    };
-  }
+  const exportFormats: ComponentIacExportOption[] = profile.export_formats.map((f) => ({
+    value: f,
+    label:
+      f === 'component_config'
+        ? profile.native_config_label || 'Konfiguracja natywna'
+        : EXPORT_LABELS[f],
+  }));
 
-  if (DOCKER_PLATFORM_TYPES.has(typeKey)) {
-    return {
-      tabVisible: true,
-      importFormats: [FMT_DOCKER_COMPOSE, FMT_TERRAFORM],
-      allowAutoDetect: true,
-      defaultImportFormat: 'auto',
-      exportFormats: [
-        { value: 'docker_compose', label: 'Docker Compose' },
-        { value: 'terraform', label: 'Terraform HCL' },
-      ],
-      defaultExportFormat: 'docker_compose',
-      accept: '.yml,.yaml,.tf',
-      importHint:
-        'Wklej plik docker-compose.yml lub zasób Terraform HCL, aby zaimportować parametry hosta kontenerowego i usług.',
-      importPlaceholder: 'Wklej docker-compose.yml lub zasób Terraform HCL...',
-    };
-  }
+  const hints = buildHintsForFormats(importFormats.map((f) => f.value));
+  const defaultExport =
+    exportFormats.find((e) => e.value === profile.default_export_format)?.value ??
+    exportFormats[0]?.value ??
+    'terraform';
+  const defaultImport: IacImportFormat =
+    profile.allow_auto_detect && importFormats.length >= 2
+      ? profile.default_import_format
+      : importFormats[0]?.value ?? 'terraform';
 
-  if (
-    TERRAFORM_ONLY_TYPES.has(typeKey) ||
-    (category && TERRAFORM_ONLY_CATEGORIES.has(category))
-  ) {
-    const exportFormats: ComponentIacExportOption[] = [
-      { value: 'terraform', label: 'Terraform HCL' },
-    ];
-    if (
-      (category === 'Network' || category === 'Security') &&
-      typeKey !== 'subnet' &&
-      typeKey !== 'vpc'
-    ) {
-      exportFormats.push({
-        value: 'component_config',
-        label: nativeExportLabel(typeKey, category),
-      });
-    }
-    return {
-      tabVisible: true,
-      importFormats: [FMT_TERRAFORM],
-      allowAutoDetect: false,
-      defaultImportFormat: 'terraform',
-      exportFormats,
-      defaultExportFormat: 'terraform',
-      accept: '.tf,.txt',
-      importHint:
-        'Wklej definicję zasobu Terraform HCL (resource "..." "..." { ... }), aby wyciągnąć wersję, CIDR, szyfrowanie i ekspozycję infrastruktury.',
-      importPlaceholder: 'Wklej zasób Terraform HCL (.tf)...',
-    };
-  }
-
-  // Containerized & deployable software services (Nginx, PostgreSQL, Redis, Kafka, FastAPI, MinIO, etc.)
   return {
     tabVisible: true,
-    importFormats: [FMT_DOCKER_COMPOSE, FMT_KUBERNETES, FMT_TERRAFORM],
-    allowAutoDetect: true,
-    defaultImportFormat: 'auto',
-    exportFormats: [
-      { value: 'docker_compose', label: 'Docker Compose' },
-      { value: 'kubernetes', label: 'Kubernetes YAML' },
-      { value: 'terraform', label: 'Terraform HCL' },
-      { value: 'component_config', label: nativeExportLabel(typeKey, category) },
-    ],
-    defaultExportFormat: 'docker_compose',
-    accept: '.yml,.yaml,.tf',
-    importHint:
-      'Wklej definicję usługi z docker-compose.yml, manifest Kubernetes YAML lub zasób Terraform HCL, aby wyciągnąć wersję, porty, sieci i parametry uruchomieniowe.',
-    importPlaceholder:
-      'Wklej fragment docker-compose.yml, manifest Kubernetes YAML lub zasób Terraform HCL...',
+    containerCapable: profile.container_capable,
+    importFormats,
+    allowAutoDetect: profile.allow_auto_detect && importFormats.length >= 2,
+    defaultImportFormat: defaultImport,
+    exportFormats,
+    defaultExportFormat: defaultExport,
+    accept: acceptFromImportFormats(importFormats.map((f) => f.value)),
+    importHint: hints.importHint,
+    importPlaceholder: hints.importPlaceholder,
   };
+}
+
+/**
+ * Resolves UI IaC profile from backend-authoritative `ComponentTypeDef.iac_profile`.
+ * Backend (`app.domain.iac_catalog.get_type_iac_profile`) is the single source of truth;
+ * when `backendProfile` is unavailable (e.g. before registry load), only a conservative
+ * category-level fallback is returned without duplicating product compatibility lists.
+ */
+export function getComponentIacProfile(
+  typeKey: string,
+  category?: string,
+  backendProfile?: ComponentTypeIacProfile | null
+): ComponentIacProfile {
+  if (backendProfile) {
+    return fromBackendProfile(backendProfile);
+  }
+
+  if (category && NON_TECHNICAL_CATEGORIES.has(category)) {
+    return {
+      tabVisible: false,
+      containerCapable: false,
+      importFormats: [],
+      allowAutoDetect: false,
+      defaultImportFormat: 'auto',
+      exportFormats: [],
+      defaultExportFormat: 'terraform',
+      accept: '',
+      importHint: '',
+      importPlaceholder: '',
+    };
+  }
+
+  // Conservative fallback while registry profile is absent: defer compatibility to backend /iac/evaluate & /iac/export
+  const fallbackImports: ConcreteIacImportFormat[] =
+    category === 'Compute' || category === 'Operating system'
+      ? ['terraform']
+      : ['docker_compose', 'kubernetes', 'terraform'];
+  const fallbackExports: IacExportFormat[] =
+    category === 'Compute' || category === 'Operating system'
+      ? ['terraform']
+      : ['docker_compose', 'kubernetes', 'terraform'];
+
+  return fromBackendProfile({
+    tab_visible: Boolean(typeKey),
+    container_capable: fallbackImports.includes('docker_compose'),
+    import_formats: fallbackImports,
+    allow_auto_detect: fallbackImports.length >= 2,
+    default_import_format: fallbackImports.length >= 2 ? 'auto' : fallbackImports[0],
+    export_formats: fallbackExports,
+    default_export_format: fallbackExports[0],
+    native_config_supported: false,
+    native_config_label: null,
+    default_image_repository: null,
+    image_source_trust: null,
+  });
 }
 
 export function isIacImportFormatAllowed(

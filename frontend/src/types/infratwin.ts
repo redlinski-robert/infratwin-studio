@@ -226,6 +226,212 @@ export type IacImportFormat =
 
 export type IacExportFormat = 'docker_compose' | 'kubernetes' | 'terraform' | 'component_config';
 
+export type IacCompatibilityStatus =
+  | 'SUPPORTED'
+  | 'CONDITIONALLY_SUPPORTED'
+  | 'UNSUPPORTED'
+  | 'INSUFFICIENT_CONFIGURATION'
+  | 'EXTERNAL_DEPENDENCY';
+
+export type IacGenerationMode = 'compatible_only' | 'strict';
+
+export type IacExportScopeType =
+  | 'project'
+  | 'component'
+  | 'group'
+  | 'application'
+  | 'environment'
+  | 'host'
+  | 'vm'
+  | 'compose_project';
+
+export interface ComponentTypeIacProfile {
+  tab_visible: boolean;
+  container_capable: boolean;
+  import_formats: Exclude<IacImportFormat, 'auto'>[];
+  allow_auto_detect: boolean;
+  default_import_format: IacImportFormat;
+  export_formats: IacExportFormat[];
+  default_export_format: IacExportFormat;
+  native_config_supported: boolean;
+  native_config_label: string | null;
+  default_image_repository: string | null;
+  image_source_trust: string | null;
+}
+
+export interface IacValidationCheck {
+  artifact?: string;
+  name: string;
+  passed: boolean | null;
+  status?: string;
+  note?: string;
+}
+
+export interface IacReportIssue {
+  code: string;
+  severity?: string;
+  component_id?: string | null;
+  message: string;
+}
+
+export interface IacArtifactValidation {
+  syntax_valid: boolean;
+  semantic_valid: boolean;
+  production_ready: boolean;
+  readiness_note: string;
+  warnings: IacReportIssue[];
+  errors: IacReportIssue[];
+  checks: IacValidationCheck[];
+}
+
+export interface IacArtifact {
+  path: string;
+  filename: string;
+  format: IacExportFormat;
+  language: string;
+  boundary_id: string;
+  boundary_label: string;
+  scope_label?: string;
+  component_ids: string[];
+  service_count: number;
+  content: string;
+  validation: IacArtifactValidation;
+}
+
+export interface IacReportIncludedItem {
+  id: string;
+  component_uid?: string | null;
+  name: string;
+  type_key: string;
+  component_class: string;
+  deployment_mode: string;
+  runtime_environment: string;
+  compatibility_status: IacCompatibilityStatus;
+  boundary_id: string;
+  artifact_path?: string | null;
+  image?: string | null;
+  image_source?: string | null;
+  resource_kind?: string | null;
+}
+
+export interface IacReportSkippedItem {
+  id: string;
+  component_uid?: string | null;
+  name: string;
+  type_key: string;
+  component_class: string;
+  deployment_mode: string;
+  compatibility_status: IacCompatibilityStatus;
+  reasons: string[];
+  recommended_formats: string[];
+  missing_requirements?: string[];
+}
+
+export interface IacExternalDependency {
+  edge_id: string;
+  source_id: string;
+  source_name: string;
+  target_id: string;
+  target_name: string;
+  target_type_key: string;
+  target_class: string;
+  relationship_type: string;
+  dependency_category: string;
+  boundary_crossing: boolean;
+  reason: string;
+}
+
+export interface IacGenerationReport {
+  format: IacExportFormat;
+  mode: IacGenerationMode;
+  status: 'generated' | 'partial' | 'blocked' | 'no_compatible_components';
+  generator_version: string;
+  scope: {
+    scope_type: IacExportScopeType;
+    scope_id?: string | null;
+    scope_label: string;
+    resolved_component_count: number;
+    deployment_boundaries: { id: string; component_ids: string[] }[];
+  };
+  included_components: IacReportIncludedItem[];
+  skipped_components: IacReportSkippedItem[];
+  requires_configuration: IacReportSkippedItem[];
+  external_dependencies: IacExternalDependency[];
+  warnings: IacReportIssue[];
+  errors: IacReportIssue[];
+  artifacts: {
+    path: string;
+    filename: string;
+    format: IacExportFormat;
+    language: string;
+    boundary_id: string;
+    boundary_label: string;
+    component_ids: string[];
+    service_count: number;
+    syntax_valid: boolean;
+    semantic_valid: boolean;
+  }[];
+  validation: {
+    syntax_valid: boolean;
+    semantic_valid: boolean;
+    production_ready: boolean;
+    readiness_note: string;
+    checks: IacValidationCheck[];
+  };
+  assumptions: IacReportIssue[];
+  compatibility_matrix: Record<string, Record<string, IacCompatibilityStatus>>;
+}
+
+export interface IacEvaluateComponent {
+  id: string;
+  component_uid?: string | null;
+  name: string;
+  type_key: string;
+  product_label: string;
+  category: string;
+  component_class: string;
+  deployment_mode: string;
+  deployment_mode_explicit: boolean;
+  runtime_environment: string;
+  version?: string | null;
+  host_id?: string | null;
+  host_name?: string | null;
+  deployment_boundary_id: string;
+  deployment_boundary_label: string;
+  status: IacCompatibilityStatus;
+  included_in_compatible_only: boolean;
+  reasons: string[];
+  missing_requirements: string[];
+  assumptions: string[];
+  warnings: string[];
+  recommended_formats: string[];
+  resolved_image?: string | null;
+  image_source?: string | null;
+  terraform_provider?: string | null;
+  terraform_resource_type?: string | null;
+  kubernetes_kind?: string | null;
+  format_matrix: Record<string, IacCompatibilityStatus>;
+}
+
+export interface IacEvaluateResult {
+  format: IacExportFormat;
+  scope: {
+    scope_type: IacExportScopeType;
+    scope_id?: string | null;
+    scope_label: string;
+    resolved_component_count: number;
+    warnings: string[];
+    deployment_boundaries: { id: string; component_ids: string[] }[];
+  };
+  counts: Record<IacCompatibilityStatus, number>;
+  can_generate_strict: boolean;
+  can_generate_compatible_only: boolean;
+  components: IacEvaluateComponent[];
+  external_dependencies: IacExternalDependency[];
+  startup_cycles: string[][];
+  format_notes?: Record<string, string>;
+}
+
 export interface IacImportResult {
   format: string;
   model: InfraModel;
@@ -236,9 +442,13 @@ export interface IacImportResult {
 
 export interface IacExportResult {
   format: IacExportFormat;
+  mode?: IacGenerationMode;
+  status?: 'generated' | 'partial' | 'blocked' | 'no_compatible_components';
   filename: string;
   language: string;
   code: string;
+  artifacts?: IacArtifact[];
+  report?: IacGenerationReport;
 }
 
 export interface BlueprintNode {
@@ -290,7 +500,7 @@ export type ComponentPropValue =
   | LogicalBlueprint
   | CustomPortConfig[]
   | string[]
-  | Record<string, string>;
+  | Record<string, unknown>;
 
 export interface SchemaField {
   type: 'string' | 'integer' | 'number' | 'boolean' | string;
@@ -414,6 +624,7 @@ export interface ComponentTypeDef {
   schema: JsonSchema;
   versions?: ComponentVersionSpec[];
   doc_url?: string;
+  iac_profile?: ComponentTypeIacProfile;
 }
 
 export interface RelationshipTypeDef {

@@ -5007,6 +5007,162 @@ textarea:focus {
   gap: 8px;
 }
 
+.iac-eval-card,
+.iac-report-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.iac-eval-header,
+.iac-report-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.iac-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.iac-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-chrome);
+  color: var(--text);
+}
+
+.iac-status-supported,
+.iac-status-ok {
+  border-color: var(--ok-border-soft);
+  background: var(--ok-bg-soft);
+  color: var(--ok);
+}
+
+.iac-status-conditionally_supported,
+.iac-status-warn {
+  border-color: var(--warn-border-soft);
+  background: var(--warn-bg-soft);
+  color: var(--warn);
+}
+
+.iac-status-insufficient_configuration {
+  border-color: var(--orange-border-soft);
+  background: var(--orange-bg-soft);
+  color: var(--orange-text);
+}
+
+.iac-status-unsupported,
+.iac-status-err {
+  border-color: var(--crit-border-soft);
+  background: var(--crit-bg-soft);
+  color: var(--crit);
+}
+
+.iac-status-external_dependency {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.iac-compat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.iac-compat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.iac-compat-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.iac-artifact-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.iac-compat-notice {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.iac-compat-notice-warn {
+  border-color: var(--warn-border-soft);
+  background: var(--warn-bg-soft);
+}
+
+.iac-compat-notice-row {
+  line-height: 1.4;
+}
+
+.iac-report-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.iac-report-section {
+  background: var(--bg-chrome);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.iac-report-section ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .bp-iac-layout {
   flex: 1;
   min-height: 0;

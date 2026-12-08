@@ -72,7 +72,10 @@ function mergeImportedInfraModel(cur: InfraModel, imported: InfraModel): InfraMo
     const mappedParent = c.parent_id ? idMap.get(c.parent_id) ?? c.parent_id : null;
     const source = c.properties.discovery_source;
     const mappedScope =
-      source && typeof source === 'object' && 'scope_id' in source
+      source &&
+      typeof source === 'object' &&
+      'scope_id' in source &&
+      typeof source.scope_id === 'string'
         ? idMap.get(source.scope_id)
         : undefined;
     let nm = c.name;
@@ -398,6 +401,7 @@ export function AppModalsHost({
           <IacModal
             open={iacOpen}
             hasTwin={!!tid}
+            projectId={pid || undefined}
             model={model}
             onClose={onCloseIac}
             onApplyImportedModel={(imported, mode, summaryText) => {

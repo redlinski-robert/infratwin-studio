@@ -44,8 +44,11 @@ import type {
   FailureSimulationRequest,
   FailureSimulationResult,
   HierarchyProjectTree,
+  IacEvaluateResult,
   IacExportFormat,
   IacExportResult,
+  IacExportScopeType,
+  IacGenerationMode,
   IacImportFormat,
   IacImportResult,
   ImpactResult,
@@ -340,11 +343,28 @@ export const api = {
   runFailureSimulation: (payload: FailureSimulationRequest) =>
     request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
 
-  // IaC Import & Export (Docker Compose, Kubernetes, Terraform, Native Component Config)
+  // IaC Import, Compatibility Evaluation & Export (Docker Compose, Kubernetes, Terraform, Native Component Config)
   importIac: (payload: { format: IacImportFormat; content: string; include_networks?: boolean }) =>
     request<IacImportResult>('/iac/import', 'POST', payload),
-  exportIac: (payload: { model: InfraModel; format: IacExportFormat; component_id?: string | null }) =>
-    request<IacExportResult>('/iac/export', 'POST', payload),
+  evaluateIac: (payload: {
+    model: InfraModel;
+    format: IacExportFormat;
+    scope_type?: IacExportScopeType;
+    scope_id?: string | null;
+    component_id?: string | null;
+    component_ids?: string[] | null;
+    project_id?: string | null;
+  }) => request<IacEvaluateResult>('/iac/evaluate', 'POST', payload),
+  exportIac: (payload: {
+    model: InfraModel;
+    format: IacExportFormat;
+    component_id?: string | null;
+    mode?: IacGenerationMode;
+    scope_type?: IacExportScopeType;
+    scope_id?: string | null;
+    component_ids?: string[] | null;
+    project_id?: string | null;
+  }) => request<IacExportResult>('/iac/export', 'POST', payload),
 
   // System Discovery & Non-Destructive Sync
   probeDiscovery: (payload: DiscoveryProbeRequest) =>

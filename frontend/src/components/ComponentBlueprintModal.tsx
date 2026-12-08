@@ -271,10 +271,10 @@ export function ComponentBlueprintModal({
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [showCompileDrawer, setShowCompileDrawer] = useState(false);
 
-  // Context-aware IaC profile per component type/category
+  // Context-aware IaC profile per component type/category (backend `iac_profile` is single source of truth)
   const iacProfile = useMemo(
-    () => getComponentIacProfile(node?.type_key ?? '', nodeType?.category),
-    [node?.type_key, nodeType?.category]
+    () => getComponentIacProfile(node?.type_key ?? '', nodeType?.category, nodeType?.iac_profile),
+    [node?.type_key, nodeType?.category, nodeType?.iac_profile]
   );
 
   // Per-component IaC export/import state
@@ -345,7 +345,7 @@ export function ComponentBlueprintModal({
 
   useEffect(() => {
     if (!open || !node) return;
-    const profile = getComponentIacProfile(node.type_key, nodeType?.category);
+    const profile = getComponentIacProfile(node.type_key, nodeType?.category, nodeType?.iac_profile);
     setTab(initialTab === 'iac' && !profile.tabVisible ? 'stack' : initialTab);
     setIacExportFormat(profile.defaultExportFormat);
     setIacExportRes(null);
@@ -519,8 +519,20 @@ export function ComponentBlueprintModal({
           : c
       ),
     };
+    const isHostScope =
+      iacExportFormat === 'docker_compose' &&
+      (node.type_key === 'docker' || node.type_key === 'podman' || node.type_key === 'virtual_machine');
     api
-      .exportIac({ model: previewModel, format: iacExportFormat, component_id: node.id })
+      .exportIac(
+        isHostScope
+          ? {
+              model: previewModel,
+              format: iacExportFormat,
+              scope_type: node.type_key === 'virtual_machine' ? 'vm' : 'host',
+              scope_id: node.id,
+            }
+          : { model: previewModel, format: iacExportFormat, component_id: node.id }
+      )
       .then((res) => {
         if (!cancelled) setIacExportRes(res);
       })
@@ -530,7 +542,7 @@ export function ComponentBlueprintModal({
     return () => {
       cancelled = true;
     };
-  }, [open, tab, iacExportFormat, node, model, draftModel, draftModelTouched, stack, bp, iacImportedProps]);
+  }, [open, tab, iacExportFormat, iacProfile, node, model, draftModel, draftModelTouched, stack, bp, iacImportedProps]);
 
   useEffect(() => {
     if (!open) return;
@@ -1909,7 +1921,33 @@ export function ComponentBlueprintModal({
               </div>
 
               {iacExportErr && <div className="inline-error">{iacExportErr}</div>}
-              <pre className="iac-code-preview">{iacExportRes?.code ?? 'Generowanie IaC...'}</pre>
+              {iacExportRes?.report && (iacExportRes.status === 'no_compatible_components' || iacExportRes.status === 'blocked' || iacExportRes.report.requires_configuration.length > 0 || iacExportRes.report.warnings.length > 0) && (
+                <div className={`iac-compat-notice ${iacExportRes.status === 'no_compatible_components' || iacExportRes.status === 'blocked' ? 'iac-compat-notice-warn' : ''}`}>
+                  <strong>{iacExportRes.report.validation.readiness_note}</strong>
+                  {iacExportRes.report.skipped_components.map((sk) => (
+                    <div key={sk.id} className="iac-compat-notice-row">
+                      <span className={`iac-status-pill iac-status-${sk.compatibility_status.toLowerCase()}`}>
+                        {sk.compatibility_status}
+                      </span>{' '}
+                      <span>{sk.reasons.join(' ')}</span>
+                      {sk.recommended_formats.length > 0 && (
+                        <span className="muted-text"> · Zalecane: {sk.recommended_formats.join(', ')}</span>
+                      )}
+                    </div>
+                  ))}
+                  {iacExportRes.report.warnings.slice(0, 3).map((w, idx) => (
+                    <div key={idx} className="muted-text">
+                      ⚠ {w.message}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <pre className="iac-code-preview">
+                {iacExportRes
+                  ? iacExportRes.code ||
+                    `# ${iacExportRes.report?.validation.readiness_note ?? 'Brak wygenerowanego artefaktu dla bieżących parametrów.'}`
+                  : 'Generowanie IaC...'}
+              </pre>
             </section>
 
             <section className="bp-iac-col bp-iac-col-import">

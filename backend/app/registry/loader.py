@@ -185,6 +185,25 @@ def _common_props_for_component(
     all_fields = {
         "version": _string("Wersja", profile="identity"),
         "description": _string("Opis", profile="identity"),
+        "deployment_mode": _enum(
+            "Sposób wdrożenia",
+            [
+                "container",
+                "kubernetes_workload",
+                "os_service",
+                "vm_workload",
+                "virtual_machine",
+                "bare_metal",
+                "hypervisor",
+                "hypervisor_cluster",
+                "appliance",
+                "virtual_appliance",
+                "managed_cloud",
+                "external_service",
+            ],
+            profile="configuration",
+            description="Określa faktyczny sposób wdrożenia produktu niezależnie od jego nazwy (np. kontener vs usługa systemowa vs chmura zarządzana)",
+        ),
         "monthly_cost_pln": _num("Bezpośredni koszt miesięczny", "PLN", profile="economic"),
         "setup_cost_pln": _num("Koszt jednorazowy (CAPEX)", "PLN", profile="economic"),
         **_common_security_and_risk_props(),
@@ -272,6 +291,7 @@ def _common_props_for_component(
 
     # Common financial / legal impact shared by technical IT components
     it_financial = (
+        "deployment_mode",
         "monthly_cost_pln",
         "setup_cost_pln",
         "mttr_hours",
@@ -762,7 +782,37 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
     ]:
         add(key, label, "Network", "consumer", {**resource, **network_props, **security_defaults})
 
-    add("subnet", "Podsieć", "Network", "logical", {"cidr": _string("CIDR", profile="network"), **network_props})
+    add(
+        "subnet",
+        "Podsieć",
+        "Network",
+        "logical",
+        {
+            "cidr": _string("CIDR", profile="network"),
+            "network_kind": _enum(
+                "Rodzaj sieci",
+                [
+                    "internal",
+                    "vlan",
+                    "physical",
+                    "hypervisor",
+                    "cloud_vpc",
+                    "dmz",
+                    "docker_bridge",
+                    "docker_external",
+                ],
+                profile="network",
+                description="Odróżnia sieci kontenerowe Docker od fizycznych VLAN, DMZ, sieci hypervisora i chmurowych VPC",
+            ),
+            "external_network": _boolean(
+                "Sieć zewnętrzna (external)",
+                default=None,
+                profile="network",
+                description="Dla sieci kontenerowych: oznacza istniejącą sieć external: true",
+            ),
+            **network_props,
+        },
+    )
 
     for key, label in [
         ("docker", "Docker runtime"),

@@ -20,40 +20,82 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.secrets import _is_secret_key_name, redact_secrets, redact_text_secrets
 from app.domain.discovery_inventory import preview_inventory, preview_inventory_routes
-from app.domain.hierarchy import classify_and_attach_resources, is_internal_node
+from app.domain.hierarchy import classify_and_attach_resources
+from app.domain.iac_catalog import (
+    CONTAINER_IMAGE_REGISTRY,
+    TERRAFORM_PROVIDER_VERSIONS,
+    WORKLOAD_DEFAULT_PORTS,
+    ComponentClass,
+    CompatibilityStatus,
+    DeploymentMode,
+    validate_cpu_value,
+    validate_memory_value,
+)
+from app.domain.iac_compatibility import (
+    EvaluationSummary,
+    evaluate_model_compatibility,
+    serialize_evaluation,
+)
+from app.domain.iac_validation import (
+    validate_docker_compose_artifact,
+    validate_kubernetes_artifact,
+    validate_native_config_artifact,
+    validate_terraform_artifact,
+)
 from app.domain.rabbitmq_topology import export_rabbitmq_topology, has_rabbitmq_topology, normalize_rabbitmq_topology
-from app.domain.schemas import DiscoveryProbeRequest, IacExportRequest, IacImportRequest, Model
+from app.domain.schemas import (
+    DiscoveryProbeRequest,
+    IacEvaluateRequest,
+    IacExportRequest,
+    IacImportRequest,
+    Model,
+    Node,
+)
 from app.domain.validation import InvalidModel, validate_model
 from app.persistence.models import ComponentType
 
-# Image/keyword -> InfraTwin component type_key mapping
+GENERATOR_VERSION = "2.0.0"
+
+# Image/keyword -> InfraTwin component type_key mapping (for IaC importers)
 IMAGE_TYPE_PATTERNS: list[tuple[str, str]] = [
     ("rabbitmq", "rabbitmq"),
     ("postgres", "postgresql"),
     ("postgis", "postgresql"),
     ("timescale", "postgresql"),
+    ("mariadb", "mariadb"),
     ("mysql", "mysql"),
-    ("mariadb", "mysql"),
     ("mssql", "mssql"),
     ("sqlserver", "mssql"),
     ("oracle", "oracle"),
     ("mongo", "mongodb"),
     ("neo4j", "neo4j"),
+    ("cassandra", "cassandra"),
+    ("influxdb", "influxdb"),
+    ("qdrant", "qdrant"),
     ("redis", "redis"),
     ("valkey", "redis"),
-    ("memcached", "redis"),
+    ("memcached", "memcached"),
     ("kafka", "kafka"),
     ("redpanda", "kafka"),
+    ("nats", "nats"),
     ("nginx", "nginx"),
     ("openresty", "nginx"),
+    ("httpd", "apache_httpd"),
+    ("apache", "apache_httpd"),
     ("caddy", "caddy"),
     ("haproxy", "haproxy"),
-    ("traefik", "load_balancer"),
-    ("envoy", "load_balancer"),
+    ("traefik", "traefik"),
+    ("kong", "kong_gateway"),
+    ("envoy", "envoy_proxy"),
     ("modsecurity", "waf"),
     ("keycloak", "keycloak"),
     ("vault", "hashicorp_vault"),
+    ("odoo", "odoo_erp"),
+    ("nextcloud", "nextcloud"),
+    ("wordpress", "wordpress"),
+    ("jira", "jira_confluence"),
     ("minio", "minio"),
     ("ceph", "ceph_storage"),
     ("prometheus", "prometheus"),
@@ -64,15 +106,17 @@ IMAGE_TYPE_PATTERNS: list[tuple[str, str]] = [
     ("elasticsearch", "elasticsearch"),
     ("opensearch", "elasticsearch"),
     ("clickhouse", "clickhouse"),
+    ("metabase", "metabase_bi"),
+    ("sonarqube", "sonarqube"),
     ("gitlab", "gitlab"),
     ("jenkins", "jenkins"),
     ("argocd", "argocd"),
     ("harbor", "harbor"),
-    ("nexus", "sonatype_nexus"),
+    ("nexus", "nexus_artifactory"),
     ("airflow", "airflow"),
     ("ollama", "vllm_inference"),
     ("vllm", "vllm_inference"),
-    ("wireguard", "vpn"),
+    ("wireguard", "wireguard"),
     ("openvpn", "vpn"),
     ("fastapi", "fastapi"),
     ("uvicorn", "fastapi"),
@@ -86,82 +130,10 @@ IMAGE_TYPE_PATTERNS: list[tuple[str, str]] = [
     ("celery", "worker"),
 ]
 
-TYPE_DEFAULT_IMAGE: dict[str, str] = {
-    "rabbitmq": "rabbitmq",
-    "queue_basic": "rabbitmq",
-    "postgresql": "postgres",
-    "database_basic": "postgres",
-    "mysql": "mysql",
-    "mssql": "mcr.microsoft.com/mssql/server",
-    "mongodb": "mongo",
-    "neo4j": "neo4j",
-    "redis": "redis",
-    "cache_basic": "redis",
-    "kafka": "bitnami/kafka",
-    "nginx": "nginx",
-    "proxy_basic": "nginx",
-    "caddy": "caddy",
-    "haproxy": "haproxy",
-    "load_balancer": "traefik",
-    "waf": "owasp/modsecurity-crs",
-    "waf_basic": "owasp/modsecurity-crs",
-    "keycloak": "quay.io/keycloak/keycloak",
-    "iam_basic": "quay.io/keycloak/keycloak",
-    "hashicorp_vault": "hashicorp/vault",
-    "minio": "minio/minio",
-    "object_storage": "minio/minio",
-    "storage": "minio/minio",
-    "prometheus": "prom/prometheus",
-    "grafana": "grafana/grafana",
-    "loki_logging": "grafana/loki",
-    "zabbix": "zabbix/zabbix-server-pgsql",
-    "wazuh": "wazuh/wazuh-manager",
-    "elasticsearch": "docker.elastic.co/elasticsearch/elasticsearch",
-    "clickhouse": "clickhouse/clickhouse-server",
-    "gitlab": "gitlab/gitlab-ce",
-    "jenkins": "jenkins/jenkins",
-    "argocd": "quay.io/argoproj/argocd",
-    "airflow": "apache/airflow",
-    "vllm_inference": "vllm/vllm-openai",
-    "fastapi": "python:3.12-slim # FastAPI",
-    "backend": "node:20-alpine # Backend",
-    "microservice": "python:3.12-slim # Microservice",
-    "worker": "python:3.12-slim # Worker",
-    "frontend": "nginx:1.27-alpine # Frontend",
-    "react": "nginx:1.27-alpine # React SPA",
-    "nextjs": "node:20-alpine # Next.js",
-}
-
+# Derived default container port lookup (single source of truth from iac_catalog)
 TYPE_DEFAULT_PORT: dict[str, int] = {
-    "rabbitmq": 5672,
-    "queue_basic": 5672,
-    "postgresql": 5432,
-    "database_basic": 5432,
-    "mysql": 3306,
-    "mssql": 1433,
-    "mongodb": 27017,
-    "neo4j": 7687,
-    "redis": 6379,
-    "cache_basic": 6379,
-    "kafka": 9092,
-    "nginx": 443,
-    "caddy": 443,
-    "haproxy": 443,
-    "load_balancer": 443,
-    "waf": 443,
-    "keycloak": 8080,
-    "hashicorp_vault": 8200,
-    "minio": 9000,
-    "prometheus": 9090,
-    "grafana": 3000,
-    "elasticsearch": 9200,
-    "clickhouse": 8123,
-    "fastapi": 8000,
-    "backend": 8080,
-    "microservice": 8080,
-    "frontend": 80,
-    "react": 80,
-    "nextjs": 3000,
+    **WORKLOAD_DEFAULT_PORTS,
+    **{k: spec.default_ports[0] for k, spec in CONTAINER_IMAGE_REGISTRY.items() if spec.default_ports},
 }
 
 
@@ -256,7 +228,7 @@ def _filter_props_for_type(ctype: ComponentType, raw_props: dict[str, Any]) -> d
     for k, v in raw_props.items():
         if v is None:
             continue
-        if k in ("runtime_stack", "logical_blueprint") or k in allowed:
+        if k in ("runtime_stack", "logical_blueprint", "deployment_spec") or k in allowed:
             clean[k] = v
     return clean
 
@@ -348,11 +320,12 @@ def _parse_docker_compose(
         used_names.add(out)
         return out
 
-    # 1. Top-level networks -> subnet logical nodes + internal/DMZ metadata
+    # 1. Top-level networks -> container network nodes preserving external/internal/IPAM semantics
     top_networks = doc.get("networks") if isinstance(doc.get("networks"), dict) else {}
     for net_name, net_cfg in top_networks.items():
         cfg = net_cfg if isinstance(net_cfg, dict) else {}
         is_internal = bool(cfg.get("internal", False))
+        is_external = bool(cfg.get("external", False))
         net_internal_map[str(net_name)] = is_internal
         cidr = None
         ipam = cfg.get("ipam") if isinstance(cfg.get("ipam"), dict) else {}
@@ -363,12 +336,26 @@ def _parse_docker_compose(
         if include_networks and "subnet" in available_types:
             nid = f"net-{_slug(str(net_name))}"
             net_id_map[str(net_name)] = nid
+            net_kind = "docker_external" if is_external else "docker_bridge"
             net_props = _filter_props_for_type(
                 available_types["subnet"],
                 {
-                    "cidr": cidr or ("10.20.0.0/24" if is_internal else "172.20.0.0/24"),
+                    "cidr": cidr,
                     "network_zone": "data_restricted" if is_internal else "app_internal",
-                    "description": f"Sieć Docker Compose `{net_name}`" + (" (internal: true)" if is_internal else ""),
+                    "network_kind": net_kind,
+                    "external_network": is_external,
+                    "description": (
+                        f"Sieć Docker Compose `{net_name}`"
+                        + (" (external: true)" if is_external else "")
+                        + (" (internal: true)" if is_internal else "")
+                    ),
+                    "deployment_spec": {
+                        "deployment_mode": "network_segment",
+                        "runtime_environment": "docker_compose",
+                        "network_kind": net_kind,
+                        "external_network": is_external,
+                        "network_name": str(cfg.get("name") or net_name),
+                    },
                 },
             )
             components.append(
@@ -382,7 +369,7 @@ def _parse_docker_compose(
                 }
             )
 
-    # 2. Top-level named volumes -> Storage provider nodes
+    # 2. Top-level named volumes -> Storage volume nodes (without fabricating hypervisors or arbitrary capacity)
     top_volumes = doc.get("volumes") if isinstance(doc.get("volumes"), dict) else {}
     for vol_name in top_volumes.keys():
         if "storage" in available_types:
@@ -391,8 +378,12 @@ def _parse_docker_compose(
             vol_props = _filter_props_for_type(
                 available_types["storage"],
                 {
-                    "storage_gb": 100,
                     "description": f"Wolumen Docker Compose `{vol_name}`",
+                    "deployment_spec": {
+                        "deployment_mode": "storage_volume",
+                        "runtime_environment": "docker_compose",
+                        "volume_name": str(vol_name),
+                    },
                 },
             )
             components.append(
@@ -423,26 +414,46 @@ def _parse_docker_compose(
 
         env = _parse_env_dict(cfg.get("environment"))
 
-        # Ports & public exposure detection
+        # Ports & public exposure detection (preserving exact port specs for faithful round-trip)
         ports_raw = cfg.get("ports") if isinstance(cfg.get("ports"), list) else []
+        parsed_port_specs: list[dict[str, Any]] = []
         exposed_public = False
         tls_enabled = False
         first_container_port: int | None = None
         for p_entry in ports_raw:
             if isinstance(p_entry, (int, str)):
-                ps = str(p_entry).split("/")[0]
-                parts = ps.split(":")
+                raw_p = str(p_entry).strip()
+                proto = "tcp"
+                if "/" in raw_p:
+                    raw_p, proto = raw_p.rsplit("/", 1)
+                parts = raw_p.split(":")
+                host_ip: str | None = None
+                hport: int | None = None
+                cport: int | None = None
                 if len(parts) == 3:
-                    host_ip, _pub, cont = parts
+                    host_ip, pub, cont = parts
                     if host_ip not in ("127.0.0.1", "localhost", "::1"):
                         exposed_public = True
+                    hport = int(pub) if pub.isdigit() else None
                     cport = int(cont) if cont.isdigit() else None
                 elif len(parts) == 2:
                     exposed_public = True
+                    hport = int(parts[0]) if parts[0].isdigit() else None
                     cport = int(parts[1]) if parts[1].isdigit() else None
                 else:
                     exposed_public = True
                     cport = int(parts[0]) if parts[0].isdigit() else None
+                    hport = cport
+                if cport is not None:
+                    parsed_port_specs.append(
+                        {
+                            **({"host_ip": host_ip} if host_ip else {}),
+                            **({"host_port": hport} if hport is not None else {}),
+                            "container_port": cport,
+                            "protocol": proto,
+                            "publish": True,
+                        }
+                    )
                 if cport and first_container_port is None:
                     first_container_port = cport
                 if cport in (443, 8443, 5671, 6380, 993):
@@ -452,7 +463,17 @@ def _parse_docker_compose(
                 if host_ip not in ("127.0.0.1", "localhost", "::1"):
                     exposed_public = True
                 tgt = p_entry.get("target")
+                pub = p_entry.get("published")
                 if isinstance(tgt, int):
+                    parsed_port_specs.append(
+                        {
+                            "host_ip": host_ip,
+                            **({"host_port": int(pub)} if isinstance(pub, (int, str)) and str(pub).isdigit() else {}),
+                            "container_port": tgt,
+                            "protocol": str(p_entry.get("protocol") or "tcp"),
+                            "publish": True,
+                        }
+                    )
                     if first_container_port is None:
                         first_container_port = tgt
                     if tgt in (443, 8443, 5671, 6380):
@@ -485,16 +506,98 @@ def _parse_docker_compose(
             for k in env.keys()
         )
 
-        # Deploy limits & replicas
+        # Deploy limits & reservations (only preserve what was actually declared in Compose!)
         deploy = cfg.get("deploy") if isinstance(cfg.get("deploy"), dict) else {}
         resources = deploy.get("resources") if isinstance(deploy.get("resources"), dict) else {}
         limits = resources.get("limits") if isinstance(resources.get("limits"), dict) else {}
-        cpu_cores = _parse_cpu(limits.get("cpus") or cfg.get("cpus")) or 2
-        memory_gb = _parse_mem_gb(limits.get("memory") or cfg.get("mem_limit")) or 2
-        replicas = int(deploy.get("replicas") or 1)
+        reservations = resources.get("reservations") if isinstance(resources.get("reservations"), dict) else {}
+        raw_cpu = limits.get("cpus") or cfg.get("cpus")
+        raw_mem = limits.get("memory") or cfg.get("mem_limit")
+        cpu_cores = _parse_cpu(raw_cpu)
+        memory_gb = _parse_mem_gb(raw_mem)
+        replicas = int(deploy.get("replicas")) if deploy.get("replicas") is not None else None
+
+        # Sanitize imported environment variables so plaintext secrets never enter deployment_spec
+        sanitized_env: dict[str, str] = {}
+        redacted_env_keys: list[str] = []
+        for ek, ev in env.items():
+            if _is_secret_key_name(ek) and ev and not (ev.startswith("${") and ev.endswith("}")):
+                sanitized_env[ek] = f"${{{ek}}}"
+                redacted_env_keys.append(ek)
+            else:
+                sanitized_env[ek] = redact_text_secrets(ev)
+        if redacted_env_keys:
+            warnings.append(
+                f"Usługa '{svc_name}': zastąpiono jawne wartości sekretów w zmiennych ({', '.join(sorted(redacted_env_keys))}) zmiennymi `${{VAR}}`."
+            )
+
+        # Parse volume mounts for round-trip preservation
+        parsed_vols: list[dict[str, Any]] = []
+        for v_entry in (cfg.get("volumes") if isinstance(cfg.get("volumes"), list) else []):
+            if isinstance(v_entry, str) and ":" in v_entry:
+                vparts = v_entry.split(":")
+                vsrc = vparts[0].strip()
+                vtgt = vparts[1].strip()
+                ro = len(vparts) > 2 and "ro" in vparts[2].split(",")
+                vtype = "bind" if vsrc.startswith(("/", ".", "~")) else "volume"
+                parsed_vols.append({"source": vsrc, "target": vtgt, "type": vtype, "read_only": ro})
+            elif isinstance(v_entry, dict) and v_entry.get("target"):
+                parsed_vols.append(
+                    {
+                        "source": str(v_entry.get("source") or ""),
+                        "target": str(v_entry["target"]),
+                        "type": str(v_entry.get("type") or "volume"),
+                        "read_only": bool(v_entry.get("read_only", False)),
+                    }
+                )
+
+        if not image and not cfg.get("build"):
+            warnings.append(f"Usługa '{svc_name}' nie ma zadeklarowanego pola `image` ani `build`.")
+        elif image and (":" not in image.split("/")[-1] and "@" not in image):
+            warnings.append(f"Usługa '{svc_name}': obraz '{image}' nie zawiera przypiętego tagu wersji ani digestu.")
+
+        dep_spec: dict[str, Any] = {
+            "deployment_mode": "container",
+            "runtime_environment": "docker_compose",
+        }
+        if image:
+            dep_spec["container_image"] = image
+        if isinstance(cfg.get("build"), str):
+            dep_spec["build_context"] = cfg["build"]
+        elif isinstance(cfg.get("build"), dict) and isinstance(cfg["build"].get("context"), str):
+            dep_spec["build_context"] = cfg["build"]["context"]
+        if parsed_port_specs:
+            dep_spec["ports"] = parsed_port_specs
+        if sanitized_env:
+            dep_spec["environment"] = sanitized_env
+        if parsed_vols:
+            dep_spec["volumes"] = parsed_vols
+        if isinstance(cfg.get("restart"), str) and cfg["restart"] in ("no", "always", "on-failure", "unless-stopped"):
+            dep_spec["restart_policy"] = cfg["restart"]
+        if isinstance(cfg.get("healthcheck"), dict):
+            dep_spec["healthcheck"] = dict(cfg["healthcheck"])
+        if isinstance(cfg.get("user"), str) and cfg["user"].strip():
+            dep_spec["user"] = cfg["user"].strip()
+        if isinstance(cfg.get("read_only"), bool):
+            dep_spec["read_only"] = cfg["read_only"]
+        if isinstance(cfg.get("env_file"), list):
+            dep_spec["env_file"] = [str(x) for x in cfg["env_file"]]
+        elif isinstance(cfg.get("env_file"), str):
+            dep_spec["env_file"] = [cfg["env_file"]]
+        if raw_cpu is not None or raw_mem is not None:
+            dep_spec["resource_limits"] = {
+                **({"cpus": str(raw_cpu)} if raw_cpu is not None else {}),
+                **({"memory": str(raw_mem)} if raw_mem is not None else {}),
+            }
+        if reservations.get("cpus") is not None or reservations.get("memory") is not None:
+            dep_spec["resource_reservations"] = {
+                **({"cpus": str(reservations["cpus"])} if reservations.get("cpus") is not None else {}),
+                **({"memory": str(reservations["memory"])} if reservations.get("memory") is not None else {}),
+            }
 
         raw_props: dict[str, Any] = {
-            "version": ver or "latest",
+            "version": ver,
+            "deployment_mode": "container",
             "cpu_cores": cpu_cores,
             "memory_gb": memory_gb,
             "replica_count": replicas,
@@ -503,6 +606,7 @@ def _parse_docker_compose(
             "auth_required": auth_required if auth_required else None,
             "network_zone": zone,
             "description": f"Zaimportowano z Docker Compose (image: {image or 'build'})",
+            "deployment_spec": dep_spec,
         }
 
         # Populate tailored runtime_stack & logical_blueprint from Docker Compose details
@@ -1022,11 +1126,11 @@ def _parse_kubernetes(
             service_id_by_ns_name[(ns, sname)] = cid
             service_selectors.append((cid, ns, target_app, port_num))
 
-    # Pass 3: Workloads (Deployment, StatefulSet, DaemonSet, CronJob, Pod) -> k8s_deployment / k8s_pod
+    # Pass 3: Workloads (Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod) -> k8s_deployment / k8s_pod
     wl_idx = 0
     for d in docs:
         kind = str(d.get("kind"))
-        if kind not in ("Deployment", "StatefulSet", "DaemonSet", "CronJob", "Pod"):
+        if kind not in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"):
             continue
         wl_idx += 1
         meta = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
@@ -1037,6 +1141,15 @@ def _parse_kubernetes(
         replicas = int(spec.get("replicas") or 1)
         if kind == "Pod":
             pod_spec = spec
+        elif kind == "CronJob":
+            job_tpl = spec.get("jobTemplate") if isinstance(spec.get("jobTemplate"), dict) else {}
+            pod_spec = (
+                job_tpl.get("spec", {}).get("template", {}).get("spec", {})
+                if isinstance(job_tpl.get("spec"), dict)
+                and isinstance(job_tpl["spec"].get("template"), dict)
+                and isinstance(job_tpl["spec"]["template"].get("spec"), dict)
+                else {}
+            )
         else:
             pod_spec = (
                 spec.get("template", {}).get("spec", {})
@@ -1065,13 +1178,27 @@ def _parse_kubernetes(
         cid = f"k8s-{_slug(ns, 16)}-{_slug(name, 40)}"[:80]
         workload_id_by_ns_name[(ns, name)] = cid
 
+        k8s_dep_spec: dict[str, Any] = {
+            "deployment_mode": "kubernetes_workload",
+            "runtime_environment": "kubernetes",
+            "kubernetes_kind": kind if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob") else "Deployment",
+            "kubernetes_namespace": ns,
+        }
+        if image:
+            k8s_dep_spec["container_image"] = image
+        if limits.get("cpu") is not None or limits.get("memory") is not None:
+            k8s_dep_spec["resource_limits"] = {
+                **({"cpus": str(limits["cpu"])} if limits.get("cpu") is not None else {}),
+                **({"memory": str(limits["memory"])} if limits.get("memory") is not None else {}),
+            }
+
         raw_props: dict[str, Any] = {
-            "version": ver or "latest",
+            "version": ver,
             "namespace": ns,
             "image": image,
             "cve_product": _inferred_key if _inferred_key != "microservice" else None,
-            "cpu_cores": _parse_cpu(limits.get("cpu")) or 1,
-            "memory_gb": _parse_mem_gb(limits.get("memory")) or 1,
+            "cpu_cores": _parse_cpu(limits.get("cpu")),
+            "memory_gb": _parse_mem_gb(limits.get("memory")),
             "replica_count": replicas,
             "workload_kind": kind if kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob") else "Deployment",
             "run_as_non_root": non_root,
@@ -1081,6 +1208,7 @@ def _parse_kubernetes(
             "service_account": str(pod_spec.get("serviceAccountName") or "default"),
             "exposed_public": (ns, name) in exposed_workloads,
             "description": f"Kubernetes {kind} ({ns}/{name}, image: {image})",
+            "deployment_spec": k8s_dep_spec,
         }
         components.append(
             {
@@ -1143,24 +1271,31 @@ def _parse_terraform(
     available_types: dict[str, ComponentType],
 ) -> tuple[dict, list[str], dict[str, Any]]:
     tf_map = {
-        "aws_instance": "cloud_instance",
-        "google_compute_instance": "cloud_instance",
-        "azurerm_linux_virtual_machine": "virtual_machine",
-        "aws_db_instance": "postgresql",
-        "azurerm_postgresql_flexible_server": "postgresql",
-        "aws_elasticache_cluster": "redis",
-        "aws_lb": "load_balancer",
-        "aws_alb": "load_balancer",
-        "aws_wafv2_web_acl": "waf",
-        "aws_s3_bucket": "object_storage",
-        "aws_subnet": "subnet",
-        "aws_vpc": "subnet",
-        "aws_security_group": "firewall",
-        "aws_mq_broker": "rabbitmq",
-        "aws_msk_cluster": "kafka",
-        "aws_eks_cluster": "kubernetes",
-        "docker_network": "subnet",
-        "docker_container": "microservice",
+        "aws_instance": ("cloud_instance", "aws", "virtual_machine"),
+        "google_compute_instance": ("cloud_instance", "google", "virtual_machine"),
+        "azurerm_linux_virtual_machine": ("virtual_machine", "azurerm", "virtual_machine"),
+        "proxmox_virtual_environment_vm": ("virtual_machine", "proxmox", "virtual_machine"),
+        "proxmox_virtual_environment_container": ("proxmox_lxc", "proxmox", "virtual_machine"),
+        "proxmox_virtual_environment_network_linux_bridge": ("proxmox_network", "proxmox", "network_segment"),
+        "aws_db_instance": ("aws_rds", "aws", "managed_cloud"),
+        "azurerm_postgresql_flexible_server": ("aws_rds", "azurerm", "managed_cloud"),
+        "aws_elasticache_cluster": ("redis", "aws", "managed_cloud"),
+        "aws_lb": ("load_balancer", "aws", "managed_cloud"),
+        "aws_alb": ("load_balancer", "aws", "managed_cloud"),
+        "aws_wafv2_web_acl": ("waf", "aws", "managed_cloud"),
+        "aws_s3_bucket": ("object_storage", "aws", "managed_cloud"),
+        "aws_subnet": ("subnet", "aws", "network_segment"),
+        "aws_vpc": ("subnet", "aws", "network_segment"),
+        "aws_security_group": ("firewall", "aws", "appliance"),
+        "aws_mq_broker": ("rabbitmq", "aws", "managed_cloud"),
+        "aws_msk_cluster": ("kafka", "aws", "managed_cloud"),
+        "aws_eks_cluster": ("managed_k8s", "aws", "managed_cloud"),
+        "aws_lambda_function": ("serverless_faas", "aws", "managed_cloud"),
+        "fortios_firewall_policy": ("fortigate", "fortios", "virtual_appliance"),
+        "cloudflare_ruleset": ("cloudflare_waf", "cloudflare", "external_service"),
+        "docker_network": ("subnet", "docker", "network_segment"),
+        "docker_volume": ("storage", "docker", "storage_volume"),
+        "docker_container": ("microservice", "docker", "container"),
     }
     pattern = re.compile(r'resource\s+"([^"]+)"\s+"([^"]+)"\s*\{', re.MULTILINE)
     matches = list(pattern.finditer(content))
@@ -1171,58 +1306,100 @@ def _parse_terraform(
     relationships: list[dict] = []
     warnings: list[str] = []
     ref_to_id: dict[str, str] = {}
+    docker_images_by_ref: dict[str, str] = {}
     blocks: list[tuple[str, str, str, str]] = []
+    used_tf_cids: set[str] = set()
+    used_tf_names: set[str] = set()
 
     for idx, m in enumerate(matches):
         res_type, res_name = m.group(1), m.group(2)
         start = m.end()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(content)
         body = content[start:end]
-        cid = f"tf-{_slug(res_name)}"
+        if res_type == "docker_image":
+            name_m = re.search(r'name\s*=\s*"([^"]+)"', body)
+            if name_m:
+                docker_images_by_ref[f"docker_image.{res_name}.image_id"] = name_m.group(1)
+                docker_images_by_ref[f"docker_image.{res_name}.latest"] = name_m.group(1)
+            continue
+        cid = _unique_key(f"tf-{_slug(res_name)}", used_tf_cids)
         ref_to_id[f"{res_type}.{res_name}"] = cid
         blocks.append((cid, res_type, res_name, body))
 
     for cid, res_type, res_name, body in blocks:
-        tkey = tf_map.get(res_type, "microservice")
+        mapped = tf_map.get(res_type)
+        if mapped is None:
+            tkey, provider, dep_mode = "microservice", res_type.split("_", 1)[0], "unspecified"
+            warnings.append(
+                f"Nieznany typ zasobu Terraform '{res_type}.{res_name}' — zaimportowano generycznie jako '{tkey}' z zachowaniem metadanych Terraform."
+            )
+        else:
+            tkey, provider, dep_mode = mapped
+
+        resolved_image_ref: str | None = None
+        parsed_ver: str | None = None
         if res_type == "aws_db_instance":
             eng_m = re.search(r'engine\s*=\s*"([^"]+)"', body)
             if eng_m:
                 eng = eng_m.group(1).lower()
                 if "mysql" in eng or "mariadb" in eng:
-                    tkey = "mysql"
+                    tkey = "mysql" if "aws_rds" not in available_types else "aws_rds"
                 elif "oracle" in eng:
-                    tkey = "oracle"
+                    tkey = "oracle" if "aws_rds" not in available_types else "aws_rds"
                 elif "sqlserver" in eng:
-                    tkey = "mssql"
+                    tkey = "mssql" if "aws_rds" not in available_types else "aws_rds"
         elif res_type == "docker_container":
-            img_m = re.search(r'image\s*=\s*"([^"]+)"', body)
+            img_m = re.search(r'image\s*=\s*(?:"([^"]+)"|([a-zA-Z0-9_.-]+))', body)
             if img_m:
-                tkey, _, _ = _parse_image(img_m.group(1), res_name, available_types)
+                raw_img = img_m.group(1) or docker_images_by_ref.get(img_m.group(2) or "", "")
+                if raw_img:
+                    resolved_image_ref = raw_img
+                    tkey, parsed_ver, _ = _parse_image(raw_img, res_name, available_types)
 
         if tkey not in available_types:
             tkey = "microservice"
         ctype = available_types[tkey]
 
         ver_m = re.search(r'engine_version\s*=\s*"([^"]+)"', body)
-        cidr_m = re.search(r'cidr_block\s*=\s*"([^"]+)"', body)
-        pub = bool(re.search(r'publicly_accessible\s*=\s*true|0\.0\.0\.0/0', body))
+        cidr_m = re.search(r'(?:cidr_block|subnet)\s*=\s*"([^"]+)"', body)
+        pub = bool(re.search(r'publicly_accessible\s*=\s*true|0\.0\.0\.0/0|ip\s*=\s*"0\.0\.0\.0"', body))
         enc = bool(re.search(r'storage_encrypted\s*=\s*true|encrypted\s*=\s*true', body))
+
+        tf_dep_spec: dict[str, Any] = {
+            "deployment_mode": dep_mode if dep_mode != "unspecified" else "os_service",
+            "terraform_provider": provider,
+            "terraform_resource_type": res_type,
+            "terraform_mode": "resource",
+        }
+        if resolved_image_ref:
+            tf_dep_spec["container_image"] = resolved_image_ref
+            tf_dep_spec["runtime_environment"] = "docker"
+        if res_type == "docker_network":
+            tf_dep_spec["network_kind"] = "docker_bridge"
+            tf_dep_spec["network_name"] = res_name
+        elif res_type in ("aws_subnet", "aws_vpc"):
+            tf_dep_spec["network_kind"] = "cloud_vpc"
+        elif res_type == "docker_volume":
+            tf_dep_spec["volume_name"] = res_name
 
         components.append(
             {
                 "id": cid,
-                "name": f"{res_name}",
+                "name": _unique_key(f"{res_name}", used_tf_names),
                 "type_key": tkey,
                 "type_version": 1,
                 "properties": _filter_props_for_type(
                     ctype,
                     {
-                        "version": ver_m.group(1) if ver_m else None,
+                        "version": ver_m.group(1) if ver_m else parsed_ver,
+                        "deployment_mode": dep_mode if dep_mode not in ("unspecified", "network_segment", "storage_volume") else None,
                         "cidr": cidr_m.group(1) if cidr_m else None,
+                        "network_kind": tf_dep_spec.get("network_kind"),
                         "exposed_public": pub,
                         "encryption_at_rest": enc if enc else None,
                         "network_zone": "public_dmz" if pub else ("data_restricted" if ctype.category == "Database" else "app_internal"),
                         "description": f"Terraform resource `{res_type}.{res_name}`",
+                        "deployment_spec": tf_dep_spec,
                     },
                 ),
                 "layout": {"x": 0, "y": 0},
@@ -1234,7 +1411,7 @@ def _parse_terraform(
     comp_map = {c["id"]: c for c in components}
     for cid, _res_type, _res_name, body in blocks:
         for ref, tgt_id in ref_to_id.items():
-            if tgt_id != cid and ref in body:
+            if tgt_id != cid and re.search(rf"(?<![A-Za-z0-9_]){re.escape(ref)}(?![A-Za-z0-9_])", body):
                 src_cat = available_types[comp_map[cid]["type_key"]].category
                 tgt_cat = available_types[comp_map[tgt_id]["type_key"]].category
                 rtype = "CONNECTS_TO" if comp_map[tgt_id]["type_key"] == "subnet" else _pick_rel_type(src_cat, tgt_cat)
@@ -1543,234 +1720,821 @@ def import_iac(db: Session, req: IacImportRequest) -> dict:
     }
 
 
-def _export_docker_compose(model: Model, types: dict, target_id: str | None) -> str:
-    nodes_map = {n.id: n for n in model.components}
-    selected = [nodes_map[target_id]] if target_id and target_id in nodes_map else list(model.components)
-    selected_ids = {n.id for n in selected}
+def _k8s_name(raw: str, max_len: int = 63) -> str:
+    s = re.sub(r"[^a-z0-9-]+", "-", raw.strip().lower()).strip("-")
+    s = re.sub(r"-{2,}", "-", s)
+    return (s[:max_len].strip("-")) or "workload"
 
-    services: dict[str, Any] = {}
-    networks: dict[str, Any] = {}
-    volumes: dict[str, Any] = {}
 
-    # Identify subnets & storage providers connected to selected components
-    for n in model.components:
-        if n.type_key == "subnet":
-            net_key = _slug(n.name)
-            zone = str(n.properties.get("network_zone") or "app_internal")
-            net_def: dict[str, Any] = {"driver": "bridge"}
-            if zone == "data_restricted":
-                net_def["internal"] = True
-            if n.properties.get("cidr"):
-                net_def["ipam"] = {"config": [{"subnet": str(n.properties["cidr"])}]}
-            networks[net_key] = net_def
+def _hcl_ident(raw: str, max_len: int = 64) -> str:
+    s = re.sub(r"[^a-zA-Z0-9_]+", "_", raw.strip().lower()).strip("_")
+    if not s or not (s[0].isalpha() or s[0] == "_"):
+        s = f"res_{s}"
+    return s[:max_len]
 
-    # Ensure zone networks exist if no explicit subnets
-    def ensure_zone_net(zone: str) -> str:
-        net_key = f"net_{zone}"
-        if net_key not in networks:
-            networks[net_key] = {"driver": "bridge", **({"internal": True} if zone == "data_restricted" else {})}
-        return net_key
 
-    for n in selected:
-        if target_id is None and is_internal_node(n, types):
+def _hcl_str(val: Any) -> str:
+    # Escape quotes, backslashes, control chars, and Terraform `${` / `%{` template interpolation.
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(val or "")).strip()
+    s = s.replace("${", "$${").replace("%{", "%%{")
+    return json.dumps(s, ensure_ascii=False)
+
+
+def _unique_key(base: str, used: set[str]) -> str:
+    if base not in used:
+        used.add(base)
+        return base
+    i = 2
+    while f"{base}-{i}" in used:
+        i += 1
+    out = f"{base}-{i}"
+    used.add(out)
+    return out
+
+
+def _unique_hcl_ident(base: str, used: set[str]) -> str:
+    if base not in used:
+        used.add(base)
+        return base
+    i = 2
+    while f"{base}_{i}" in used:
+        i += 1
+    out = f"{base}_{i}"
+    used.add(out)
+    return out
+
+
+def _sanitize_compose_env(
+    raw_env: dict[str, Any],
+    svc_key: str,
+    warnings: list[dict[str, Any]],
+) -> dict[str, str]:
+    clean: dict[str, str] = {}
+    for k, v in sorted(raw_env.items()):
+        ks = str(k).strip()
+        if not ks:
             continue
-        if n.type_key in ("subnet", "business_service", "storage", "object_storage", "backup_storage"):
-            continue
-        p = n.properties
-        svc_key = _slug(n.name).lower()
-        ver = str(p.get("version") or "latest")
-        base_img = TYPE_DEFAULT_IMAGE.get(n.type_key, n.type_key)
-        if "#" in base_img:
-            img_str = base_img.split("#")[0].strip()
-        else:
-            rstack = p.get("runtime_stack") if isinstance(p.get("runtime_stack"), list) else []
-            has_rmq_mgmt = n.type_key == "rabbitmq" and any(
-                isinstance(i, dict) and i.get("key") == "rabbitmq_management" and i.get("enabled", True)
-                for i in rstack
+        vs = "" if v is None else str(v)
+        if _is_secret_key_name(ks) and vs and not (vs.startswith("${") and vs.endswith("}")):
+            clean[ks] = f"${{{ks}:?set {ks}}}"
+            warnings.append(
+                {
+                    "code": "SECRET_REDACTED_TO_PLACEHOLDER",
+                    "severity": "warning",
+                    "component_id": svc_key,
+                    "message": f"Zastąpiono jawną wartość sekretu '{ks}' w usłudze '{svc_key}' zmienną środowiskową `${{{ks}:?set {ks}}}`.",
+                }
             )
-            tag = f"{ver}-management" if has_rmq_mgmt and "management" not in ver else ver
-            img_str = f"{base_img}:{tag}"
+        else:
+            clean[ks] = redact_text_secrets(vs)
+    return clean
 
-        svc: dict[str, Any] = {"image": img_str, "restart": "unless-stopped"}
 
-        # Ports
-        default_port = TYPE_DEFAULT_PORT.get(n.type_key)
-        ports: list[str] = []
-        if default_port:
-            if p.get("exposed_public") is True:
-                ports.append(f"{default_port}:{default_port}")
-            else:
-                ports.append(f"127.0.0.1:{default_port}:{default_port}")
-        if n.type_key == "rabbitmq":
-            rstack = p.get("runtime_stack") if isinstance(p.get("runtime_stack"), list) else []
-            if any(isinstance(i, dict) and i.get("key") == "rabbitmq_management" and i.get("enabled", True) for i in rstack):
-                ports.append("127.0.0.1:15672:15672")
-        if ports:
-            svc["ports"] = ports
+def _break_startup_cycles(adj: dict[str, list[str]]) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+    """Deterministically remove back-edges from a startup graph (iterative DFS, recursion-safe)."""
+    pruned: dict[str, list[str]] = {k: list(v) for k, v in adj.items()}
+    removed: list[tuple[str, str]] = []
+    state: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=visited
 
-        # Environment derived from properties & logical_blueprint
-        env: dict[str, str] = {}
-        bp = p.get("logical_blueprint") if isinstance(p.get("logical_blueprint"), dict) else None
-        if n.type_key == "rabbitmq":
-            if bp and isinstance(bp.get("groups"), list) and bp["groups"]:
-                env["RABBITMQ_DEFAULT_VHOST"] = str(bp["groups"][0])
-            vars_map = {str(v.get("name")): v.get("value") for v in (bp.get("variables") or []) if isinstance(v, dict)} if bp else {}
-            if vars_map.get("guest_user_enabled") is False:
-                env["RABBITMQ_DEFAULT_USER"] = "app_admin"
-                env["RABBITMQ_DEFAULT_PASS"] = "${RABBITMQ_PASS}"  # noqa: S105
-        elif n.type_key == "postgresql":
-            db_name = str(bp["groups"][0]) if (bp and isinstance(bp.get("groups"), list) and bp["groups"]) else "app_db"
-            env["POSTGRES_DB"] = db_name
-            env["POSTGRES_USER"] = "app_user"
-            env["POSTGRES_PASSWORD"] = "${POSTGRES_PASSWORD}"  # noqa: S105
-        if p.get("tls_enabled") is True:
-            env["TLS_ENABLED"] = "true"
-        if env:
-            svc["environment"] = env
-
-        # Attached networks
-        attached_nets: list[str] = []
-        deps: list[str] = []
-        vols: list[str] = []
-        for e in model.relationships:
-            if e.source != n.id:
+    for start in sorted(pruned.keys()):
+        if state.get(start, 0) != 0:
+            continue
+        state[start] = 1
+        frames: list[tuple[str, list[str], int, list[str]]] = [
+            (start, sorted(pruned.get(start, [])), 0, [])
+        ]
+        while frames:
+            u, nbrs, idx, kept = frames[-1]
+            if idx >= len(nbrs):
+                pruned[u] = kept
+                state[u] = 2
+                frames.pop()
                 continue
-            tgt = nodes_map.get(e.target)
-            if not tgt:
+            frames[-1] = (u, nbrs, idx + 1, kept)
+            v = nbrs[idx]
+            st = state.get(v, 0)
+            if st == 1:
+                removed.append((u, v))
                 continue
-            if tgt.type_key == "subnet":
-                attached_nets.append(_slug(tgt.name))
-            elif tgt.type_key in ("storage", "backup_storage"):
-                vk = _slug(tgt.name).lower()
-                volumes[vk] = {}
-                vols.append(f"{vk}:/var/lib/data")
-            elif e.type_key in ("REQUIRES", "READS_WRITES", "READS_FROM", "WRITES_TO", "CALLS_API", "ROUTES_TO"):
-                if target_id is None or tgt.id in selected_ids:
-                    if tgt.type_key not in ("business_service", "subnet"):
-                        deps.append(_slug(tgt.name).lower())
-
-        if not attached_nets:
-            zone = str(p.get("network_zone") or ("public_dmz" if p.get("exposed_public") else "app_internal"))
-            attached_nets.append(ensure_zone_net(zone))
-        svc["networks"] = sorted(set(attached_nets))
-        if deps:
-            svc["depends_on"] = sorted(set(deps))
-        if vols:
-            svc["volumes"] = sorted(set(vols))
-
-        # Resource limits
-        limits: dict[str, str] = {}
-        if isinstance(p.get("cpu_cores"), (int, float)):
-            limits["cpus"] = str(p["cpu_cores"])
-        if isinstance(p.get("memory_gb"), (int, float)):
-            limits["memory"] = f"{int(round(float(p['memory_gb']) * 1024))}M"
-        deploy: dict[str, Any] = {}
-        if isinstance(p.get("replica_count"), (int, float)) and int(p["replica_count"]) > 1:
-            deploy["replicas"] = int(p["replica_count"])
-        if limits:
-            deploy["resources"] = {"limits": limits}
-        if deploy:
-            svc["deploy"] = deploy
-
-        services[svc_key] = svc
-
-    out: dict[str, Any] = {"services": services}
-    if networks:
-        out["networks"] = networks
-    if volumes:
-        out["volumes"] = volumes
-    return yaml.safe_dump(out, sort_keys=False, allow_unicode=True)
+            kept.append(v)
+            if st == 0:
+                state[v] = 1
+                frames.append((v, sorted(pruned.get(v, [])), 0, []))
+    return pruned, removed
 
 
-def _export_kubernetes(model: Model, types: dict, target_id: str | None) -> str:
+def _generate_docker_compose_artifacts(
+    model: Model,
+    eval_summary: EvaluationSummary,
+    *,
+    component_id: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
+    """Generate one validated, self-contained Docker Compose artifact per deployment boundary."""
     nodes_map = {n.id: n for n in model.components}
-    selected = [nodes_map[target_id]] if target_id and target_id in nodes_map else list(model.components)
-    docs: list[dict] = []
+    outgoing_by_src: dict[str, list[Any]] = defaultdict(list)
+    for rel in model.relationships:
+        outgoing_by_src[rel.source].append(rel)
+    included_set = set(eval_summary.included_ids)
+    extra_warnings: list[dict[str, Any]] = []
+    extra_errors: list[dict[str, Any]] = []
+    extra_assumptions: list[dict[str, Any]] = []
+    artifact_by_comp: dict[str, str] = {}
 
-    for n in selected:
-        if target_id is None and is_internal_node(n, types) and n.type_key != "k8s_deployment":
+    # Compatible container networks & volumes in scope
+    compatible_net_nodes: dict[str, Node] = {}
+    compatible_vol_nodes: dict[str, Node] = {}
+    for cid in eval_summary.included_ids:
+        cls = eval_summary.classifications[cid]
+        if cls.component_class == ComponentClass.NETWORK:
+            compatible_net_nodes[cid] = nodes_map[cid]
+        elif cls.component_class == ComponentClass.STORAGE and cls.deployment_mode == DeploymentMode.STORAGE_VOLUME:
+            compatible_vol_nodes[cid] = nodes_map[cid]
+
+    artifacts: list[dict[str, Any]] = []
+    boundary_items = [(bid, cids) for bid, cids in eval_summary.boundaries.items() if cids]
+    multi_boundary = len(boundary_items) > 1
+    used_boundary_slugs: set[str] = set()
+
+    for boundary_id, comp_ids in boundary_items:
+        services: dict[str, Any] = {}
+        networks: dict[str, Any] = {}
+        volumes: dict[str, Any] = {}
+        top_secrets: dict[str, Any] = {}
+        top_configs: dict[str, Any] = {}
+
+        used_svc_keys: set[str] = set()
+        svc_key_by_id: dict[str, str] = {}
+        for cid in sorted(comp_ids, key=lambda x: (nodes_map[x].name.lower(), x)):
+            svc_key_by_id[cid] = _unique_key(_slug(nodes_map[cid].name).lower(), used_svc_keys)
+
+        # Build Compose filename & path for this boundary (collision-safe across compose:X / host:X)
+        if multi_boundary:
+            b_slug = _unique_key(_slug(boundary_id.split(":", 1)[-1]).lower(), used_boundary_slugs)
+            art_path = f"compose/{b_slug}/docker-compose.yml"
+            art_filename = f"{b_slug}-compose.yml"
+        else:
+            art_filename = f"{_slug(component_id)}-compose.yml" if component_id else "docker-compose.yml"
+            art_path = art_filename
+
+        first_cls = eval_summary.classifications[comp_ids[0]]
+        boundary_label = first_cls.deployment_boundary_label
+
+        # Ensure deterministic zone network helper (never creates unused orphan networks)
+        def ensure_zone_net(
+            zone_key: str,
+            *,
+            internal: bool,
+            _nets: dict[str, dict[str, Any]] = networks,
+        ) -> str:
+            if zone_key not in _nets:
+                net_def: dict[str, Any] = {"driver": "bridge"}
+                if internal:
+                    net_def["internal"] = True
+                _nets[zone_key] = net_def
+            return zone_key
+
+        # Precompute healthchecks per service so `depends_on` can safely decide `service_healthy` vs `service_started`
+        healthcheck_by_id: dict[str, dict[str, Any]] = {}
+        for cid in comp_ids:
+            cls = eval_summary.classifications[cid]
+            spec = CONTAINER_IMAGE_REGISTRY.get(cls.type_key)
+            hc = cls.deployment_spec.get("healthcheck")
+            if isinstance(hc, dict) and hc.get("test"):
+                healthcheck_by_id[cid] = dict(hc)
+            elif spec and spec.healthcheck:
+                healthcheck_by_id[cid] = dict(spec.healthcheck)
+
+        # Resolve acyclic intra-boundary startup dependencies
+        raw_startup_adj = eval_summary.startup_edges_by_boundary.get(boundary_id, {})
+        pruned_startup_adj, broken_cycle_edges = _break_startup_cycles(raw_startup_adj)
+        for src_c, tgt_c in broken_cycle_edges:
+            extra_errors.append(
+                {
+                    "code": "CYCLIC_STARTUP_DEPENDENCY",
+                    "severity": "error",
+                    "component_id": src_c,
+                    "message": (
+                        f"Wykryto cykliczną zależność uruchomieniową między '{nodes_map[src_c].name}' "
+                        f"a '{nodes_map[tgt_c].name}' — usunięto krawędź cykliczną z `depends_on` w trybie compatible_only."
+                    ),
+                }
+            )
+
+        # Build each service in deterministic order
+        for cid in sorted(comp_ids, key=lambda x: svc_key_by_id[x]):
+            node = nodes_map[cid]
+            cls = eval_summary.classifications[cid]
+            assess = eval_summary.assessments[cid]
+            spec = CONTAINER_IMAGE_REGISTRY.get(cls.type_key)
+            dep_spec = cls.deployment_spec
+            p = node.properties or {}
+            svc_key = svc_key_by_id[cid]
+            artifact_by_comp[cid] = art_path
+
+            svc: dict[str, Any] = {}
+            if assess.resolved_image and assess.resolved_image.reference:
+                svc["image"] = assess.resolved_image.reference
+            elif dep_spec.get("build_context"):
+                svc["build"] = str(dep_spec["build_context"])
+
+            svc["restart"] = str(dep_spec.get("restart_policy") or "unless-stopped")
+
+            if dep_spec.get("user"):
+                svc["user"] = str(dep_spec["user"])
+            elif spec and spec.default_user:
+                svc["user"] = spec.default_user
+            if dep_spec.get("read_only") is True:
+                svc["read_only"] = True
+            if dep_spec.get("command") is not None:
+                svc["command"] = dep_spec["command"]
+            if dep_spec.get("entrypoint") is not None:
+                svc["entrypoint"] = dep_spec["entrypoint"]
+
+            # Ports & exposure (never publicly expose databases or unrequested ports!)
+            ports_out: list[str] = []
+            expose_out: list[str] = []
+            is_data_tier = cls.component_class in (ComponentClass.DATABASE, ComponentClass.CACHE, ComponentClass.STORAGE)
+            explicit_ports = dep_spec.get("ports") if isinstance(dep_spec.get("ports"), list) else []
+            if explicit_ports:
+                for pe in explicit_ports:
+                    if isinstance(pe, dict) and pe.get("container_port"):
+                        cport = int(pe["container_port"])
+                        proto = str(pe.get("protocol") or "tcp").lower()
+                        proto_suffix = "" if proto == "tcp" else f"/{proto}"
+                        if pe.get("publish", True):
+                            hport = int(pe.get("host_port") or cport)
+                            hip = pe.get("host_ip")
+                            if hip:
+                                ports_out.append(f"{hip}:{hport}:{cport}{proto_suffix}")
+                            else:
+                                ports_out.append(f"{hport}:{cport}{proto_suffix}")
+                        else:
+                            expose_out.append(f"{cport}{proto_suffix}")
+                    elif isinstance(pe, (int, str)):
+                        ports_out.append(str(pe))
+            else:
+                default_port = TYPE_DEFAULT_PORT.get(node.type_key)
+                if default_port:
+                    if p.get("exposed_public") is True:
+                        if is_data_tier:
+                            extra_warnings.append(
+                                {
+                                    "code": "DATABASE_PUBLIC_EXPOSURE",
+                                    "severity": "warning",
+                                    "component_id": cid,
+                                    "message": f"Komponent bazodanowy '{node.name}' ma flagę `exposed_public: true`; ograniczono publikację do 127.0.0.1 w Compose dla bezpieczeństwa.",
+                                }
+                            )
+                            ports_out.append(f"127.0.0.1:{default_port}:{default_port}")
+                        else:
+                            ports_out.append(f"{default_port}:{default_port}")
+                    else:
+                        expose_out.append(str(default_port))
+                if node.type_key == "rabbitmq":
+                    rstack = p.get("runtime_stack") if isinstance(p.get("runtime_stack"), list) else []
+                    if any(
+                        isinstance(i, dict) and i.get("key") == "rabbitmq_management" and i.get("enabled", True)
+                        for i in rstack
+                    ):
+                        ports_out.append("127.0.0.1:15672:15672")
+            if ports_out:
+                svc["ports"] = ports_out
+            if expose_out:
+                svc["expose"] = sorted(set(expose_out))
+
+            # Environment (preserving explicit user env without silent overwrite; zero plaintext secrets!)
+            user_env = dep_spec.get("environment") if isinstance(dep_spec.get("environment"), dict) else {}
+            env: dict[str, str] = _sanitize_compose_env(user_env, svc_key, extra_warnings)
+            bp = p.get("logical_blueprint") if isinstance(p.get("logical_blueprint"), dict) else None
+
+            if spec:
+                for dk, dv in spec.default_env:
+                    env.setdefault(dk, dv)
+            if node.type_key == "rabbitmq":
+                if bp and isinstance(bp.get("groups"), list) and bp["groups"]:
+                    env.setdefault("RABBITMQ_DEFAULT_VHOST", str(bp["groups"][0]))
+                vars_map = (
+                    {str(v.get("name")): v.get("value") for v in (bp.get("variables") or []) if isinstance(v, dict)}
+                    if bp
+                    else {}
+                )
+                if vars_map.get("guest_user_enabled") is False:
+                    env.setdefault("RABBITMQ_DEFAULT_USER", "app_admin")
+                    env.setdefault("RABBITMQ_DEFAULT_PASS", "${RABBITMQ_DEFAULT_PASS:?set RABBITMQ_DEFAULT_PASS}")
+            elif node.type_key == "postgresql":
+                db_name = (
+                    str(bp["groups"][0])
+                    if (bp and isinstance(bp.get("groups"), list) and bp["groups"])
+                    else "app_db"
+                )
+                if "POSTGRES_DB" not in env:
+                    env["POSTGRES_DB"] = db_name
+                    extra_assumptions.append(
+                        {
+                            "code": "DEFAULT_DB_NAME",
+                            "component_id": cid,
+                            "message": f"Dla '{node.name}' przyjęto domyślną nazwę bazy `POSTGRES_DB={db_name}`.",
+                        }
+                    )
+                env.setdefault("POSTGRES_USER", "app_user")
+                env.setdefault("POSTGRES_PASSWORD", "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}")
+            elif node.type_key == "odoo_erp":
+                # Wire Odoo to an in-boundary PostgreSQL service if connected
+                pg_target_id = next(
+                    (
+                        e.target
+                        for e in outgoing_by_src.get(cid, ())
+                        if e.target in svc_key_by_id
+                        and nodes_map[e.target].type_key == "postgresql"
+                    ),
+                    None,
+                )
+                if pg_target_id:
+                    env.setdefault("HOST", svc_key_by_id[pg_target_id])
+                    env.setdefault("PORT", "5432")
+                env.setdefault("USER", "${ODOO_DB_USER:-odoo}")
+                env.setdefault("PASSWORD", "${ODOO_DB_PASSWORD:?set ODOO_DB_PASSWORD}")
+            elif spec and spec.required_secret_env:
+                for sec_var in spec.required_secret_env:
+                    env.setdefault(sec_var, f"${{{sec_var}:?set {sec_var}}}")
+
+            if env:
+                svc["environment"] = dict(sorted(env.items()))
+
+            if isinstance(dep_spec.get("env_file"), list) and dep_spec["env_file"]:
+                svc["env_file"] = [str(x) for x in dep_spec["env_file"]]
+
+            if isinstance(dep_spec.get("secrets"), list) and dep_spec["secrets"]:
+                svc_sec_list: list[Any] = []
+                for sec_item in dep_spec["secrets"]:
+                    if isinstance(sec_item, str) and sec_item.strip():
+                        sname = sec_item.strip()
+                        svc_sec_list.append(sname)
+                        top_secrets.setdefault(sname, {"file": f"./secrets/{_slug(sname)}.txt"})
+                    elif isinstance(sec_item, dict) and sec_item.get("source"):
+                        sname = str(sec_item["source"])
+                        svc_sec_list.append(sec_item)
+                        top_secrets.setdefault(sname, {"file": f"./secrets/{_slug(sname)}.txt"})
+                if svc_sec_list:
+                    svc["secrets"] = svc_sec_list
+
+            if isinstance(dep_spec.get("configs"), list) and dep_spec["configs"]:
+                svc_cfg_list: list[Any] = []
+                for cfg_item in dep_spec["configs"]:
+                    if isinstance(cfg_item, str) and cfg_item.strip():
+                        cname = cfg_item.strip()
+                        svc_cfg_list.append(cname)
+                        top_configs.setdefault(cname, {"file": f"./configs/{_slug(cname)}"})
+                    elif isinstance(cfg_item, dict) and cfg_item.get("source"):
+                        cname = str(cfg_item["source"])
+                        svc_cfg_list.append(cfg_item)
+                        top_configs.setdefault(cname, {"file": f"./configs/{_slug(cname)}"})
+                if svc_cfg_list:
+                    svc["configs"] = svc_cfg_list
+
+            # Networks (ONLY compatible container networks; NEVER place databases in public_dmz automatically!)
+            attached_nets: list[str] = []
+            for e in outgoing_by_src.get(cid, ()):
+                if e.target not in compatible_net_nodes:
+                    continue
+                net_node = compatible_net_nodes[e.target]
+                net_cls = eval_summary.classifications[net_node.id]
+                net_props = net_node.properties or {}
+                net_dep = net_cls.deployment_spec
+                net_key = _slug(str(net_dep.get("network_name") or net_node.name)).lower()
+                is_ext_net = bool(
+                    net_dep.get("external_network")
+                    if net_dep.get("external_network") is not None
+                    else net_props.get("external_network", False)
+                )
+                if is_ext_net:
+                    networks[net_key] = {"external": True}
+                else:
+                    net_def: dict[str, Any] = {"driver": "bridge"}
+                    if str(net_props.get("network_zone") or "") == "data_restricted":
+                        net_def["internal"] = True
+                    if net_props.get("cidr"):
+                        net_def["ipam"] = {"config": [{"subnet": str(net_props["cidr"])}]}
+                    networks[net_key] = net_def
+                attached_nets.append(net_key)
+
+            if not attached_nets:
+                if is_data_tier:
+                    attached_nets.append(ensure_zone_net("data_internal", internal=True))
+                elif p.get("exposed_public") is True:
+                    attached_nets.append(ensure_zone_net("edge_public", internal=False))
+                    attached_nets.append(ensure_zone_net("app_internal", internal=False))
+                else:
+                    attached_nets.append(ensure_zone_net("app_internal", internal=False))
+                    # If this app connects to an internal data-tier service in the same boundary, share data_internal
+                    if any(
+                        e.target in svc_key_by_id
+                        and eval_summary.classifications[e.target].component_class
+                        in (ComponentClass.DATABASE, ComponentClass.CACHE, ComponentClass.STORAGE)
+                        for e in outgoing_by_src.get(cid, ())
+                    ):
+                        attached_nets.append(ensure_zone_net("data_internal", internal=True))
+            svc["networks"] = sorted(set(attached_nets))
+
+            # Persistent volumes & bind mounts
+            svc_vols: list[str] = []
+            mounted_targets: set[str] = set()
+            for v_entry in (dep_spec.get("volumes") if isinstance(dep_spec.get("volumes"), list) else []):
+                if isinstance(v_entry, dict) and v_entry.get("target"):
+                    vsrc = str(v_entry.get("source") or v_entry.get("name") or f"{svc_key}_data")
+                    vtgt = str(v_entry["target"])
+                    vtype = str(v_entry.get("type") or ("bind" if vsrc.startswith(("/", ".", "~")) else "volume"))
+                    ro_suf = ":ro" if v_entry.get("read_only") else ""
+                    if vtype == "volume":
+                        vkey = _slug(vsrc).lower()
+                        volumes.setdefault(vkey, {})
+                        svc_vols.append(f"{vkey}:{vtgt}{ro_suf}")
+                    else:
+                        svc_vols.append(f"{vsrc}:{vtgt}{ro_suf}")
+                    mounted_targets.add(vtgt)
+                elif isinstance(v_entry, str) and ":" in v_entry:
+                    vsrc = v_entry.split(":", 1)[0].strip()
+                    vtgt = v_entry.split(":", 2)[1].strip()
+                    if vsrc and not vsrc.startswith(("/", ".", "~")):
+                        volumes.setdefault(vsrc, {})
+                    svc_vols.append(v_entry)
+                    mounted_targets.add(vtgt)
+
+            for e in outgoing_by_src.get(cid, ()):
+                if e.target in compatible_vol_nodes:
+                    vnode = compatible_vol_nodes[e.target]
+                    vname = str(eval_summary.classifications[vnode.id].deployment_spec.get("volume_name") or vnode.name)
+                    vkey = _slug(vname).lower()
+                    mount_path = (spec.data_mount_path if spec and spec.data_mount_path else "/var/lib/data")
+                    if mount_path not in mounted_targets:
+                        volumes.setdefault(vkey, {})
+                        svc_vols.append(f"{vkey}:{mount_path}")
+                        mounted_targets.add(mount_path)
+
+            if spec and spec.stateful and spec.data_mount_path and spec.data_mount_path not in mounted_targets:
+                auto_vol = f"{svc_key}_data"
+                volumes.setdefault(auto_vol, {})
+                svc_vols.append(f"{auto_vol}:{spec.data_mount_path}")
+                extra_assumptions.append(
+                    {
+                        "code": "DEFAULT_PERSISTENT_VOLUME",
+                        "component_id": cid,
+                        "message": f"Dla usługi stanowej '{node.name}' dodano wolumen trwały '{auto_vol}:{spec.data_mount_path}'.",
+                    }
+                )
+            if svc_vols:
+                svc["volumes"] = sorted(set(svc_vols))
+
+            # Healthcheck
+            if cid in healthcheck_by_id:
+                svc["healthcheck"] = healthcheck_by_id[cid]
+
+            # Semantic intra-boundary depends_on (zero dangling refs, zero cycles, healthcheck-aware!)
+            dep_targets = [
+                t for t in pruned_startup_adj.get(cid, []) if t in svc_key_by_id and t != cid and t in included_set
+            ]
+            if dep_targets:
+                depends_block: dict[str, dict[str, str]] = {}
+                for t_id in sorted(set(dep_targets), key=lambda x: svc_key_by_id[x]):
+                    cond = "service_healthy" if t_id in healthcheck_by_id else "service_started"
+                    depends_block[svc_key_by_id[t_id]] = {"condition": cond}
+                svc["depends_on"] = depends_block
+
+            # Container resource limits & reservations (strictly from explicit deployment_spec, NEVER capacity sizing or host/cluster resources!)
+            deploy_block: dict[str, Any] = {}
+            if isinstance(p.get("replica_count"), int) and p["replica_count"] > 1:
+                deploy_block["replicas"] = int(p["replica_count"])
+
+            res_block: dict[str, Any] = {}
+            explicit_limits = dep_spec.get("resource_limits") if isinstance(dep_spec.get("resource_limits"), dict) else {}
+            explicit_reserv = (
+                dep_spec.get("resource_reservations") if isinstance(dep_spec.get("resource_reservations"), dict) else {}
+            )
+            lim_out: dict[str, str] = {}
+            cpu_norm, _ = validate_cpu_value(explicit_limits.get("cpus"))
+            mem_norm, _ = validate_memory_value(explicit_limits.get("memory"), target="docker_compose")
+            if cpu_norm:
+                lim_out["cpus"] = cpu_norm
+            if mem_norm:
+                lim_out["memory"] = mem_norm
+            if lim_out:
+                res_block["limits"] = lim_out
+
+            rsv_out: dict[str, str] = {}
+            rcpu_norm, _ = validate_cpu_value(explicit_reserv.get("cpus"))
+            rmem_norm, _ = validate_memory_value(explicit_reserv.get("memory"), target="docker_compose")
+            if rcpu_norm:
+                rsv_out["cpus"] = rcpu_norm
+            if rmem_norm:
+                rsv_out["memory"] = rmem_norm
+            if rsv_out:
+                res_block["reservations"] = rsv_out
+
+            if res_block:
+                deploy_block["resources"] = res_block
+            if deploy_block:
+                svc["deploy"] = deploy_block
+
+            services[svc_key] = svc
+
+        doc_out: dict[str, Any] = {"services": services}
+        if networks:
+            doc_out["networks"] = dict(sorted(networks.items()))
+        if volumes:
+            doc_out["volumes"] = dict(sorted(volumes.items()))
+        if top_secrets:
+            doc_out["secrets"] = dict(sorted(top_secrets.items()))
+        if top_configs:
+            doc_out["configs"] = dict(sorted(top_configs.items()))
+
+        rendered = redact_text_secrets(yaml.safe_dump(doc_out, sort_keys=False, allow_unicode=True))
+        val = validate_docker_compose_artifact(rendered)
+        extra_errors.extend(val["errors"])
+        extra_warnings.extend(val["warnings"])
+
+        artifacts.append(
+            {
+                "path": art_path,
+                "filename": art_filename,
+                "format": "docker_compose",
+                "language": "yaml",
+                "boundary_id": boundary_id,
+                "boundary_label": boundary_label,
+                "scope_label": eval_summary.scope.scope_label,
+                "component_ids": sorted(comp_ids),
+                "service_count": len(services),
+                "content": rendered,
+                "validation": val,
+            }
+        )
+
+    return artifacts, extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
+
+
+def _generate_kubernetes_artifacts(
+    model: Model,
+    types: dict[tuple[str, int], ComponentType],
+    eval_summary: EvaluationSummary,
+    *,
+    component_id: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
+    nodes_map = {n.id: n for n in model.components}
+    outgoing_by_src: dict[str, list[Any]] = defaultdict(list)
+    for rel in model.relationships:
+        outgoing_by_src[rel.source].append(rel)
+    extra_warnings: list[dict[str, Any]] = []
+    extra_errors: list[dict[str, Any]] = []
+    extra_assumptions: list[dict[str, Any]] = []
+    artifact_by_comp: dict[str, str] = {}
+
+    if not eval_summary.included_ids:
+        return [], extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
+
+    fname = f"{_slug(component_id)}-k8s.yaml" if component_id else "kubernetes-manifests.yaml"
+    docs: list[dict[str, Any]] = []
+    emitted_namespaces: set[str] = set()
+    used_names: set[str] = set()
+
+    for cid in sorted(eval_summary.included_ids, key=lambda x: (nodes_map[x].name.lower(), x)):
+        node = nodes_map[cid]
+        cls = eval_summary.classifications[cid]
+        assess = eval_summary.assessments[cid]
+        p = node.properties or {}
+        dep_spec = cls.deployment_spec
+        artifact_by_comp[cid] = fname
+
+        ns = str(dep_spec.get("kubernetes_namespace") or p.get("namespace") or "default").strip() or "default"
+        ns_clean = _k8s_name(ns)
+        if ns_clean != "default" and ns_clean not in emitted_namespaces:
+            emitted_namespaces.add(ns_clean)
+            docs.append({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns_clean}})
+
+        if node.type_key == "k8s_namespace":
+            if ns_clean not in emitted_namespaces:
+                emitted_namespaces.add(ns_clean)
+                docs.append({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns_clean}})
             continue
-        if n.type_key in ("subnet", "business_service"):
+
+        kname = _unique_key(_k8s_name(node.name), used_names)
+
+        if assess.kubernetes_kind == "ExternalName":
+            ext_host = str(dep_spec.get("external_host") or dep_spec.get("external_endpoint"))
+            docs.append(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Service",
+                    "metadata": {"name": kname, "namespace": ns_clean},
+                    "spec": {"type": "ExternalName", "externalName": ext_host},
+                }
+            )
             continue
-        p = n.properties
-        ctype = types[(n.type_key, n.type_version)]
-        kname = _slug(n.name).lower()
-        ver = str(p.get("version") or "latest")
-        base_img = TYPE_DEFAULT_IMAGE.get(n.type_key, n.type_key).split("#")[0].strip()
-        img = f"{base_img}:{ver}" if ":" not in base_img else base_img
-        port = TYPE_DEFAULT_PORT.get(n.type_key, 8080)
+
+        if node.type_key == "k8s_service":
+            stype = str(p.get("service_type") or "ClusterIP")
+            port = int(p.get("port") or 80)
+            if stype == "Ingress":
+                docs.append(
+                    {
+                        "apiVersion": "networking.k8s.io/v1",
+                        "kind": "Ingress",
+                        "metadata": {"name": kname, "namespace": ns_clean},
+                        "spec": {
+                            "rules": [
+                                {
+                                    "http": {
+                                        "paths": [
+                                            {
+                                                "path": "/",
+                                                "pathType": "Prefix",
+                                                "backend": {"service": {"name": kname, "port": {"number": port}}},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        },
+                    }
+                )
+            else:
+                docs.append(
+                    {
+                        "apiVersion": "v1",
+                        "kind": "Service",
+                        "metadata": {"name": kname, "namespace": ns_clean},
+                        "spec": {
+                            "type": stype if stype in ("ClusterIP", "NodePort", "LoadBalancer") else "ClusterIP",
+                            "selector": {"app": kname},
+                            "ports": [{"port": port, "targetPort": int(p.get("target_port") or port)}],
+                        },
+                    }
+                )
+            continue
+
+        kind = assess.kubernetes_kind or "Deployment"
+        img = assess.resolved_image.reference if assess.resolved_image and assess.resolved_image.reference else None
+        if not img:
+            continue
+        spec_cat = CONTAINER_IMAGE_REGISTRY.get(node.type_key)
+        port = TYPE_DEFAULT_PORT.get(node.type_key, 8080)
         replicas = int(p.get("replica_count") or 1)
-        kind = "StatefulSet" if ctype.category in ("Database", "Messaging", "Storage", "Cache") else "Deployment"
+
+        container: dict[str, Any] = {
+            "name": kname,
+            "image": img,
+            "ports": [{"containerPort": port}],
+        }
+        # Only emit container resources when explicitly present in deployment_spec (no capacity-sizing bleed!)
+        lim: dict[str, str] = {}
+        explicit_limits = dep_spec.get("resource_limits") if isinstance(dep_spec.get("resource_limits"), dict) else {}
+        cpu_norm, _ = validate_cpu_value(explicit_limits.get("cpus"))
+        mem_norm, _ = validate_memory_value(explicit_limits.get("memory"), target="kubernetes")
+        if cpu_norm:
+            lim["cpu"] = cpu_norm
+        if mem_norm:
+            lim["memory"] = mem_norm
+        if lim:
+            container["resources"] = {"limits": lim}
+
+        sec_ctx: dict[str, Any] = {}
+        if p.get("run_as_non_root") is True:
+            sec_ctx["runAsNonRoot"] = True
+        if p.get("read_only_root_fs") is True or dep_spec.get("read_only") is True:
+            sec_ctx["readOnlyRootFilesystem"] = True
+        if sec_ctx:
+            container["securityContext"] = sec_ctx
+
+        pod_template: dict[str, Any] = {
+            "metadata": {"labels": {"app": kname}},
+            "spec": {"containers": [container]},
+        }
+
+        if kind == "Job":
+            docs.append(
+                {
+                    "apiVersion": "batch/v1",
+                    "kind": "Job",
+                    "metadata": {"name": kname, "namespace": ns_clean},
+                    "spec": {
+                        "template": {
+                            "metadata": {"labels": {"app": kname}},
+                            "spec": {"restartPolicy": "OnFailure", "containers": [container]},
+                        }
+                    },
+                }
+            )
+            continue
+
+        if kind == "CronJob":
+            docs.append(
+                {
+                    "apiVersion": "batch/v1",
+                    "kind": "CronJob",
+                    "metadata": {"name": kname, "namespace": ns_clean},
+                    "spec": {
+                        "schedule": "0 * * * *",
+                        "jobTemplate": {
+                            "spec": {
+                                "template": {
+                                    "metadata": {"labels": {"app": kname}},
+                                    "spec": {"restartPolicy": "OnFailure", "containers": [container]},
+                                }
+                            }
+                        },
+                    },
+                }
+            )
+            continue
+
+        wl_spec: dict[str, Any] = {
+            "selector": {"matchLabels": {"app": kname}},
+            "template": pod_template,
+        }
+        if kind != "DaemonSet":
+            wl_spec["replicas"] = replicas
+        if kind == "StatefulSet":
+            wl_spec["serviceName"] = kname
+            pvc_size = str(dep_spec.get("pvc_size") or (f"{int(round(float(p['storage_gb'])))}Gi" if isinstance(p.get("storage_gb"), (int, float)) and p["storage_gb"] > 0 else "10Gi"))
+            if spec_cat and spec_cat.data_mount_path:
+                container["volumeMounts"] = [{"name": "data", "mountPath": spec_cat.data_mount_path}]
+                wl_spec["volumeClaimTemplates"] = [
+                    {
+                        "metadata": {"name": "data"},
+                        "spec": {
+                            "accessModes": ["ReadWriteOnce"],
+                            "resources": {"requests": {"storage": pvc_size}},
+                        },
+                    }
+                ]
 
         docs.append(
             {
                 "apiVersion": "apps/v1",
                 "kind": kind,
-                "metadata": {"name": kname, "labels": {"app": kname, "infratwin.category": _slug(ctype.category).lower()}},
-                "spec": {
-                    "replicas": replicas,
-                    "selector": {"matchLabels": {"app": kname}},
-                    "template": {
-                        "metadata": {"labels": {"app": kname}},
-                        "spec": {
-                            "containers": [
-                                {
-                                    "name": kname,
-                                    "image": img,
-                                    "ports": [{"containerPort": port}],
-                                    "resources": {
-                                        "limits": {
-                                            "cpu": str(p.get("cpu_cores") or 2),
-                                            "memory": f"{int(round(float(p.get('memory_gb') or 2) * 1024))}Mi",
-                                        }
-                                    },
-                                }
-                            ]
-                        },
-                    },
+                "metadata": {
+                    "name": kname,
+                    "namespace": ns_clean,
+                    "labels": {"app": kname, "infratwin.category": _k8s_name(types[(node.type_key, node.type_version)].category)},
                 },
+                "spec": wl_spec,
             }
         )
+
+        svc_spec: dict[str, Any] = {
+            "selector": {"app": kname},
+            "ports": [{"port": port, "targetPort": port}],
+        }
+        if kind == "StatefulSet":
+            svc_spec["clusterIP"] = "None"
         docs.append(
             {
                 "apiVersion": "v1",
                 "kind": "Service",
-                "metadata": {"name": kname},
-                "spec": {
-                    "selector": {"app": kname},
-                    "ports": [{"port": port, "targetPort": port}],
-                },
+                "metadata": {"name": kname, "namespace": ns_clean},
+                "spec": svc_spec,
             }
         )
+
+        is_data_tier = cls.component_class in (ComponentClass.DATABASE, ComponentClass.CACHE, ComponentClass.STORAGE)
         if p.get("exposed_public") is True:
-            docs.append(
-                {
-                    "apiVersion": "networking.k8s.io/v1",
-                    "kind": "Ingress",
-                    "metadata": {"name": f"{kname}-ingress"},
-                    "spec": {
-                        "rules": [
-                            {
-                                "http": {
-                                    "paths": [
-                                        {
-                                            "path": "/",
-                                            "pathType": "Prefix",
-                                            "backend": {"service": {"name": kname, "port": {"number": port}}},
-                                        }
-                                    ]
+            if is_data_tier:
+                extra_warnings.append(
+                    {
+                        "code": "DATABASE_PUBLIC_EXPOSURE",
+                        "severity": "warning",
+                        "component_id": cid,
+                        "message": f"Komponent danych '{node.name}' ma flagę `exposed_public: true`; nie wygenerowano publicznego obiektu HTTP Ingress w Kubernetes.",
+                    }
+                )
+            else:
+                docs.append(
+                    {
+                        "apiVersion": "networking.k8s.io/v1",
+                        "kind": "Ingress",
+                        "metadata": {"name": f"{kname}-ingress", "namespace": ns_clean},
+                        "spec": {
+                            "rules": [
+                                {
+                                    "http": {
+                                        "paths": [
+                                            {
+                                                "path": "/",
+                                                "pathType": "Prefix",
+                                                "backend": {"service": {"name": kname, "port": {"number": port}}},
+                                            }
+                                        ]
+                                    }
                                 }
-                            }
-                        ]
-                    },
-                }
-            )
+                            ]
+                        },
+                    }
+                )
+
         if str(p.get("network_zone") or "") == "data_restricted":
             docs.append(
                 {
                     "apiVersion": "networking.k8s.io/v1",
                     "kind": "NetworkPolicy",
-                    "metadata": {"name": f"{kname}-restrict"},
+                    "metadata": {"name": f"{kname}-restrict", "namespace": ns_clean},
                     "spec": {
                         "podSelector": {"matchLabels": {"app": kname}},
                         "policyTypes": ["Ingress"],
@@ -1779,79 +2543,409 @@ def _export_kubernetes(model: Model, types: dict, target_id: str | None) -> str:
                 }
             )
 
-    return yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True)
+    if not docs:
+        return [], extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
 
-
-def _export_terraform(model: Model, types: dict, target_id: str | None) -> str:
-    nodes_map = {n.id: n for n in model.components}
-    selected = [nodes_map[target_id]] if target_id and target_id in nodes_map else list(model.components)
-    lines: list[str] = [
-        "# Generated by InfraTwin Studio - Terraform HCL",
-        'terraform {',
-        '  required_providers {',
-        '    docker = { source = "kreuzwerker/docker", version = "~> 3.0" }',
-        '  }',
-        '}',
-        "",
+    rendered = redact_text_secrets(yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True))
+    val = validate_kubernetes_artifact(rendered)
+    extra_errors.extend(val["errors"])
+    extra_warnings.extend(val["warnings"])
+    artifacts = [
+        {
+            "path": fname,
+            "filename": fname,
+            "format": "kubernetes",
+            "language": "yaml",
+            "boundary_id": "kubernetes",
+            "boundary_label": "Kubernetes Manifests",
+            "scope_label": eval_summary.scope.scope_label,
+            "component_ids": sorted(artifact_by_comp.keys()),
+            "service_count": len(artifact_by_comp),
+            "content": rendered,
+            "validation": val,
+        }
     ]
-    def _hcl_str(val: Any) -> str:
-        # Escape quotes, backslashes, newlines, and Terraform `${` / `%{` template interpolation!
-        s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(val or "")).strip()
-        s = s.replace("${", "$${").replace("%{", "%%{")
-        return json.dumps(s, ensure_ascii=False)
+    return artifacts, extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
 
-    for n in selected:
-        if target_id is None and is_internal_node(n, types):
-            continue
-        if n.type_key == "business_service":
-            continue
-        p = n.properties
-        tf_name = re.sub(r"[^a-zA-Z0-9_]", "_", n.name).lower() or "node"
-        if n.type_key == "subnet":
-            cidr = str(p.get("cidr") or "10.20.0.0/24")
-            internal = "true" if p.get("network_zone") == "data_restricted" else "false"
-            lines.extend(
+
+def _generate_terraform_artifacts(
+    model: Model,
+    eval_summary: EvaluationSummary,
+    *,
+    component_id: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
+    nodes_map = {n.id: n for n in model.components}
+    outgoing_by_src: dict[str, list[Any]] = defaultdict(list)
+    for rel in model.relationships:
+        outgoing_by_src[rel.source].append(rel)
+    extra_warnings: list[dict[str, Any]] = []
+    extra_errors: list[dict[str, Any]] = []
+    extra_assumptions: list[dict[str, Any]] = []
+    artifact_by_comp: dict[str, str] = {}
+
+    fname = f"{_slug(component_id)}.tf" if component_id else "main.tf"
+    used_providers: set[str] = set()
+    used_idents: set[str] = set()
+    tf_ref_by_id: dict[str, str] = {}
+    ident_by_id: dict[str, str] = {}
+    variables: dict[str, tuple[str, bool, str]] = {}  # var_name -> (type, sensitive, description)
+
+    ordered_included = sorted(eval_summary.included_ids, key=lambda x: (nodes_map[x].name.lower(), x))
+    for cid in ordered_included:
+        assess = eval_summary.assessments[cid]
+        if assess.terraform_provider and assess.terraform_provider in TERRAFORM_PROVIDER_VERSIONS:
+            used_providers.add(assess.terraform_provider)
+        ident = _unique_hcl_ident(_hcl_ident(nodes_map[cid].name), used_idents)
+        ident_by_id[cid] = ident
+        if assess.terraform_mode == "module":
+            tf_ref_by_id[cid] = f"module.{ident}"
+        elif assess.terraform_mode == "data" and assess.terraform_resource_type:
+            tf_ref_by_id[cid] = f"data.{assess.terraform_resource_type}.{ident}"
+        elif assess.terraform_resource_type:
+            tf_ref_by_id[cid] = f"{assess.terraform_resource_type}.{ident}"
+
+    body_lines: list[str] = []
+    for cid in ordered_included:
+        node = nodes_map[cid]
+        cls = eval_summary.classifications[cid]
+        assess = eval_summary.assessments[cid]
+        p = node.properties or {}
+        dep_spec = cls.deployment_spec
+        ident = ident_by_id[cid]
+        artifact_by_comp[cid] = fname
+
+        # Module mode
+        if assess.terraform_mode == "module":
+            body_lines.extend(
                 [
-                    f'resource "docker_network" "{tf_name}" {{',
-                    f"  name     = {_hcl_str(n.name)}",
-                    f"  internal = {internal}",
-                    "  ipam_config {",
-                    f"    subnet = {_hcl_str(cidr)}",
-                    "  }",
+                    f'module "{ident}" {{',
+                    f"  source = {_hcl_str(dep_spec.get('terraform_module_source'))}",
+                    f"  name   = {_hcl_str(node.name)}",
                     "}",
                     "",
                 ]
             )
             continue
-        ver = str(p.get("version") or "latest")
-        base_img = TYPE_DEFAULT_IMAGE.get(n.type_key, n.type_key).split("#")[0].strip()
-        img = f"{base_img}:{ver}" if ":" not in base_img else base_img
-        port = TYPE_DEFAULT_PORT.get(n.type_key, 8080)
-        lines.extend(
-            [
-                f'resource "docker_container" "{tf_name}" {{',
-                f"  name  = {_hcl_str(n.name)}",
-                f"  image = {_hcl_str(img)}",
-                "  ports {",
-                f"    internal = {port}",
-                f"    external = {port}",
-                f'    ip       = "{"0.0.0.0" if p.get("exposed_public") else "127.0.0.1"}"',  # noqa: S104
-                "  }",
-                "}",
-                "",
-            ]
-        )
-    return "\n".join(lines)
+
+        # Data source mode
+        if assess.terraform_mode == "data" and assess.terraform_resource_type:
+            body_lines.extend(
+                [
+                    f'data "{assess.terraform_resource_type}" "{ident}" {{',
+                    f"  name = {_hcl_str(node.name)}",
+                    "}",
+                    "",
+                ]
+            )
+            continue
+
+        rtype = assess.terraform_resource_type
+        if rtype == "docker_network":
+            cidr = p.get("cidr")
+            internal = "true" if str(p.get("network_zone") or "") == "data_restricted" else "false"
+            body_lines.append(f'resource "docker_network" "{ident}" {{')
+            body_lines.append(f"  name     = {_hcl_str(dep_spec.get('network_name') or node.name)}")
+            body_lines.append(f"  internal = {internal}")
+            if cidr:
+                body_lines.extend(
+                    [
+                        "  ipam_config {",
+                        f"    subnet = {_hcl_str(cidr)}",
+                        "  }",
+                    ]
+                )
+            body_lines.extend(["}", ""])
+        elif rtype == "docker_volume":
+            body_lines.extend(
+                [
+                    f'resource "docker_volume" "{ident}" {{',
+                    f"  name = {_hcl_str(dep_spec.get('volume_name') or node.name)}",
+                    "}",
+                    "",
+                ]
+            )
+        elif rtype == "docker_container" and assess.resolved_image and assess.resolved_image.reference:
+            img_ident = f"{ident}_image"
+            body_lines.extend(
+                [
+                    f'resource "docker_image" "{img_ident}" {{',
+                    f"  name         = {_hcl_str(assess.resolved_image.reference)}",
+                    "  keep_locally = true",
+                    "}",
+                    "",
+                ]
+            )
+            body_lines.append(f'resource "docker_container" "{ident}" {{')
+            body_lines.append(f"  name  = {_hcl_str(node.name)}")
+            body_lines.append(f"  image = docker_image.{img_ident}.image_id")
+            body_lines.append(f'  restart = {_hcl_str(dep_spec.get("restart_policy") or "unless-stopped")}')
+
+            # Ports (supports both dict and Compose-style string entries; restricts data-tier accidental public bind)
+            is_data_tier = cls.component_class in (ComponentClass.DATABASE, ComponentClass.CACHE, ComponentClass.STORAGE)
+            explicit_ports = dep_spec.get("ports") if isinstance(dep_spec.get("ports"), list) else []
+            if explicit_ports:
+                for pe in explicit_ports:
+                    if isinstance(pe, dict) and pe.get("container_port") and pe.get("publish", True):
+                        cport = int(pe["container_port"])
+                        hport = int(pe.get("host_port") or cport)
+                        hip = str(pe.get("host_ip") or "127.0.0.1")
+                        body_lines.extend(
+                            [
+                                "  ports {",
+                                f"    internal = {cport}",
+                                f"    external = {hport}",
+                                f"    ip       = {_hcl_str(hip)}",
+                                "  }",
+                            ]
+                        )
+                    elif isinstance(pe, str):
+                        raw_p = pe.strip().split("/", 1)[0]
+                        parts = raw_p.split(":")
+                        if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+                            hip, hport_s, cport_s = parts
+                        elif len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                            hip, hport_s, cport_s = "127.0.0.1" if is_data_tier else "0.0.0.0", parts[0], parts[1]  # noqa: S104
+                        else:
+                            continue
+                        body_lines.extend(
+                            [
+                                "  ports {",
+                                f"    internal = {int(cport_s)}",
+                                f"    external = {int(hport_s)}",
+                                f"    ip       = {_hcl_str(hip)}",
+                                "  }",
+                            ]
+                        )
+            elif p.get("exposed_public") is True:
+                port = TYPE_DEFAULT_PORT.get(node.type_key, 8080)
+                bind_ip = "127.0.0.1" if is_data_tier else "0.0.0.0"  # noqa: S104
+                if is_data_tier:
+                    extra_warnings.append(
+                        {
+                            "code": "DATABASE_PUBLIC_EXPOSURE",
+                            "severity": "warning",
+                            "component_id": cid,
+                            "message": f"Komponent danych '{node.name}' ma flagę `exposed_public: true`; ograniczono bindowanie portu w Terraform do 127.0.0.1.",
+                        }
+                    )
+                body_lines.extend(
+                    [
+                        "  ports {",
+                        f"    internal = {port}",
+                        f"    external = {port}",
+                        f"    ip       = {_hcl_str(bind_ip)}",
+                        "  }",
+                    ]
+                )
+
+            # Attached docker networks
+            for e in outgoing_by_src.get(cid, ()):
+                if e.target in tf_ref_by_id and eval_summary.assessments[e.target].terraform_resource_type == "docker_network":
+                    body_lines.extend(
+                        [
+                            "  networks_advanced {",
+                            f"    name = {tf_ref_by_id[e.target]}.name",
+                            "  }",
+                        ]
+                    )
+
+            # Dependencies strictly within included TF resources
+            deps_refs = sorted(
+                {
+                    tf_ref_by_id[e.target]
+                    for e in outgoing_by_src.get(cid, ())
+                    if e.target in tf_ref_by_id
+                    and e.target != cid
+                    and e.type_key in ("REQUIRES", "READS_WRITES", "READS_FROM", "WRITES_TO", "STARTS_AFTER")
+                }
+            )
+            if deps_refs:
+                body_lines.append(f"  depends_on = [{', '.join(deps_refs)}]")
+            body_lines.extend(["}", ""])
+        elif rtype == "aws_subnet":
+            variables["vpc_id"] = ("string", False, "Target AWS VPC ID")
+            body_lines.extend(
+                [
+                    f'resource "aws_subnet" "{ident}" {{',
+                    "  vpc_id     = var.vpc_id",
+                    f"  cidr_block = {_hcl_str(p.get('cidr'))}",
+                    "  tags = {",
+                    f"    Name = {_hcl_str(node.name)}",
+                    "  }",
+                    "}",
+                    "",
+                ]
+            )
+        elif rtype == "aws_db_instance":
+            pw_var = f"{ident}_master_password"
+            variables[pw_var] = ("string", True, f"Master password for {node.name} (supply via TF_VAR or secret manager)")
+            storage_gb = int(round(float(p.get("storage_gb") or 50)))
+            ver_str = str(p.get("version") or "")
+            ver_match = re.search(r"(\d+(?:\.\d+)?)", ver_str)
+            engine = (
+                "mariadb"
+                if node.type_key == "mariadb" or "mariadb" in ver_str.lower()
+                else ("mysql" if node.type_key == "mysql" or "mysql" in ver_str.lower() else "postgres")
+            )
+            body_lines.append(f'resource "aws_db_instance" "{ident}" {{')
+            body_lines.append(f"  identifier          = {_hcl_str(_k8s_name(node.name))}")
+            body_lines.append(f"  engine              = {_hcl_str(engine)}")
+            if ver_match:
+                body_lines.append(f"  engine_version      = {_hcl_str(ver_match.group(1))}")
+            body_lines.append('  instance_class      = "db.t4g.medium"')
+            body_lines.append(f"  allocated_storage   = {max(20, storage_gb)}")
+            body_lines.append('  username            = "dbadmin"')
+            body_lines.append(f"  password            = var.{pw_var}")
+            body_lines.append(f"  storage_encrypted   = {'true' if p.get('encryption_at_rest', True) else 'false'}")
+            body_lines.append(f"  publicly_accessible = {'true' if p.get('exposed_public') else 'false'}")
+            body_lines.append("  skip_final_snapshot = false")
+            body_lines.extend(["}", ""])
+        elif rtype == "aws_s3_bucket":
+            body_lines.extend(
+                [
+                    f'resource "aws_s3_bucket" "{ident}" {{',
+                    f"  bucket = {_hcl_str(_k8s_name(node.name))}",
+                    "}",
+                    "",
+                ]
+            )
+        elif rtype == "aws_instance":
+            variables["ami_id"] = ("string", False, "AMI ID for EC2 instance provisioning")
+            body_lines.extend(
+                [
+                    f'resource "aws_instance" "{ident}" {{',
+                    "  ami           = var.ami_id",
+                    f'  instance_type = {_hcl_str(p.get("version") if p.get("version") and "." in str(p.get("version")) else "t3.medium")}',
+                    "  tags = {",
+                    f"    Name = {_hcl_str(node.name)}",
+                    "  }",
+                    "}",
+                    "",
+                ]
+            )
+        elif rtype == "aws_eks_cluster":
+            variables["eks_role_arn"] = ("string", False, "IAM Role ARN for EKS cluster")
+            variables["eks_subnet_ids"] = ("list(string)", False, "Subnet IDs for EKS cluster")
+            body_lines.extend(
+                [
+                    f'resource "aws_eks_cluster" "{ident}" {{',
+                    f"  name     = {_hcl_str(_k8s_name(node.name))}",
+                    "  role_arn = var.eks_role_arn",
+                    "  vpc_config {",
+                    "    subnet_ids = var.eks_subnet_ids",
+                    "  }",
+                    "}",
+                    "",
+                ]
+            )
+        elif rtype == "proxmox_virtual_environment_vm":
+            variables["proxmox_node_name"] = ("string", False, "Target Proxmox VE node name")
+            body_lines.append(f'resource "proxmox_virtual_environment_vm" "{ident}" {{')
+            body_lines.append(f"  name      = {_hcl_str(node.name)}")
+            body_lines.append("  node_name = var.proxmox_node_name")
+            if isinstance(p.get("cpu_cores"), (int, float)) and p["cpu_cores"] > 0:
+                body_lines.extend(["  cpu {", f"    cores = {int(round(float(p['cpu_cores'])))}", "  }"])
+            if isinstance(p.get("memory_gb"), (int, float)) and p["memory_gb"] > 0:
+                body_lines.extend(["  memory {", f"    dedicated = {int(round(float(p['memory_gb']) * 1024))}", "  }"])
+            body_lines.extend(["}", ""])
+        elif rtype == "proxmox_virtual_environment_container":
+            variables["proxmox_node_name"] = ("string", False, "Target Proxmox VE node name")
+            body_lines.append(f'resource "proxmox_virtual_environment_container" "{ident}" {{')
+            body_lines.append("  node_name = var.proxmox_node_name")
+            if isinstance(p.get("cpu_cores"), (int, float)) and p["cpu_cores"] > 0:
+                body_lines.extend(["  cpu {", f"    cores = {int(round(float(p['cpu_cores'])))}", "  }"])
+            if isinstance(p.get("memory_gb"), (int, float)) and p["memory_gb"] > 0:
+                body_lines.extend(["  memory {", f"    dedicated = {int(round(float(p['memory_gb']) * 1024))}", "  }"])
+            body_lines.extend(["}", ""])
+
+    # Record unmanaged/skipped components safely in HCL `locals` (always passed through _hcl_str!)
+    unmanaged_ids = list(eval_summary.skipped_ids)
+    locals_lines: list[str] = []
+    if unmanaged_ids and (ordered_included or len(eval_summary.scope.selected_ids) > 0):
+        locals_lines.append("locals {")
+        locals_lines.append("  infratwin_unmanaged_components = {")
+        for ucid in sorted(unmanaged_ids, key=lambda x: (nodes_map[x].name.lower(), x)):
+            unode = nodes_map[ucid]
+            uass = eval_summary.assessments[ucid]
+            locals_lines.append(f"    {_hcl_str(ucid)} = {{")
+            locals_lines.append(f"      name   = {_hcl_str(unode.name)}")
+            locals_lines.append(f"      type   = {_hcl_str(unode.type_key)}")
+            locals_lines.append(f"      status = {_hcl_str(uass.status.value)}")
+            locals_lines.append("    }")
+        locals_lines.append("  }")
+        locals_lines.append("}")
+        locals_lines.append("")
+
+    if not body_lines and not locals_lines:
+        return [], extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
+
+    header_lines: list[str] = ["# Generated by InfraTwin Studio - Terraform HCL"]
+    if used_providers:
+        header_lines.append("terraform {")
+        header_lines.append("  required_providers {")
+        for prov in sorted(used_providers):
+            src, ver = TERRAFORM_PROVIDER_VERSIONS[prov]
+            header_lines.append(f'    {prov} = {{ source = "{src}", version = "{ver}" }}')
+        header_lines.append("  }")
+        header_lines.append("}")
+        header_lines.append("")
+
+    var_lines: list[str] = []
+    for vname in sorted(variables.keys()):
+        vtype, sensitive, desc = variables[vname]
+        var_lines.append(f'variable "{vname}" {{')
+        var_lines.append(f"  type        = {vtype}")
+        var_lines.append(f"  description = {_hcl_str(desc)}")
+        if sensitive:
+            var_lines.append("  sensitive   = true")
+        var_lines.append("}")
+        var_lines.append("")
+
+    rendered = redact_text_secrets("\n".join([*header_lines, *var_lines, *body_lines, *locals_lines]))
+    val = validate_terraform_artifact(rendered)
+    extra_errors.extend(val["errors"])
+    extra_warnings.extend(val["warnings"])
+
+    artifacts = [
+        {
+            "path": fname,
+            "filename": fname,
+            "format": "terraform",
+            "language": "hcl",
+            "boundary_id": "terraform",
+            "boundary_label": "Terraform HCL Module",
+            "scope_label": eval_summary.scope.scope_label,
+            "component_ids": sorted(artifact_by_comp.keys()),
+            "service_count": len(artifact_by_comp),
+            "content": rendered,
+            "validation": val,
+        }
+    ]
+    return artifacts, extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
 
 
-def _export_component_config(model: Model, types: dict, target_id: str | None) -> tuple[str, str]:
-    """Generates native component configuration (definitions.json, init.sql, nginx.conf, etc.)."""
+def _generate_component_config_artifacts(
+    model: Model,
+    types: dict[tuple[str, int], ComponentType],
+    eval_summary: EvaluationSummary,
+    *,
+    component_id: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
     nodes_map = {n.id: n for n in model.components}
-    node = nodes_map.get(target_id) if target_id else (model.components[0] if model.components else None)
-    if not node:
-        return "# Brak wybranego komponentu\n", "config.txt"
+    outgoing_by_src: dict[str, list[Any]] = defaultdict(list)
+    for rel in model.relationships:
+        outgoing_by_src[rel.source].append(rel)
+    extra_warnings: list[dict[str, Any]] = []
+    extra_errors: list[dict[str, Any]] = []
+    extra_assumptions: list[dict[str, Any]] = []
+    artifact_by_comp: dict[str, str] = {}
 
-    p = node.properties
+    target_id = component_id if (component_id and component_id in eval_summary.included_ids) else (eval_summary.included_ids[0] if eval_summary.included_ids else None)
+    if not target_id or target_id not in nodes_map:
+        return [], extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
+
+    node = nodes_map[target_id]
+    p = node.properties or {}
     bp = p.get("logical_blueprint") if isinstance(p.get("logical_blueprint"), dict) else {}
     rstack = p.get("runtime_stack") if isinstance(p.get("runtime_stack"), list) else []
     bp_nodes = bp.get("nodes") if isinstance(bp.get("nodes"), list) else []
@@ -1861,67 +2955,73 @@ def _export_component_config(model: Model, types: dict, target_id: str | None) -
     if node.type_key in ("rabbitmq", "queue_basic"):
         definitions = export_rabbitmq_topology(model, node)
         if definitions is not None:
-            return json.dumps(definitions, indent=2, ensure_ascii=False), f"{_slug(node.name)}-definitions.json"
-        node_by_id = {str(x.get("id")): x for x in bp_nodes if isinstance(x, dict)}
-        exchanges = [
-            {
-                "name": str(x.get("label")),
-                "vhost": str(x.get("group") or "/"),
-                "type": str((x.get("config") or {}).get("exchange_type") or "topic"),
-                "durable": bool((x.get("config") or {}).get("durable", True)),
-                "auto_delete": bool((x.get("config") or {}).get("auto_delete", False)),
-            }
-            for x in bp_nodes
-            if isinstance(x, dict) and x.get("kind") in ("exchange", "dlx")
-        ]
-        queues = []
-        for x in bp_nodes:
-            if not isinstance(x, dict) or x.get("kind") != "queue":
-                continue
-            cfg = x.get("config") if isinstance(x.get("config"), dict) else {}
-            dlx_wire = next((w for w in bp_wires if isinstance(w, dict) and w.get("source") == x.get("id") and w.get("pinType") == "dlx"), None)
-            args: dict[str, Any] = {"x-queue-type": str(cfg.get("queue_type") or "quorum")}
-            if cfg.get("max_length"):
-                args["x-max-length"] = int(cfg["max_length"])
-            if cfg.get("ttl_ms"):
-                args["x-message-ttl"] = int(cfg["ttl_ms"])
-            if dlx_wire and str(dlx_wire.get("target")) in node_by_id:
-                args["x-dead-letter-exchange"] = str(node_by_id[str(dlx_wire["target"])].get("label"))
-            queues.append(
+            content = json.dumps(definitions, indent=2, ensure_ascii=False)
+            fname = f"{_slug(node.name)}-definitions.json"
+            lang = "json"
+        else:
+            node_by_id = {str(x.get("id")): x for x in bp_nodes if isinstance(x, dict)}
+            exchanges = [
                 {
                     "name": str(x.get("label")),
                     "vhost": str(x.get("group") or "/"),
-                    "durable": bool(cfg.get("durable", True)),
-                    "arguments": args,
+                    "type": str((x.get("config") or {}).get("exchange_type") or "topic"),
+                    "durable": bool((x.get("config") or {}).get("durable", True)),
+                    "auto_delete": bool((x.get("config") or {}).get("auto_delete", False)),
                 }
-            )
-        bindings = []
-        for w in bp_wires:
-            if not isinstance(w, dict) or w.get("pinType") == "dlx":
-                continue
-            src = node_by_id.get(str(w.get("source")))
-            dst = node_by_id.get(str(w.get("target")))
-            if src and dst and src.get("kind") in ("exchange", "dlx") and dst.get("kind") in ("queue", "exchange", "dlx"):
-                bindings.append(
+                for x in bp_nodes
+                if isinstance(x, dict) and x.get("kind") in ("exchange", "dlx")
+            ]
+            queues = []
+            for x in bp_nodes:
+                if not isinstance(x, dict) or x.get("kind") != "queue":
+                    continue
+                cfg = x.get("config") if isinstance(x.get("config"), dict) else {}
+                dlx_wire = next(
+                    (w for w in bp_wires if isinstance(w, dict) and w.get("source") == x.get("id") and w.get("pinType") == "dlx"),
+                    None,
+                )
+                args: dict[str, Any] = {"x-queue-type": str(cfg.get("queue_type") or "quorum")}
+                if cfg.get("max_length"):
+                    args["x-max-length"] = int(cfg["max_length"])
+                if cfg.get("ttl_ms"):
+                    args["x-message-ttl"] = int(cfg["ttl_ms"])
+                if dlx_wire and str(dlx_wire.get("target")) in node_by_id:
+                    args["x-dead-letter-exchange"] = str(node_by_id[str(dlx_wire["target"])].get("label"))
+                queues.append(
                     {
-                        "source": str(src.get("label")),
-                        "vhost": str(src.get("group") or "/"),
-                        "destination": str(dst.get("label")),
-                        "destination_type": "queue" if dst.get("kind") == "queue" else "exchange",
-                        "routing_key": str(w.get("label") or "#"),
+                        "name": str(x.get("label")),
+                        "vhost": str(x.get("group") or "/"),
+                        "durable": bool(cfg.get("durable", True)),
+                        "arguments": args,
                     }
                 )
-        defs = {
-            "rabbit_version": str(p.get("version") or "3.13"),
-            "vhosts": [{"name": str(g)} for g in bp_groups],
-            "exchanges": exchanges,
-            "queues": queues,
-            "bindings": bindings,
-        }
-        return json.dumps(defs, indent=2, ensure_ascii=False), f"{_slug(node.name)}-definitions.json"
-
-    ctype = types[(node.type_key, node.type_version)]
-    if ctype.category == "Database":
+            bindings = []
+            for w in bp_wires:
+                if not isinstance(w, dict) or w.get("pinType") == "dlx":
+                    continue
+                src = node_by_id.get(str(w.get("source")))
+                dst = node_by_id.get(str(w.get("target")))
+                if src and dst and src.get("kind") in ("exchange", "dlx") and dst.get("kind") in ("queue", "exchange", "dlx"):
+                    bindings.append(
+                        {
+                            "source": str(src.get("label")),
+                            "vhost": str(src.get("group") or "/"),
+                            "destination": str(dst.get("label")),
+                            "destination_type": "queue" if dst.get("kind") == "queue" else "exchange",
+                            "routing_key": str(w.get("label") or "#"),
+                        }
+                    )
+            defs = {
+                "rabbit_version": str(p.get("version") or "3.13"),
+                "vhosts": [{"name": str(g)} for g in bp_groups],
+                "exchanges": exchanges,
+                "queues": queues,
+                "bindings": bindings,
+            }
+            content = json.dumps(defs, indent=2, ensure_ascii=False)
+            fname = f"{_slug(node.name)}-definitions.json"
+            lang = "json"
+    elif types[(node.type_key, node.type_version)].category == "Database" or node.type_key == "database_basic":
         lines = [f"-- InfraTwin Studio SQL Bootstrap for {node.name} ({node.type_key} {p.get('version') or ''})"]
         for g in bp_groups:
             lines.append(f"CREATE DATABASE {re.sub(r'[^a-zA-Z0-9_]', '_', str(g))};")
@@ -1937,59 +3037,391 @@ def _export_component_config(model: Model, types: dict, target_id: str | None) -
         for s in rstack:
             if isinstance(s, dict) and s.get("role") == "extension" and s.get("enabled"):
                 lines.append(f"CREATE EXTENSION IF NOT EXISTS {re.sub(r'[^a-zA-Z0-9_]', '_', str(s.get('key')))};")
-        return "\n".join(lines) + "\n", f"{_slug(node.name)}-init.sql"
-
-    if ctype.category in ("Network", "Security"):
-        lines = [f"# InfraTwin Studio Network/Proxy Config - {node.name} ({node.type_key})"]
+        content = "\n".join(lines) + "\n"
+        fname = f"{_slug(node.name)}-init.sql"
+        lang = "sql"
+    else:
+        # HTTP Reverse Proxy (.conf) — strictly only for supported proxy components!
+        lines = [f"# InfraTwin Studio Reverse Proxy Config - {node.name} ({node.type_key})"]
         lines.append("server {")
         lines.append(f"    listen {'443 ssl http2' if p.get('tls_enabled', True) else '80'};")
         lines.append(f"    server_name {_slug(node.name).lower()}.local;")
         for x in bp_nodes:
             if isinstance(x, dict) and x.get("kind") in ("route", "fw_rule"):
-                lines.append(f"    location {x.get('label')} {{")
+                safe_loc = re.sub(r"[\s{};\x00-\x1f\x7f]+", "", str(x.get("label") or "/")) or "/"
+                lines.append(f"    location {safe_loc} {{")
                 lines.append("        proxy_pass http://upstream_backend;")
                 lines.append("    }")
         lines.append("}")
-        return "\n".join(lines) + "\n", f"{_slug(node.name)}.conf"
+        content = "\n".join(lines) + "\n"
+        fname = f"{_slug(node.name)}.conf"
+        lang = "conf"
 
-    return yaml.safe_dump(
+    content = redact_text_secrets(content)
+    val = validate_native_config_artifact(content, fname)
+    extra_errors.extend(val["errors"])
+    artifact_by_comp[target_id] = fname
+
+    artifacts = [
         {
-            "component": node.name,
-            "type": node.type_key,
-            "version": p.get("version"),
-            "runtime_stack": rstack,
-            "logical_blueprint": bp,
-        },
-        sort_keys=False,
-        allow_unicode=True,
-    ), f"{_slug(node.name)}-config.yaml"
+            "path": fname,
+            "filename": fname,
+            "format": "component_config",
+            "language": lang,
+            "boundary_id": f"component:{target_id}",
+            "boundary_label": node.name,
+            "scope_label": eval_summary.scope.scope_label,
+            "component_ids": [target_id],
+            "service_count": 1,
+            "content": content,
+            "validation": val,
+        }
+    ]
+    return artifacts, extra_warnings, extra_errors, extra_assumptions, artifact_by_comp
 
 
-def export_iac(db: Session, req: IacExportRequest) -> dict:
+def _build_generation_report(
+    eval_summary: EvaluationSummary,
+    *,
+    mode: str,
+    status: str,
+    artifacts: list[dict[str, Any]],
+    artifact_by_comp: dict[str, str],
+    extra_warnings: list[dict[str, Any]],
+    extra_errors: list[dict[str, Any]],
+    extra_assumptions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    included_items: list[dict[str, Any]] = []
+    skipped_items: list[dict[str, Any]] = []
+    req_cfg_items: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = [
+        {"code": "SCOPE_WARNING", "severity": "warning", "component_id": None, "message": w}
+        for w in eval_summary.scope.warnings
+    ]
+    errors: list[dict[str, Any]] = list(extra_errors)
+    assumptions: list[dict[str, Any]] = list(extra_assumptions)
+
+    for cid in eval_summary.scope.selected_ids:
+        cls = eval_summary.classifications[cid]
+        assess = eval_summary.assessments[cid]
+        for w in assess.warnings:
+            warnings.append({"code": "COMPATIBILITY_WARNING", "severity": "warning", "component_id": cid, "message": w})
+        for a in assess.assumptions:
+            assumptions.append({"code": "COMPATIBILITY_ASSUMPTION", "component_id": cid, "message": a})
+
+        if assess.included_in_compatible_only and status != "blocked":
+            included_items.append(
+                {
+                    "id": cls.component_id,
+                    "component_uid": cls.component_uid,
+                    "name": cls.name,
+                    "type_key": cls.type_key,
+                    "component_class": cls.component_class.value,
+                    "deployment_mode": cls.deployment_mode.value,
+                    "runtime_environment": cls.runtime_environment,
+                    "compatibility_status": assess.status.value,
+                    "boundary_id": cls.deployment_boundary_id,
+                    "artifact_path": artifact_by_comp.get(cid),
+                    "image": assess.resolved_image.reference if assess.resolved_image else None,
+                    "image_source": (
+                        assess.resolved_image.source_trust.value
+                        if assess.resolved_image and assess.resolved_image.source_trust
+                        else None
+                    ),
+                    "resource_kind": assess.kubernetes_kind or assess.terraform_resource_type,
+                }
+            )
+        else:
+            entry = {
+                "id": cls.component_id,
+                "component_uid": cls.component_uid,
+                "name": cls.name,
+                "type_key": cls.type_key,
+                "component_class": cls.component_class.value,
+                "deployment_mode": cls.deployment_mode.value,
+                "compatibility_status": assess.status.value,
+                "reasons": list(assess.reasons),
+                "recommended_formats": list(assess.recommended_formats),
+            }
+            if assess.status == CompatibilityStatus.INSUFFICIENT_CONFIGURATION:
+                req_cfg_items.append(
+                    {
+                        **entry,
+                        "missing_requirements": list(assess.missing_requirements),
+                    }
+                )
+            if not assess.included_in_compatible_only:
+                skipped_items.append(entry)
+
+    warnings.extend(extra_warnings)
+
+    all_syntax_ok = bool(artifacts) and all(a["validation"]["syntax_valid"] for a in artifacts)
+    all_semantic_ok = bool(artifacts) and all(a["validation"]["semantic_valid"] for a in artifacts) and len(errors) == 0
+    if status == "blocked":
+        all_syntax_ok = False
+        all_semantic_ok = False
+
+    val_checks: list[dict[str, Any]] = []
+    for a in artifacts:
+        for ch in a["validation"].get("checks", []):
+            val_checks.append({"artifact": a["path"], **ch})
+
+    readiness_note = (
+        "Generowanie zostało zatrzymane w trybie Strict z powodu niekompatybilnych lub nieskonfigurowanych komponentów w wybranym zakresie."
+        if status == "blocked"
+        else (
+            "Brak kompatybilnych komponentów do wygenerowania w wybranym formacie."
+            if status == "no_compatible_components"
+            else (
+                "Artefakty przeszły lokalną walidację składniową i semantyczną. "
+                "Poprawność składni NIE oznacza gotowości produkcyjnej — wymagane są sekrety runtime, weryfikacja obrazów w rejestrze i przegląd zabezpieczeń."
+                if all_semantic_ok
+                else "Wygenerowane artefakty zawierają błędy walidacji wymagające usunięcia przed użyciem."
+            )
+        )
+    )
+
+    return redact_secrets(
+        {
+            "format": eval_summary.format,
+            "mode": mode,
+            "status": status,
+            "generator_version": GENERATOR_VERSION,
+            "scope": {
+                "scope_type": eval_summary.scope.scope_type,
+                "scope_id": eval_summary.scope.scope_id,
+                "scope_label": eval_summary.scope.scope_label,
+                "resolved_component_count": len(eval_summary.scope.selected_ids),
+                "deployment_boundaries": [
+                    {"id": bid, "component_ids": cids} for bid, cids in eval_summary.boundaries.items()
+                ],
+            },
+            "included_components": included_items,
+            "skipped_components": skipped_items,
+            "requires_configuration": req_cfg_items,
+            "external_dependencies": [
+                {
+                    "edge_id": d.edge_id,
+                    "source_id": d.source_id,
+                    "source_name": d.source_name,
+                    "target_id": d.target_id,
+                    "target_name": d.target_name,
+                    "target_type_key": d.target_type_key,
+                    "target_class": d.target_class,
+                    "relationship_type": d.relationship_type,
+                    "dependency_category": d.dependency_category,
+                    "boundary_crossing": d.boundary_crossing,
+                    "reason": d.reason,
+                }
+                for d in eval_summary.external_dependencies
+            ],
+            "warnings": warnings,
+            "errors": errors,
+            "artifacts": [
+                {
+                    "path": a["path"],
+                    "filename": a["filename"],
+                    "format": a["format"],
+                    "language": a["language"],
+                    "boundary_id": a["boundary_id"],
+                    "boundary_label": a["boundary_label"],
+                    "component_ids": a["component_ids"],
+                    "service_count": a["service_count"],
+                    "syntax_valid": a["validation"]["syntax_valid"],
+                    "semantic_valid": a["validation"]["semantic_valid"],
+                }
+                for a in artifacts
+            ],
+            "validation": {
+                "syntax_valid": all_syntax_ok,
+                "semantic_valid": all_semantic_ok,
+                "production_ready": False,
+                "readiness_note": readiness_note,
+                "checks": val_checks,
+            },
+            "assumptions": assumptions,
+            "compatibility_matrix": eval_summary.matrix,
+        }
+    )
+
+
+def evaluate_iac(db: Session, req: IacEvaluateRequest) -> dict[str, Any]:
+    """Deterministically evaluate model compatibility without modifying the model."""
     types = validate_model(db, req.model)
-    target_id = req.component_id
+    summary = evaluate_model_compatibility(
+        req.model,
+        types,
+        fmt=req.format,
+        scope_type=req.scope_type,
+        scope_id=req.scope_id,
+        component_id=req.component_id,
+        component_ids=req.component_ids,
+        project_id=req.project_id,
+        db=db,
+    )
+    return redact_secrets(serialize_evaluation(summary))
 
+
+def export_iac(db: Session, req: IacExportRequest) -> dict[str, Any]:
+    """Generate validated IaC artifact(s) + structured generation report without mutating the source model."""
+    types = validate_model(db, req.model)
+    eval_summary = evaluate_model_compatibility(
+        req.model,
+        types,
+        fmt=req.format,
+        scope_type=req.scope_type,
+        scope_id=req.scope_id,
+        component_id=req.component_id,
+        component_ids=req.component_ids,
+        project_id=req.project_id,
+        db=db,
+    )
+
+    default_fname = {
+        "docker_compose": f"{_slug(req.component_id)}-compose.yml" if req.component_id else "docker-compose.yml",
+        "kubernetes": f"{_slug(req.component_id)}-k8s.yaml" if req.component_id else "kubernetes-manifests.yaml",
+        "terraform": f"{_slug(req.component_id)}.tf" if req.component_id else "main.tf",
+        "component_config": f"{_slug(req.component_id)}-config.txt" if req.component_id else "config.txt",
+    }.get(req.format)
+    if default_fname is None:
+        raise InvalidModel(f"Nieobsługiwany format eksportu IaC: {req.format}")
+    default_lang = {"docker_compose": "yaml", "kubernetes": "yaml", "terraform": "hcl", "component_config": "yaml"}[req.format]
+
+    # Strict mode enforcement: halt generation if any non-explicitly-external component in scope is unsupported/unconfigured or cyclic
+    strict_errors: list[dict[str, Any]] = []
+    if req.mode == "strict":
+        for cid in eval_summary.scope.selected_ids:
+            assess = eval_summary.assessments[cid]
+            cls = eval_summary.classifications[cid]
+            if assess.included_in_compatible_only:
+                continue
+            if cls.deployment_mode == DeploymentMode.EXTERNAL_SERVICE and cls.deployment_mode_explicit:
+                continue
+            if assess.terraform_mode == "external":
+                continue
+            reason_txt = " ".join(assess.reasons) or f"Komponent ma status {assess.status.value}."
+            strict_errors.append(
+                {
+                    "code": f"STRICT_{assess.status.value}",
+                    "severity": "error",
+                    "component_id": cid,
+                    "message": f"[Strict] Komponent '{cls.name}' ({cls.type_key}) blokuje generowanie {req.format}: {reason_txt}",
+                }
+            )
+        for cyc in eval_summary.startup_cycles:
+            strict_errors.append(
+                {
+                    "code": "CYCLIC_STARTUP_DEPENDENCY",
+                    "severity": "error",
+                    "component_id": cyc[0],
+                    "message": f"[Strict] Wykryto cykliczną zależność uruchomieniową: {' -> '.join(cyc)}.",
+                }
+            )
+        if not eval_summary.included_ids and not strict_errors:
+            strict_errors.append(
+                {
+                    "code": "STRICT_EMPTY_SCOPE",
+                    "severity": "error",
+                    "component_id": None,
+                    "message": f"[Strict] Brak kompatybilnych komponentów w wybranym zakresie dla formatu '{req.format}'.",
+                }
+            )
+
+        if strict_errors:
+            report = _build_generation_report(
+                eval_summary,
+                mode=req.mode,
+                status="blocked",
+                artifacts=[],
+                artifact_by_comp={},
+                extra_warnings=[],
+                extra_errors=strict_errors,
+                extra_assumptions=[],
+            )
+            return {
+                "format": req.format,
+                "mode": req.mode,
+                "status": "blocked",
+                "filename": default_fname,
+                "language": default_lang,
+                "code": "",
+                "artifacts": [],
+                "report": report,
+            }
+
+    # Format-specific artifact generation
     if req.format == "docker_compose":
-        code = _export_docker_compose(req.model, types, target_id)
-        fname = f"{_slug(target_id)}-compose.yml" if target_id else "docker-compose.yml"
-        lang = "yaml"
+        artifacts, extra_w, extra_e, extra_a, art_by_comp = _generate_docker_compose_artifacts(
+            req.model, eval_summary, component_id=req.component_id
+        )
     elif req.format == "kubernetes":
-        code = _export_kubernetes(req.model, types, target_id)
-        fname = f"{_slug(target_id)}-k8s.yaml" if target_id else "kubernetes-manifests.yaml"
-        lang = "yaml"
+        artifacts, extra_w, extra_e, extra_a, art_by_comp = _generate_kubernetes_artifacts(
+            req.model, types, eval_summary, component_id=req.component_id
+        )
     elif req.format == "terraform":
-        code = _export_terraform(req.model, types, target_id)
-        fname = f"{_slug(target_id)}.tf" if target_id else "main.tf"
-        lang = "hcl"
+        artifacts, extra_w, extra_e, extra_a, art_by_comp = _generate_terraform_artifacts(
+            req.model, eval_summary, component_id=req.component_id
+        )
     elif req.format == "component_config":
-        code, fname = _export_component_config(req.model, types, target_id)
-        lang = "json" if fname.endswith(".json") else "sql" if fname.endswith(".sql") else "yaml"
+        artifacts, extra_w, extra_e, extra_a, art_by_comp = _generate_component_config_artifacts(
+            req.model, types, eval_summary, component_id=req.component_id
+        )
     else:
         raise InvalidModel(f"Nieobsługiwany format eksportu IaC: {req.format}")
 
+    # Strict mode also blocks on post-generation semantic validation errors (e.g. host port conflicts)
+    if req.mode == "strict" and extra_e:
+        report = _build_generation_report(
+            eval_summary,
+            mode=req.mode,
+            status="blocked",
+            artifacts=[],
+            artifact_by_comp={},
+            extra_warnings=extra_w,
+            extra_errors=extra_e,
+            extra_assumptions=extra_a,
+        )
+        return {
+            "format": req.format,
+            "mode": req.mode,
+            "status": "blocked",
+            "filename": default_fname,
+            "language": default_lang,
+            "code": "",
+            "artifacts": [],
+            "report": report,
+        }
+
+    if not artifacts:
+        status = "no_compatible_components"
+        code = ""
+        fname = default_fname
+        lang = default_lang
+    else:
+        has_skipped = len(eval_summary.skipped_ids) > 0
+        status = "partial" if has_skipped else "generated"
+        primary = artifacts[0]
+        code = primary["content"]
+        fname = primary["filename"]
+        lang = primary["language"]
+
+    report = _build_generation_report(
+        eval_summary,
+        mode=req.mode,
+        status=status,
+        artifacts=artifacts,
+        artifact_by_comp=art_by_comp,
+        extra_warnings=extra_w,
+        extra_errors=extra_e,
+        extra_assumptions=extra_a,
+    )
     return {
         "format": req.format,
+        "mode": req.mode,
+        "status": status,
         "filename": fname,
         "language": lang,
         "code": code,
+        "artifacts": artifacts,
+        "report": report,
     }

@@ -4,6 +4,7 @@ import copy
 from functools import lru_cache
 import json
 from math import isfinite
+import re
 import threading
 from typing import Any
 from jsonschema import Draft202012Validator, SchemaError
@@ -143,6 +144,193 @@ def _validate_component_internals(properties: dict, where: str) -> None:
         if hv is not None and (not isinstance(hv, str) or len(hv) > 80):
             raise InvalidModel(f"{where}: {handle_key} must be a string (max 80 chars)")
 
+    dep_spec = properties.get("deployment_spec")
+    if dep_spec is not None:
+        _validate_deployment_spec(dep_spec, where)
+
+
+_ALLOWED_DEPLOYMENT_MODES: frozenset[str] = frozenset(
+    {
+        "container",
+        "kubernetes_workload",
+        "os_service",
+        "vm_workload",
+        "virtual_machine",
+        "bare_metal",
+        "hypervisor",
+        "hypervisor_cluster",
+        "appliance",
+        "virtual_appliance",
+        "managed_cloud",
+        "external_service",
+        "network_segment",
+        "storage_volume",
+        "logical_only",
+    }
+)
+_ALLOWED_NETWORK_KINDS: frozenset[str] = frozenset(
+    {
+        "internal",
+        "vlan",
+        "physical",
+        "hypervisor",
+        "cloud_vpc",
+        "dmz",
+        "docker_bridge",
+        "docker_external",
+        "docker_overlay",
+    }
+)
+_ALLOWED_DEPLOYMENT_SPEC_KEYS: frozenset[str] = frozenset(
+    {
+        "deployment_mode",
+        "runtime_environment",
+        "compose_project",
+        "container_image",
+        "image_source",
+        "build_context",
+        "ports",
+        "environment",
+        "env_file",
+        "secrets",
+        "configs",
+        "volumes",
+        "healthcheck",
+        "restart_policy",
+        "user",
+        "read_only",
+        "resource_limits",
+        "resource_reservations",
+        "network_kind",
+        "external_network",
+        "network_name",
+        "volume_name",
+        "terraform_provider",
+        "terraform_resource_type",
+        "terraform_mode",
+        "terraform_module_source",
+        "terraform_vars",
+        "kubernetes_kind",
+        "kubernetes_namespace",
+        "pvc_size",
+        "external_host",
+        "external_endpoint",
+        "application_name",
+        "environment_name",
+        "group_name",
+        "command",
+        "entrypoint",
+    }
+)
+
+
+_TF_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
+_TF_PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9_/-]{0,127}$")
+_CTRL_OR_NEWLINE_RE = re.compile(r"[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _validate_deployment_spec(dep_spec: Any, where: str) -> None:
+    """Validate optional structured `deployment_spec` IaC deployment metadata."""
+    if not isinstance(dep_spec, dict) or len(dep_spec) > 40:
+        raise InvalidModel(f"{where}: deployment_spec must be an object with at most 40 keys")
+    unknown = set(dep_spec.keys()) - _ALLOWED_DEPLOYMENT_SPEC_KEYS
+    if unknown:
+        raise InvalidModel(f"{where}: unsupported deployment_spec keys: {', '.join(sorted(unknown))}")
+
+    mode = dep_spec.get("deployment_mode")
+    if mode is not None and (not isinstance(mode, str) or mode not in _ALLOWED_DEPLOYMENT_MODES):
+        raise InvalidModel(f"{where}: invalid deployment_spec.deployment_mode '{mode}'")
+
+    net_kind = dep_spec.get("network_kind")
+    if net_kind is not None and (not isinstance(net_kind, str) or net_kind not in _ALLOWED_NETWORK_KINDS):
+        raise InvalidModel(f"{where}: invalid deployment_spec.network_kind '{net_kind}'")
+
+    img_src = dep_spec.get("image_source")
+    if img_src is not None and img_src not in ("official", "verified_third_party", "custom"):
+        raise InvalidModel(f"{where}: invalid deployment_spec.image_source '{img_src}'")
+
+    restart = dep_spec.get("restart_policy")
+    if restart is not None and restart not in ("no", "always", "on-failure", "unless-stopped"):
+        raise InvalidModel(f"{where}: invalid deployment_spec.restart_policy '{restart}'")
+
+    tf_mode = dep_spec.get("terraform_mode")
+    if tf_mode is not None and tf_mode not in ("resource", "data", "module", "external"):
+        raise InvalidModel(f"{where}: invalid deployment_spec.terraform_mode '{tf_mode}'")
+
+    k8s_kind = dep_spec.get("kubernetes_kind")
+    if k8s_kind is not None and k8s_kind not in (
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Job",
+        "CronJob",
+        "ExternalName",
+    ):
+        raise InvalidModel(f"{where}: invalid deployment_spec.kubernetes_kind '{k8s_kind}'")
+
+    for str_key in (
+        "runtime_environment",
+        "compose_project",
+        "container_image",
+        "build_context",
+        "user",
+        "network_name",
+        "volume_name",
+        "terraform_provider",
+        "terraform_resource_type",
+        "terraform_module_source",
+        "kubernetes_namespace",
+        "pvc_size",
+        "external_host",
+        "external_endpoint",
+        "application_name",
+        "environment_name",
+        "group_name",
+    ):
+        val = dep_spec.get(str_key)
+        if val is not None:
+            if not isinstance(val, str) or len(val) > 300:
+                raise InvalidModel(f"{where}: deployment_spec.{str_key} must be a string (max 300 chars)")
+            if _CTRL_OR_NEWLINE_RE.search(val):
+                raise InvalidModel(
+                    f"{where}: deployment_spec.{str_key} must not contain newlines or control characters"
+                )
+
+    tf_res_type = dep_spec.get("terraform_resource_type")
+    if tf_res_type is not None and not _TF_IDENT_RE.fullmatch(tf_res_type):
+        raise InvalidModel(
+            f"{where}: deployment_spec.terraform_resource_type must be a valid Terraform identifier (^[a-z][a-z0-9_]*$)"
+        )
+
+    tf_provider = dep_spec.get("terraform_provider")
+    if tf_provider is not None and not _TF_PROVIDER_RE.fullmatch(tf_provider):
+        raise InvalidModel(
+            f"{where}: deployment_spec.terraform_provider must be a valid provider name or source"
+        )
+
+    for bool_key in ("read_only", "external_network"):
+        val = dep_spec.get(bool_key)
+        if val is not None and not isinstance(val, bool):
+            raise InvalidModel(f"{where}: deployment_spec.{bool_key} must be a boolean")
+
+    for list_key in ("ports", "volumes", "env_file", "secrets", "configs"):
+        val = dep_spec.get(list_key)
+        if val is not None and (not isinstance(val, list) or len(val) > 64):
+            raise InvalidModel(f"{where}: deployment_spec.{list_key} must be a list (max 64 items)")
+
+    for dict_key in ("environment", "healthcheck", "resource_limits", "resource_reservations", "terraform_vars"):
+        val = dep_spec.get(dict_key)
+        if val is not None and (not isinstance(val, dict) or len(val) > 100):
+            raise InvalidModel(f"{where}: deployment_spec.{dict_key} must be an object (max 100 keys)")
+
+    for cmd_key in ("command", "entrypoint"):
+        val = dep_spec.get(cmd_key)
+        if val is not None and not (
+            (isinstance(val, str) and len(val) <= 500)
+            or (isinstance(val, list) and len(val) <= 64 and all(isinstance(x, str) for x in val))
+        ):
+            raise InvalidModel(f"{where}: deployment_spec.{cmd_key} must be a string or list of strings")
+
 
 _INTERNAL_PROPERTY_KEYS: frozenset[str] = frozenset(
     {
@@ -156,6 +344,7 @@ _INTERNAL_PROPERTY_KEYS: frozenset[str] = frozenset(
         "custom_ports",
         "source_handle",
         "target_handle",
+        "deployment_spec",
     }
 )
 

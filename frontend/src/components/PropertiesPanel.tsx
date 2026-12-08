@@ -797,7 +797,11 @@ export function PropertiesPanel({
                     <ChevronRight size={13} className="bp-launch-arrow" />
                   </button>
                   {(() => {
-                    const iacProf = getComponentIacProfile(selectedNode.type_key, selectedType?.category);
+                    const iacProf = getComponentIacProfile(
+                      selectedNode.type_key,
+                      selectedType?.category,
+                      selectedType?.iac_profile
+                    );
                     if (!iacProf.tabVisible) return null;
                     return (
                       <button
@@ -810,7 +814,11 @@ export function PropertiesPanel({
                         </span>
                         <div className="bp-launch-text">
                           <strong>Kod IaC i konfiguracja</strong>
-                          <small>{iacProf.importFormats.map((f) => f.label).join(', ')}</small>
+                          <small>
+                            {iacProf.importFormats.length > 0
+                              ? iacProf.importFormats.map((f) => f.label).join(', ')
+                              : iacProf.exportFormats.map((f) => f.label).join(', ')}
+                          </small>
                         </div>
                         <ChevronRight size={13} className="bp-launch-arrow" />
                       </button>

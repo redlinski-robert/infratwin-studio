@@ -39,6 +39,10 @@ jobs:
         working-directory: backend
         run: ruff check app tests tests_integration tests_reference
 
+      - name: Run IaC semantic regression and Compose CLI validation
+        working-directory: backend
+        run: python -m pytest tests/test_iac_architecture.py -v
+
       - name: Run Pytest and Hypothesis suite
         working-directory: backend
         run: python -m pytest -q --junitxml=backend-junit.xml

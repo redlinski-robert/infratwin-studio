@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from app.core.auth import Actor, get_current_actor, require_project_permission
+from app.domain.iac_catalog import get_type_iac_profile
 from app.domain.repository import RevisionConflictError, write_model
 from app.domain.schemas import Model
 from app.domain.validation import InvalidModel
@@ -94,6 +95,7 @@ def type_view(ctype: ComponentType, manual_override: str | None = None) -> dict:
         "schema": ctype.schema,
         "versions": get_versions_for_type(ctype.key),
         "doc_url": manual_override or get_component_manual_url(ctype.key, ctype.category),
+        "iac_profile": get_type_iac_profile(ctype),
     }
 
 

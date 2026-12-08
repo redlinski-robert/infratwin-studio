@@ -150,6 +150,27 @@ export const ENUM_LABELS: Record<string, string> = {
   extended_16x6: 'Rozszerzone (16h × 6 dni)',
   business_hours_8x5: 'Godziny biurowe (8h × 5 dni)',
   batch_periodic: 'Okresowe / wsadowe (Batch)',
+  // deployment_mode (InfraTwin IaC separation of infrastructure vs deployment model)
+  container: 'Kontener (Docker / OCI)',
+  kubernetes_workload: 'Workload Kubernetes (Deployment / StatefulSet)',
+  os_service: 'Usługa systemowa (OS Service)',
+  vm_workload: 'Aplikacja na maszynie wirtualnej',
+  virtual_machine: 'Maszyna wirtualna (VM)',
+  bare_metal: 'Serwer fizyczny (Bare Metal)',
+  hypervisor: 'Hypervisor',
+  hypervisor_cluster: 'Klaster hypervisorów',
+  appliance: 'Urządzenie sieciowe / sprzętowe (Appliance)',
+  virtual_appliance: 'Wirtualny appliance (OVA / VM)',
+  managed_cloud: 'Zarządzana usługa chmurowa (Managed Cloud)',
+  external_service: 'Usługa zewnętrzna (External / SaaS)',
+  logical_only: 'Element logiczny / biznesowy',
+  // network_kind
+  vlan: 'Sieć VLAN / segment L2',
+  physical: 'Sieć fizyczna',
+  cloud_vpc: 'Sieć chmurowa (VPC / VNet)',
+  dmz: 'Strefa DMZ',
+  docker_bridge: 'Sieć Docker bridge',
+  docker_external: 'Zewnętrzna sieć Docker (external)',
 };
 
 export const ROLE_LABELS: Record<string, string> = {
