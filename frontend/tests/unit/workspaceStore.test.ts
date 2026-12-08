@@ -199,6 +199,53 @@ describe('workspaceStore (VIEW-ARCH-03/04 / INFRA-151)', () => {
     expect(workspaceStore.getState().view.layerLocks['custom-qa']).toBeUndefined();
     expect(workspaceStore.getState().view.layerLocks['layer-uuid-1']?.edit).toBe(false);
   });
+
+  it('global resetView restores full graph presentation while preserving layoutPositions, dock sizes, and app preferences', () => {
+    const model = sampleModel();
+    workspaceStore.syncDomain('twin-1', 5, model, false);
+    workspaceStore.updatePresentationLayout({ 'gw-1': { x: 750, y: 320 } });
+    workspaceStore.setDockSize('left', 360, false);
+    workspaceStore.setTheme('light');
+    workspaceStore.setLocale('en');
+    workspaceStore.setShowMiniMap(true);
+    workspaceStore.setActiveViewId('saved-1');
+    workspaceStore.setLayerVisibility('network', 'hidden');
+    workspaceStore.setLayerVisibility('data_storage', 'ghost');
+    workspaceStore.toggleSoloLayer('applications_services');
+    workspaceStore.setActiveOverlayKey('sec_vulnerabilities');
+    workspaceStore.setEdgeVisibilityMode('selected_types');
+    workspaceStore.setSelectedEdgeTypes(['READS_WRITES']);
+    workspaceStore.pushFocusScope({
+      kind: 'isolate',
+      componentId: 'gw-1',
+      label: 'Isolate: Edge Gateway',
+      includedIds: ['gw-1'],
+      contextualIds: ['db-1'],
+    });
+
+    workspaceStore.resetView();
+
+    const state = workspaceStore.getState();
+    // Reset presentation fields
+    expect(state.view.activeViewId).toBeNull();
+    expect(state.view.activePresetKey).toBeNull();
+    expect(state.view.layerVisibility).toEqual({});
+    expect(state.view.soloLayerKeys).toEqual([]);
+    expect(state.view.activeOverlayKey).toBeNull();
+    expect(state.view.activeOverlayIds).toEqual([]);
+    expect(state.view.edgeVisibilityMode).toBe('all');
+    expect(state.view.selectedEdgeTypes).toEqual([]);
+    expect(state.view.focusScope).toBeNull();
+    expect(state.view.navHistory).toEqual([]);
+    // Preserved positions, docks, app preferences & domain
+    expect(state.view.layoutPositions).toEqual({ 'gw-1': { x: 750, y: 320 } });
+    expect(state.view.dockSizes.left).toBe(360);
+    expect(state.view.theme).toBe('light');
+    expect(state.view.locale).toBe('en');
+    expect(state.view.showMiniMap).toBe(true);
+    expect(state.domain.dirty).toBe(false);
+    expect(state.domain.revision).toBe(5);
+  });
 });
 
 describe('LayoutSaveBatcher (INFRA-193)', () => {

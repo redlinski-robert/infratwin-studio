@@ -82,18 +82,6 @@ export interface CausalRevealState {
   };
 }
 
-export interface ViewHistorySnapshot {
-  label: string;
-  layoutPositions: Record<string, Position>;
-  pinnedComponentIds: string[];
-  layoutAlgorithm: LayoutAlgorithm;
-  layerVisibility: Record<string, LayerVisMode>;
-  layerOpacity: Record<string, number>;
-  soloLayerKeys: string[];
-  activeOverlayKey: string | null;
-  camera: { x: number; y: number; zoom: number };
-}
-
 export interface WorkspaceViewState {
   activeViewId: string | null;
   activePresetKey: string | null;
@@ -103,10 +91,6 @@ export interface WorkspaceViewState {
   pinnedComponentIds: string[];
   layoutAlgorithm: LayoutAlgorithm;
   hasSavedCamera: boolean;
-  viewHistory: {
-    past: ViewHistorySnapshot[];
-    future: ViewHistorySnapshot[];
-  };
   builtinLayersRegistry: BuiltinLayersRegistryResponse | null;
   builtinOverlaysRegistry: BuiltinOverlaysRegistryResponse | null;
   builtinPresetsRegistry: BuiltinPresetsRegistryResponse | null;
@@ -337,7 +321,6 @@ function initialViewState(): WorkspaceViewState {
     pinnedComponentIds: [],
     layoutAlgorithm: 'manual',
     hasSavedCamera: false,
-    viewHistory: { past: [], future: [] },
     builtinLayersRegistry: null,
     builtinOverlaysRegistry: null,
     builtinPresetsRegistry: null,
@@ -648,7 +631,6 @@ class WorkspaceStore {
       tempRevealedLayerKeys: base.tempRevealedLayerKeys,
       overrideHiddenComponentIds: base.overrideHiddenComponentIds,
       neighborhoodHighlight: null,
-      viewHistory: base.viewHistory,
     });
   }
 
@@ -714,7 +696,6 @@ class WorkspaceStore {
               layoutDirty: false,
               layoutError: null,
               hasSavedCamera: false,
-              viewHistory: { past: [], future: [] },
               simTimeline: defaultSimTimeline(this.state.view.simTimeline.speed),
             },
           }
@@ -809,168 +790,25 @@ class WorkspaceStore {
     });
   }
 
-  private captureHistorySnapshot(label: string): ViewHistorySnapshot {
-    const v = this.state.view;
-    return {
-      label,
-      layoutPositions: { ...v.layoutPositions },
-      pinnedComponentIds: [...v.pinnedComponentIds],
-      layoutAlgorithm: v.layoutAlgorithm,
-      layerVisibility: { ...v.layerVisibility },
-      layerOpacity: { ...v.layerOpacity },
-      soloLayerKeys: [...v.soloLayerKeys],
-      activeOverlayKey: v.activeOverlayKey,
-      camera: { ...v.camera },
-    };
-  }
-
-  /**
-   * VIEW-PRESET-21 (INFRA-177): Push presentation snapshot onto bounded View Undo/Redo stack (max 50).
-   */
-  pushViewHistory(label: string): void {
-    const snap = this.captureHistorySnapshot(label);
-    const nextPast = [...this.state.view.viewHistory.past, snap].slice(-50);
+  clearLayoutPositions(): void {
     this.patchView({
-      viewHistory: { past: nextPast, future: [] },
-    });
-  }
-
-  /**
-   * VIEW-PRESET-17 (INFRA-177): Hydrate per-view positions, pinned nodes, and layout algorithm
-   * when loading/switching a saved view without mutating domain model.
-   */
-  hydrateViewLayout(
-    positions: Record<string, Position>,
-    pinnedIds: string[],
-    algorithm: LayoutAlgorithm = 'manual',
-    camera?: { x: number; y: number; zoom: number } | null
-  ): void {
-    this.patchView({
-      layoutPositions: { ...positions },
-      pinnedComponentIds: Array.from(new Set(pinnedIds)),
-      layoutAlgorithm: algorithm,
+      layoutPositions: {},
+      layoutAlgorithm: 'manual',
       layoutDirty: false,
       layoutError: null,
-      ...(camera ? { camera: { ...camera }, hasSavedCamera: true } : {}),
-      viewHistory: { past: [], future: [] },
     });
   }
 
   /**
-   * VIEW-PRESET-20 (INFRA-177): Pin or unpin an individual component in the active view
-   * so it stays fixed during drag and explicit auto-layout.
-   */
-  togglePinComponent(componentId: string): boolean {
-    const cur = this.state.view.pinnedComponentIds;
-    const isPinned = cur.includes(componentId);
-    const snap = this.captureHistorySnapshot(isPinned ? 'Odepnij wezel' : 'Przypnij wezel');
-    const nextPast = [...this.state.view.viewHistory.past, snap].slice(-50);
-    const nextPinned = isPinned ? cur.filter((id) => id !== componentId) : [...cur, componentId];
-    this.patchView({
-      pinnedComponentIds: nextPinned,
-      viewHistory: { past: nextPast, future: [] },
-    });
-    return !isPinned;
-  }
-
-  /**
-   * VIEW-PRESET-19 (INFRA-177): Apply explicit auto-layout coordinates with undo support
-   * without ever touching domain model, revision, or simulation cache.
+   * Apply explicit auto-layout coordinates without touching domain model, revision, or simulation cache.
    */
   applyAutoLayoutPositions(positions: Record<string, Position>, algorithm: LayoutAlgorithm): void {
-    const snap = this.captureHistorySnapshot(`Auto-layout: ${algorithm}`);
-    const nextPast = [...this.state.view.viewHistory.past, snap].slice(-50);
     this.patchView({
       layoutPositions: { ...this.state.view.layoutPositions, ...positions },
       layoutAlgorithm: algorithm,
       layoutDirty: true,
       layoutError: null,
-      viewHistory: { past: nextPast, future: [] },
     });
-  }
-
-  /**
-   * VIEW-PRESET-21 (INFRA-177): Undo last presentation change (drag, auto-layout, pin, visibility, camera).
-   */
-  undoViewAction(): {
-    cameraChanged: boolean;
-    camera: { x: number; y: number; zoom: number };
-    layoutPositions: Record<string, Position>;
-    pinnedComponentIds: string[];
-    layoutAlgorithm: LayoutAlgorithm;
-  } | null {
-    const { past, future } = this.state.view.viewHistory;
-    if (past.length === 0) return null;
-    const prev = past[past.length - 1];
-    const currentSnap = this.captureHistorySnapshot(prev.label);
-    const curCam = this.state.view.camera;
-    const cameraChanged =
-      curCam.x !== prev.camera.x || curCam.y !== prev.camera.y || curCam.zoom !== prev.camera.zoom;
-
-    this.patchView({
-      layoutPositions: { ...prev.layoutPositions },
-      pinnedComponentIds: [...prev.pinnedComponentIds],
-      layoutAlgorithm: prev.layoutAlgorithm,
-      layerVisibility: { ...prev.layerVisibility },
-      layerOpacity: { ...prev.layerOpacity },
-      soloLayerKeys: [...prev.soloLayerKeys],
-      activeOverlayKey: prev.activeOverlayKey,
-      activeOverlayIds: prev.activeOverlayKey ? [prev.activeOverlayKey] : [],
-      camera: { ...prev.camera },
-      viewHistory: {
-        past: past.slice(0, -1),
-        future: [currentSnap, ...future].slice(0, 50),
-      },
-    });
-    return {
-      cameraChanged,
-      camera: { ...prev.camera },
-      layoutPositions: { ...prev.layoutPositions },
-      pinnedComponentIds: [...prev.pinnedComponentIds],
-      layoutAlgorithm: prev.layoutAlgorithm,
-    };
-  }
-
-  /**
-   * VIEW-PRESET-21 (INFRA-177): Redo previously undone presentation change.
-   */
-  redoViewAction(): {
-    cameraChanged: boolean;
-    camera: { x: number; y: number; zoom: number };
-    layoutPositions: Record<string, Position>;
-    pinnedComponentIds: string[];
-    layoutAlgorithm: LayoutAlgorithm;
-  } | null {
-    const { past, future } = this.state.view.viewHistory;
-    if (future.length === 0) return null;
-    const next = future[0];
-    const currentSnap = this.captureHistorySnapshot(next.label);
-    const curCam = this.state.view.camera;
-    const cameraChanged =
-      curCam.x !== next.camera.x || curCam.y !== next.camera.y || curCam.zoom !== next.camera.zoom;
-
-    this.patchView({
-      layoutPositions: { ...next.layoutPositions },
-      pinnedComponentIds: [...next.pinnedComponentIds],
-      layoutAlgorithm: next.layoutAlgorithm,
-      layerVisibility: { ...next.layerVisibility },
-      layerOpacity: { ...next.layerOpacity },
-      soloLayerKeys: [...next.soloLayerKeys],
-      activeOverlayKey: next.activeOverlayKey,
-      activeOverlayIds: next.activeOverlayKey ? [next.activeOverlayKey] : [],
-      camera: { ...next.camera },
-      viewHistory: {
-        past: [...past, currentSnap].slice(-50),
-        future: future.slice(1),
-      },
-    });
-    return {
-      cameraChanged,
-      camera: { ...next.camera },
-      layoutPositions: { ...next.layoutPositions },
-      pinnedComponentIds: [...next.pinnedComponentIds],
-      layoutAlgorithm: next.layoutAlgorithm,
-    };
   }
 
   /**
@@ -986,24 +824,9 @@ class WorkspaceStore {
     if (getWorkspaceLayerSetting(this.state.view.layerLocks, layer, UNLOCKED_LAYER).config) {
       return;
     }
-    const layerKey = layerStorageKey(layer);
-    const prevMode = getWorkspaceLayerSetting<LayerVisMode>(this.state.view.layerVisibility, layer, 'visible');
-    const historyPatch =
-      prevMode !== mode
-        ? {
-            viewHistory: {
-              past: [
-                ...this.state.view.viewHistory.past,
-                this.captureHistorySnapshot(`Warstwa ${layerKey}: ${mode}`),
-              ].slice(-50),
-              future: [],
-            },
-          }
-        : {};
     const inSolo = this.state.view.soloLayerKeys.length > 0;
     this.patchView({
       layerVisibility: setLayerMapEntry(this.state.view.layerVisibility, layer, mode),
-      ...historyPatch,
       ...(inSolo
         ? {
             inSoloVisibilityOverrides: setLayerMapEntry(this.state.view.inSoloVisibilityOverrides, layer, mode),
@@ -1200,58 +1023,46 @@ class WorkspaceStore {
     this.patchView({ neighborhoodHighlight: null });
   }
 
-  resetLayerView(): void {
-    const keepRegistry = this.state.view.builtinLayersRegistry;
-    const keepOverlayRegistry = this.state.view.builtinOverlaysRegistry;
-    const keepPresetRegistry = this.state.view.builtinPresetsRegistry;
-    const keepWorkspacesRegistry = this.state.view.builtinWorkspacesRegistry;
-    const keepWorkspaceKey = this.state.view.activeWorkspaceKey;
-    const keepOpen = this.state.view.layerPanelOpen;
-    const keepOverlayOpen = this.state.view.overlayPanelOpen;
-    const keepOverlayKey = this.state.view.activeOverlayKey;
-    const keepOverlayIds = this.state.view.activeOverlayIds;
-    const keepReducedMotion = this.state.view.overlayReducedMotion;
-    const keepUiMode = this.state.view.uiMode;
-    const keepTheme = this.state.view.theme;
-    const keepPalette = this.state.view.colorblindPalette;
-    const keepLocale = this.state.view.locale;
-    const keepDensity = this.state.view.density;
-    const keepMiniMap = this.state.view.showMiniMap;
-    const keepResourceProfile = this.state.view.resourceProfile;
-    const keepProfiler = this.state.view.performanceProfilerEnabled;
-    const keepCurrency = this.state.view.displayCurrency;
-    const keepSidebarMode = this.state.view.leftSidebarMode;
-    const keepPerspective = this.state.view.explorerPerspective;
-    const keepDrawer = this.state.view.analysisDrawerOpen;
-    const keepCustom = this.state.view.customMembershipsByUid;
+  /**
+   * Global View Reset: restores clean full graph presentation (layers, solo, overlay, edges, focus scope,
+   * preset/saved-view selection) while preserving node layout positions, panel sizes, and app preferences.
+   */
+  resetView(): void {
+    const cur = this.state.view;
     this.patchView({
-      ...initialViewState(),
-      ...dockPreferences(this.state.view),
-      builtinLayersRegistry: keepRegistry,
-      builtinOverlaysRegistry: keepOverlayRegistry,
-      builtinPresetsRegistry: keepPresetRegistry,
-      builtinWorkspacesRegistry: keepWorkspacesRegistry,
-      activeWorkspaceKey: keepWorkspaceKey,
-      layerPanelOpen: keepOpen,
-      overlayPanelOpen: keepOverlayOpen,
-      activeOverlayKey: keepOverlayKey,
-      activeOverlayIds: keepOverlayIds,
-      overlayReducedMotion: keepReducedMotion,
-      uiMode: keepUiMode,
-      theme: keepTheme,
-      colorblindPalette: keepPalette,
-      locale: keepLocale,
-      density: keepDensity,
-      showMiniMap: keepMiniMap,
-      resourceProfile: keepResourceProfile,
-      performanceProfilerEnabled: keepProfiler,
-      displayCurrency: keepCurrency,
-      leftSidebarMode: keepSidebarMode,
-      explorerPerspective: keepPerspective,
-      analysisDrawerOpen: keepDrawer,
-      customMembershipsByUid: keepCustom,
+      activeViewId: null,
+      activePresetKey: null,
+      layerVisibility: {},
+      layerOpacity: {},
+      soloLayerKeys: [],
+      soloOthersMode: 'ghost',
+      preSoloVisibilitySnapshot: null,
+      inSoloVisibilityOverrides: {},
+      strictExcludeLayers: {},
+      layerLocks: {},
+      multiLayerPolicy: 'union',
+      multiLayerLockPolicy: 'any_locked',
+      dimUnselected: false,
+      overrideHiddenComponentIds: [],
+      tempRevealedComponentIds: [],
+      tempRevealedLayerKeys: [],
+      masterFilter: defaultMasterFilter(),
+      edgeVisibilityMode: 'all',
+      selectedEdgeTypes: [],
+      neighborhoodHighlight: null,
+      activeOverlayKey: null,
+      activeOverlayIds: [],
+      activeSimDimension: null,
+      causalReveal: null,
+      simTimeline: defaultSimTimeline(cur.simTimeline.speed),
+      focusScope: null,
+      navHistory: [],
     });
     this.saveProjectPresentation();
+  }
+
+  resetLayerView(): void {
+    this.resetView();
   }
 
   setBuiltinPresetsRegistry(registry: BuiltinPresetsRegistryResponse): void {
@@ -1259,97 +1070,48 @@ class WorkspaceStore {
   }
 
   /**
-   * VIEW-PRESET-01..12 (INFRA-175): Atomically apply one of the 11 built-in presets
-   * without ever touching domain model, revision, or triggering model saves.
-   * Respects Lock Config on locked layers, clears stale dim/neighborhood/causal reveal,
-   * and preserves user search/category filters while applying preset flags.
+   * Atomically apply a built-in view preset without touching domain model, revision,
+   * simulation cache, or node layout positions.
    */
   applyBuiltinPreset(preset: BuiltinPresetDef): void {
-    const curVis = this.state.view.layerVisibility;
-    const locks = this.state.view.layerLocks;
-    const nextVis: Record<string, LayerVisMode> = { ...preset.layer_visibility };
-    for (const [layerKey, lock] of Object.entries(locks)) {
-      if (lock?.config) {
-        if (layerKey in curVis) nextVis[layerKey] = curVis[layerKey];
-        else delete nextVis[layerKey];
-      }
-    }
-
-    const curReveal = this.state.view.causalReveal;
-    const addedSet = new Set(curReveal?.addedComponentIds ?? []);
-    const remainingTemp = this.state.view.tempRevealedComponentIds.filter((id) => !addedSet.has(id));
-    const leavingSavedView = this.state.view.activeViewId !== null;
+    const edgeMode: EdgeVisibilityMode = preset.edge_mode === 'none' ? 'none' : 'all';
 
     this.patchView({
       activeViewId: null,
       activePresetKey: preset.key,
-      ...(leavingSavedView
-        ? {
-            layoutPositions: {},
-            pinnedComponentIds: [],
-            layoutAlgorithm: 'manual' as LayoutAlgorithm,
-            layoutDirty: false,
-            layoutError: null,
-            hasSavedCamera: false,
-            viewHistory: { past: [], future: [] },
-          }
-        : {}),
-      layerVisibility: nextVis,
+      layerVisibility: { ...preset.layer_visibility },
+      layerOpacity: {},
       soloLayerKeys: [],
       preSoloVisibilitySnapshot: null,
       inSoloVisibilityOverrides: {},
       strictExcludeLayers: {},
+      layerLocks: {},
       overrideHiddenComponentIds: [],
-      tempRevealedComponentIds: remainingTemp,
+      tempRevealedComponentIds: [],
       tempRevealedLayerKeys: [],
       causalReveal: null,
       simTimeline: defaultSimTimeline(this.state.view.simTimeline.speed),
       dimUnselected: false,
       neighborhoodHighlight: null,
+      focusScope: null,
+      navHistory: [],
       activeOverlayKey: preset.active_overlay_key,
       activeOverlayIds: preset.active_overlay_key ? [preset.active_overlay_key] : [],
       activeSimDimension: null,
-      edgeVisibilityMode: preset.edge_mode,
-      masterFilter: {
-        ...this.state.view.masterFilter,
-        onlyWarnings: preset.master_filter.only_warnings,
-        onlyWithCves: preset.master_filter.only_with_cves,
-      },
+      edgeVisibilityMode: edgeMode,
+      selectedEdgeTypes: [],
+      masterFilter: defaultMasterFilter(),
     });
+    this.saveProjectPresentation();
   }
 
   /**
-   * VIEW-PRESET-13..16 (INFRA-176): Atomically apply a saved view configuration
-   * without touching domain model, revision, or simulation cache.
-   * Respects Lock Config on locked layers and preserves open panel state.
+   * Atomically apply a saved view bookmark without touching domain model, revision,
+   * simulation cache, or node layout positions.
    */
   applySavedViewState(patch: Partial<WorkspaceViewState>): void {
     const curView = this.state.view;
     const base = initialViewState();
-
-    // Respect Lock Config on currently locked layers (never alter visibility/opacity/strict/lock)
-    const mergedVis: Record<string, LayerVisMode> = { ...(patch.layerVisibility ?? base.layerVisibility) };
-    const mergedOp: Record<string, number> = { ...(patch.layerOpacity ?? base.layerOpacity) };
-    const mergedStrict: Record<string, boolean> = { ...(patch.strictExcludeLayers ?? base.strictExcludeLayers) };
-    const mergedLocks: Record<string, LayerLockState> = { ...(patch.layerLocks ?? base.layerLocks) };
-
-    for (const [layerKey, lock] of Object.entries(curView.layerLocks)) {
-      if (lock?.config) {
-        if (layerKey in curView.layerVisibility) mergedVis[layerKey] = curView.layerVisibility[layerKey];
-        else delete mergedVis[layerKey];
-        if (layerKey in curView.layerOpacity) mergedOp[layerKey] = curView.layerOpacity[layerKey];
-        else delete mergedOp[layerKey];
-        if (layerKey in curView.strictExcludeLayers) {
-          mergedStrict[layerKey] = curView.strictExcludeLayers[layerKey];
-        } else {
-          delete mergedStrict[layerKey];
-        }
-        mergedLocks[layerKey] = { ...lock };
-      }
-    }
-
-    const switchingView =
-      patch.activeViewId !== undefined && patch.activeViewId !== curView.activeViewId;
 
     this.patchView({
       ...base,
@@ -1360,27 +1122,27 @@ class WorkspaceStore {
       colorblindPalette: curView.colorblindPalette,
       locale: curView.locale,
       density: curView.density,
+      showMiniMap: curView.showMiniMap,
       resourceProfile: curView.resourceProfile,
       performanceProfilerEnabled: curView.performanceProfilerEnabled,
       displayCurrency: curView.displayCurrency,
-      uiMode: curView.uiMode,
+      uiMode: 'basic',
       explorerPerspective: curView.explorerPerspective,
       builtinLayersRegistry: curView.builtinLayersRegistry,
       builtinOverlaysRegistry: curView.builtinOverlaysRegistry,
       builtinPresetsRegistry: curView.builtinPresetsRegistry,
-      customMembershipsByUid: curView.customMembershipsByUid,
       overlayReducedMotion: curView.overlayReducedMotion,
       layerPanelOpen: curView.layerPanelOpen,
       overlayPanelOpen: curView.overlayPanelOpen,
-      layoutPositions: switchingView ? {} : curView.layoutPositions,
-      layoutDirty: switchingView ? false : curView.layoutDirty,
-      layoutError: switchingView ? null : curView.layoutError,
+      layoutPositions: curView.layoutPositions,
+      layoutAlgorithm: curView.layoutAlgorithm,
+      layoutDirty: curView.layoutDirty,
+      layoutError: curView.layoutError,
       simTimeline: defaultSimTimeline(curView.simTimeline.speed),
+      focusScope: null,
+      navHistory: [],
+      neighborhoodHighlight: null,
       ...patch,
-      layerVisibility: mergedVis,
-      layerOpacity: mergedOp,
-      strictExcludeLayers: mergedStrict,
-      layerLocks: mergedLocks,
     });
   }
 
@@ -1649,7 +1411,11 @@ class WorkspaceStore {
   }
 
   setExplorerPerspective(explorerPerspective: ExplorerPerspective): void {
-    this.patchView({ explorerPerspective });
+    const allowed: ExplorerPerspective =
+      explorerPerspective === 'layers' || explorerPerspective === 'types'
+        ? explorerPerspective
+        : 'infrastructure';
+    this.patchView({ explorerPerspective: allowed });
   }
 
   setLeftSidebarMode(leftSidebarMode: WorkspaceViewState['leftSidebarMode']): void {

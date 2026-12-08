@@ -9,13 +9,11 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
-  Briefcase,
   ChevronDown,
   ChevronRight,
   Crosshair,
   Filter,
   FolderTree,
-  MapPin,
   Search,
   Server,
 } from 'lucide-react';
@@ -59,19 +57,9 @@ interface ExplorerGroup {
 
 const PERSPECTIVES: ExplorerPerspective[] = [
   'infrastructure',
-  'types',
   'layers',
-  'locations_zones',
-  'systems_apps',
+  'types',
 ];
-
-function extractStringProp(node: ComponentNode, keys: string[]): string | null {
-  for (const k of keys) {
-    const v = node.properties?.[k];
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  }
-  return null;
-}
 
 export function ProjectExplorer({
   model,
@@ -192,7 +180,7 @@ export function ProjectExplorer({
           category: cat,
           color: CATEGORY_COLORS[cat],
         });
-      } else if (perspective === 'layers') {
+      } else {
         const assigned = resolveComponentBuiltinLayers(c.type_key, tp?.category, c.properties, layersRegistry);
         const primary =
           assigned.find((a) => a.role === 'primary')?.layer_key ??
@@ -206,16 +194,6 @@ export function ProjectExplorer({
           description: layerDef?.description,
           order: layerDef?.order ?? 999,
         });
-      } else if (perspective === 'locations_zones') {
-        const zone =
-          extractStringProp(c, ['security_zone', 'network_zone', 'location', 'region', 'datacenter', 'zone']) ||
-          (locale === 'pl' ? 'Bez przypisanej strefy' : 'Unassigned Zone');
-        pushTo(`zone:${zone}`, zone, c, { icon: 'map-pin' });
-      } else {
-        const sys =
-          extractStringProp(c, ['system', 'application', 'resource_group', 'deployment', 'environment', 'owner_team']) ||
-          (locale === 'pl' ? 'Wspólna infrastruktura' : 'Shared Infrastructure');
-        pushTo(`sys:${sys}`, sys, c, { icon: 'briefcase' });
       }
     }
 
@@ -425,17 +403,9 @@ export function ProjectExplorer({
                     >
                       <CategoryIcon category={grp.category ?? 'Custom'} size={13} />
                     </span>
-                  ) : perspective === 'infrastructure' ? (
-                    <span className="explorer-layer-badge" aria-hidden="true">
-                      {grp.icon === 'server' ? <Server size={13} /> : <Boxes size={13} />}
-                    </span>
-                  ) : perspective === 'locations_zones' ? (
-                    <span className="explorer-layer-badge" aria-hidden="true">
-                      <MapPin size={13} />
-                    </span>
                   ) : (
                     <span className="explorer-layer-badge" aria-hidden="true">
-                      <Briefcase size={13} />
+                      {grp.icon === 'server' ? <Server size={13} /> : <Boxes size={13} />}
                     </span>
                   )}
                   <span className="explorer-group-label">{grp.label}</span>

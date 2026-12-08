@@ -7,7 +7,7 @@
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SavedViewsMenu } from '../../src/components/SavedViewsMenu';
+import { ViewSwitcher } from '../../src/components/ViewSwitcher';
 import { SimulationTimelineBar } from '../../src/components/SimulationTimelineBar';
 import { workspaceStore } from '../../src/state/workspaceStore';
 import type {
@@ -28,7 +28,7 @@ import {
 import {
   applySavedViewToWorkspace,
   captureWorkspaceViewConfig,
-  parseImportedViewBundle,
+  normalizeSimpleEdgeMode,
   slugifyViewKey,
 } from '../../src/utils/viewConfig';
 
@@ -410,12 +410,13 @@ describe('VIEW-MS-D1: Simulation Timeline Engine & Player (INFRA-171)', () => {
     expect(workspaceStore.getState().view.simTimeline.currentStep).toBe(1);
   });
 
-  it('renders SimulationTimelineBar and drives step, speed, and t1 vs t2 comparison in workspaceStore', () => {
+  it('renders SimulationTimelineBar and drives step, speed, and scrubber in workspaceStore', () => {
     const index = buildSimulationTimelineIndex(makeSimOutput(3), 25);
     render(<SimulationTimelineBar timelineIndex={index} />);
 
     expect(screen.getByTestId('sim-timeline-bar')).toBeTruthy();
     expect(screen.getByTestId('timeline-step-caption').textContent).toContain('Krok 3/3');
+    expect(screen.queryByTestId('timeline-pin-compare-btn')).toBeNull();
 
     fireEvent.click(screen.getByTestId('timeline-start-btn'));
     expect(workspaceStore.getState().view.simTimeline.currentStep).toBe(0);
@@ -423,21 +424,15 @@ describe('VIEW-MS-D1: Simulation Timeline Engine & Player (INFRA-171)', () => {
     fireEvent.click(screen.getByTestId('timeline-next-btn'));
     expect(workspaceStore.getState().view.simTimeline.currentStep).toBe(1);
 
-    fireEvent.click(screen.getByTestId('timeline-pin-compare-btn'));
-    expect(workspaceStore.getState().view.simTimeline.compareStep).toBe(1);
-
     fireEvent.change(screen.getByTestId('timeline-speed-select'), { target: { value: '4' } });
     expect(workspaceStore.getState().view.simTimeline.speed).toBe(4);
 
     fireEvent.change(screen.getByTestId('timeline-scrubber'), { target: { value: '3' } });
     expect(workspaceStore.getState().view.simTimeline.currentStep).toBe(3);
-
-    fireEvent.click(screen.getByTestId('timeline-clear-compare-btn'));
-    expect(workspaceStore.getState().view.simTimeline.compareStep).toBeNull();
   });
 });
 
-describe('VIEW-MS-D1: Saved Views Config & Manager UI (INFRA-176)', () => {
+describe('VIEW-MS-D1: Saved Views Lite Config & ViewSwitcher UI (INFRA-176)', () => {
   beforeEach(() => {
     workspaceStore.reset();
     workspaceStore.syncDomain('twin-d1', 4, sampleModel, false);
@@ -447,36 +442,25 @@ describe('VIEW-MS-D1: Saved Views Config & Manager UI (INFRA-176)', () => {
     cleanup();
   });
 
-  it('round-trips 100% of presentation config without touching domain signature or revision', () => {
+  it('round-trips Saved Views Lite config without touching domain or manual layout positions', () => {
+    workspaceStore.updatePresentationLayout({ edge_fw: { x: 240, y: 180 } });
     workspaceStore.setLayerVisibility('network', 'ghost');
     workspaceStore.setLayerVisibility('business_services', 'hidden');
-    workspaceStore.setLayerOpacity('network', 0.65);
-    workspaceStore.setLayerLock('security', { layout: true, edit: true });
-    workspaceStore.setActiveOverlayKey('sec_cves_severity');
-    workspaceStore.setActiveSimDimension('confidentiality');
-    workspaceStore.setEdgeVisibilityMode('cross_layer');
+    workspaceStore.toggleSoloLayer('security');
+    workspaceStore.setActiveOverlayKey('sec_vulnerabilities');
+    workspaceStore.setEdgeVisibilityMode('selected_types');
     workspaceStore.setSelectedEdgeTypes(['CONNECTS_TO']);
-    workspaceStore.setMasterFilter({ searchQuery: 'edge', onlyWarnings: true });
-    workspaceStore.setDimUnselected(true);
-    workspaceStore.toggleOverrideHideComponent('edge_fw');
-    workspaceStore.setCamera({ x: 145, y: -60, zoom: 1.35 });
 
     const domainBefore = { ...workspaceStore.getState().domain };
     const captured = captureWorkspaceViewConfig(workspaceStore.getState().view, {
       groupByHost: true,
-      hideHostEdges: false,
     });
 
-    // Reset view state completely, open LayerPanel, and Lock Config on 'network' to verify Lock Config + panel preservation
-    workspaceStore.resetLayerView();
-    workspaceStore.setActiveOverlayKey(null);
+    // Reset view state completely and open LayerPanel to verify panel + layoutPositions preservation
+    workspaceStore.resetView();
     workspaceStore.setLayerPanelOpen(true);
-    workspaceStore.setLayerVisibility('network', 'hidden');
-    workspaceStore.setLayerLock('network', { config: true });
 
     const onGroupByHost = vi.fn();
-    const onHideHostEdges = vi.fn();
-    const onSetCamera = vi.fn();
     const savedItem: ViewDefinitionItem = {
       id: 'view-1',
       project_id: 'proj-1',
@@ -484,7 +468,7 @@ describe('VIEW-MS-D1: Saved Views Config & Manager UI (INFRA-176)', () => {
       key: slugifyViewKey('Audyt DMZ Q4'),
       name: 'Audyt DMZ Q4',
       view_mode: 'live',
-      perspective: 'security',
+      perspective: 'custom',
       scope: 'private',
       owner_user_id: 'user-1',
       snapshot_id: null,
@@ -495,52 +479,35 @@ describe('VIEW-MS-D1: Saved Views Config & Manager UI (INFRA-176)', () => {
       is_default: false,
     };
 
-    applySavedViewToWorkspace(savedItem, { onGroupByHost, onHideHostEdges, onSetCamera });
+    applySavedViewToWorkspace(savedItem, { onGroupByHost });
 
     const viewAfter = workspaceStore.getState().view;
     expect(viewAfter.activeViewId).toBe('view-1');
-    // 'network' had Lock Config enabled -> MUST stay 'hidden' and remain config-locked!
-    expect(viewAfter.layerVisibility.network).toBe('hidden');
-    expect(viewAfter.layerLocks.network?.config).toBe(true);
-    // Open LayerPanel MUST NOT be closed by loading a saved view
     expect(viewAfter.layerPanelOpen).toBe(true);
+    expect(viewAfter.layerVisibility.network).toBe('ghost');
     expect(viewAfter.layerVisibility.business_services).toBe('hidden');
-    expect(viewAfter.layerLocks.security?.edit).toBe(true);
-    expect(viewAfter.dimUnselected).toBe(true);
-    expect(viewAfter.overrideHiddenComponentIds).toEqual(['edge_fw']);
-    expect(viewAfter.activeOverlayKey).toBe('sec_cves_severity');
-    expect(viewAfter.activeSimDimension).toBe('confidentiality');
-    expect(viewAfter.edgeVisibilityMode).toBe('cross_layer');
+    expect(viewAfter.soloLayerKeys).toEqual(['security']);
+    expect(viewAfter.activeOverlayKey).toBe('sec_vulnerabilities');
+    expect(viewAfter.edgeVisibilityMode).toBe('selected_types');
     expect(viewAfter.selectedEdgeTypes).toEqual(['CONNECTS_TO']);
-    expect(viewAfter.masterFilter.searchQuery).toBe('edge');
-    expect(viewAfter.masterFilter.onlyWarnings).toBe(true);
-    expect(onSetCamera).toHaveBeenCalledWith({ x: 145, y: -60, zoom: 1.35 });
+    expect(viewAfter.layoutPositions.edge_fw).toEqual({ x: 240, y: 180 });
     expect(onGroupByHost).toHaveBeenCalledWith(true);
-    expect(onHideHostEdges).toHaveBeenCalledWith(false);
     expect(workspaceStore.getState().domain).toEqual(domainBefore);
   });
 
-  it('slugifies view keys safely avoiding reserved preset keys and parses JSON bundles', () => {
+  it('slugifies view keys safely avoiding reserved preset keys and normalizes legacy edge modes', () => {
     expect(slugifyViewKey('finops')).toBe('finops-custom');
     expect(slugifyViewKey('Audyt Sieciowy 2026!')).toBe('audyt-sieciowy-2026');
 
-    const bundle = parseImportedViewBundle(
-      JSON.stringify({
-        schema_version: '1.0',
-        view: {
-          key: 'imported-dmz',
-          name: 'Imported DMZ',
-          perspective: 'security',
-          config: { edge_visibility_mode: 'cross_layer' },
-        },
-      })
-    );
-    expect(bundle.views).toHaveLength(1);
-    expect(bundle.views[0].key).toBe('imported-dmz');
-    expect(() => parseImportedViewBundle('{bad json')).toThrow();
+    expect(normalizeSimpleEdgeMode('all')).toBe('all');
+    expect(normalizeSimpleEdgeMode('selected_types')).toBe('selected_types');
+    expect(normalizeSimpleEdgeMode('none')).toBe('none');
+    expect(normalizeSimpleEdgeMode('cross_layer')).toBe('all');
+    expect(normalizeSimpleEdgeMode('internal')).toBe('all');
+    expect(normalizeSimpleEdgeMode('selected_components')).toBe('all');
   });
 
-  it('renders SavedViewsMenu and triggers create, share, set-default, export, and non-destructive delete', () => {
+  it('renders ViewSwitcher Saved Views Lite and triggers select, update, create, and non-destructive delete', () => {
     const viewItem: ViewDefinitionItem = {
       id: 'v-priv',
       project_id: 'proj-1',
@@ -548,98 +515,73 @@ describe('VIEW-MS-D1: Saved Views Config & Manager UI (INFRA-176)', () => {
       key: 'moj-widok',
       name: 'Moj Widok',
       view_mode: 'live',
-      perspective: 'architecture',
+      perspective: 'custom',
       scope: 'private',
       owner_user_id: 'u-1',
       snapshot_id: null,
       simulation_run_id: null,
-      description: 'Opis',
+      description: '',
       config: {},
       view_version: 2,
       is_default: false,
     };
 
-    const onSelectView = vi.fn();
-    const onCreateView = vi.fn();
-    const onUpdateActiveView = vi.fn();
-    const onRenameView = vi.fn();
-    const onDuplicateView = vi.fn();
-    const onShareView = vi.fn();
-    const onSetDefaultView = vi.fn();
-    const onExportView = vi.fn();
-    const onImportViewJson = vi.fn();
-    const onDeleteView = vi.fn();
+    workspaceStore.setActiveViewId('v-priv');
+    const onSelectSavedView = vi.fn();
+    const onCreateSavedView = vi.fn();
+    const onUpdateActiveSavedView = vi.fn();
+    const onDeleteSavedView = vi.fn();
 
     render(
-      <SavedViewsMenu
-        views={[viewItem]}
-        activeViewId="v-priv"
-        defaultViewId={null}
+      <ViewSwitcher
+        projectId="proj-1"
+        savedViews={[viewItem]}
         currentUserId="u-1"
+        canWritePersonal
         canWriteShared
-        onSelectView={onSelectView}
-        onCreateView={onCreateView}
-        onUpdateActiveView={onUpdateActiveView}
-        onRenameView={onRenameView}
-        onDuplicateView={onDuplicateView}
-        onShareView={onShareView}
-        onSetDefaultView={onSetDefaultView}
-        onExportView={onExportView}
-        onImportViewJson={onImportViewJson}
-        onDeleteView={onDeleteView}
+        onSelectSavedView={onSelectSavedView}
+        onCreateSavedView={onCreateSavedView}
+        onUpdateActiveSavedView={onUpdateActiveSavedView}
+        onDeleteSavedView={onDeleteSavedView}
       />
     );
 
-    fireEvent.click(screen.getByTestId('saved-views-btn'));
-    expect(screen.getByTestId('saved-views-menu')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('view-switcher-btn'));
+    expect(screen.getByTestId('view-switcher-menu')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('saved-view-share-moj-widok'));
-    expect(onShareView).toHaveBeenCalledWith(viewItem, 'project');
+    fireEvent.click(screen.getByTestId('saved-views-update-active-btn'));
+    expect(onUpdateActiveSavedView).toHaveBeenCalledWith(viewItem);
 
-    fireEvent.click(screen.getByTestId('saved-view-default-moj-widok'));
-    expect(onSetDefaultView).toHaveBeenCalledWith(viewItem);
-
-    fireEvent.click(screen.getByTestId('saved-view-export-moj-widok'));
-    expect(onExportView).toHaveBeenCalledWith(viewItem);
-
-    // Delete requires confirmation explicitly reminding infrastructure is untouched
+    // Delete requires inline confirmation reminding infrastructure is untouched
     fireEvent.click(screen.getByTestId('saved-view-delete-moj-widok'));
-    expect(screen.getByText(/Infrastruktura nie zostanie usunieta/i)).toBeTruthy();
+    expect(screen.getByText(/Model infrastruktury pozostanie bez zmian/i)).toBeTruthy();
     fireEvent.click(screen.getByTestId('saved-view-confirm-delete-moj-widok'));
-    expect(onDeleteView).toHaveBeenCalledWith(viewItem);
+    expect(onDeleteSavedView).toHaveBeenCalledWith(viewItem);
 
-    // Create new view form
+    // Create new view form (single name field)
     fireEvent.click(screen.getByTestId('saved-views-new-btn'));
     fireEvent.change(screen.getByTestId('saved-view-name-input'), { target: { value: 'Widok DR' } });
     fireEvent.submit(screen.getByTestId('saved-views-create-form'));
-    expect(onCreateView).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'Widok DR', scope: 'private' })
-    );
+    expect(onCreateSavedView).toHaveBeenCalledWith('Widok DR');
   });
 
-  it('retains create form input and shows inline error if onCreateView rejects', async () => {
+  it('retains create form input and shows inline error if onCreateSavedView rejects', async () => {
     const failingCreate = vi.fn().mockRejectedValue(new Error('HTTP 409: Duplicate view key'));
     render(
-      <SavedViewsMenu
-        views={[]}
-        activeViewId={null}
-        defaultViewId={null}
+      <ViewSwitcher
+        projectId="proj-1"
+        savedViews={[]}
         currentUserId="u-1"
+        canWritePersonal
         canWriteShared={false}
-        onSelectView={vi.fn()}
-        onCreateView={failingCreate}
-        onUpdateActiveView={vi.fn()}
-        onRenameView={vi.fn()}
-        onDuplicateView={vi.fn()}
-        onShareView={vi.fn()}
-        onSetDefaultView={vi.fn()}
-        onExportView={vi.fn()}
-        onImportViewJson={vi.fn()}
-        onDeleteView={vi.fn()}
+        onSelectSavedView={vi.fn()}
+        onCreateSavedView={failingCreate}
+        onUpdateActiveSavedView={vi.fn()}
+        onDeleteSavedView={vi.fn()}
       />
     );
 
-    fireEvent.click(screen.getByTestId('saved-views-btn'));
+    fireEvent.click(screen.getByTestId('view-switcher-btn'));
     fireEvent.click(screen.getByTestId('saved-views-new-btn'));
     const nameInput = screen.getByTestId('saved-view-name-input') as HTMLInputElement;
     fireEvent.change(nameInput, { target: { value: 'Moj Konfliktowy Widok' } });

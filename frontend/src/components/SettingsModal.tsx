@@ -55,7 +55,6 @@ export interface SettingsModalProps {
 type SettingsSectionId =
   | 'general'
   | 'appearance'
-  | 'workspaces'
   | 'compute_performance'
   | 'visualization'
   | 'economics_currency'
@@ -67,7 +66,6 @@ type SettingsSectionId =
 const SECTIONS: { id: SettingsSectionId; icon: ReactNode }[] = [
   { id: 'general', icon: <Globe size={14} /> },
   { id: 'appearance', icon: <Palette size={14} /> },
-  { id: 'workspaces', icon: <LayoutGrid size={14} /> },
   { id: 'compute_performance', icon: <Cpu size={14} /> },
   { id: 'visualization', icon: <Eye size={14} /> },
   { id: 'economics_currency', icon: <DollarSign size={14} /> },
@@ -76,6 +74,8 @@ const SECTIONS: { id: SettingsSectionId; icon: ReactNode }[] = [
   { id: 'storage_cache', icon: <HardDrive size={14} /> },
   { id: 'notice', icon: <FileText size={14} /> },
 ];
+
+const HIDDEN_SETTING_KEYS = new Set(['general.ui_mode', 'workspaces.default_workspace']);
 
 const THIRD_PARTY_NOTICES = [
   { name: 'InfraTwin Studio', license: 'Copyright 2026 Robert Redliński', scope: 'Core platform' },
@@ -458,7 +458,6 @@ export function SettingsModal({
   const { locale, t } = useI18n();
   const activeWorkspaceKey = useWorkspaceStore((s) => s.view.activeWorkspaceKey);
   const builtinWorkspacesRegistry = useWorkspaceStore((s) => s.view.builtinWorkspacesRegistry);
-  const uiMode = useWorkspaceStore((s) => s.view.uiMode);
 
   const workspaces = useMemo(
     () => getEffectiveBuiltinWorkspaces(builtinWorkspacesRegistry),
@@ -680,7 +679,7 @@ export function SettingsModal({
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
-      if (item.advanced_only && uiMode === 'basic' && !q) return false;
+      if (HIDDEN_SETTING_KEYS.has(item.key) || item.section === 'workspaces') return false;
       if (q) {
         return (
           item.key.toLowerCase().includes(q) ||
@@ -692,7 +691,7 @@ export function SettingsModal({
       }
       return item.section === activeSection;
     });
-  }, [items, search, activeSection, uiMode]);
+  }, [items, search, activeSection]);
 
   if (!open) return null;
 
@@ -961,6 +960,27 @@ export function SettingsModal({
                         </div>
                       );
                     })}
+
+                    {activeSection === 'visualization' && !search && (
+                      <div className="settings-shortcut-card">
+                        <LayoutGrid size={15} />
+                        <div>
+                          <strong>{t('docks.reset')}</strong>
+                          <p className="muted-text">{t('settings.resetPanelsDesc')}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          data-testid="settings-reset-panels-btn"
+                          onClick={() => {
+                            workspaceStore.resetWorkspaceDocks();
+                            setStatusMsg(t('settings.resetPanelsDone'));
+                          }}
+                        >
+                          <RotateCcw size={12} /> {t('docks.reset')}
+                        </button>
+                      </div>
+                    )}
 
                     {activeSection === 'security_privacy' && onOpenSecurityModal && (
                       <div className="settings-shortcut-card">

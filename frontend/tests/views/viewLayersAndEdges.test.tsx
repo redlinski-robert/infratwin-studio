@@ -80,30 +80,8 @@ describe('VIEW-MS-B: Built-in Layers, Visibility, Locks, Cross-Layer Edges & Lay
     const onClose = vi.fn();
     render(
       <LayerPanel
-        projectId="proj-1"
         layerCounts={counts}
         rtypes={RTYPES}
-        selectedNode={model.components[0]}
-        selectedNodeVisibility={resolveComponentVisibility(model.components[0], TYPES[0], {
-          layerVisibility: {},
-          layerOpacity: {},
-          strictExcludeLayers: {},
-          layerLocks: {},
-          soloLayerKeys: [],
-          soloOthersMode: 'ghost',
-          multiLayerPolicy: 'union',
-          multiLayerLockPolicy: 'any_locked',
-          globalGhostOpacity: 0.28,
-          elementOpacity: { components: 1, edges: 1, labels: 1 },
-          dimUnselected: false,
-          selectedComponentIds: new Set(['fw']),
-          overrideHiddenComponentIds: new Set(),
-          tempRevealedComponentIds: new Set(),
-          tempRevealedLayerKeys: new Set(),
-          masterFilter: { searchQuery: '', categories: [], onlyWarnings: false, onlyWithCves: false },
-          warningNodeIds: new Set(),
-          cveNodeIds: new Set(),
-        })}
         onClose={onClose}
       />
     );
@@ -116,15 +94,17 @@ describe('VIEW-MS-B: Built-in Layers, Visibility, Locks, Cross-Layer Edges & Lay
     fireEvent.click(screen.getByLabelText(/Poka[zż] puste/i));
     expect(screen.getByTestId('layer-row-business_services')).toBeTruthy();
 
-    // Clicking Ghost & Solo & Explain NEVER marks domain dirty or alters domainSignature
-    fireEvent.click(screen.getByRole('button', { name: 'Opcje warstwy Sieć i ruch' }));
+    // Direct inline Ghost & Solo controls work in 1 click without expanding rows or mutating domain
     fireEvent.click(screen.getByLabelText('Ghost network'));
     expect(workspaceStore.getState().view.layerVisibility.network).toBe('ghost');
-    fireEvent.click(screen.getByRole('button', { name: 'Opcje warstwy Aplikacje i usługi' }));
     fireEvent.click(screen.getByLabelText('Solo applications_services'));
     expect(screen.getByTestId('solo-mode-banner')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('explain-visibility-toggle'));
-    expect(screen.getByTestId('explain-visibility-box')).toBeTruthy();
+    expect(screen.queryByTestId('explain-visibility-toggle')).toBeNull();
+    expect(screen.queryByTestId('layer-advanced-section')).toBeNull();
+
+    // Connection mode selector exposes exactly 3 simplified modes
+    const edgeSelect = screen.getByLabelText(/Tryb widoczności połączeń/i) as HTMLSelectElement;
+    expect(Array.from(edgeSelect.options).map((o) => o.value)).toEqual(['all', 'selected_types', 'none']);
 
     expect(workspaceStore.getState().domain.dirty).toBe(false);
     expect(computeDomainSignature(model)).toBe(sigBefore);

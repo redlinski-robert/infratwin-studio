@@ -6,7 +6,7 @@ import { ProjectExplorer } from '../../src/components/ProjectExplorer';
 import { SettingsModal } from '../../src/components/SettingsModal';
 import { VirtualList } from '../../src/components/VirtualList';
 import { WorkspaceContextBar } from '../../src/components/WorkspaceContextBar';
-import { WorkspaceSwitcher } from '../../src/components/WorkspaceSwitcher';
+import { ViewSwitcher } from '../../src/components/ViewSwitcher';
 import {
   EN_MESSAGES,
   PL_MESSAGES,
@@ -350,47 +350,33 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
     const model = makeSampleModel();
     const sigBefore = computeDomainSignature(model);
     workspaceStore.syncDomain('twin-ws', 2, model, false);
-    const onSelect = vi.fn();
-    render(<WorkspaceSwitcher onSelectWorkspace={onSelect} />);
-    fireEvent.click(screen.getByTestId('workspace-switcher-trigger'));
-    expect(screen.getByTestId('workspace-switcher-menu')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('workspace-option-security'));
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect.mock.calls[0][0].key).toBe('security');
+    render(<ViewSwitcher projectId="p1" />);
+    fireEvent.click(screen.getByTestId('view-switcher-btn'));
+    expect(screen.getByTestId('view-switcher-menu')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('preset-item-security_engineering'));
+    expect(workspaceStore.getState().view.activePresetKey).toBe('security_engineering');
     expect(workspaceStore.getState().domain.dirty).toBe(false);
     expect(computeDomainSignature(model)).toBe(sigBefore);
   });
 
-  it('INFRA-181: enforces Basic Mode progressive disclosure in LayerPanel and executes non-mutating GraphContextMenu actions', () => {
+  it('INFRA-181: renders streamlined LayerPanel without mode split and executes non-mutating GraphContextMenu actions', () => {
     const model = makeSampleModel();
     const counts = computeBuiltinLayerCounts(model.components, TYPE_MAP);
     workspaceStore.syncDomain('twin-ux', 1, model, false);
-    workspaceStore.setUiMode('basic');
 
     const { unmount } = render(
-      <LayerPanel projectId="p1" layerCounts={counts} rtypes={RTYPES} onClose={vi.fn()} />
+      <LayerPanel layerCounts={counts} rtypes={RTYPES} onClose={vi.fn()} />
     );
-    // In Basic Mode, advanced section and lock icon button are hidden
+    // Streamlined LayerPanel exposes direct Eye/Ghost/Solo controls without advanced clutter
     expect(screen.queryByTestId('layer-advanced-section')).toBeNull();
     expect(screen.queryByLabelText('Blokada network')).toBeNull();
-
-    // Expand row in Basic Mode -> shows disclosure hint instead of opacity slider
-    const netRow = screen.getByTestId('layer-row-network');
-    fireEvent.click(netRow.querySelector('.layer-expand-btn')!);
-    expect(screen.getByTestId('layer-basic-disclosure-hint')).toBeTruthy();
-
-    // Switch to Advanced Mode -> advanced controls appear
-    act(() => {
-      workspaceStore.setUiMode('advanced');
-    });
-    expect(screen.getByTestId('layer-advanced-section')).toBeTruthy();
-    expect(screen.getByLabelText('Blokada network')).toBeTruthy();
+    expect(screen.getByLabelText('Ghost network')).toBeTruthy();
+    expect(screen.getByLabelText('Solo network')).toBeTruthy();
     unmount();
 
     // GraphContextMenu node actions + Escape close
     const onFocus = vi.fn();
     const onIsolate = vi.fn();
-    const onHide = vi.fn();
     const onClose = vi.fn();
     render(
       <GraphContextMenu
@@ -402,11 +388,9 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
             nodeId: 'web-1',
             nodeName: 'API Gateway',
             primaryLayerKey: 'network',
-            pinned: false,
             canBlueprint: true,
           },
         }}
-        canUndoView={true}
         onClose={onClose}
         onFocusNode={onFocus}
         onIsolateNode={onIsolate}
@@ -414,14 +398,9 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
         onShowDependents={vi.fn()}
         onOpenBlueprint={vi.fn()}
         onRevealInExplorer={vi.fn()}
-        onHideNodesTemporarily={onHide}
-        onTogglePinNode={vi.fn()}
-        onExplainVisibility={vi.fn()}
         onSoloLayer={vi.fn()}
         onResetView={vi.fn()}
-        onUndoView={vi.fn()}
         onFitView={vi.fn()}
-        onOpenSavedViews={vi.fn()}
       />
     );
     fireEvent.click(screen.getByTestId('gcm-focus'));
@@ -430,7 +409,7 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
     expect(workspaceStore.getState().domain.dirty).toBe(false);
   });
 
-  it('INFRA-17: ProjectExplorer projects identical component IDs across all 5 perspectives & WorkspaceContextBar handles breadcrumbs', () => {
+  it('INFRA-17: ProjectExplorer projects identical component IDs across 3 core perspectives & WorkspaceContextBar handles breadcrumbs', () => {
     const model = makeSampleModel();
     const onSelect = vi.fn();
     const onFocus = vi.fn();
@@ -458,8 +437,9 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
     );
 
     expect(screen.getByTestId('explorer-node-web-1')).toBeTruthy();
-    const sel = screen.getByTestId('explorer-perspective-select');
-    for (const p of ['types', 'layers', 'locations_zones', 'systems_apps', 'infrastructure']) {
+    const sel = screen.getByTestId('explorer-perspective-select') as HTMLSelectElement;
+    expect(Array.from(sel.options).map((o) => o.value)).toEqual(['infrastructure', 'layers', 'types']);
+    for (const p of ['types', 'layers', 'infrastructure']) {
       fireEvent.change(sel, { target: { value: p } });
       expect(screen.getByTestId('explorer-node-web-1')).toBeTruthy();
       expect(screen.getByTestId('explorer-node-db-1')).toBeTruthy();
@@ -524,10 +504,16 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
       }
     }
 
-    // SettingsModal: renders, switches to Notice tab, switches theme, closes on Escape
+    // SettingsModal: renders, hides deprecated Workspaces tab, resets panel docks from visualization, switches theme, closes on Escape
     const onClose = vi.fn();
+    workspaceStore.setDockSize('left', 360, false);
     render(<SettingsModal open={true} projectId="p1" isAdmin={true} onClose={onClose} />);
     expect(await screen.findByTestId('settings-modal')).toBeTruthy();
+    expect(screen.queryByTestId('settings-sec-workspaces')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('settings-sec-visualization'));
+    fireEvent.click(await screen.findByTestId('settings-reset-panels-btn'));
+    expect(workspaceStore.getState().view.dockSizes.left).not.toBe(360);
 
     fireEvent.click(screen.getByTestId('settings-sec-appearance'));
     const themeSelect = await screen.findByTestId('setting-input-appearance.theme');

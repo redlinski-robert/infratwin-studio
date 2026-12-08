@@ -1,16 +1,9 @@
 /**
- * VIEW-MS-C1 (INFRA-163..166): Built-in Analytical Overlays Panel & Dynamic WCAG Legend.
- *
- * Visually and functionally separated from LayerPanel:
- * - Layers control structural visibility/opacity/locks (View Model)
- * - Overlays project analytical & simulation dimensions onto nodes/edges (Visualization Model)
- * - Switching overlays NEVER mutates InfraModel and NEVER triggers re-running simulations
+ * Simplified Analytical Overlays Panel (10 curated built-in overlays).
+ * Strictly presentation-only: switching overlays never mutates InfraModel or re-runs simulations.
  */
 import { useMemo, useState } from 'react';
 import {
-  Copy,
-  PanelRight,
-  GitCompare,
   Play,
   Sparkles,
   X,
@@ -30,17 +23,8 @@ import {
 import { type I18nKey, useI18n } from '../i18n';
 
 interface OverlayPanelProps {
-  projectId: string;
   activeOverlayEval: OverlayEvaluationResult | null;
-  hasAttackResult: boolean;
-  hasFailureResult: boolean;
-  hasBaselineAttack: boolean;
-  hasBaselineFailure: boolean;
-  onPinAttackBaseline?: () => void;
-  onPinFailureBaseline?: () => void;
-  onCloneBuiltinOverlay?: (overlay: BuiltinOverlayDef) => void;
   onTriggerQuickAction?: (action: 'analysis' | 'attack' | 'failure' | 'security_center') => void;
-  onInspectOverlay?: (overlay: BuiltinOverlayDef) => void;
   onClose: () => void;
 }
 
@@ -56,17 +40,8 @@ const AVAILABILITY_PILL: Record<
 };
 
 export function OverlayPanel({
-  projectId,
   activeOverlayEval,
-  hasAttackResult,
-  hasFailureResult,
-  hasBaselineAttack,
-  hasBaselineFailure,
-  onPinAttackBaseline,
-  onPinFailureBaseline,
-  onCloneBuiltinOverlay,
   onTriggerQuickAction,
-  onInspectOverlay,
   onClose,
 }: OverlayPanelProps) {
   const { locale, t } = useI18n();
@@ -103,8 +78,9 @@ export function OverlayPanel({
 
   const activeKey = viewState.activeOverlayKey;
 
-  const quickActionForOverlay = (ov: BuiltinOverlayDef): { label: string; target: 'analysis' | 'attack' | 'failure' | 'security_center' } | null => {
-    if (ov.availability_status === 'planned_model') return null;
+  const quickActionForOverlay = (
+    ov: BuiltinOverlayDef
+  ): { label: string; target: 'analysis' | 'attack' | 'failure' | 'security_center' } | null => {
     if (ov.required_data_sources.includes('security_assessment')) {
       return { label: t('overlays.openSecurityCenter'), target: 'security_center' };
     }
@@ -116,9 +92,6 @@ export function OverlayPanel({
     }
     if (ov.key === 'model_validation' || ov.key === 'avail_redundancy_spof' || ov.key === 'perf_utilization') {
       return { label: t('overlays.runAnalysis'), target: 'analysis' };
-    }
-    if (ov.key === 'sim_blast_radius' || ov.key === 'sim_scenario_comparison') {
-      return { label: t('overlays.goToSimulation'), target: 'attack' };
     }
     return null;
   };
@@ -141,7 +114,13 @@ export function OverlayPanel({
               {t('overlays.disable')}
             </button>
           )}
-          <button type="button" className="icon-btn" onClick={onClose} title={t('overlays.closeTooltip')}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            title={t('overlays.closeTooltip')}
+            aria-label={t('overlays.closeTooltip')}
+          >
             <X size={14} />
           </button>
         </div>
@@ -155,23 +134,19 @@ export function OverlayPanel({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label={t('docks.overlayCategory')} value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value as BuiltinOverlayCategory | 'all')}>
+        <select
+          aria-label={t('docks.overlayCategory')}
+          value={categoryFilter}
+          onChange={(event) => setCategoryFilter(event.target.value as BuiltinOverlayCategory | 'all')}
+        >
           <option value="all">{t('overlays.all')}</option>
-          {OVERLAY_CATEGORY_ORDER.map((category) => <option key={category} value={category}>{locale === 'pl' ? OVERLAY_CATEGORY_LABELS[category] : OVERLAY_CATEGORY_LABELS_EN[category]}</option>)}
+          {OVERLAY_CATEGORY_ORDER.map((category) => (
+            <option key={category} value={category}>
+              {locale === 'pl' ? OVERLAY_CATEGORY_LABELS[category] : OVERLAY_CATEGORY_LABELS_EN[category]}
+            </option>
+          ))}
         </select>
       </div>
-
-      {viewState.uiMode === 'advanced' && <div className="overlay-motion-row">
-        <label className="overlay-motion-label">
-          <input
-            type="checkbox"
-            data-testid="overlay-reduced-motion-toggle"
-            checked={viewState.overlayReducedMotion}
-            onChange={(e) => workspaceStore.setOverlayReducedMotion(e.target.checked)}
-          />
-          <span>{t('overlays.reducedMotion')}</span>
-        </label>
-      </div>}
 
       {activeOverlayEval && (
         <div className="overlay-active-card" data-testid="overlay-active-legend">
@@ -181,7 +156,6 @@ export function OverlayPanel({
             {activeOverlayEval.overlay.unit && (
               <span className="overlay-unit-tag">{activeOverlayEval.overlay.unit}</span>
             )}
-            {onInspectOverlay && <button type="button" className="icon-btn" title={t('docks.inspector')} aria-label={t('docks.inspector')} onClick={() => onInspectOverlay(activeOverlayEval.overlay)}><PanelRight size={13} /></button>}
           </div>
           <p
             className={`overlay-status-msg status-${activeOverlayEval.status}`}
@@ -193,24 +167,26 @@ export function OverlayPanel({
           </p>
 
           <details className="overlay-legend-disclosure">
-          <summary>{t('docks.legend')}</summary>
-          {activeOverlayEval.summaryMetrics.length > 0 && (
-            <div className="overlay-metrics-row">
-              {activeOverlayEval.summaryMetrics.map((m) => (
-                <span key={m.label} className={`overlay-metric-chip tone-${m.tone ?? 'muted'}`}>
-                  <span>{m.label}:</span> <strong>{m.value}</strong>
-                </span>
+            <summary>{t('docks.legend')}</summary>
+            {activeOverlayEval.summaryMetrics.length > 0 && (
+              <div className="overlay-metrics-row">
+                {activeOverlayEval.summaryMetrics.map((m) => (
+                  <span key={m.label} className={`overlay-metric-chip tone-${m.tone ?? 'muted'}`}>
+                    <span>{m.label}:</span> <strong>{m.value}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="overlay-legend-list">
+              {activeOverlayEval.overlay.legend.map((item) => (
+                <div key={item.key} className="overlay-legend-item">
+                  <span className="overlay-legend-tag" style={{ borderColor: item.color, color: item.color }}>
+                    {item.icon_tag}
+                  </span>
+                  <span>{item.label}</span>
+                </div>
               ))}
             </div>
-          )}
-          <div className="overlay-legend-list">
-            {activeOverlayEval.overlay.legend.map((item) => (
-              <div key={item.key} className="overlay-legend-item">
-                <span className="overlay-legend-tag" style={{ borderColor: item.color, color: item.color }}>{item.icon_tag}</span>
-                <span>{item.label}</span>
-              </div>
-            ))}
-          </div>
           </details>
 
           {activeOverlayEval.status === 'missing_data' && onTriggerQuickAction && (() => {
@@ -226,34 +202,6 @@ export function OverlayPanel({
               </button>
             );
           })()}
-
-          {(activeOverlayEval.overlay.key === 'sim_scenario_comparison' ||
-            activeOverlayEval.overlay.key === 'sim_attack_paths' ||
-            activeOverlayEval.overlay.key === 'sim_failure_propagation') && (
-            <div className="overlay-baseline-actions">
-              {hasAttackResult && onPinAttackBaseline && (
-                <button
-                  type="button"
-                  className="btn-xs"
-                  data-testid="pin-attack-baseline-btn"
-                  onClick={onPinAttackBaseline}
-                >
-                  <GitCompare size={11} /> {hasBaselineAttack ? t('overlays.updateAttack') : t('overlays.pinAttack')}
-                </button>
-              )}
-              {hasFailureResult && onPinFailureBaseline && (
-                <button
-                  type="button"
-                  className="btn-xs"
-                  data-testid="pin-failure-baseline-btn"
-                  onClick={onPinFailureBaseline}
-                >
-                  <GitCompare size={11} /> {hasBaselineFailure ? t('overlays.updateFailure') : t('overlays.pinFailure')}
-                </button>
-              )}
-            </div>
-          )}
-
         </div>
       )}
 
@@ -285,7 +233,7 @@ export function OverlayPanel({
               return (
                 <div
                   key={ov.key}
-                  className={`overlay-row${isActive ? ' is-active' : ''}${ov.availability_status === 'planned_model' ? ' is-planned' : ''}`}
+                  className={`overlay-row${isActive ? ' is-active' : ''}`}
                   data-testid={`overlay-row-${ov.key}`}
                 >
                   <button
@@ -294,7 +242,7 @@ export function OverlayPanel({
                     data-testid={`overlay-item-${ov.key}`}
                     aria-pressed={isActive}
                     onClick={() => workspaceStore.setActiveOverlayKey(isActive ? null : ov.key)}
-                    title={ov.planned_requirement ?? ov.description}
+                    title={ov.description}
                   >
                     <span className="overlay-dot" style={{ background: ov.color }} />
                     <div className="overlay-row-text">
@@ -302,20 +250,6 @@ export function OverlayPanel({
                     </div>
                     <span className={`overlay-avail-pill ${pill.cls}`}>{t(pill.labelKey)}</span>
                   </button>
-                  {viewState.uiMode === 'advanced' &&
-                    projectId &&
-                    onCloneBuiltinOverlay &&
-                    ov.availability_status !== 'planned_model' && (
-                    <button
-                      type="button"
-                      className="icon-btn overlay-clone-btn"
-                      title={t('overlays.cloneTooltip')}
-                      aria-label={`${t('overlays.cloneTooltip')}: ${ov.key}`}
-                      onClick={() => onCloneBuiltinOverlay(ov)}
-                    >
-                      <Copy size={12} />
-                    </button>
-                  )}
                 </div>
               );
             })}

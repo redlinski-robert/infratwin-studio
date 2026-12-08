@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useReactFlow, type Connection } from '@xyflow/react';
-import { Box, Layers, Maximize, Minimize, PanelRight, RotateCcw, Rows3, Sparkles, X } from 'lucide-react';
+import { Box, Layers, Maximize, Minimize, PanelRight, Rows3, Sparkles, X } from 'lucide-react';
 import { api } from './api/client';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AppModalsHost } from './components/AppModalsHost';
@@ -19,7 +19,7 @@ import { WorkspaceContextBar } from './components/WorkspaceContextBar';
 import { WorkspaceTabBar } from './components/WorkspaceTabBar';
 import { WorkspaceResizeHandle } from './components/WorkspaceResizeHandle';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { getDeleteSelectionLockError, useModelEditLock } from './hooks/useModelEditLock';
+import type { EditLockStatus } from './hooks/useModelEditLock';
 import { useProjectTwinLifecycle } from './hooks/useProjectTwinLifecycle';
 import { useViewAndLayoutController } from './hooks/useViewAndLayoutController';
 import { useWorkspaceNavigation } from './hooks/useWorkspaceNavigation';
@@ -33,7 +33,6 @@ import {
 import type {
   AnalysisReport,
   BlueprintEditorTab,
-  BuiltinOverlayDef,
   ComponentNode,
   ComponentTypeDef,
   EventExplorerPreset,
@@ -52,10 +51,7 @@ import type {
   WorkspaceTab,
 } from './types/infratwin';
 import { downloadTextFile } from './utils/format';
-import { BUILTIN_LAYERS_FALLBACK, computeLayerCounts } from './utils/builtinLayers';
-import { describeGraphStatus } from './utils/graphStatus';
-import { getBlueprintOwnerId, getDescendants, getMainGraphComponents } from './utils/hierarchy';
-import { autoLayoutModel } from './utils/layout';
+import { getBlueprintOwnerId, getDescendants } from './utils/hierarchy';
 import {
   BUILTIN_MODULES,
   loadCustomModules,
@@ -79,9 +75,6 @@ export function App() {
   const [twins, setTwins] = useState<TwinEntity[]>([]);
   const [pid, setPid] = useState('');
   const [tid, setTid] = useState('');
-  const [previousLayout, setPreviousLayout] = useState<
-    Map<string, InfraModel['components'][number]['layout']> | null
-  >(null);
 
   const [types, setTypes] = useState<ComponentTypeDef[]>([]);
   const [rtypes, setRtypes] = useState<RelationshipTypeDef[]>([]);
@@ -98,13 +91,9 @@ export function App() {
   const [graphFocus, setGraphFocus] = useState(false);
   const [inspectorRequested, setInspectorRequested] = useState(false);
   const [dismissedInspectorSelection, setDismissedInspectorSelection] = useState<string | null>(null);
-  const [viewInspector, setViewInspector] = useState<
-    { kind: 'layer'; key: string } | { kind: 'overlay'; overlay: BuiltinOverlayDef } | null
-  >(null);
   const [viewDockHost, setViewDockHost] = useState<HTMLDivElement | null>(null);
   const [relKind, setRelKind] = useState('REQUIRES');
   const [groupByHost, setGroupByHost] = useState(false);
-  const [hideHostEdges, setHideHostEdges] = useState(false);
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
   const [analysisResult, setAnalysisResult] = useState<{
     report: AnalysisReport;
@@ -118,7 +107,6 @@ export function App() {
   const [iacOpen, setIacOpen] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [workspaceTabsOnly, setWorkspaceTabsOnly] = useState(false);
   const [explorerHighlightedNodeId, setExplorerHighlightedNodeId] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiSyncVersion, setAiSyncVersion] = useState(0);
@@ -143,14 +131,12 @@ export function App() {
   const [observationVersion, setObservationVersion] = useState(0);
   const [customModules, setCustomModules] = useState<InfraModuleDef[]>(() => loadCustomModules());
 
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const leftSidebarMode = useWorkspaceStore((s) => s.view.leftSidebarMode);
   const layerPanelOpen = useWorkspaceStore((s) => s.view.layerPanelOpen);
   const overlayPanelOpen = useWorkspaceStore((s) => s.view.overlayPanelOpen);
   const inspectorPinned = useWorkspaceStore((s) => s.view.inspectorPinned);
   const dockSizes = useWorkspaceStore((s) => s.view.dockSizes);
-  const builtinLayersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
-  const customMembershipsByUid = useWorkspaceStore((s) => s.view.customMembershipsByUid);
   const overlayActive = useWorkspaceStore((s) => s.view.activeOverlayKey !== null);
   const selectionKey = selection ? `${selection.kind}:${selection.id}` : null;
   const leftDockOpen = !graphFocus && Boolean(leftSidebarMode || (tid && (layerPanelOpen || overlayPanelOpen)));
@@ -158,15 +144,11 @@ export function App() {
 
   useEffect(() => {
     setDismissedInspectorSelection(null);
-    if (selectionKey) setViewInspector(null);
   }, [selectionKey]);
-
-  useEffect(() => setViewInspector(null), [pid, tid]);
 
   const closeInspector = () => {
     setInspectorRequested(false);
     setDismissedInspectorSelection(selectionKey);
-    setViewInspector(null);
     if (inspectorPinned) workspaceStore.setInspectorPinned(false);
   };
   const flow = useReactFlow();
@@ -336,74 +318,46 @@ export function App() {
     [model.components, types, focusComponentInEditor]
   );
 
-  // INFRA-7: Modular controllers extracted from App.tsx
   const viewCtrl = useViewAndLayoutController({
     pid,
     tid,
-    revision,
-    dirty,
     types,
     groupByHost,
-    hideHostEdges,
     latestPidRef,
     latestTidRef,
     latestModelRef,
-    simCacheKeyRef,
     setGroupByHost,
-    setHideHostEdges,
     setNotice,
     fail,
     run,
   });
 
-  const inspectedLayerInfo = useMemo(() => {
-    if (viewInspector?.kind !== 'layer') return null;
-    const key = viewInspector.key;
-    const custom = viewCtrl.customLayers.find((layer) => layer.id === key || layer.key === key);
-    const builtin = custom
-      ? undefined
-      : (builtinLayersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK).find((layer) => layer.key === key);
-    if (!custom && !builtin) return null;
-    const typeMap = new Map(types.map((type) => [`${type.key}@${type.version}`, type]));
-    const mainComponents = getMainGraphComponents(model, typeMap);
-    const counts = computeLayerCounts(mainComponents, typeMap, builtinLayersRegistry, customMembershipsByUid);
-    if (custom) {
-      return {
-        name: custom.name,
-        description: custom.description,
-        count: counts.get(custom.id) ?? 0,
-      };
-    }
-    return {
-      name: locale === 'pl' ? builtin!.name_pl : builtin!.name,
-      description: builtin!.description,
-      count: counts.get(builtin!.key) ?? 0,
-    };
-  }, [viewInspector, viewCtrl.customLayers, builtinLayersRegistry, types, model, customMembershipsByUid, locale]);
-
-  useEffect(() => {
-    if (viewInspector?.kind === 'layer' && !inspectedLayerInfo) {
-      setViewInspector(null);
-    }
-  }, [viewInspector, inspectedLayerInfo]);
-
-  const { getComponentEditLock, selectedNodeEditLock } = useModelEditLock({
-    latestModelRef,
-    types,
-    selection,
-    domainSignature,
-    analysisResult,
-    modelVulnMatch,
-  });
+  const getComponentEditLock = useCallback(
+    (_componentId: string): EditLockStatus => ({ locked: false, layers: [], reason: '' }),
+    []
+  );
 
   const navCtrl = useWorkspaceNavigation({
     pid,
     model,
     setSelection,
     setActiveTab,
-    setNotice,
     setExplorerHighlightedNodeId,
   });
+
+  const handleResetView = useCallback(() => {
+    workspaceStore.resetView();
+    setGroupByHost(false);
+    setLastMenuHighlight(null);
+    setActiveImpact(null);
+    setTimeout(() => {
+      try {
+        void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
+      } catch {
+        // ignore mock reactflow fitView signature differences
+      }
+    }, 40);
+  }, [flow]);
 
   const lifecycle = useProjectTwinLifecycle({
     pid,
@@ -420,9 +374,6 @@ export function App() {
     activeGraphContextRef,
     layoutBatcherRef: viewCtrl.layoutBatcherRef,
     autoLayoutAbortRef: viewCtrl.autoLayoutAbortRef,
-    cameraCommitTimerRef: viewCtrl.cameraCommitTimerRef,
-    lastHydratedViewLayoutRef: viewCtrl.lastHydratedViewLayoutRef,
-    applyCachedViewLayoutToModel: viewCtrl.applyCachedViewLayoutToModel,
     setProjects,
     setTwins,
     setPid,
@@ -432,7 +383,6 @@ export function App() {
     setDirty,
     setSelection,
     setSnapshots,
-    setPreviousLayout,
     setAnalysisResult,
     setAnalysisOpen,
     setGraphExplorerOpen,
@@ -450,11 +400,6 @@ export function App() {
 
   const deleteSelected = useCallback(() => {
     if (!selection) return;
-    const lockErr = getDeleteSelectionLockError(selection, model, getComponentEditLock);
-    if (lockErr) {
-      setError(lockErr);
-      return;
-    }
     const descendants = selection.kind === 'node' ? getDescendants(selection.id, model.components) : [];
     const remove = () => {
       mutateModel((m) => {
@@ -483,7 +428,7 @@ export function App() {
     } else {
       remove();
     }
-  }, [selection, model.components, model.relationships, mutateModel, getComponentEditLock]);
+  }, [selection, model.components, model.relationships, mutateModel]);
 
   useKeyboardShortcuts({
     canSave: Boolean(tid && !busy),
@@ -508,10 +453,6 @@ export function App() {
     onFocusSearch: () => {
       setActiveTab('editor');
       setTimeout(() => contextSearchInputRef.current?.focus(), 20);
-    },
-    onToggleBasicAdvanced: () => {
-      const cur = workspaceStore.getState().view.uiMode;
-      workspaceStore.setUiMode(cur === 'basic' ? 'advanced' : 'basic');
     },
     onToggleGraphFocus: activeTab === 'editor' && !dialog && !settingsOpen && !blueprintModal &&
       !analysisOpen && !diffOpen && !templatesOpen && !graphExplorerOpen && !iacOpen && !accessModalOpen
@@ -599,16 +540,6 @@ export function App() {
       setRelKind(overrideRelKind);
     }
     if (busy || !tid || !c.source || !c.target || c.source === c.target) return;
-    const srcLock = getComponentEditLock(c.source);
-    if (srcLock.locked) {
-      setError(srcLock.reason);
-      return;
-    }
-    const dstLock = getComponentEditLock(c.target);
-    if (dstLock.locked) {
-      setError(dstLock.reason);
-      return;
-    }
     if (
       model.relationships.some(
         (e) => e.source === c.source && e.target === c.target && e.type_key === activeRel
@@ -631,11 +562,6 @@ export function App() {
   };
 
   const handleQuickAddPort = (nodeId: string, portType: 'source' | 'target') => {
-    const lock = getComponentEditLock(nodeId);
-    if (lock.locked) {
-      setError(lock.reason);
-      return;
-    }
     const comp = model.components.find((c) => c.id === nodeId);
     if (!comp) return;
     const existing = Array.isArray(comp.properties.custom_ports)
@@ -693,17 +619,6 @@ export function App() {
     });
   };
 
-  const handleCheckGraph = () => {
-    void run(async () => {
-      try {
-        const graph = await api.getProjectedGraph(tid);
-        setGraphState(describeGraphStatus(graph.revision, revision));
-      } catch (err) {
-        setGraphState(err instanceof Error ? err.message : 'Graf zależności jest chwilowo niedostępny.');
-      }
-    });
-  };
-
   const handleHighlightImpact = (componentId: string) => {
     if (!tid) return;
     const cacheKeyAtStart = simCacheKey;
@@ -719,16 +634,10 @@ export function App() {
 
   const handleOpenBlueprintFromCanvas = useCallback(
     (componentId: string, tab: BlueprintEditorTab) => {
-      const lock = getComponentEditLock(componentId);
-      if (lock.locked) {
-        setSelection({ kind: 'node', id: componentId });
-        setError(lock.reason);
-        return;
-      }
       setSelection({ kind: 'node', id: componentId });
       setBlueprintModal({ componentId, tab });
     },
-    [getComponentEditLock]
+    []
   );
 
   const handleRegisterCustomType = async (rawJson: string): Promise<boolean> => {
@@ -791,7 +700,6 @@ export function App() {
         onOpenIac={() => setIacOpen(true)}
         onOpenAccessModal={() => setAccessModalOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onSelectWorkspace={navCtrl.handleSelectWorkspace}
       />
 
       <input
@@ -810,13 +718,10 @@ export function App() {
 
       <WorkspaceTabBar
         activeTab={activeTab}
-        activeWorkspaceDef={navCtrl.activeWorkspaceDef}
-        workspaceTabsOnly={workspaceTabsOnly}
         hasTwin={!!tid}
         busy={busy}
         modelVulnMatch={modelVulnMatch}
         onSelectTab={setActiveTab}
-        onToggleWorkspaceTabsOnly={() => setWorkspaceTabsOnly((v) => !v)}
         onRunAnalysis={handleRunAnalysis}
         onOpenGraphExplorer={() => setGraphExplorerOpen(true)}
       />
@@ -907,19 +812,6 @@ export function App() {
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  className="workspace-tool workspace-layout-reset"
-                  data-testid="workspace-layout-reset"
-                  aria-label={t('docks.reset')}
-                  title={t('docks.reset')}
-                  onClick={() => {
-                    workspaceStore.resetWorkspaceDocks();
-                    closeInspector();
-                  }}
-                >
-                  <RotateCcw size={15} />
-                </button>
               </nav>
             )}
             {leftDockOpen && (
@@ -964,32 +856,12 @@ export function App() {
               selection={selection}
               relKind={relKind}
               groupByHost={groupByHost}
-              hideHostEdges={hideHostEdges}
               revision={revision}
               dirty={dirty}
               busy={busy}
               dockHost={graphFocus ? null : viewDockHost}
               graphFocus={graphFocus}
               onExitGraphFocus={() => setGraphFocus(false)}
-              layerManagement={{
-                customLayers: viewCtrl.customLayers,
-                customLayerRefreshError: viewCtrl.customLayerRefreshError,
-                reloadCustomLayers: viewCtrl.reloadCustomLayers,
-                canCreateCustomLayer: viewCtrl.canCreateCustomLayer,
-                canEditCustomLayer: viewCtrl.canEditCustomLayer,
-                onSaveCustomLayer: viewCtrl.onSaveCustomLayer,
-                onSetCustomLayerMembership: viewCtrl.onSetCustomLayerMembership,
-                onInspectLayer: (key) => {
-                  setSelection(null);
-                  setViewInspector({ kind: 'layer', key });
-                  setInspectorRequested(true);
-                },
-              }}
-              onInspectOverlay={(overlay) => {
-                setSelection(null);
-                setViewInspector({ kind: 'overlay', overlay });
-                setInspectorRequested(true);
-              }}
               graphState={graphState}
               liveAnalysis={analysisResult?.domainSignature === domainSignature ? analysisResult.report : null}
               activeImpact={activeImpact}
@@ -997,39 +869,10 @@ export function App() {
               templates={templates}
               currentProjectName={projects.find((p) => p.id === pid)?.name}
               onRelKindChange={setRelKind}
-              autoLayoutActive={previousLayout !== null}
-              onToggleAutoLayout={() => {
-                const arranged = previousLayout
-                  ? {
-                      ...model,
-                      components: model.components.map((node) => {
-                        const layout = previousLayout.get(node.id);
-                        return layout ? { ...node, layout } : node;
-                      }),
-                    }
-                  : autoLayoutModel(model, types);
-                setPreviousLayout(
-                  previousLayout ? null : new Map(model.components.map((node) => [node.id, node.layout]))
-                );
-                const movedMap = new Map<string, { x: number; y: number }>();
-                model.components.forEach(({ id, layout }, i) => {
-                  const nextLayout = arranged.components[i].layout;
-                  if (layout.x !== nextLayout.x || layout.y !== nextLayout.y) {
-                    movedMap.set(id, nextLayout);
-                  }
-                });
-                if (movedMap.size > 0) viewCtrl.commitNodePositions(movedMap);
-                setTimeout(() => flow.fitView({ padding: 0.18 }), 100);
-              }}
               onApplyAutoLayout={viewCtrl.handleApplyAutoLayout}
               onCancelAutoLayout={viewCtrl.handleCancelAutoLayout}
               autoLayoutRunning={viewCtrl.autoLayoutRunning}
-              onResetViewLayout={viewCtrl.handleResetViewLayout}
               onCommitNodePositions={viewCtrl.commitNodePositions}
-              onTogglePinNode={viewCtrl.handleTogglePinNode}
-              onUndoView={viewCtrl.handleUndoView}
-              onRedoView={viewCtrl.handleRedoView}
-              onCameraCommit={viewCtrl.handleCameraCommit}
               onToggleGroupByHost={() => {
                 setGroupByHost((v) => {
                   const next = !v;
@@ -1038,7 +881,7 @@ export function App() {
                 });
                 setTimeout(() => flow.fitView({ padding: 0.16 }), 120);
               }}
-              onToggleHideHostEdges={() => setHideHostEdges((v) => !v)}
+              onResetView={handleResetView}
               onSelect={setSelection}
               onNodesPositionChange={viewCtrl.updatePresentationLayout}
               onConnectEdge={handleConnect}
@@ -1047,31 +890,19 @@ export function App() {
                 const found = types.find((ct) => ct.key === key && ct.version === version);
                 if (found) addComponent(found, pos);
               }}
-              onCheckGraph={handleCheckGraph}
               onClearImpact={() => setActiveImpact(null)}
               onQuickStartTemplate={lifecycle.handleQuickStartTemplate}
               onQuickStartEmptyVariant={lifecycle.handleQuickStartEmptyVariant}
               onOpenBlueprint={handleOpenBlueprintFromCanvas}
-              onCloneBuiltinLayer={viewCtrl.handleCloneBuiltinLayer}
-              onCloneBuiltinOverlay={viewCtrl.handleCloneBuiltinOverlay}
-              onCloneBuiltinPreset={viewCtrl.handleCloneBuiltinPreset}
-              onApplyBuiltinPreset={viewCtrl.handleApplyBuiltinPreset}
               savedViews={viewCtrl.savedViews}
-              defaultViewId={viewCtrl.defaultViewId}
               currentUserId={viewCtrl.currentUserId}
+              canWritePersonalViews={viewCtrl.canWritePersonalViews}
               canWriteSharedViews={viewCtrl.canWriteSharedViews}
               isProjectAdminViews={viewCtrl.isProjectAdminViews}
               onSelectSavedView={viewCtrl.handleSelectSavedView}
               onCreateSavedView={viewCtrl.handleCreateSavedView}
               onUpdateActiveSavedView={viewCtrl.handleUpdateActiveSavedView}
-              onRenameSavedView={viewCtrl.handleRenameSavedView}
-              onDuplicateSavedView={viewCtrl.handleDuplicateSavedView}
-              onShareSavedView={viewCtrl.handleShareSavedView}
-              onSetDefaultSavedView={viewCtrl.handleSetDefaultSavedView}
-              onExportSavedView={viewCtrl.handleExportSavedView}
-              onImportSavedViewJson={viewCtrl.handleImportSavedViewJson}
               onDeleteSavedView={viewCtrl.handleDeleteSavedView}
-              onRunScopedSimulation={viewCtrl.handleRunScopedSimulation}
               onOverlayQuickAction={(action) => {
                 if (action === 'analysis') handleRunAnalysis();
                 else setActiveTab(action);
@@ -1100,28 +931,11 @@ export function App() {
               onClose={closeInspector}
               showOverview={inspectorRequested}
               groupByHost={groupByHost}
-              context={!selection && viewInspector ? viewInspector.kind === 'layer' ? (inspectedLayerInfo ? {
-                title: inspectedLayerInfo.name,
-                content: <><p>{inspectedLayerInfo.description}</p><p>{t('docks.layerComponents')} <strong>{inspectedLayerInfo.count}</strong></p></>,
-              } : undefined) : {
-                title: locale === 'pl' ? viewInspector.overlay.name_pl : viewInspector.overlay.name,
-                content: <><p>{viewInspector.overlay.description}</p><ul>{viewInspector.overlay.legend.map((item) => <li key={item.key}>{item.label}</li>)}</ul></>,
-              } : undefined}
               activeImpact={activeImpact}
               vulnMatch={modelVulnMatch}
               focusField={focusFieldRequest}
-              viewEditLocked={selectedNodeEditLock.locked}
-              viewEditLockedByLayers={selectedNodeEditLock.layers}
-              onUnlockViewEdit={() => workspaceStore.unlockEditLayers(selectedNodeEditLock.layers)}
               onSelect={setSelection}
               onPatchNode={(patch: Partial<ComponentNode>) => {
-                if (selection?.kind === 'node') {
-                  const lock = getComponentEditLock(selection.id);
-                  if (lock.locked) {
-                    setError(lock.reason);
-                    return;
-                  }
-                }
                 mutateModel((m) => ({
                   ...m,
                   components: m.components.map((n) =>
@@ -1130,23 +944,6 @@ export function App() {
                 }));
               }}
               onPatchEdge={(patch: Partial<RelationshipEdge>) => {
-                if (selection?.kind === 'edge') {
-                  const edge = latestModelRef.current.relationships.find((e) => e.id === selection.id);
-                  const endpoints = new Set<string>();
-                  if (edge) {
-                    endpoints.add(edge.source);
-                    endpoints.add(edge.target);
-                  }
-                  if (patch.source) endpoints.add(patch.source);
-                  if (patch.target) endpoints.add(patch.target);
-                  for (const cid of endpoints) {
-                    const lock = getComponentEditLock(cid);
-                    if (lock.locked) {
-                      setError(lock.reason);
-                      return;
-                    }
-                  }
-                }
                 mutateModel((m) => ({
                   ...m,
                   relationships: m.relationships.map((e) =>
@@ -1203,11 +1000,6 @@ export function App() {
                 })
               }
               onOpenBlueprint={(componentId, tab) => {
-                const lock = getComponentEditLock(componentId);
-                if (lock.locked) {
-                  setError(lock.reason);
-                  return;
-                }
                 setBlueprintModal({ componentId, tab });
               }}
               projectId={pid}

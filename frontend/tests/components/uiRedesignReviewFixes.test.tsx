@@ -394,20 +394,15 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
         />
         <GraphContextMenu
           menu={{ x: 100, y: 100, target: { kind: 'selection', nodeIds: ['web-1', 'db-1'] } }}
-          canUndoView={false}
           onClose={vi.fn()}
           onFocusNode={vi.fn()}
           onIsolateNode={vi.fn()}
           onShowDependencies={vi.fn()}
           onShowDependents={vi.fn()}
           onRevealInExplorer={vi.fn()}
-          onHideNodesTemporarily={vi.fn()}
-          onTogglePinNode={vi.fn()}
-          onExplainVisibility={vi.fn()}
           onSoloLayer={vi.fn()}
           onResetView={vi.fn()}
           onFitView={vi.fn()}
-          onOpenSavedViews={vi.fn()}
         />
       </>
     );
@@ -442,29 +437,22 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     expect(menuEl.textContent).not.toContain('zaznaczonych');
   });
 
-  it('useWorkspaceNavigation: hydrates workspace prefs sequentially before settings, re-hydrates on workspace switch, and resets project overrides back to default', async () => {
+  it('useWorkspaceNavigation: hydrates dock preferences under general workspace before settings and resets project overrides back to default', async () => {
     workspaceStore.setActiveWorkspaceKey('general');
     workspaceStore.setTheme('dark');
     workspaceStore.setDensity('comfortable');
 
-    mockGetWorkspacePreferences.mockImplementation(async (projectId?: string) => ({
-      resolved: { workspace_key: projectId === 'proj-A' ? 'security' : 'general' },
+    mockGetWorkspacePreferences.mockImplementation(async () => ({
+      user_id: 'user-1',
+      resolved: { workspace_key: 'general' },
     }));
     mockGetEffectiveSettings.mockImplementation(
       async (params: { project_id?: string; workspace_key?: string }) => {
-        if (params.project_id === 'proj-A' && params.workspace_key === 'security') {
+        if (params.project_id === 'proj-A' && params.workspace_key === 'general') {
           return {
             items: [
               { key: 'appearance.theme', effective_value: 'light', effective_scope: 'project' },
-              { key: 'appearance.density', effective_value: 'comfortable', effective_scope: 'default' },
-            ],
-          };
-        }
-        if (params.project_id === 'proj-B' && params.workspace_key === 'economics') {
-          return {
-            items: [
-              { key: 'appearance.theme', effective_value: 'dark', effective_scope: 'default' },
-              { key: 'appearance.density', effective_value: 'compact', effective_scope: 'workspace' },
+              { key: 'appearance.density', effective_value: 'compact', effective_scope: 'project' },
             ],
           };
         }
@@ -484,7 +472,6 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
         model,
         setSelection: vi.fn(),
         setActiveTab: vi.fn(),
-        setNotice: vi.fn(),
         setExplorerHighlightedNodeId: vi.fn(),
       });
       return null;
@@ -492,23 +479,16 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
 
     const { rerender } = render(<NavHarness pid="proj-A" />);
     await waitFor(() => {
-      expect(workspaceStore.getState().view.activeWorkspaceKey).toBe('security');
+      expect(workspaceStore.getState().view.activeWorkspaceKey).toBe('general');
       expect(workspaceStore.getState().view.theme).toBe('light');
+      expect(workspaceStore.getState().view.density).toBe('compact');
     });
 
-    // Switch to proj-B (default dark) -> proj-A light override must NOT leak into proj-B
+    // Switch to proj-B (default dark/comfortable) -> proj-A overrides must NOT leak into proj-B
     rerender(<NavHarness pid="proj-B" />);
     await waitFor(() => {
-      expect(workspaceStore.getState().view.activeWorkspaceKey).toBe('general');
       expect(workspaceStore.getState().view.theme).toBe('dark');
-    });
-
-    // Switch workspace to 'economics' -> must re-hydrate workspace-scoped density='compact'
-    act(() => {
-      workspaceStore.setActiveWorkspaceKey('economics');
-    });
-    await waitFor(() => {
-      expect(workspaceStore.getState().view.density).toBe('compact');
+      expect(workspaceStore.getState().view.density).toBe('comfortable');
     });
   });
 
@@ -555,29 +535,22 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
           onShowDependents={vi.fn()}
         />
         <LayerPanel
-          projectId="p1"
           layerCounts={new Map([['compute_virtualization', 1]])}
           rtypes={[]}
           onClose={vi.fn()}
         />
         <OverlayPanel
-          projectId="p1"
           activeOverlayEval={null}
-          hasAttackResult={false}
-          hasFailureResult={false}
-          hasBaselineAttack={false}
-          hasBaselineFailure={false}
           onClose={vi.fn()}
         />
       </>
     );
 
-    // LayerPanel & OverlayPanel render clean English titles and advanced section
+    // LayerPanel & OverlayPanel render clean English titles
     const layerPanelEl = screen.getByTestId('layer-panel');
     const overlayPanelEl = screen.getByTestId('overlay-panel');
     expect(layerPanelEl.textContent).toContain('Infrastructure Layers');
     expect(layerPanelEl.textContent).toContain('Connections & dependencies');
-    expect(layerPanelEl.textContent).toContain('Advanced settings');
     expect(overlayPanelEl.textContent).toContain('Analytical Overlays');
     expect(overlayPanelEl.textContent).toContain('Availability & Resilience');
 

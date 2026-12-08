@@ -10,7 +10,6 @@ import type {
   ComponentTypeDef,
   InfraModel,
   RelationshipTypeDef,
-  ResolvedComponentVisibility,
 } from '../../src/types/infratwin';
 import { computeBuiltinLayerCounts } from '../../src/utils/builtinLayers';
 
@@ -191,7 +190,6 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
         selection={null}
         relKind="DEPENDS_ON"
         groupByHost={false}
-        hideHostEdges={false}
         revision={1}
         dirty={false}
         busy={false}
@@ -200,16 +198,13 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
         activeImpact={null}
         templates={[]}
         onRelKindChange={vi.fn()}
-        autoLayoutActive={false}
-        onToggleAutoLayout={vi.fn()}
         onToggleGroupByHost={vi.fn()}
-        onToggleHideHostEdges={vi.fn()}
+        onResetView={vi.fn()}
         onSelect={vi.fn()}
         onNodesPositionChange={onNodesPositionChange}
         onConnectEdge={onConnectEdge}
         onQuickAddPort={vi.fn()}
         onDropComponent={vi.fn()}
-        onCheckGraph={vi.fn()}
         onClearImpact={vi.fn()}
         onQuickStartTemplate={vi.fn()}
         onQuickStartEmptyVariant={vi.fn()}
@@ -252,37 +247,22 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
     expect(onNodesPositionChange).toHaveBeenCalledTimes(1);
   });
 
-  it('unlocks all layer lock flags cleanly when clicking LayerPanel quick-lock button and renders legend + layer icons', () => {
+  it('renders distinct layer icons and direct inline visibility/ghost/solo toggles in LayerPanel without layer lock clutter', () => {
     const model = makeModel();
     const counts = computeBuiltinLayerCounts(model.components, TYPE_MAP);
-    workspaceStore.setUiMode('advanced');
 
-    // Pre-lock only edit+config (not layout) to verify quick-lock button unlocks instead of half-locking
-    workspaceStore.setLayerLock('network', { layout: false, config: true, edit: true });
-
-    render(<LayerPanel projectId="proj-1" layerCounts={counts} rtypes={RTYPES} onClose={vi.fn()} />);
+    render(<LayerPanel layerCounts={counts} rtypes={RTYPES} onClose={vi.fn()} />);
 
     expect(screen.getByTestId('layer-icon-network').getAttribute('data-layer-icon')).toBe('network');
     expect(screen.getByTestId('layer-icon-data_storage').getAttribute('data-layer-icon')).toBe('database');
+    expect(screen.queryByLabelText('Blokada network')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Opcje warstwy Sieć i ruch' }));
-    expect(screen.getByTestId('layer-actions-legend')).toBeTruthy();
-
-    const netLockBtn = screen.getByLabelText('Blokada network');
-    fireEvent.click(netLockBtn);
-    expect(workspaceStore.getState().view.layerLocks.network).toEqual({
-      layout: false,
-      config: false,
-      edit: false,
-    });
-
-    // Clicking again locks both layout and edit
-    fireEvent.click(netLockBtn);
-    expect(workspaceStore.getState().view.layerLocks.network).toEqual({
-      layout: true,
-      config: false,
-      edit: true,
-    });
+    fireEvent.click(screen.getByLabelText('Widoczność network'));
+    expect(workspaceStore.getState().view.layerVisibility.network).toBe('hidden');
+    fireEvent.click(screen.getByLabelText('Ghost network'));
+    expect(workspaceStore.getState().view.layerVisibility.network).toBe('ghost');
+    fireEvent.click(screen.getByLabelText('Solo network'));
+    expect(workspaceStore.getState().view.soloLayerKeys).toEqual(['network']);
   });
 
   it('renders distinct layer icon badges in ProjectExplorer layers perspective in architectural stack order with Polish diacritics', () => {
@@ -323,91 +303,29 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
     ]);
   });
 
-  it('localizes LayerPanel visibility, lock controls, tooltips and explain-visibility member layer names in EN locale', () => {
+  it('localizes LayerPanel visibility, ghost, solo tooltips and layer names in EN locale', () => {
     const model = makeModel();
     const counts = computeBuiltinLayerCounts(model.components, TYPE_MAP);
-    const selectedNode = model.components[1];
-    const selectedNodeVisibility: ResolvedComponentVisibility = {
-      component_id: selectedNode.id,
-      component_uid: selectedNode.component_uid,
-      effective_visibility: 'visible',
-      node_opacity: 1,
-      label_opacity: 1,
-      temp_revealed: false,
-      solo_readonly: false,
-      winning_rule: 'default_visible',
-      reason_code: 'default_visible',
-      reason_text: 'Visible by default',
-      member_layers: [
-        {
-          layer_key: 'network',
-          layer_name: 'Network',
-          layer_name_pl: 'Sieć i ruch',
-          role: 'primary',
-          match_source: 'category',
-          configured_mode: 'visible',
-          strict_exclude: false,
-          lock_layout: false,
-          lock_config: true,
-          lock_edit: true,
-        },
-      ],
-      locks: {
-        layout_locked: false,
-        edit_locked: true,
-        locked_layout_by_layers: [],
-        locked_edit_by_layers: ['network'],
-        lock_note: 'Locked in view',
-      },
-    };
 
     workspaceStore.setLocale('en');
-    workspaceStore.setUiMode('advanced');
-    workspaceStore.setLayerLock('network', { layout: false, config: true, edit: true });
 
     render(
       <LayerPanel
-        projectId="proj-1"
         layerCounts={counts}
         rtypes={RTYPES}
-        selectedNode={selectedNode}
-        selectedNodeVisibility={selectedNodeVisibility}
-        onCloneBuiltinLayer={vi.fn()}
         onClose={vi.fn()}
       />
     );
 
     const visBtn = screen.getByLabelText('Visibility network');
-    expect(visBtn.getAttribute('title')).toBe('Layer configuration is locked');
-    expect(screen.getByTitle('Layer locked')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Layer options Network' }));
-
+    expect(visBtn.getAttribute('title')).toBe('Hide layer (Hidden)');
     expect(screen.getByLabelText('Ghost network').getAttribute('title')).toBe(
       'Ghost mode (dims layer while preserving context)'
     );
     expect(screen.getByLabelText('Solo network').getAttribute('title')).toBe(
       'Solo mode (focus on this layer)'
     );
-
-    const lockBtn = screen.getByLabelText('Lock network');
-    expect(lockBtn.getAttribute('title')).toBe('Unlock layer (layout, config, and edit)');
-    expect(screen.getByText('Lock Layout (positions in view)')).toBeTruthy();
-    expect(screen.getByText('Lock Config (layer settings)')).toBeTruthy();
-    expect(screen.getByText('Lock Edit (edit protection in view)')).toBeTruthy();
-    expect(
-      screen.getByTitle('Built-in layers are read-only - clone as a custom template')
-    ).toBeTruthy();
-
-    // Unlocking updates both lock button and visibility button tooltips in EN
-    fireEvent.click(lockBtn);
-    expect(lockBtn.getAttribute('title')).toBe('Lock layer (layout and edit in this view)');
-    expect(visBtn.getAttribute('title')).toBe('Hide layer (Hidden)');
-
-    // Explain visibility uses English member layer name
-    fireEvent.click(screen.getByTestId('explain-visibility-toggle'));
-    const explainBox = screen.getByTestId('explain-visibility-box');
-    expect(explainBox.textContent).toContain('Network (primary:');
-    expect(explainBox.textContent).not.toContain('Sieć i ruch');
+    expect(screen.getByText('Network')).toBeTruthy();
+    expect(screen.getByText('Data & Storage')).toBeTruthy();
   });
 });

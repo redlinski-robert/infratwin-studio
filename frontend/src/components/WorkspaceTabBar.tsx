@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { useI18n, type I18nKey } from '../i18n';
 import type {
-  BuiltinWorkspaceDef,
   ModelVulnerabilityMatchResponse,
   WorkspaceTab,
 } from '../types/infratwin';
@@ -24,13 +23,10 @@ import '../styles/workspace-chrome.css';
 
 export interface WorkspaceTabBarProps {
   activeTab: WorkspaceTab;
-  activeWorkspaceDef: BuiltinWorkspaceDef;
-  workspaceTabsOnly: boolean;
   hasTwin: boolean;
   busy: boolean;
   modelVulnMatch: ModelVulnerabilityMatchResponse | null;
   onSelectTab: (tab: WorkspaceTab) => void;
-  onToggleWorkspaceTabsOnly: () => void;
   onRunAnalysis: () => void;
   onOpenGraphExplorer: () => void;
 }
@@ -54,13 +50,10 @@ type NavGroup = 'analysis' | 'simulation' | 'knowledge';
 
 export function WorkspaceTabBar({
   activeTab,
-  activeWorkspaceDef,
-  workspaceTabsOnly,
   hasTwin,
   busy,
   modelVulnMatch,
   onSelectTab,
-  onToggleWorkspaceTabsOnly,
   onRunAnalysis,
   onOpenGraphExplorer,
 }: WorkspaceTabBarProps) {
@@ -68,9 +61,6 @@ export function WorkspaceTabBar({
   const id = useId();
   const navigationRef = useRef<HTMLElement>(null);
   const [openGroup, setOpenGroup] = useState<NavGroup | null>(null);
-  const isPrimary = (tab: WorkspaceTab) => activeWorkspaceDef.primary_tabs.includes(tab);
-  const showTab = (tab: WorkspaceTab) =>
-    !workspaceTabsOnly || isPrimary(tab) || activeTab === tab;
 
   useEffect(() => {
     if (!openGroup) return;
@@ -88,10 +78,8 @@ export function WorkspaceTabBar({
   };
 
   const renderTab = (tab: WorkspaceTab, inGroup = false) => {
-    if (!showTab(tab)) return null;
     const { label, Icon } = MODULES[tab];
     const current = activeTab === tab;
-    const primary = isPrimary(tab);
     const vulnerabilityCount = modelVulnMatch?.summary.total_matched_cves ?? 0;
     const misconfigurationCount = modelVulnMatch?.summary.misconfiguration_count ?? 0;
     return (
@@ -100,7 +88,7 @@ export function WorkspaceTabBar({
         type="button"
         className={inGroup
           ? `workspace-menu-option${current ? ' active' : ''}`
-          : `workspace-tab${current ? ' active' : ''}${primary ? ' is-ws-primary' : ''}`}
+          : `workspace-tab${current ? ' active' : ''}`}
         aria-current={current ? 'page' : undefined}
         onClick={() => selectTab(tab)}
       >
@@ -125,7 +113,6 @@ export function WorkspaceTabBar({
   ) => {
     const expanded = openGroup === group;
     const active = tabs.some((tab) => tab === activeTab);
-    const primary = tabs.some(isPrimary);
     const menuId = `${id}-${group}`;
     return (
       <div
@@ -145,7 +132,7 @@ export function WorkspaceTabBar({
       >
         <button
           type="button"
-          className={`workspace-tab${active ? ' active' : ''}${primary ? ' is-ws-primary' : ''}`}
+          className={`workspace-tab${active ? ' active' : ''}`}
           id={`${menuId}-trigger`}
           aria-expanded={expanded}
           aria-controls={menuId}
@@ -197,7 +184,7 @@ export function WorkspaceTabBar({
         </button>
       </>)}
       {renderTab('security_center')}
-      {SIMULATION_TABS.some(showTab) && renderGroup(
+      {renderGroup(
         'simulation',
         'tabs.simulationGroup',
         Swords,
@@ -205,26 +192,13 @@ export function WorkspaceTabBar({
         SIMULATION_TABS,
       )}
       {renderTab('events')}
-      {KNOWLEDGE_TABS.some(showTab) && renderGroup(
+      {renderGroup(
         'knowledge',
         'tabs.groupKnowledge',
         BookOpen,
         KNOWLEDGE_TABS.map((tab) => renderTab(tab, true)),
         KNOWLEDGE_TABS,
       )}
-      <div className="workspace-tabs-filter-wrap">
-        <button
-          type="button"
-          className={`btn-xs workspace-tabs-filter-btn${workspaceTabsOnly ? ' btn-active' : ''}`}
-          onClick={() => {
-            setOpenGroup(null);
-            onToggleWorkspaceTabsOnly();
-          }}
-          data-testid="workspace-tabs-scope-toggle"
-        >
-          {workspaceTabsOnly ? t('tabs.showAll') : t('tabs.showWorkspaceOnly')}
-        </button>
-      </div>
     </nav>
   );
 }

@@ -10,14 +10,10 @@ import {
   KeyRound,
   Save,
   Settings,
-  Sliders,
   Sparkles,
   Upload,
 } from 'lucide-react';
-import type { BuiltinWorkspaceDef } from '../types/infratwin';
-import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { useI18n } from '../i18n';
-import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import '../styles/workspace-chrome.css';
 
 interface HeaderBarProps {
@@ -39,7 +35,6 @@ interface HeaderBarProps {
   onOpenDiff: () => void;
   onOpenAccessModal: () => void;
   onOpenSettings?: () => void;
-  onSelectWorkspace?: (ws: BuiltinWorkspaceDef, applyLinkedPreset: boolean) => void;
 }
 
 export function HeaderBar({
@@ -61,10 +56,8 @@ export function HeaderBar({
   onOpenDiff,
   onOpenAccessModal,
   onOpenSettings,
-  onSelectWorkspace,
 }: HeaderBarProps) {
   const { t } = useI18n();
-  const uiMode = useWorkspaceStore((s) => s.view.uiMode);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const fileBtnRef = useRef<HTMLButtonElement>(null);
@@ -107,13 +100,6 @@ export function HeaderBar({
           Infra<span>Twin</span>
         </div>
 
-        {onSelectWorkspace && (
-          <WorkspaceSwitcher
-            disabled={busy}
-            onSelectWorkspace={onSelectWorkspace}
-          />
-        )}
-
         {hasTwin && showRevision && (
           <span className={`rev-pill${dirty ? ' is-dirty' : ''}`}>
             {dirty ? t('header.unsaved') : `${t('header.revision')} ${revision}`}
@@ -124,18 +110,6 @@ export function HeaderBar({
       {projectNavigation && <div className="header-project-navigation">{projectNavigation}</div>}
 
       <div className="toolbar">
-        <button
-          type="button"
-          className={`mode-toggle-pill${uiMode === 'advanced' ? ' is-advanced' : ''}`}
-          onClick={() => workspaceStore.setUiMode(uiMode === 'basic' ? 'advanced' : 'basic')}
-          title={t('header.modeToggleTooltip')}
-          aria-pressed={uiMode === 'advanced'}
-          data-testid="ui-mode-toggle"
-        >
-          <Sliders size={13} aria-hidden="true" />
-          <span>{uiMode === 'basic' ? t('header.modeBasic') : t('header.modeAdvanced')}</span>
-        </button>
-
         <button
           className="btn-primary"
           disabled={!hasTwin || busy || !dirty}

@@ -15,7 +15,7 @@ import {
   computeDomainSignature,
   workspaceStore,
 } from '../../src/state/workspaceStore';
-import { BUILTIN_OVERLAYS_FALLBACK } from '../../src/utils/builtinOverlays';
+import { BUILTIN_OVERLAYS_FALLBACK, getEffectiveBuiltinOverlays } from '../../src/utils/builtinOverlays';
 import { formatCvss } from '../../src/utils/format';
 import { evaluateBuiltinOverlay } from '../../src/utils/overlayEngine';
 
@@ -255,22 +255,18 @@ describe('VIEW-MS-C1: Built-in 21 Analytical Overlays Library, Pure Mappers & Ov
     expect(ctrlEval.nodes.get('api-1')?.severity).toBe('ok');
     expect(ctrlEval.nodes.get('db-1')?.isUnknown).toBe(true);
 
-    // OverlayPanel UI interaction never mutates domain dirty flag
-    const onClone = vi.fn();
+    // Curated OverlayPanel exposes 10 core overlays (excluding planned_model placeholders) and never mutates domain
+    expect(getEffectiveBuiltinOverlays()).toHaveLength(10);
     render(
       <OverlayPanel
-        projectId="proj-1"
         activeOverlayEval={vulnEval}
-        hasAttackResult={false}
-        hasFailureResult={false}
-        hasBaselineAttack={false}
-        hasBaselineFailure={false}
-        onCloneBuiltinOverlay={onClone}
         onClose={vi.fn()}
       />
     );
     expect(screen.getByTestId('overlay-panel')).toBeTruthy();
     expect(screen.getByTestId('overlay-active-legend')).toBeTruthy();
+    expect(screen.queryByTestId('overlay-item-sec_reachability_access')).toBeNull();
+    expect(screen.queryByTestId('overlay-item-perf_latency_queue')).toBeNull();
     fireEvent.click(screen.getByTestId('overlay-item-finops_cost'));
     expect(workspaceStore.getState().view.activeOverlayKey).toBe('finops_cost');
     expect(workspaceStore.getState().domain.dirty).toBe(false);

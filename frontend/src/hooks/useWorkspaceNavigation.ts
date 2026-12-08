@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import type {
   AppLocale,
-  BuiltinWorkspaceDef,
   ColorblindPalette,
   InfraModel,
   Selection,
@@ -13,7 +12,6 @@ import type {
   UiDensity,
   WorkspaceTab,
 } from '../types/infratwin';
-import { BUILTIN_PRESETS_FALLBACK } from '../utils/builtinPresets';
 import { findWorkspaceByKey } from '../utils/builtinWorkspaces';
 import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
 import { applyThemeAttributesToDocument } from '../utils/themeTokens';
@@ -23,21 +21,18 @@ export interface UseWorkspaceNavigationParams {
   model: InfraModel;
   setSelection: (sel: Selection) => void;
   setActiveTab: (tab: WorkspaceTab) => void;
-  setNotice: (msg: string) => void;
   setExplorerHighlightedNodeId: (id: string | null) => void;
 }
 
 /**
- * INFRA-7 / INFRA-329 / INFRA-17 / INFRA-182 / INFRA-390 / INFRA-391:
- * Coordinates presentation-only Role-Based Workspace switching, central settings hydration,
- * WCAG theme/locale DOM synchronization, and Focus/Isolate/Dependencies/Dependents scope navigation.
+ * Coordinates central settings hydration, WCAG theme/locale DOM synchronization,
+ * dock preference restoration, and Focus/Isolate/Dependencies/Dependents scope navigation.
  */
 export function useWorkspaceNavigation({
   pid,
   model,
   setSelection,
   setActiveTab,
-  setNotice,
   setExplorerHighlightedNodeId,
 }: UseWorkspaceNavigationParams) {
   const flow = useReactFlow();
@@ -46,21 +41,12 @@ export function useWorkspaceNavigation({
   const authGenerationRef = useRef(0);
   const [prefsHydrated, setPrefsHydrated] = useState<{ pid: string; authGeneration: number } | null>(null);
   const layoutOwner = useRef<string | null>(null);
-  const pendingWorkspaceWrite = useRef<Promise<unknown>>(Promise.resolve());
   const preferencesReady = prefsHydrated?.pid === pid && prefsHydrated.authGeneration === authGeneration;
-  const activeWorkspaceKey = useWorkspaceStore((s) => s.view.activeWorkspaceKey);
-  const builtinWorkspacesRegistry = useWorkspaceStore((s) => s.view.builtinWorkspacesRegistry);
   const themeMode = useWorkspaceStore((s) => s.view.theme);
   const colorblindPalette = useWorkspaceStore((s) => s.view.colorblindPalette);
   const overlayReducedMotion = useWorkspaceStore((s) => s.view.overlayReducedMotion);
   const uiDensity = useWorkspaceStore((s) => s.view.density);
 
-  const activeWorkspaceDef = useMemo(
-    () => findWorkspaceByKey(activeWorkspaceKey, builtinWorkspacesRegistry),
-    [activeWorkspaceKey, builtinWorkspacesRegistry]
-  );
-
-  // INFRA-182 & INFRA-391: Synchronize document theme, palette, reduced-motion, density, and lang attributes
   useEffect(() => {
     applyThemeAttributesToDocument({
       theme: themeMode,
@@ -78,30 +64,26 @@ export function useWorkspaceNavigation({
   const resetAuthScopedWorkspace = useCallback(() => {
     const generation = ++authGenerationRef.current;
     layoutOwner.current = null;
-    pendingWorkspaceWrite.current = Promise.resolve();
     workspaceStore.invalidateWorkspacePreferences(true);
     setAuthGeneration(generation);
   }, []);
 
-  // Resolve the owning actor and project before any preference writes can be made.
+  // Hydrate owning actor and saved dock/presentation preferences (fixed 'general' workspace)
   useEffect(() => {
     let cancelled = false;
     const hydrate = async () => {
       try {
         const prefs = await api.getWorkspacePreferences(pid || undefined);
         if (cancelled || authGenerationRef.current !== authGeneration) return;
-        const view = workspaceStore.getState().view;
-        const key = prefs?.resolved?.workspace_key ?? view.activeWorkspaceKey;
         layoutOwner.current = prefs?.user_id || null;
         workspaceStore.restoreWorkspaceDocks(
-          prefs?.resolved?.workspace ?? findWorkspaceByKey(key, view.builtinWorkspacesRegistry),
+          findWorkspaceByKey('general'),
           layoutOwner.current,
           pid,
         );
         workspaceStore.restoreProjectPresentation();
       } catch {
         if (cancelled || authGenerationRef.current !== authGeneration) return;
-        // Keep the in-memory layout usable while account preferences are unavailable.
         layoutOwner.current = null;
       } finally {
         if (!cancelled && authGenerationRef.current === authGeneration) {
@@ -115,15 +97,14 @@ export function useWorkspaceNavigation({
     };
   }, [pid, authGeneration]);
 
-  // INFRA-390: Step 2 - Hydrate central effective settings whenever project OR workspace changes
-  // Applies all effective values (including `default`) so project/workspace overrides never leak across switches.
+  // Hydrate central effective settings whenever project changes
   useEffect(() => {
     if (!preferencesReady) return;
     let cancelled = false;
     void api
       .getEffectiveSettings({
         project_id: pid || undefined,
-        workspace_key: activeWorkspaceKey || undefined,
+        workspace_key: 'general',
       })
       .then((resp) => {
         if (cancelled || authGenerationRef.current !== authGeneration || !resp || !Array.isArray(resp.items)) return;
@@ -131,8 +112,6 @@ export function useWorkspaceNavigation({
         for (const item of resp.items) {
           if (item.key === 'general.language' && (item.effective_value === 'pl' || item.effective_value === 'en')) {
             workspaceStore.setLocale(item.effective_value as AppLocale);
-          } else if (item.key === 'general.ui_mode' && (item.effective_value === 'basic' || item.effective_value === 'advanced')) {
-            workspaceStore.setUiMode(item.effective_value);
           } else if (item.key === 'appearance.theme' && (item.effective_value === 'dark' || item.effective_value === 'light' || item.effective_value === 'high_contrast')) {
             workspaceStore.setTheme(item.effective_value as ThemeMode);
           } else if (item.key === 'appearance.colorblind_palette' && (item.effective_value === 'default' || item.effective_value === 'okabe_ito' || item.effective_value === 'high_contrast')) {
@@ -156,48 +135,9 @@ export function useWorkspaceNavigation({
     return () => {
       cancelled = true;
     };
-  }, [pid, activeWorkspaceKey, authGeneration, preferencesReady]);
+  }, [pid, authGeneration, preferencesReady]);
 
-  // INFRA-329: Role-Based Workspace switch handler (strictly presentation-only; NEVER mutates model/revision/cache)
-  const handleSelectWorkspace = useCallback(
-    (ws: BuiltinWorkspaceDef, applyLinkedPreset: boolean) => {
-      workspaceStore.restoreWorkspaceDocks(ws, layoutOwner.current, pid);
-
-      let appliedPreset = false;
-      if (applyLinkedPreset && ws.default_preset_key) {
-        const presets =
-          workspaceStore.getState().view.builtinPresetsRegistry?.presets ??
-          BUILTIN_PRESETS_FALLBACK;
-        const matched = presets.find((p) => p.key === ws.default_preset_key);
-        if (matched) {
-          workspaceStore.applyBuiltinPreset(matched);
-          appliedPreset = true;
-        }
-      }
-      if (!appliedPreset) {
-        workspaceStore.restoreProjectPresentation();
-      }
-      if (layoutOwner.current) {
-        const generation = authGenerationRef.current;
-        pendingWorkspaceWrite.current = pendingWorkspaceWrite.current.catch(() => undefined).then(() => {
-          if (generation !== authGenerationRef.current) return;
-          return api.updateWorkspacePreferences({
-            last_used_workspace_key: ws.key,
-            project_id: pid || undefined,
-            project_workspace_key: pid ? ws.key : undefined,
-          });
-        }).catch(() => undefined);
-      }
-      setNotice(
-        locale === 'pl'
-          ? `Przełączono przestrzeń roboczą na „${ws.name_pl}” (${ws.professional_role_pl}) - bez zmian w modelu i RBAC.`
-          : `Switched workspace to "${ws.name}" (${ws.professional_role}) - model and RBAC unchanged.`
-      );
-    },
-    [pid, locale, setNotice]
-  );
-
-  // INFRA-17: Focus / Isolate / Dependencies / Dependents / Reveal in Explorer (presentation-only)
+  // Presentation-only Focus / Isolate / Dependencies / Dependents navigation
   const handleFocusNodeScope = useCallback(
     (nodeId: string, mode: 'component' | 'isolate' | 'dependencies' | 'dependents') => {
       const node = model.components.find((c) => c.id === nodeId);
@@ -275,10 +215,8 @@ export function useWorkspaceNavigation({
   }, [flow]);
 
   return {
-    activeWorkspaceDef,
     preferencesReady,
     resetAuthScopedWorkspace,
-    handleSelectWorkspace,
     handleFocusNodeScope,
     handleRevealInExplorer,
     handleNavigateScopeBack,

@@ -5,6 +5,33 @@
  */
 import type { BuiltinPresetDef, BuiltinPresetsRegistryResponse } from '../types/infratwin';
 
+export const CORE_PRESET_KEYS = [
+  'infrastructure_overview',
+  'network_architecture',
+  'devops_engineering',
+  'security_engineering',
+  'failure_analysis',
+  'finops',
+] as const;
+
+const CORE_PRESET_ORDER = new Map<string, number>(
+  CORE_PRESET_KEYS.map((key, idx) => [key, idx])
+);
+
+const CURATED_PRESET_OVERLAY_OVERRIDE: Partial<Record<string, string | null>> = {
+  network_architecture: 'sec_trust_boundaries',
+};
+
+function normalizePresetForUi(preset: BuiltinPresetDef): BuiltinPresetDef {
+  const edgeMode = preset.edge_mode === 'none' ? 'none' : 'all';
+  const overrideOverlay = CURATED_PRESET_OVERLAY_OVERRIDE[preset.key];
+  return {
+    ...preset,
+    edge_mode: edgeMode,
+    active_overlay_key: overrideOverlay !== undefined ? overrideOverlay : preset.active_overlay_key,
+  };
+}
+
 export const BUILTIN_PRESETS_FALLBACK: BuiltinPresetDef[] = [
   {
     key: 'infrastructure_overview',
@@ -58,7 +85,7 @@ export const BUILTIN_PRESETS_FALLBACK: BuiltinPresetDef[] = [
     edge_mode: 'all',
     layout_preference: 'layered',
     show_legend: true,
-    active_overlay_key: 'arch_dataflow_ownership',
+    active_overlay_key: 'sec_trust_boundaries',
     layer_visibility: {
       physical_infrastructure: 'ghost',
       network: 'visible',
@@ -89,7 +116,7 @@ export const BUILTIN_PRESETS_FALLBACK: BuiltinPresetDef[] = [
     version: 1,
     is_builtin: true,
     readonly: true,
-    edge_mode: 'cross_layer',
+    edge_mode: 'all',
     layout_preference: 'group_by_host',
     show_legend: true,
     active_overlay_key: 'perf_utilization',
@@ -385,10 +412,19 @@ interface PresetIndex {
   byKey: Map<string, BuiltinPresetDef>;
 }
 
-const fallbackIndex: PresetIndex = {
-  ordered: [...BUILTIN_PRESETS_FALLBACK].sort((a, b) => a.order - b.order),
-  byKey: new Map(BUILTIN_PRESETS_FALLBACK.map((p) => [p.key, p])),
-};
+function buildPresetIndex(list: BuiltinPresetDef[]): PresetIndex {
+  const normalized = list.map(normalizePresetForUi);
+  const byKey = new Map(normalized.map((p) => [p.key, p]));
+  const curated = normalized
+    .filter((p) => CORE_PRESET_ORDER.has(p.key))
+    .sort((a, b) => (CORE_PRESET_ORDER.get(a.key) ?? 99) - (CORE_PRESET_ORDER.get(b.key) ?? 99));
+  return {
+    ordered: curated.length > 0 ? curated : [...normalized].sort((a, b) => a.order - b.order),
+    byKey,
+  };
+}
+
+const fallbackIndex: PresetIndex = buildPresetIndex(BUILTIN_PRESETS_FALLBACK);
 
 const registryCache = new WeakMap<BuiltinPresetsRegistryResponse, PresetIndex>();
 
@@ -398,11 +434,7 @@ function getIndex(registry?: BuiltinPresetsRegistryResponse | null): PresetIndex
   }
   const cached = registryCache.get(registry);
   if (cached) return cached;
-  const ordered = [...registry.presets].sort((a, b) => a.order - b.order);
-  const idx: PresetIndex = {
-    ordered,
-    byKey: new Map(ordered.map((p) => [p.key, p])),
-  };
+  const idx = buildPresetIndex(registry.presets);
   registryCache.set(registry, idx);
   return idx;
 }

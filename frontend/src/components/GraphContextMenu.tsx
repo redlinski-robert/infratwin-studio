@@ -1,24 +1,17 @@
 /**
- * INFRA-181 (VIEW-UX-04): Right-Click Graph Context Menu for Nodes, Edges, Multi-Selection, and Pane.
- * Strictly non-mutating: executes view, focus, isolate, layer, visibility, and navigation actions
- * without ever mutating the InfrastructureModel or Twin.revision.
+ * Streamlined Right-Click Graph Context Menu for Nodes, Edges, Multi-Selection, and Pane.
+ * Strictly non-mutating: executes view, focus, isolate, layer solo, and global Reset actions.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  BookmarkPlus,
   Crosshair,
-  EyeOff,
   Filter,
   Focus,
   FolderTree,
-  HelpCircle,
   Maximize2,
-  Pin,
-  PinOff,
   RotateCcw,
-  Undo2,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useWorkspaceStore } from '../state/workspaceStore';
@@ -26,7 +19,7 @@ import { BUILTIN_LAYERS_FALLBACK } from '../utils/builtinLayers';
 import { LayerIcon } from './LayerIcon';
 
 export type ContextMenuTarget =
-  | { kind: 'node'; nodeId: string; nodeName: string; primaryLayerKey: string | null; pinned: boolean; canBlueprint: boolean }
+  | { kind: 'node'; nodeId: string; nodeName: string; primaryLayerKey: string | null; canBlueprint: boolean }
   | { kind: 'edge'; edgeId: string; edgeLabel: string }
   | { kind: 'selection'; nodeIds: string[] }
   | { kind: 'pane' };
@@ -39,7 +32,6 @@ export interface GraphContextMenuState {
 
 export interface GraphContextMenuProps {
   menu: GraphContextMenuState | null;
-  canUndoView: boolean;
   onClose: () => void;
   onFocusNode: (nodeId: string) => void;
   onIsolateNode: (nodeId: string) => void;
@@ -47,19 +39,13 @@ export interface GraphContextMenuProps {
   onShowDependents: (nodeId: string) => void;
   onOpenBlueprint?: (nodeId: string) => void;
   onRevealInExplorer: (nodeId: string) => void;
-  onHideNodesTemporarily: (nodeIds: string[]) => void;
-  onTogglePinNode: (nodeId: string) => void;
-  onExplainVisibility: (nodeId: string) => void;
   onSoloLayer: (layerKey: string) => void;
   onResetView: () => void;
-  onUndoView?: () => void;
   onFitView: () => void;
-  onOpenSavedViews: () => void;
 }
 
 export function GraphContextMenu({
   menu,
-  canUndoView,
   onClose,
   onFocusNode,
   onIsolateNode,
@@ -67,14 +53,9 @@ export function GraphContextMenu({
   onShowDependents,
   onOpenBlueprint,
   onRevealInExplorer,
-  onHideNodesTemporarily,
-  onTogglePinNode,
-  onExplainVisibility,
   onSoloLayer,
   onResetView,
-  onUndoView,
   onFitView,
-  onOpenSavedViews,
 }: GraphContextMenuProps) {
   const { locale, t } = useI18n();
   const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
@@ -86,8 +67,8 @@ export function GraphContextMenu({
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const rect = menuRef.current?.getBoundingClientRect();
-    const w = rect && rect.width > 0 ? rect.width : 270;
-    const h = rect && rect.height > 0 ? rect.height : 380;
+    const w = rect && rect.width > 0 ? rect.width : 260;
+    const h = rect && rect.height > 0 ? rect.height : 300;
     setCoords({
       left: Math.max(8, Math.min(menu.x, vw - w - 8)),
       top: Math.max(8, Math.min(menu.y, vh - h - 8)),
@@ -216,32 +197,6 @@ export function GraphContextMenu({
           >
             <FolderTree size={13} /> {t('ctx.revealInExplorer')}
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="gcm-hide-temp"
-            onClick={() =>
-              runAction(() => onHideNodesTemporarily(menu.target.kind === 'node' ? [menu.target.nodeId] : []))
-            }
-          >
-            <EyeOff size={13} /> {t('ctx.hideTemporarily')}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="gcm-toggle-pin"
-            onClick={() => runAction(() => onTogglePinNode(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
-          >
-            {menu.target.pinned ? <PinOff size={13} /> : <Pin size={13} />} {t('ctx.togglePin')}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="gcm-explain"
-            onClick={() => runAction(() => onExplainVisibility(menu.target.kind === 'node' ? menu.target.nodeId : ''))}
-          >
-            <HelpCircle size={13} /> {t('ctx.explainVisibility')}
-          </button>
           {menu.target.primaryLayerKey && (() => {
             const primaryLayerDef = resolveLayerDef(menu.target.primaryLayerKey);
             return (
@@ -275,18 +230,6 @@ export function GraphContextMenu({
           <button
             type="button"
             role="menuitem"
-            data-testid="gcm-hide-selection"
-            onClick={() =>
-              runAction(() =>
-                onHideNodesTemporarily(menu.target.kind === 'selection' ? menu.target.nodeIds : [])
-              )
-            }
-          >
-            <EyeOff size={13} /> {t('ctx.hideTemporarily')}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
             data-testid="gcm-focus-first"
             onClick={() =>
               runAction(() => {
@@ -311,16 +254,8 @@ export function GraphContextMenu({
       <button type="button" role="menuitem" data-testid="gcm-fit" onClick={() => runAction(onFitView)}>
         <Maximize2 size={13} /> {t('ctx.fitView')}
       </button>
-      {canUndoView && onUndoView && (
-        <button type="button" role="menuitem" data-testid="gcm-undo-view" onClick={() => runAction(onUndoView)}>
-          <Undo2 size={13} /> {t('ctx.previousView')}
-        </button>
-      )}
       <button type="button" role="menuitem" data-testid="gcm-reset-view" onClick={() => runAction(onResetView)}>
         <RotateCcw size={13} /> {t('ctx.resetView')}
-      </button>
-      <button type="button" role="menuitem" data-testid="gcm-save-view" onClick={() => runAction(onOpenSavedViews)}>
-        <BookmarkPlus size={13} /> {t('ctx.openSavedViews')}
       </button>
       <div className="gcm-footer">{t('ctx.nonMutatingNote')}</div>
     </div>

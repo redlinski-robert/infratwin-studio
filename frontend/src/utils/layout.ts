@@ -15,11 +15,6 @@ export interface AutoLayoutModeMeta {
 export const AUTO_LAYOUT_MODES: AutoLayoutModeMeta[] = [
   { key: 'layered', label: 'Warstwowy (architektura)', description: 'Uklad od uslug biznesowych i sieci po compute i bazy' },
   { key: 'hierarchical', label: 'Hierarchiczny (zaleznosci)', description: 'Uklad topologiczny wzdluz krawedzi HOSTED_ON/DEPENDS_ON/ROUTES_TO' },
-  { key: 'grid', label: 'Siatkowy (kompaktowy)', description: 'Rowna siatka posortowana wg kategorii i nazwy' },
-  { key: 'zone', label: 'Wg stref bezpieczenstwa', description: 'Kolumny DMZ / Public, Internal, Restricted / Data' },
-  { key: 'stage', label: 'Wg etapow wdrozen', description: 'Grupy Production, Staging, Test, Dev, Shared' },
-  { key: 'location', label: 'Wg lokalizacji / regionow', description: 'Grupy wg wlasciwosci location / region / datacenter' },
-  { key: 'business', label: 'Wg uslug biznesowych', description: 'Grupy wg business_service / system / krytycznosci' },
 ];
 
 const CATEGORY_TIER: Record<string, number> = {

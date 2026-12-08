@@ -13,7 +13,11 @@ import type {
   InfraModel,
 } from '../../src/types/infratwin';
 import { computeDomainSignature, workspaceStore } from '../../src/state/workspaceStore';
-import { BUILTIN_PRESETS_FALLBACK, getBuiltinPresetByKey } from '../../src/utils/builtinPresets';
+import {
+  BUILTIN_PRESETS_FALLBACK,
+  getBuiltinPresetByKey,
+  getEffectiveBuiltinPresets,
+} from '../../src/utils/builtinPresets';
 import { getBuiltinOverlayDef } from '../../src/utils/builtinOverlays';
 import { evaluateBuiltinOverlay } from '../../src/utils/overlayEngine';
 import { resolveGraphVisibility } from '../../src/utils/visibilityEngine';
@@ -24,7 +28,7 @@ import {
   computeOffViewImpactClient,
   projectSimulationDimensionToOverlay,
 } from '../../src/utils/simulationContract';
-import { PresetSwitcher } from '../../src/components/PresetSwitcher';
+import { ViewSwitcher } from '../../src/components/ViewSwitcher';
 import { SimulationContextBar } from '../../src/components/SimulationContextBar';
 
 function makeModel(): InfraModel {
@@ -91,23 +95,19 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
     workspaceStore.reset();
   });
 
-  it('INFRA-175: registers 11 built-in presets, applies them in 1 click without mutating domain, and supports cloning', () => {
+  it('INFRA-175: exposes 6 curated built-in views in ViewSwitcher, applies them in 1 click without mutating domain or positions', () => {
     const model = makeModel();
     const sigBefore = computeDomainSignature(model);
     workspaceStore.syncDomain('twin-1', 3, model, false);
+    workspaceStore.updatePresentationLayout({ 'app-1': { x: 444, y: 88 } });
 
     expect(BUILTIN_PRESETS_FALLBACK).toHaveLength(11);
-    const onClone = vi.fn();
+    expect(getEffectiveBuiltinPresets()).toHaveLength(6);
 
-    render(<PresetSwitcher projectId="proj-1" onCloneBuiltinPreset={onClone} />);
+    render(<ViewSwitcher projectId="proj-1" />);
 
-    fireEvent.click(screen.getByTestId('preset-switcher-btn'));
-    expect(screen.getByTestId('preset-switcher-menu')).toBeInTheDocument();
-
-    // Clone FinOps preset without altering built-in original
-    fireEvent.click(screen.getByTestId('preset-clone-finops'));
-    expect(onClone).toHaveBeenCalledTimes(1);
-    expect(onClone.mock.calls[0][0].key).toBe('finops');
+    fireEvent.click(screen.getByTestId('view-switcher-btn'));
+    expect(screen.getByTestId('view-switcher-menu')).toBeInTheDocument();
 
     // Apply Security Engineering preset in 1 click
     fireEvent.click(screen.getByTestId('preset-item-security_engineering'));
@@ -117,7 +117,8 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
     expect(st.view.layerVisibility.physical_infrastructure).toBe('hidden');
     expect(st.view.layerVisibility.security).toBe('visible');
 
-    // Domain model & revision remain 100% untouched
+    // Domain model, revision, and manual node positions remain 100% untouched
+    expect(st.view.layoutPositions['app-1']).toEqual({ x: 444, y: 88 });
     expect(st.domain.revision).toBe(3);
     expect(st.domain.dirty).toBe(false);
     expect(st.domain.domainSignature).toBe(sigBefore);
@@ -198,40 +199,23 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
     expect(freshRev1?.stale_result).toBe(false);
     expect(staleRev2?.stale_result).toBe(true);
 
-    const onRunScoped = vi.fn();
+    const onRerun = vi.fn();
     render(
       <SimulationContextBar
         simOutput={simOutput}
         freshness={staleRev2}
         offViewImpact={null}
-        visibleComponentIds={['app-1', 'db-1']}
-        allComponents={model.components}
         hiddenCauseLayerKeys={[]}
-        onRunScopedSimulation={onRunScoped}
+        onRerunSimulation={onRerun}
       />
     );
 
     expect(screen.getByTestId('sim-stale-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId('sim-dim-availability')).toBeNull();
+    expect(screen.queryByTestId('open-view-scope-sim-btn')).toBeNull();
 
-    // Switch dimension to availability -> updates store purely in memory
-    fireEvent.click(screen.getByTestId('sim-dim-availability'));
-    expect(workspaceStore.getState().view.activeSimDimension).toBe('availability');
-
-    // VIEW-SIM-20: Open View Scope Opt-In modal; run button stays disabled until explicitly confirmed
-    fireEvent.click(screen.getByTestId('open-view-scope-sim-btn'));
-    expect(screen.getByTestId('sim-view-scope-modal')).toBeInTheDocument();
-    const runBtn = screen.getByTestId('view-scope-run-btn');
-    expect(runBtn).toBeDisabled();
-
-    fireEvent.click(screen.getByTestId('view-scope-confirm-checkbox'));
-    expect(runBtn).not.toBeDisabled();
-    fireEvent.click(runBtn);
-    expect(onRunScoped).toHaveBeenCalledWith(
-      expect.objectContaining({
-        simulationKind: 'attack',
-        boundaryPolicy: 'include_external_dependencies',
-      })
-    );
+    fireEvent.click(screen.getByTestId('sim-stale-rerun-btn'));
+    expect(onRerun).toHaveBeenCalledWith('attack');
   });
 
   it('INFRA-170: displays +3 off-view affected banner, temporarily reveals causal path without changing layers, and restores view in 1 click', () => {
@@ -303,9 +287,7 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
         simOutput={simOutput}
         freshness={{ is_stale: false, stale_result: false, reason: null, sim_revision: 1, current_revision: 1 }}
         offViewImpact={offView}
-        visibleComponentIds={['app-1', 'db-1']}
-        allComponents={model.components}
-        hiddenCauseLayerKeys={['physical_infrastructure']}
+        hiddenCauseLayerKeys={['physical_infrastructure', 'virtualization']}
       />
     );
 
@@ -313,22 +295,11 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
       '+3 dotkniete komponenty poza aktualnym widokiem'
     );
 
-    // Click "Ujawnij sciezke przyczynowa" -> temporarily reveals hidden nodes WITHOUT changing layerVisibility!
-    fireEvent.click(screen.getByTestId('reveal-causal-path-btn'));
+    // Clicking "Pokaz ukryte warstwy" reveals hidden cause layers in 1 click
+    fireEvent.click(screen.getByTestId('switch-cause-layer-btn'));
     const afterReveal = workspaceStore.getState().view;
-    expect(afterReveal.causalReveal?.active).toBe(true);
-    expect(afterReveal.tempRevealedComponentIds).toContain('phys-1');
-    expect(afterReveal.tempRevealedComponentIds).toContain('vm-1');
-    expect(afterReveal.layerVisibility.physical_infrastructure).toBe('hidden');
-    expect(afterReveal.layerVisibility.virtualization).toBe('hidden');
-
-    // Click "Wroc do widoku" -> restores exact state prior to reveal
-    fireEvent.click(screen.getByTestId('restore-view-btn'));
-    const afterRestore = workspaceStore.getState().view;
-    expect(afterRestore.causalReveal).toBeNull();
-    expect(afterRestore.tempRevealedComponentIds).toEqual([]);
-    expect(afterRestore.dimUnselected).toBe(false);
-    expect(afterRestore.layerVisibility.physical_infrastructure).toBe('hidden');
+    expect(afterReveal.layerVisibility.physical_infrastructure).toBe('visible');
+    expect(afterReveal.layerVisibility.virtualization).toBe('visible');
   });
 
   it('VIEW-MS-C Review Fixes: snapshot freshness, dirty scope guard, Lock Config preset/cause-layer, lossless causal reveal & FinOps full-model parity', () => {
@@ -391,10 +362,8 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
     expect(liveSim.components['db-1'].dimensions.confidentiality).toBe('breached');
     expect(checkSimulationFreshness(liveSim, 1, sig, 'snap-1')?.stale_result).toBe(true);
 
-    // 2. HIGH-3 & LOW-4: dirty=true blocks scoped simulation run + Lock Config shows notice on switch cause layer
-    workspaceStore.setLayerLock('physical_infrastructure', { config: true });
+    // 2. Off-view cause-layer reveal renders cleanly without removed scoped simulation modal
     workspaceStore.setLayerVisibility('physical_infrastructure', 'hidden');
-    const onRunScoped = vi.fn();
     render(
       <SimulationContextBar
         simOutput={liveSim}
@@ -412,20 +381,11 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
           banner_message: '+1 dotkniety komponent poza aktualnym widokiem',
           causal_paths_by_component_id: {},
         }}
-        visibleComponentIds={['app-1', 'db-1']}
-        allComponents={model.components}
         hiddenCauseLayerKeys={['physical_infrastructure']}
-        dirty={true}
-        onRunScopedSimulation={onRunScoped}
       />
     );
     fireEvent.click(screen.getByTestId('switch-cause-layer-btn'));
-    expect(screen.getByTestId('cause-layer-lock-notice')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('open-view-scope-sim-btn'));
-    expect(screen.getByTestId('view-scope-dirty-warning')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('view-scope-confirm-checkbox'));
-    expect(screen.getByTestId('view-scope-run-btn')).toBeDisabled();
+    expect(workspaceStore.getState().view.layerVisibility.physical_infrastructure).toBe('visible');
 
     // 3. MEDIUM-1 & MEDIUM-2: Dedicated causal dimming (zero selection) + lossless manual reveal preservation
     workspaceStore.revealComponentTemporarily('manual-pin');
@@ -465,21 +425,19 @@ describe('VIEW-MS-C2: 11 Built-in Presets, Simulation Contract, Stale Banner & O
     const afterRestore = workspaceStore.getState().view;
     expect(afterRestore.tempRevealedComponentIds).toEqual(['manual-pin', 'manual-during']);
 
-    // 4. MEDIUM-3: applyBuiltinPreset respects Lock Config, resets dimUnselected/neighborhood, preserves searchQuery
+    // 4. applyBuiltinPreset resets transient view state while preserving manual layout positions
     workspaceStore.reset();
-    workspaceStore.setLayerVisibility('physical_infrastructure', 'visible');
-    workspaceStore.setLayerLock('physical_infrastructure', { config: true });
+    workspaceStore.updatePresentationLayout({ 'app-1': { x: 321, y: 123 } });
     workspaceStore.setDimUnselected(true);
     workspaceStore.setNeighborhoodHighlight('app-1', 2);
-    workspaceStore.setMasterFilter({ searchQuery: 'payments' });
 
     const secPreset = getBuiltinPresetByKey('security_engineering')!;
     workspaceStore.applyBuiltinPreset(secPreset);
     const afterPreset = workspaceStore.getState().view;
-    expect(afterPreset.layerVisibility.physical_infrastructure).toBe('visible'); // Lock Config preserved!
+    expect(afterPreset.layerVisibility.physical_infrastructure).toBe('hidden');
     expect(afterPreset.dimUnselected).toBe(false);
     expect(afterPreset.neighborhoodHighlight).toBeNull();
-    expect(afterPreset.masterFilter.searchQuery).toBe('payments');
+    expect(afterPreset.layoutPositions['app-1']).toEqual({ x: 321, y: 123 });
 
     // 5. MEDIUM-7: FinOps full-model parity with internal child resources
     const internalChild = {

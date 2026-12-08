@@ -695,13 +695,38 @@ export const BUILTIN_OVERLAYS_FALLBACK: BuiltinOverlayDef[] = [
   },
 ];
 
+export const CORE_OVERLAY_KEYS = [
+  'sec_vulnerabilities',
+  'sec_misconfigurations',
+  'sec_trust_boundaries',
+  'avail_redundancy_spof',
+  'avail_recovery_rpo_rto',
+  'perf_utilization',
+  'sim_attack_paths',
+  'sim_failure_propagation',
+  'finops_cost',
+  'model_validation',
+] as const;
+
+const CORE_OVERLAY_ORDER = new Map<string, number>(
+  CORE_OVERLAY_KEYS.map((key, idx) => [key, idx])
+);
+
 const FALLBACK_BY_KEY = new Map<string, BuiltinOverlayDef>(BUILTIN_OVERLAYS_FALLBACK.map((o) => [o.key, o]));
 const REGISTRY_CACHE = new WeakMap<BuiltinOverlaysRegistryResponse, Map<string, BuiltinOverlayDef>>();
+
+function selectCuratedOverlays(list: BuiltinOverlayDef[]): BuiltinOverlayDef[] {
+  return list
+    .filter((ov) => ov.availability_status !== 'planned_model' && CORE_OVERLAY_ORDER.has(ov.key))
+    .sort((a, b) => (CORE_OVERLAY_ORDER.get(a.key) ?? 999) - (CORE_OVERLAY_ORDER.get(b.key) ?? 999));
+}
 
 export function getEffectiveBuiltinOverlays(
   registry?: BuiltinOverlaysRegistryResponse | null
 ): BuiltinOverlayDef[] {
-  return registry?.overlays?.length ? registry.overlays : BUILTIN_OVERLAYS_FALLBACK;
+  const source = registry?.overlays?.length ? registry.overlays : BUILTIN_OVERLAYS_FALLBACK;
+  const curated = selectCuratedOverlays(source);
+  return curated.length > 0 ? curated : selectCuratedOverlays(BUILTIN_OVERLAYS_FALLBACK);
 }
 
 export function getBuiltinOverlayDef(

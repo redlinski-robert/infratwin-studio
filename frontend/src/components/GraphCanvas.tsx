@@ -17,30 +17,21 @@ import {
 import {
   AlertTriangle,
   ChevronDown,
-  Eye,
-  EyeOff,
   Layers,
   LayoutGrid,
   Link2,
   Lock,
   Map as MapIcon,
-  Pin,
-  PinOff,
   Plus,
-  Redo2,
-  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
-  Undo2,
   Unlock,
   X,
 } from 'lucide-react';
 import type {
   AnalysisReport,
   BlueprintEditorTab,
-  BuiltinLayerDef,
-  BuiltinOverlayDef,
   BuiltinPresetDef,
   ComponentTypeDef,
   ImpactResult,
@@ -53,7 +44,6 @@ import type {
   RelationshipTypeDef,
   RuntimeStackItem,
   Selection,
-  SimulationBoundaryPolicy,
   TemplateSummary,
   ViewDefinitionItem,
   VirtualMainEdge,
@@ -74,8 +64,7 @@ import {
   computeOffViewImpactClient,
   projectSimulationDimensionToOverlay,
 } from '../utils/simulationContract';
-import { PresetSwitcher } from './PresetSwitcher';
-import { SavedViewsMenu, type SavedViewCreateInput } from './SavedViewsMenu';
+import { ViewSwitcher } from './ViewSwitcher';
 import { SimulationContextBar } from './SimulationContextBar';
 import { SimulationTimelineBar } from './SimulationTimelineBar';
 import { buildSimulationTimelineIndex, projectTimelineToOverlay } from '../utils/simulationTimeline';
@@ -102,11 +91,11 @@ import { resolveGraphVisibility } from '../utils/visibilityEngine';
 import { mapOverlayEvaluationForPalette } from '../utils/themeTokens';
 import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
 import { GraphContextMenu, type GraphContextMenuState } from './GraphContextMenu';
-import { GraphDetailSelect, useGraphDetail } from './GraphDetailSelect';
+import { useGraphDetail } from './GraphDetailSelect';
 import { useI18n } from '../i18n';
 import { HostGroupNode } from './HostGroupNode';
 import { InfraNode, type InfraNodeData } from './InfraNode';
-import { LayerPanel, type LayerPanelProps } from './LayerPanel';
+import { LayerPanel } from './LayerPanel';
 import { OverlayPanel } from './OverlayPanel';
 import { StudioEdge, type StudioEdgeData } from './StudioEdge';
 
@@ -131,7 +120,6 @@ interface GraphCanvasProps {
   selection: Selection;
   relKind: string;
   groupByHost: boolean;
-  hideHostEdges: boolean;
   revision: number;
   activeSnapshotId?: string | null;
   dirty: boolean;
@@ -139,8 +127,6 @@ interface GraphCanvasProps {
   dockHost?: HTMLElement | null;
   graphFocus?: boolean;
   onExitGraphFocus?: () => void;
-  layerManagement?: Pick<LayerPanelProps, 'customLayers' | 'canCreateCustomLayer' | 'canEditCustomLayer' | 'onSaveCustomLayer' | 'onSetCustomLayerMembership' | 'onInspectLayer' | 'customLayerRefreshError' | 'reloadCustomLayers'>;
-  onInspectOverlay?: (overlay: BuiltinOverlayDef) => void;
   graphState: string;
   liveAnalysis: AnalysisReport | null;
   activeImpact: ImpactResult | null;
@@ -148,57 +134,31 @@ interface GraphCanvasProps {
   templates: TemplateSummary[];
   currentProjectName?: string;
   onRelKindChange: (kind: string) => void;
-  autoLayoutActive: boolean;
-  onToggleAutoLayout: () => void;
   onApplyAutoLayout?: (algorithm: Exclude<LayoutAlgorithm, 'manual'>) => Promise<void> | void;
   onCancelAutoLayout?: () => void;
   autoLayoutRunning?: boolean;
-  onResetViewLayout?: () => Promise<void> | void;
   onCommitNodePositions?: (positions: Map<string, { x: number; y: number }>) => void;
-  onTogglePinNode?: (nodeId: string) => void;
-  onUndoView?: () => void;
-  onRedoView?: () => void;
-  onCameraCommit?: (camera: { x: number; y: number; zoom: number }) => void;
   onToggleGroupByHost: () => void;
-  onToggleHideHostEdges: () => void;
+  onResetView?: () => void;
   onSelect: (sel: Selection) => void;
   onNodesPositionChange: (positions: Map<string, { x: number; y: number }>) => void;
   onConnectEdge: (connection: Connection, overrideRelKind?: string) => void;
   onQuickAddPort: (nodeId: string, portType: 'source' | 'target') => void;
   onDropComponent: (typeKey: string, typeVersion: number, pos: { x: number; y: number }) => void;
-  onCheckGraph: () => void;
   onClearImpact: () => void;
   onQuickStartTemplate: (templateKey: string, templateName: string) => void;
   onQuickStartEmptyVariant: (preset: 'baseline' | 'scenario' | 'new_project') => void;
   onOpenBlueprint: (componentId: string, tab: BlueprintEditorTab) => void;
-  onCloneBuiltinLayer?: (layer: BuiltinLayerDef) => Promise<void> | void;
-  onCloneBuiltinOverlay?: (overlay: BuiltinOverlayDef) => Promise<void> | void;
-  onCloneBuiltinPreset?: (preset: BuiltinPresetDef) => Promise<void> | void;
-  onApplyBuiltinPreset?: (preset: BuiltinPresetDef) => void;
   onOverlayQuickAction?: (action: 'analysis' | 'attack' | 'failure' | 'security_center') => void;
-  onRunScopedSimulation?: (params: {
-    simulationKind: 'attack' | 'failure';
-    boundaryPolicy: SimulationBoundaryPolicy;
-    visibleComponentIds: string[];
-    visibilityByComponentId: Record<string, LayerVisMode>;
-    failedComponentIds?: string[];
-  }) => Promise<void> | void;
   savedViews?: ViewDefinitionItem[];
-  defaultViewId?: string | null;
   currentUserId?: string | null;
+  canWritePersonalViews?: boolean;
   canWriteSharedViews?: boolean;
   isProjectAdminViews?: boolean;
   onSelectSavedView?: (view: ViewDefinitionItem) => void;
-  onCreateSavedView?: (input: SavedViewCreateInput) => Promise<void> | void;
+  onCreateSavedView?: (name: string) => Promise<void> | void;
   onUpdateActiveSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
-  onRenameSavedView?: (view: ViewDefinitionItem, newName: string) => Promise<void> | void;
-  onDuplicateSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
-  onShareSavedView?: (view: ViewDefinitionItem, targetScope: 'private' | 'project') => Promise<void> | void;
-  onSetDefaultSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
-  onExportSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
-  onImportSavedViewJson?: (rawJson: string) => Promise<void> | void;
   onDeleteSavedView?: (view: ViewDefinitionItem) => Promise<void> | void;
-  // INFRA-181 / INFRA-17: Context menu & Focus/Explorer hooks
   onFocusNode?: (nodeId: string) => void;
   onIsolateNode?: (nodeId: string) => void;
   onShowDependencies?: (nodeId: string) => void;
@@ -215,7 +175,6 @@ export function GraphCanvas({
   selection,
   relKind,
   groupByHost,
-  hideHostEdges,
   revision,
   activeSnapshotId,
   dirty,
@@ -223,8 +182,6 @@ export function GraphCanvas({
   dockHost,
   graphFocus = false,
   onExitGraphFocus,
-  layerManagement,
-  onInspectOverlay,
   graphState,
   liveAnalysis,
   activeImpact,
@@ -232,49 +189,30 @@ export function GraphCanvas({
   templates,
   currentProjectName,
   onRelKindChange,
-  autoLayoutActive,
-  onToggleAutoLayout,
   onApplyAutoLayout,
   onCancelAutoLayout,
   autoLayoutRunning = false,
-  onResetViewLayout,
   onCommitNodePositions,
-  onTogglePinNode,
-  onUndoView,
-  onRedoView,
-  onCameraCommit,
   onToggleGroupByHost,
-  onToggleHideHostEdges,
+  onResetView,
   onSelect,
   onNodesPositionChange,
   onConnectEdge,
   onQuickAddPort,
   onDropComponent,
-  onCheckGraph,
   onClearImpact,
   onQuickStartTemplate,
   onQuickStartEmptyVariant,
   onOpenBlueprint,
-  onCloneBuiltinLayer,
-  onCloneBuiltinOverlay,
-  onCloneBuiltinPreset,
-  onApplyBuiltinPreset,
   onOverlayQuickAction,
-  onRunScopedSimulation,
   savedViews = [],
-  defaultViewId = null,
   currentUserId = null,
+  canWritePersonalViews = true,
   canWriteSharedViews = false,
   isProjectAdminViews = false,
   onSelectSavedView,
   onCreateSavedView,
   onUpdateActiveSavedView,
-  onRenameSavedView,
-  onDuplicateSavedView,
-  onShareSavedView,
-  onSetDefaultSavedView,
-  onExportSavedView,
-  onImportSavedViewJson,
   onDeleteSavedView,
   onFocusNode,
   onIsolateNode,
@@ -285,14 +223,13 @@ export function GraphCanvas({
   const flow = useReactFlow();
   const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
-  const graphDetail = useGraphDetail(viewState.semanticZoomMode, !!tid);
+  const graphDetail = useGraphDetail('auto', !!tid);
   const docked = dockHost !== undefined;
   const [legendExpanded, setLegendExpanded] = useState(false);
   useEffect(() => setLegendExpanded(false), [viewState.activeOverlayKey]);
   const domainSignature = useWorkspaceStore((s) => s.domain.domainSignature);
   const [showVirtualEdges, setShowVirtualEdges] = useState(true);
   const [activeVirtualEdge, setActiveVirtualEdge] = useState<VirtualMainEdge | null>(null);
-  const [activeHiddenDepsNodeId, setActiveHiddenDepsNodeId] = useState<string | null>(null);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<GraphContextMenuState | null>(null);
   const [canvasLocked, setCanvasLocked] = useState(false);
@@ -310,38 +247,21 @@ export function GraphCanvas({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [layoutMenuOpen]);
 
-  // VIEW-PRESET-21 (INFRA-177): Global Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for View Undo/Redo
-  useEffect(() => {
-    if (!tid || (!onUndoView && !onRedoView)) return;
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (!(ev.ctrlKey || ev.metaKey)) return;
-      const target = ev.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
+  const triggerGlobalResetView = useCallback(() => {
+    if (onResetView) {
+      onResetView();
+    } else {
+      workspaceStore.resetView();
+      if (groupByHost) onToggleGroupByHost();
+      onClearImpact();
+      try {
+        void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
+      } catch {
+        // ignore mock reactflow fitView errors
       }
-      const key = ev.key.toLowerCase();
-      if (key === 'z' && !ev.shiftKey && onUndoView) {
-        ev.preventDefault();
-        onUndoView();
-      } else if (((key === 'z' && ev.shiftKey) || key === 'y') && onRedoView) {
-        ev.preventDefault();
-        onRedoView();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tid, onUndoView, onRedoView]);
-
-  const pinnedIdsSet = useMemo(
-    () => new Set(viewState.pinnedComponentIds),
-    [viewState.pinnedComponentIds]
-  );
+    }
+    setLiveA11yAnnouncement(t('views.resetDone'));
+  }, [onResetView, groupByHost, onToggleGroupByHost, onClearImpact, flow, t]);
 
   // INFRA-200 / INFRA-239: Stabilize model reference against pure layout x/y drag ticks while ALWAYS refreshing
   // on twinId switches, domain changes, custom_ports edits, or edge source_handle/target_handle edits.
@@ -763,55 +683,46 @@ export function GraphCanvas({
     ]
   );
 
-  // VIEW-MS-C2 (INFRA-170): Off-view simulation impact summary & hidden root-cause layer discovery
-  const { visibleComponentIds, visibilityByComponentId, offViewImpact, hiddenCauseLayerKeys } =
-    useMemo(() => {
-      const visMap: Record<string, LayerVisMode> = {};
-      const visIds: string[] = [];
-      for (const comp of mainComponents) {
-        const res = visibilityByNode.get(comp.id);
-        const eff: LayerVisMode = res?.effective_visibility ?? 'visible';
-        visMap[comp.id] = eff;
-        if (eff !== 'hidden') visIds.push(comp.id);
-      }
-      if (!activeSimOutput) {
-        return {
-          visibleComponentIds: visIds,
-          visibilityByComponentId: visMap,
-          offViewImpact: null,
-          hiddenCauseLayerKeys: [] as string[],
-        };
-      }
-      const impact = computeOffViewImpactClient(activeSimOutput, visMap);
-      const causeLayers = new Set<string>();
-      for (const rootId of impact.hidden_root_cause_ids) {
-        const res = visibilityByNode.get(rootId);
-        if (!res) continue;
-        for (const ml of res.member_layers) {
-          if (ml.configured_mode === 'hidden') causeLayers.add(ml.layer_key);
-        }
-      }
+  const { offViewImpact, hiddenCauseLayerKeys } = useMemo(() => {
+    const visMap: Record<string, LayerVisMode> = {};
+    for (const comp of mainComponents) {
+      const res = visibilityByNode.get(comp.id);
+      visMap[comp.id] = res?.effective_visibility ?? 'visible';
+    }
+    if (!activeSimOutput) {
       return {
-        visibleComponentIds: visIds,
-        visibilityByComponentId: visMap,
-        offViewImpact: impact,
-        hiddenCauseLayerKeys: Array.from(causeLayers).sort(),
+        offViewImpact: null,
+        hiddenCauseLayerKeys: [] as string[],
       };
-    }, [mainComponents, visibilityByNode, activeSimOutput]);
+    }
+    const impact = computeOffViewImpactClient(activeSimOutput, visMap);
+    const causeLayers = new Set<string>();
+    for (const rootId of impact.hidden_root_cause_ids) {
+      const res = visibilityByNode.get(rootId);
+      if (!res) continue;
+      for (const ml of res.member_layers) {
+        if (ml.configured_mode === 'hidden') causeLayers.add(ml.layer_key);
+      }
+    }
+    return {
+      offViewImpact: impact,
+      hiddenCauseLayerKeys: Array.from(causeLayers).sort(),
+    };
+  }, [mainComponents, visibilityByNode, activeSimOutput]);
 
   const { mainRelationships, suppressedHostRelationships } = useMemo(() => {
     const active: typeof domainModel.relationships = [];
     const suppressed: typeof domainModel.relationships = [];
     for (const e of domainModel.relationships) {
       if (!mainComponentIds.has(e.source) || !mainComponentIds.has(e.target)) continue;
-      if ((groupByHost || hideHostEdges) && e.type_key === 'HOSTED_ON') {
+      if (groupByHost && e.type_key === 'HOSTED_ON') {
         suppressed.push(e);
         continue;
       }
       active.push(e);
     }
     return { mainRelationships: active, suppressedHostRelationships: suppressed };
-  }, [domainModel.relationships, mainComponentIds, groupByHost, hideHostEdges]);
+  }, [domainModel.relationships, mainComponentIds, groupByHost]);
 
   const crossLayerEdgesResult = useMemo(
     () =>
@@ -915,12 +826,6 @@ export function GraphCanvas({
     [groupByHost, domainModel, mainComponents, mainComponentIds]
   );
 
-  const handleToggleHiddenDepsForNode = useCallback((nid: string) => {
-    setActiveHiddenDepsNodeId((prev) => (prev === nid ? null : nid));
-  }, []);
-
-  // INFRA-183: Decouple heavy InfraNodeData computation from measuredSizes & liveLayoutById so
-  // 60fps drag ticks and DOM dimension measurements NEVER rebuild node data for unchanged nodes.
   const visibleOrderedMain = useMemo(() => {
     const visibleMain = mainComponents.filter(
       (n) =>
@@ -951,9 +856,6 @@ export function GraphCanvas({
       const util = providerUtil.get(n.id);
       const rollup = parentRollups.get(n.id);
       const vis = visibilityByNode.get(n.id);
-      const hiddenDeps = viewState.showHiddenDepStubs
-        ? crossLayerEdgesResult.hiddenDepsByNode.get(n.id)
-        : undefined;
 
       let impactState: InfraNodeData['impactState'] = null;
       if (impactLookup) {
@@ -1019,14 +921,13 @@ export function GraphCanvas({
         visibilityMode: vis?.effective_visibility === 'ghost' ? 'ghost' : 'visible',
         nodeOpacity: vis?.node_opacity ?? 1,
         labelOpacity: vis?.label_opacity ?? 1,
-        layoutLocked: Boolean(vis?.locks.layout_locked) || pinnedIdsSet.has(n.id),
-        editLocked: Boolean(vis?.locks.edit_locked),
-        tempRevealed: Boolean(vis?.temp_revealed),
+        layoutLocked: false,
+        editLocked: false,
+        tempRevealed: false,
         neighborhoodState,
-        hiddenDepCount: hiddenDeps?.totalCount ?? 0,
-        hiddenDepInCount: hiddenDeps?.incomingCount ?? 0,
-        hiddenDepOutCount: hiddenDeps?.outgoingCount ?? 0,
-        onOpenHiddenDeps: handleToggleHiddenDepsForNode,
+        hiddenDepCount: 0,
+        hiddenDepInCount: 0,
+        hiddenDepOutCount: 0,
         overlay: activeOverlayEval?.nodes.get(n.id) ?? null,
       });
     }
@@ -1034,8 +935,6 @@ export function GraphCanvas({
   }, [
     visibleOrderedMain.ordered,
     visibilityByNode,
-    viewState.showHiddenDepStubs,
-    crossLayerEdgesResult.hiddenDepsByNode,
     effectiveHighlight,
     typeMap,
     providerUtil,
@@ -1046,9 +945,7 @@ export function GraphCanvas({
     criticalSecurityNodeIds,
     impactLookup,
     onOpenBlueprint,
-    handleToggleHiddenDepsForNode,
     activeOverlayEval,
-    pinnedIdsSet,
   ]);
 
   // Preserve exact FlowNode object identity for unchanged nodes so React.memo skips re-rendering them
@@ -1060,7 +957,6 @@ export function GraphCanvas({
     const { ordered, renderedIds } = visibleOrderedMain;
 
     const nodes = ordered.map((n) => {
-      const vis = visibilityByNode.get(n.id);
       const isGroup = groupLayout ? groupLayout.hostIds.has(n.id) : false;
       const liveLayout = liveLayoutById.get(n.id) ?? n.layout;
       const { pos, parentId } = resolveGroupNodePosition(n.id, liveLayout, groupLayout, renderedIds);
@@ -1072,8 +968,7 @@ export function GraphCanvas({
       const fallbackHeight = isGroup && size ? size.height : 126;
       const width = dim?.width ?? fallbackWidth;
       const height = dim?.height ?? fallbackHeight;
-      const nodeDraggable =
-        !busy && !groupByHost && !canvasLocked && !vis?.locks.layout_locked && !vis?.solo_readonly && !pinnedIdsSet.has(n.id);
+      const nodeDraggable = !busy && !groupByHost && !canvasLocked;
       const nodeType = isGroup ? 'hostGroup' : 'infra';
       const isSelected = selection?.kind === 'node' && selection.id === n.id;
 
@@ -1123,14 +1018,12 @@ export function GraphCanvas({
     visibleOrderedMain,
     nodeDataById,
     liveLayoutById,
-    visibilityByNode,
     groupLayout,
     groupByHost,
     canvasLocked,
     busy,
     selection,
     measuredSizes,
-    pinnedIdsSet,
   ]);
 
   const portsByNode = useMemo(() => {
@@ -1351,13 +1244,9 @@ export function GraphCanvas({
     }
 
     if (busy || groupByHost || canvasLocked) return;
-    // INFRA-200: Send ONLY nodes whose position actually changed (not all rendered nodes),
-    // while respecting per-view Lock Layer & Solo Read-Only guard.
     const map = new Map<string, { x: number; y: number }>();
     for (const c of changes) {
       if (c.type !== 'position' || !c.position) continue;
-      const vis = visibilityByNode.get(c.id);
-      if (vis?.locks.layout_locked || vis?.solo_readonly || pinnedIdsSet.has(c.id)) continue;
       map.set(c.id, { x: Math.round(c.position.x), y: Math.round(c.position.y) });
     }
     if (map.size > 0) onNodesPositionChange(map);
@@ -1423,28 +1312,6 @@ export function GraphCanvas({
       return;
     }
     if (!conn.source || !conn.target) return;
-    // INFRA-197: Enforce view-level Lock Edit / Solo Read-Only before creating connections
-    const srcVis = visibilityByNode.get(conn.source);
-    const tgtVis = visibilityByNode.get(conn.target);
-    if (srcVis?.locks.edit_locked || srcVis?.solo_readonly || tgtVis?.locks.edit_locked || tgtVis?.solo_readonly) {
-      const lockedBy = Array.from(
-        new Set([
-          ...(srcVis?.locks.locked_edit_by_layers ?? []),
-          ...(tgtVis?.locks.locked_edit_by_layers ?? []),
-        ])
-      );
-      setConnectFeedback({
-        diagnosis: {
-          valid: false,
-          reason: 'Co najmniej jeden z komponentow ma zablokowana edycje w tym widoku (Lock Edit / Solo Read-Only).',
-          hint:
-            lockedBy.length > 0
-              ? `Odblokuj warstwe (${lockedBy.join(', ')}) w panelu Warstwy, aby dodac polaczenie.`
-              : 'Zmien tryb Solo z "Ghost (tylko do odczytu)" na "Ghost", aby edytowac polaczenia.',
-        },
-      });
-      return;
-    }
     const diag = evaluateConnection(conn.source, conn.target, conn.sourceHandle, conn.targetHandle);
     if (diag && !diag.valid) {
       setConnectFeedback({ diagnosis: diag, pendingConnection: conn });
@@ -1571,103 +1438,79 @@ export function GraphCanvas({
           </select>
         </label>
 
-        <div className="auto-layout-wrap" ref={layoutMenuRef}>
-          <button
-            type="button"
-            className={`btn-xs${autoLayoutActive || viewState.layoutAlgorithm !== 'manual' ? ' btn-active' : ''}`}
-            disabled={!tid || busy}
-            data-testid="auto-layout-menu-btn"
-            aria-expanded={layoutMenuOpen}
-            onClick={() => {
-              if (onApplyAutoLayout) {
-                setLayoutMenuOpen((v) => !v);
-              } else {
-                onToggleAutoLayout();
-              }
-            }}
-            title="Jawne automatyczne uklady grafu (nie zmieniaja topologii ani zablokowanych wezlow)"
-          >
-            <LayoutGrid size={12} />{' '}
-            {autoLayoutRunning
-              ? 'Ukladanie...'
-              : viewState.layoutAlgorithm !== 'manual'
-                ? `Uklad: ${viewState.layoutAlgorithm}`
-                : 'Auto-layout'}
-            {onApplyAutoLayout && <ChevronDown size={11} />}
-          </button>
+        {onApplyAutoLayout && (
+          <div className="auto-layout-wrap" ref={layoutMenuRef}>
+            <button
+              type="button"
+              className={`btn-xs${viewState.layoutAlgorithm !== 'manual' ? ' btn-active' : ''}`}
+              disabled={!tid || busy}
+              data-testid="auto-layout-menu-btn"
+              aria-expanded={layoutMenuOpen}
+              onClick={() => setLayoutMenuOpen((v) => !v)}
+              title="Jawne automatyczne uklady grafu (nie zmieniaja topologii)"
+            >
+              <LayoutGrid size={12} />{' '}
+              {autoLayoutRunning
+                ? 'Ukladanie...'
+                : viewState.layoutAlgorithm !== 'manual'
+                  ? `Uklad: ${viewState.layoutAlgorithm}`
+                  : 'Auto-layout'}
+              <ChevronDown size={11} />
+            </button>
 
-          {layoutMenuOpen && onApplyAutoLayout && (
-            <div className="auto-layout-menu" data-testid="auto-layout-menu" role="menu">
-              <div className="auto-layout-menu-title">Wybierz algorytm ukladu (jawny)</div>
-              {AUTO_LAYOUT_MODES.map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  className={`auto-layout-item${viewState.layoutAlgorithm === m.key ? ' is-active' : ''}`}
-                  data-testid={`auto-layout-opt-${m.key}`}
-                  disabled={autoLayoutRunning}
-                  onClick={() => {
-                    setLayoutMenuOpen(false);
-                    void onApplyAutoLayout(m.key);
-                  }}
-                >
-                  <strong>{m.label}</strong>
-                  <span>{m.description}</span>
-                </button>
-              ))}
-              {autoLayoutRunning && onCancelAutoLayout && (
-                <button
-                  type="button"
-                  className="btn-xs btn-danger"
-                  data-testid="auto-layout-cancel-btn"
-                  onClick={() => onCancelAutoLayout()}
-                >
-                  <X size={11} /> Anuluj ukladanie
-                </button>
-              )}
-              {onResetViewLayout && (
-                <button
-                  type="button"
-                  className="auto-layout-reset-btn"
-                  data-testid="reset-view-layout-btn"
-                  onClick={() => {
-                    setLayoutMenuOpen(false);
-                    void onResetViewLayout();
-                  }}
-                >
-                  <RotateCcw size={11} /> Resetuj uklad widoku do bazowego
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {onTogglePinNode && (
-          <button
-            type="button"
-            className={`btn-xs${selection?.kind === 'node' && pinnedIdsSet.has(selection.id) ? ' btn-active' : ''}`}
-            disabled={!tid || selection?.kind !== 'node'}
-            data-testid="pin-node-btn"
-            title={
-              selection?.kind === 'node'
-                ? pinnedIdsSet.has(selection.id)
-                  ? 'Odepnij zaznaczony wezel (zezwol na przesuwanie i auto-layout)'
-                  : 'Przypnij zaznaczony wezel (chroni przed przesunieciem i auto-layoutem)'
-                : 'Zaznacz komponent, aby zablokowac lub odblokowac jego pozycje'
-            }
-            onClick={() => {
-              if (selection?.kind === 'node') onTogglePinNode(selection.id);
-            }}
-          >
-            {selection?.kind === 'node' && pinnedIdsSet.has(selection.id) ? (
-              <>
-                <PinOff size={12} /> Odepnij
-              </>
-            ) : (
-              <>
-                <Pin size={12} /> Przypnij
-              </>
+            {layoutMenuOpen && (
+              <div className="auto-layout-menu" data-testid="auto-layout-menu" role="menu">
+                <div className="auto-layout-menu-title">Wybierz uklad grafu</div>
+                {AUTO_LAYOUT_MODES.map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    className={`auto-layout-item${viewState.layoutAlgorithm === m.key ? ' is-active' : ''}`}
+                    data-testid={`auto-layout-opt-${m.key}`}
+                    disabled={autoLayoutRunning}
+                    onClick={() => {
+                      setLayoutMenuOpen(false);
+                      void onApplyAutoLayout(m.key);
+                    }}
+                  >
+                    <strong>{m.label}</strong>
+                    <span>{m.description}</span>
+                  </button>
+                ))}
+                {autoLayoutRunning && onCancelAutoLayout && (
+                  <button
+                    type="button"
+                    className="btn-xs btn-danger"
+                    data-testid="auto-layout-cancel-btn"
+                    onClick={() => onCancelAutoLayout()}
+                  >
+                    <X size={11} /> Anuluj ukladanie
+                  </button>
+                )}
+              </div>
             )}
+          </div>
+        )}
+
+        <button
+          className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
+          disabled={!tid || busy}
+          onClick={onToggleGroupByHost}
+          title="Przełącz zagnieżdżanie wizualne komponentów wewnątrz hostów (HOSTED_ON)"
+        >
+          <Layers size={12} /> {groupByHost ? 'Grupy hostów: WŁ' : 'Grupy hostów'}
+        </button>
+
+        {virtualMainEdges.length > 0 && (
+          <button
+            className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
+            onClick={() => {
+              setShowVirtualEdges((v) => !v);
+              setActiveVirtualEdge(null);
+            }}
+            title="Pokaż lub ukryj zagregowane połączenia wynikające z relacji zasobów wewnętrznych (Cross-Blueprint)"
+          >
+            <Link2 size={12} /> Powiązania wew. ({virtualMainEdges.length})
           </button>
         )}
 
@@ -1704,126 +1547,45 @@ export function GraphCanvas({
             </>
           )}
         </button>
-
-        {onUndoView && onRedoView && (
-          <div className="view-history-btns">
-            <button
-              type="button"
-              className="icon-btn"
-              data-testid="view-undo-btn"
-              disabled={!tid || viewState.viewHistory.past.length === 0}
-              title={
-                viewState.viewHistory.past.length > 0
-                  ? `Cofnij zmiane widoku (${viewState.viewHistory.past[viewState.viewHistory.past.length - 1].label}) [Ctrl+Z]`
-                  : 'Cofnij zmiane ukladu lub widocznosci [Ctrl+Z]'
-              }
-              onClick={onUndoView}
-            >
-              <Undo2 size={13} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              data-testid="view-redo-btn"
-              disabled={!tid || viewState.viewHistory.future.length === 0}
-              title={
-                viewState.viewHistory.future.length > 0
-                  ? `Ponow zmiane widoku (${viewState.viewHistory.future[0].label}) [Ctrl+Shift+Z]`
-                  : 'Ponow zmiane ukladu lub widocznosci [Ctrl+Shift+Z]'
-              }
-              onClick={onRedoView}
-            >
-              <Redo2 size={13} />
-            </button>
-          </div>
-        )}
-
-          <button
-            className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
-            disabled={!tid || busy}
-            onClick={onToggleGroupByHost}
-            title="Przełącz zagnieżdżanie wizualne komponentów wewnątrz hostów (HOSTED_ON)"
-          >
-            <Layers size={12} /> {groupByHost ? 'Grupy hostów: WŁ' : 'Grupy hostów'}
-          </button>
-          <button
-            className={`btn-xs${hideHostEdges ? ' btn-active' : ''}`}
-            disabled={!tid || groupByHost}
-            onClick={onToggleHideHostEdges}
-            title="Ukryj/pokaż linie HOSTED_ON dla większej czytelności"
-          >
-            {hideHostEdges || groupByHost ? <EyeOff size={12} /> : <Eye size={12} />}{' '}
-            {groupByHost ? 'HOSTED_ON = grupy' : hideHostEdges ? 'HOSTED_ON ukryte' : 'Pokaż HOSTED_ON'}
-          </button>
-          {virtualMainEdges.length > 0 && (
-            <button
-              className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
-              onClick={() => {
-                setShowVirtualEdges((v) => !v);
-                setActiveVirtualEdge(null);
-              }}
-              title="Pokaż lub ukryj zagregowane połączenia wynikające z relacji zasobów wewnętrznych (Cross-Blueprint)"
-            >
-              <Link2 size={12} /> Powiązania wew. ({virtualMainEdges.length})
-            </button>
-          )}
-          <button
-            className="btn-xs"
-            disabled={busy || dirty}
-            onClick={onCheckGraph}
-            title="Sprawdź, czy graf zależności odpowiada zapisanej rewizji modelu"
-          >
-            <RefreshCw size={11} /> Sprawdź aktualność grafu
-          </button>
           </div>
         </details>
         )}
 
-        {!graphFocus && <PresetSwitcher
-          projectId={projectId ?? ''}
-          disabled={!tid}
-          onApplyPreset={(preset) => {
-            onApplyBuiltinPreset?.(preset);
-            if (preset.layout_preference === 'group_by_host' && !groupByHost) {
-              onToggleGroupByHost();
-            } else if (preset.layout_preference !== 'group_by_host' && groupByHost) {
-              onToggleGroupByHost();
-            }
-          }}
-          onCloneBuiltinPreset={onCloneBuiltinPreset}
-        />}
+        {!graphFocus && (
+          <ViewSwitcher
+            projectId={projectId ?? ''}
+            disabled={!tid}
+            savedViews={savedViews}
+            currentUserId={currentUserId}
+            canWritePersonal={canWritePersonalViews}
+            canWriteShared={canWriteSharedViews}
+            isProjectAdmin={isProjectAdminViews}
+            busy={busy}
+            onApplyPreset={(preset: BuiltinPresetDef) => {
+              if (preset.layout_preference === 'group_by_host' && !groupByHost) {
+                onToggleGroupByHost();
+              } else if (preset.layout_preference !== 'group_by_host' && groupByHost) {
+                onToggleGroupByHost();
+              }
+            }}
+            onSelectSavedView={onSelectSavedView}
+            onCreateSavedView={onCreateSavedView}
+            onUpdateActiveSavedView={onUpdateActiveSavedView}
+            onDeleteSavedView={onDeleteSavedView}
+          />
+        )}
 
-        {!graphFocus && projectId &&
-          onSelectSavedView &&
-          onCreateSavedView &&
-          onUpdateActiveSavedView &&
-          onRenameSavedView &&
-          onDuplicateSavedView &&
-          onShareSavedView &&
-          onSetDefaultSavedView &&
-          onExportSavedView &&
-          onImportSavedViewJson &&
-          onDeleteSavedView && (
-            <SavedViewsMenu
-              views={savedViews}
-              activeViewId={viewState.activeViewId}
-              defaultViewId={defaultViewId}
-              currentUserId={currentUserId}
-              canWriteShared={canWriteSharedViews}
-              isProjectAdmin={isProjectAdminViews}
-              busy={busy}
-              onSelectView={onSelectSavedView}
-              onCreateView={onCreateSavedView}
-              onUpdateActiveView={onUpdateActiveSavedView}
-              onRenameView={onRenameSavedView}
-              onDuplicateView={onDuplicateSavedView}
-              onShareView={onShareSavedView}
-              onSetDefaultView={onSetDefaultSavedView}
-              onExportView={onExportSavedView}
-              onImportViewJson={onImportSavedViewJson}
-              onDeleteView={onDeleteSavedView}
-            />
-          )}
+        {tid && !graphFocus && (
+          <button
+            type="button"
+            className="btn-xs"
+            data-testid="reset-view-btn"
+            onClick={triggerGlobalResetView}
+            title={t('views.resetTooltip')}
+          >
+            <RotateCcw size={12} /> {t('views.resetBtn')}
+          </button>
+        )}
 
         {!docked && <button
           type="button"
@@ -1831,10 +1593,10 @@ export function GraphCanvas({
           disabled={!tid}
           aria-pressed={viewState.layerPanelOpen}
           onClick={() => workspaceStore.toggleLayerPanel()}
-          title="Otworz panel 11 wbudowanych warstw infrastruktury, trybow Ghost/Hidden/Solo i polaczen"
+          title={t('layers.title')}
           data-testid="toggle-layer-panel-btn"
         >
-          <Layers size={12} /> Warstwy{activeLayerBadgeCount > 0 ? ` (${activeLayerBadgeCount})` : ''}
+          <Layers size={12} /> {t('layers.title')}{activeLayerBadgeCount > 0 ? ` (${activeLayerBadgeCount})` : ''}
         </button>}
 
         {!docked && <button
@@ -1843,13 +1605,11 @@ export function GraphCanvas({
           disabled={!tid}
           aria-pressed={viewState.overlayPanelOpen}
           onClick={() => workspaceStore.toggleOverlayPanel()}
-          title="Otworz panel 21 wbudowanych nakladek analitycznych i symulacyjnych (oddzielony od warstw)"
+          title={t('overlays.title')}
           data-testid="toggle-overlay-panel-btn"
         >
-          <Sparkles size={12} /> Nakladki{activeOverlayEval ? `: ${activeOverlayEval.overlay.name_pl}` : ''}
+          <Sparkles size={12} /> {t('docks.overlays')}{activeOverlayEval ? `: ${locale === 'pl' ? activeOverlayEval.overlay.name_pl : activeOverlayEval.overlay.name}` : ''}
         </button>}
-
-        {tid && <GraphDetailSelect mode={viewState.semanticZoomMode} onChange={(mode) => workspaceStore.setSemanticZoomMode(mode)} />}
 
         {activeImpact && (
           <div className="impact-legend-pill">
@@ -1985,19 +1745,11 @@ export function GraphCanvas({
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             onNodesChange={handleNodesChange}
-            onNodeDragStart={(_, node) => {
-              if (canvasLocked) return;
-              const vis = visibilityByNode.get(node.id);
-              if (vis?.locks.layout_locked || vis?.solo_readonly || pinnedIdsSet.has(node.id)) return;
-              workspaceStore.pushViewHistory('Przesuniecie wezla');
-            }}
             onNodeDragStop={(_, node, nodes) => {
               if (canvasLocked || !onCommitNodePositions) return;
               const moved = new Map<string, { x: number; y: number }>();
               const list = nodes && nodes.length > 0 ? nodes : [node];
               for (const item of list) {
-                const vis = visibilityByNode.get(item.id);
-                if (vis?.locks.layout_locked || vis?.solo_readonly || pinnedIdsSet.has(item.id)) continue;
                 moved.set(item.id, {
                   x: Math.round(item.position.x),
                   y: Math.round(item.position.y),
@@ -2029,7 +1781,6 @@ export function GraphCanvas({
                   nodeId: n.id,
                   nodeName: d?.name ?? n.id,
                   primaryLayerKey,
-                  pinned: pinnedIdsSet.has(n.id),
                   canBlueprint: d?.category !== 'Business',
                 },
               });
@@ -2067,17 +1818,6 @@ export function GraphCanvas({
               });
             }}
             onNodeDoubleClick={(_, n) => {
-              const vis = visibilityByNode.get(n.id);
-              if (vis?.locks.edit_locked || vis?.solo_readonly) {
-                setConnectFeedback({
-                  diagnosis: {
-                    valid: false,
-                    reason: 'Edycja komponentu jest zablokowana w tym widoku (Lock Edit / Solo Read-Only).',
-                    hint: 'Odblokuj warstwe w panelu Warstwy lub inspektorze po prawej, aby otworzyc edytor blueprintu.',
-                  },
-                });
-                return;
-              }
               const d = n.data as InfraNodeData;
               if (d?.category !== 'Business') onOpenBlueprint(n.id, 'logical');
             }}
@@ -2095,7 +1835,6 @@ export function GraphCanvas({
             onPaneClick={() => {
               setContextMenu(null);
               setActiveVirtualEdge(null);
-              setActiveHiddenDepsNodeId(null);
               onSelect(null);
             }}
             onMoveEnd={(_, vp) => {
@@ -2105,7 +1844,6 @@ export function GraphCanvas({
                 zoom: Math.round(vp.zoom * 100) / 100,
               };
               workspaceStore.setCamera(nextCam);
-              onCameraCommit?.(nextCam);
             }}
             nodesDraggable={!busy && !groupByHost && !canvasLocked}
             nodesConnectable={!busy && !canvasLocked}
@@ -2156,7 +1894,6 @@ export function GraphCanvas({
           </ReactFlow>
           <GraphContextMenu
             menu={contextMenu}
-            canUndoView={viewState.viewHistory.past.length > 0}
             onClose={() => setContextMenu(null)}
             onFocusNode={(nid) => {
               onSelect({ kind: 'node', id: nid });
@@ -2191,37 +1928,12 @@ export function GraphCanvas({
                 workspaceStore.setLeftSidebarMode('explorer');
               }
             }}
-            onHideNodesTemporarily={(nids) => {
-              workspaceStore.pushViewHistory('Ukrycie w widoku');
-              for (const nid of nids) {
-                workspaceStore.toggleOverrideHideComponent(nid);
-              }
-              setLiveA11yAnnouncement(`Tymczasowo ukryto ${nids.length} elementow w widoku.`);
-            }}
-            onTogglePinNode={(nid) => {
-              if (onTogglePinNode) onTogglePinNode(nid);
-              else workspaceStore.togglePinComponent(nid);
-            }}
-            onExplainVisibility={(nid) => {
-              onExitGraphFocus?.();
-              onSelect({ kind: 'node', id: nid });
-              workspaceStore.setLayerPanelOpen(true);
-            }}
             onSoloLayer={(layerKey) => {
               workspaceStore.toggleSoloLayer(layerKey);
             }}
-            onResetView={() => {
-              workspaceStore.resetLayerView();
-              workspaceStore.clearFocusScope();
-              setLiveA11yAnnouncement('Przywrocono pelny widok.');
-            }}
-            onUndoView={onUndoView}
+            onResetView={triggerGlobalResetView}
             onFitView={() => {
               void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
-            }}
-            onOpenSavedViews={() => {
-              workspaceStore.setUiMode('advanced');
-              setLiveA11yAnnouncement('Otwarto tryb zaawansowany do zapisu widoku.');
             }}
           />
           <div className="sr-only" role="status" aria-live="polite" data-testid="canvas-a11y-live">
@@ -2337,22 +2049,8 @@ export function GraphCanvas({
             simOutput={activeSimOutput}
             freshness={simFreshness}
             offViewImpact={offViewImpact}
-            visibleComponentIds={visibleComponentIds}
-            allComponents={mainComponents}
             hiddenCauseLayerKeys={hiddenCauseLayerKeys}
-            dirty={dirty}
-            busy={busy}
             onRerunSimulation={(kind) => onOverlayQuickAction?.(kind)}
-            onRunScopedSimulation={
-              onRunScopedSimulation
-                ? (params) =>
-                    onRunScopedSimulation({
-                      ...params,
-                      visibleComponentIds,
-                      visibilityByComponentId,
-                    })
-                : undefined
-            }
           />
 
           <SimulationTimelineBar timelineIndex={timelineIndex} />
@@ -2360,34 +2058,16 @@ export function GraphCanvas({
           {viewState.layerPanelOpen && renderViewDock(
             <LayerPanel
               key={projectId ?? ''}
-              {...layerManagement}
-              projectId={projectId}
               layerCounts={layerCounts}
               rtypes={rtypes}
-              selectedNode={
-                selection?.kind === 'node' ? mainComponentsById.get(selection.id) ?? null : null
-              }
-              selectedNodeVisibility={
-                selection?.kind === 'node' ? visibilityByNode.get(selection.id) ?? null : null
-              }
-              onCloneBuiltinLayer={onCloneBuiltinLayer}
               onClose={() => workspaceStore.setLayerPanelOpen(false)}
             />, dockHost
           )}
 
           {viewState.overlayPanelOpen && renderViewDock(
             <OverlayPanel
-              projectId={projectId ?? ''}
               activeOverlayEval={activeOverlayEval}
-              hasAttackResult={Boolean(simCacheBucket?.attackResult)}
-              hasFailureResult={Boolean(simCacheBucket?.failureResult)}
-              hasBaselineAttack={Boolean(simCacheBucket?.baselineAttackResult)}
-              hasBaselineFailure={Boolean(simCacheBucket?.baselineFailureResult)}
-              onPinAttackBaseline={simCacheKey ? () => workspaceStore.pinAttackBaseline(simCacheKey) : undefined}
-              onPinFailureBaseline={simCacheKey ? () => workspaceStore.pinFailureBaseline(simCacheKey) : undefined}
-              onCloneBuiltinOverlay={onCloneBuiltinOverlay}
               onTriggerQuickAction={onOverlayQuickAction}
-              onInspectOverlay={onInspectOverlay}
               onClose={() => workspaceStore.setOverlayPanelOpen(false)}
             />, dockHost
           )}
@@ -2427,73 +2107,6 @@ export function GraphCanvas({
               </div>}
             </div>
           )}
-
-          {activeHiddenDepsNodeId &&
-            (() => {
-              const summary = crossLayerEdgesResult.hiddenDepsByNode.get(activeHiddenDepsNodeId);
-              const hostNode = mainComponentsById.get(activeHiddenDepsNodeId);
-              if (!summary || !hostNode) return null;
-              return (
-                <div
-                  className="hidden-deps-popover"
-                  data-testid="hidden-deps-popover"
-                  role="dialog"
-                  aria-label="Ukryte zaleznosci komponentu"
-                >
-                  <div className="hidden-deps-head">
-                    <strong>
-                      <Link2 size={12} /> Ukryte zaleznosci ({summary.totalCount}) - {hostNode.name}
-                    </strong>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => setActiveHiddenDepsNodeId(null)}
-                      title="Zamknij"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                  <div className="hidden-deps-list">
-                    {summary.items.map((item) => (
-                      <div key={item.relationship_id} className="hidden-deps-item">
-                        <div className="hidden-deps-info">
-                          <span className="hidden-deps-dir">
-                            {item.direction === 'outgoing' ? 'WY ->' : '<- WE'}
-                          </span>
-                          <code>{item.type_key}</code>
-                          <strong>{item.hidden_component_name}</strong>
-                          {item.hidden_layer_keys.length > 0 && (
-                            <span className="muted-text">({item.hidden_layer_keys.join(', ')})</span>
-                          )}
-                        </div>
-                        <div className="hidden-deps-actions">
-                          <button
-                            type="button"
-                            className="btn-xs btn-primary"
-                            onClick={() =>
-                              workspaceStore.revealComponentTemporarily(item.hidden_component_id)
-                            }
-                          >
-                            Ujawnij komp.
-                          </button>
-                          {item.hidden_layer_keys[0] && (
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              onClick={() =>
-                                workspaceStore.revealLayerTemporarily(item.hidden_layer_keys[0])
-                              }
-                            >
-                              Ujawnij warstwe
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
 
           <button
             type="button"

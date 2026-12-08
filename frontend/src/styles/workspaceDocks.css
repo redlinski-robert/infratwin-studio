@@ -168,7 +168,7 @@
 .compact-layer-panel .layer-row-main { min-height: 31px; padding: 2px 4px; gap: 5px; }
 .compact-layer-panel .layer-dot { padding: 0; background: transparent; }
 
-.compact-layer-panel .compact-layer-select {
+.compact-layer-panel .compact-layer-name {
   display: block;
   flex: 1;
   min-width: 0;
@@ -176,17 +176,36 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: start;
-  background: transparent;
-  border: 0;
+  font-size: 12px;
   color: var(--text);
 }
 
-.compact-layer-panel .mode-hidden .compact-layer-select { color: var(--text-muted); }
+.compact-layer-panel .mode-hidden .compact-layer-name { color: var(--text-muted); }
+.compact-layer-panel .layer-count-pill {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 4px;
+  flex-shrink: 0;
+}
 .compact-layer-color { flex: 0 0 7px; height: 7px; border-radius: 50%; }
-.compact-layer-state-icon { display: inline-flex; align-items: center; color: var(--text-muted); flex-shrink: 0; }
-.compact-layer-state-icon.is-solo { color: var(--accent-text); }
-.compact-layer-state-icon.is-locked { color: var(--warn-text); }
+.view-switcher-menu { max-height: 75vh; overflow-y: auto; }
+.view-switcher-saved-section {
+  border-top: 1px solid var(--border);
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.view-switcher-saved-section .saved-views-header {
+  padding: 0;
+  border-bottom: 0;
+}
+.view-switcher-saved-section .saved-views-header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
 .compact-layer-settings summary { cursor: pointer; }
 .compact-layer-settings[open] > summary { margin-bottom: 7px; }
 .compact-layer-panel .layer-row-details { padding: 5px 8px 8px; }

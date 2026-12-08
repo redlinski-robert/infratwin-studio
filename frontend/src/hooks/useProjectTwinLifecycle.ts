@@ -5,7 +5,6 @@ import type { DialogConfig } from '../components/DialogModal';
 import { LayoutSaveBatcher, workspaceStore } from '../state/workspaceStore';
 import type {
   InfraModel,
-  LayoutAlgorithm,
   NamedEntity,
   Selection,
   SnapshotSummary,
@@ -15,7 +14,6 @@ import type {
 import { downloadTextFile } from '../utils/format';
 import { describeGraphStatus } from '../utils/graphStatus';
 import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
-import type { HydratedViewLayoutCache } from './useViewAndLayoutController';
 
 export type PendingCrossProjectTarget =
   | { kind: 'component'; projectId: string; componentId: string; notifiedVariantChoice?: boolean }
@@ -36,14 +34,6 @@ export interface UseProjectTwinLifecycleParams {
   activeGraphContextRef: MutableRefObject<{ tid: string; revision: number }>;
   layoutBatcherRef: MutableRefObject<LayoutSaveBatcher | null>;
   autoLayoutAbortRef: MutableRefObject<AbortController | null>;
-  cameraCommitTimerRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
-  lastHydratedViewLayoutRef: MutableRefObject<HydratedViewLayoutCache | null>;
-  applyCachedViewLayoutToModel: (
-    viewId: string,
-    entries: Array<{ component_uid: string; x: number; y: number; locked: boolean }>,
-    algorithm?: LayoutAlgorithm,
-    camera?: { x: number; y: number; zoom: number } | null
-  ) => void;
   setProjects: (list: NamedEntity[]) => void;
   setTwins: (list: TwinEntity[]) => void;
   setPid: (id: string) => void;
@@ -53,7 +43,6 @@ export interface UseProjectTwinLifecycleParams {
   setDirty: (d: boolean) => void;
   setSelection: (sel: Selection) => void;
   setSnapshots: (snaps: SnapshotSummary[]) => void;
-  setPreviousLayout: (prev: Map<string, InfraModel['components'][number]['layout']> | null) => void;
   setAnalysisResult: (res: null) => void;
   setAnalysisOpen: (open: boolean) => void;
   setGraphExplorerOpen: (open: boolean) => void;
@@ -88,9 +77,6 @@ export function useProjectTwinLifecycle({
   activeGraphContextRef,
   layoutBatcherRef,
   autoLayoutAbortRef,
-  cameraCommitTimerRef,
-  lastHydratedViewLayoutRef,
-  applyCachedViewLayoutToModel,
   setProjects,
   setTwins,
   setPid,
@@ -100,7 +86,6 @@ export function useProjectTwinLifecycle({
   setDirty,
   setSelection,
   setSnapshots,
-  setPreviousLayout,
   setAnalysisResult,
   setAnalysisOpen,
   setGraphExplorerOpen,
@@ -128,13 +113,8 @@ export function useProjectTwinLifecycle({
         layoutBatcherRef.current?.dispose();
       }
       autoLayoutAbortRef.current?.abort();
-      if (cameraCommitTimerRef.current) {
-        clearTimeout(cameraCommitTimerRef.current);
-        cameraCommitTimerRef.current = null;
-      }
-      workspaceStore.hydrateViewLayout({}, [], 'manual');
+      workspaceStore.clearLayoutPositions();
       setTid('');
-      setPreviousLayout(null);
       setModel(emptyModel());
       setRevision(0);
       setDirty(false);
@@ -150,10 +130,8 @@ export function useProjectTwinLifecycle({
     [
       layoutBatcherRef,
       autoLayoutAbortRef,
-      cameraCommitTimerRef,
       emptyModel,
       setTid,
-      setPreviousLayout,
       setModel,
       setRevision,
       setDirty,
@@ -210,28 +188,14 @@ export function useProjectTwinLifecycle({
       setRevision(loaded.revision);
       setSnapshots(snaps);
       setGraphState(describeGraphStatus(loaded.graph_revision, loaded.revision));
-      const activeViewId = workspaceStore.getState().view.activeViewId;
-      if (activeViewId && lastHydratedViewLayoutRef.current?.viewId === activeViewId) {
-        const cached = lastHydratedViewLayoutRef.current;
-        applyCachedViewLayoutToModel(
-          activeViewId,
-          cached.entries,
-          cached.layout_algorithm ?? 'manual',
-          cached.camera ?? null
-        );
-      }
       setTimeout(() => {
-        if (!workspaceStore.getState().view.hasSavedCamera) {
-          void flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM });
-        }
+        void flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM });
       }, 120);
     },
     [
       clearTwinState,
       flow,
-      applyCachedViewLayoutToModel,
       latestModelRef,
-      lastHydratedViewLayoutRef,
       setTid,
       setModel,
       setRevision,
@@ -245,7 +209,7 @@ export function useProjectTwinLifecycle({
     await run(async () => {
       const viewState = workspaceStore.getState().view;
       let modelToSave = model;
-      if (!viewState.activeViewId && Object.keys(viewState.layoutPositions).length > 0) {
+      if (Object.keys(viewState.layoutPositions).length > 0) {
         modelToSave = {
           ...model,
           components: model.components.map((c) => {
