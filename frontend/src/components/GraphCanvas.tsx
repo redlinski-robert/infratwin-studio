@@ -16,6 +16,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   Layers,
   LayoutGrid,
@@ -24,9 +25,7 @@ import {
   Map as MapIcon,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
-  Unlock,
   X,
 } from 'lucide-react';
 import type {
@@ -1420,171 +1419,155 @@ export function GraphCanvas({
   return (
     <section className="canvas-pane" data-docked={docked}>
       <div className="canvas-toolbar">
-        {tid && !graphFocus && (
-        <details className="canvas-tool-menu" open={docked ? undefined : true}>
-          <summary className="btn-xs"><SlidersHorizontal size={13} /> {t('docks.graphTools')} <ChevronDown size={11} /></summary>
-          <div className="canvas-tool-options">
-        <label
-          className={`rel-picker${!tid ? ' is-disabled' : ''}`}
-          title={!tid ? 'Otwórz lub utwórz model, aby wybierać typ nowych relacji' : 'Typ tworzonych połączeń między komponentami'}
-        >
-          <span>Nowa relacja:</span>
-          <select value={relKind} disabled={!tid} onChange={(e) => onRelKindChange(e.target.value)}>
-            {rtypes.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.key}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!graphFocus && (
+          <div className="canvas-toolbar-view-group">
+            <ViewSwitcher
+              projectId={projectId ?? ''}
+              disabled={!tid}
+              savedViews={savedViews}
+              currentUserId={currentUserId}
+              canWritePersonal={canWritePersonalViews}
+              canWriteShared={canWriteSharedViews}
+              isProjectAdmin={isProjectAdminViews}
+              busy={busy}
+              onApplyPreset={(preset: BuiltinPresetDef) => {
+                if (preset.layout_preference === 'group_by_host' && !groupByHost) {
+                  onToggleGroupByHost();
+                } else if (preset.layout_preference !== 'group_by_host' && groupByHost) {
+                  onToggleGroupByHost();
+                }
+              }}
+              onSelectSavedView={onSelectSavedView}
+              onCreateSavedView={onCreateSavedView}
+              onUpdateActiveSavedView={onUpdateActiveSavedView}
+              onDeleteSavedView={onDeleteSavedView}
+            />
 
-        {onApplyAutoLayout && (
-          <div className="auto-layout-wrap" ref={layoutMenuRef}>
-            <button
-              type="button"
-              className={`btn-xs${viewState.layoutAlgorithm !== 'manual' ? ' btn-active' : ''}`}
-              disabled={!tid || busy}
-              data-testid="auto-layout-menu-btn"
-              aria-expanded={layoutMenuOpen}
-              onClick={() => setLayoutMenuOpen((v) => !v)}
-              title="Jawne automatyczne uklady grafu (nie zmieniaja topologii)"
-            >
-              <LayoutGrid size={12} />{' '}
-              {autoLayoutRunning
-                ? 'Ukladanie...'
-                : viewState.layoutAlgorithm !== 'manual'
-                  ? `Uklad: ${viewState.layoutAlgorithm}`
-                  : 'Auto-layout'}
-              <ChevronDown size={11} />
-            </button>
+            {tid && (
+              <button
+                type="button"
+                className="btn-xs"
+                data-testid="reset-view-btn"
+                onClick={triggerGlobalResetView}
+                title={t('views.resetTooltip')}
+              >
+                <RotateCcw size={12} /> {t('views.resetBtn')}
+              </button>
+            )}
 
-            {layoutMenuOpen && (
-              <div className="auto-layout-menu" data-testid="auto-layout-menu" role="menu">
-                <div className="auto-layout-menu-title">Wybierz uklad grafu</div>
-                {AUTO_LAYOUT_MODES.map((m) => (
-                  <button
-                    key={m.key}
-                    type="button"
-                    className={`auto-layout-item${viewState.layoutAlgorithm === m.key ? ' is-active' : ''}`}
-                    data-testid={`auto-layout-opt-${m.key}`}
-                    disabled={autoLayoutRunning}
-                    onClick={() => {
-                      setLayoutMenuOpen(false);
-                      void onApplyAutoLayout(m.key);
-                    }}
-                  >
-                    <strong>{m.label}</strong>
-                    <span>{m.description}</span>
-                  </button>
-                ))}
-                {autoLayoutRunning && onCancelAutoLayout && (
-                  <button
-                    type="button"
-                    className="btn-xs btn-danger"
-                    data-testid="auto-layout-cancel-btn"
-                    onClick={() => onCancelAutoLayout()}
-                  >
-                    <X size={11} /> Anuluj ukladanie
-                  </button>
+            {tid && onApplyAutoLayout && (
+              <div className="auto-layout-wrap" ref={layoutMenuRef}>
+                <button
+                  type="button"
+                  className={`btn-xs${viewState.layoutAlgorithm !== 'manual' ? ' btn-active' : ''}`}
+                  disabled={!tid || busy}
+                  data-testid="auto-layout-menu-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={layoutMenuOpen}
+                  onClick={() => setLayoutMenuOpen((v) => !v)}
+                  title={t('canvas.autoLayoutTooltip')}
+                >
+                  <LayoutGrid size={12} />{' '}
+                  {autoLayoutRunning
+                    ? t('canvas.autoLayoutRunning')
+                    : viewState.layoutAlgorithm !== 'manual'
+                      ? `${t('canvas.autoLayoutActivePrefix')}: ${
+                          viewState.layoutAlgorithm === 'layered'
+                            ? t('canvas.layout.layered.label')
+                            : viewState.layoutAlgorithm === 'hierarchical'
+                              ? t('canvas.layout.hierarchical.label')
+                              : viewState.layoutAlgorithm
+                        }`
+                      : t('canvas.autoLayout')}
+                  <ChevronDown size={11} />
+                </button>
+
+                {layoutMenuOpen && (
+                  <div className="auto-layout-menu" data-testid="auto-layout-menu" role="menu">
+                    <div className="auto-layout-menu-head">
+                      <strong>{t('canvas.autoLayoutTitle')}</strong>
+                      <small>{t('canvas.autoLayoutSubnote')}</small>
+                    </div>
+                    <div className="auto-layout-list">
+                      {AUTO_LAYOUT_MODES.map((m) => {
+                        const isActive = viewState.layoutAlgorithm === m.key;
+                        const label =
+                          m.key === 'layered'
+                            ? t('canvas.layout.layered.label')
+                            : m.key === 'hierarchical'
+                              ? t('canvas.layout.hierarchical.label')
+                              : m.label;
+                        const desc =
+                          m.key === 'layered'
+                            ? t('canvas.layout.layered.desc')
+                            : m.key === 'hierarchical'
+                              ? t('canvas.layout.hierarchical.desc')
+                              : m.description;
+                        return (
+                          <button
+                            key={m.key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isActive}
+                            className={`auto-layout-item${isActive ? ' is-active' : ''}`}
+                            data-testid={`auto-layout-opt-${m.key}`}
+                            disabled={autoLayoutRunning}
+                            onClick={() => {
+                              setLayoutMenuOpen(false);
+                              void onApplyAutoLayout(m.key);
+                            }}
+                          >
+                            <div className="auto-layout-item-body">
+                              <strong>{label}</strong>
+                              <span>{desc}</span>
+                            </div>
+                            {isActive && <Check size={13} className="preset-check" />}
+                          </button>
+                        );
+                      })}
+                      {autoLayoutRunning && onCancelAutoLayout && (
+                        <button
+                          type="button"
+                          className="btn-xs btn-danger"
+                          data-testid="auto-layout-cancel-btn"
+                          onClick={() => onCancelAutoLayout()}
+                        >
+                          <X size={11} /> {t('canvas.autoLayoutCancel')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
+
+            {tid && (
+              <button
+                type="button"
+                className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
+                data-testid="group-by-host-btn"
+                disabled={!tid || busy}
+                onClick={onToggleGroupByHost}
+                title={t('canvas.hostGroupsTooltip')}
+              >
+                <Layers size={12} /> {groupByHost ? t('canvas.hostGroupsOn') : t('canvas.hostGroups')}
+              </button>
+            )}
+
+            {tid && virtualMainEdges.length > 0 && (
+              <button
+                type="button"
+                className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
+                onClick={() => {
+                  setShowVirtualEdges((v) => !v);
+                  setActiveVirtualEdge(null);
+                }}
+                title={t('canvas.virtualEdgesTooltip')}
+              >
+                <Link2 size={12} /> {t('canvas.virtualEdges')} ({virtualMainEdges.length})
+              </button>
+            )}
           </div>
-        )}
-
-        <button
-          className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
-          disabled={!tid || busy}
-          onClick={onToggleGroupByHost}
-          title="Przełącz zagnieżdżanie wizualne komponentów wewnątrz hostów (HOSTED_ON)"
-        >
-          <Layers size={12} /> {groupByHost ? 'Grupy hostów: WŁ' : 'Grupy hostów'}
-        </button>
-
-        {virtualMainEdges.length > 0 && (
-          <button
-            className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
-            onClick={() => {
-              setShowVirtualEdges((v) => !v);
-              setActiveVirtualEdge(null);
-            }}
-            title="Pokaż lub ukryj zagregowane połączenia wynikające z relacji zasobów wewnętrznych (Cross-Blueprint)"
-          >
-            <Link2 size={12} /> Powiązania wew. ({virtualMainEdges.length})
-          </button>
-        )}
-
-        <button
-          type="button"
-          className={`btn-xs${canvasLocked ? ' btn-lock-active' : ''}`}
-          disabled={!tid}
-          aria-pressed={canvasLocked}
-          data-testid="canvas-lock-btn"
-          title={
-            canvasLocked
-              ? 'Odblokuj płótno (zezwól na przesuwanie i łączenie komponentów)'
-              : 'Zablokuj płótno (blokuje przesuwanie i łączenie komponentów)'
-          }
-          onClick={() => {
-            setCanvasLocked((prev) => {
-              const next = !prev;
-              setLiveA11yAnnouncement(
-                next
-                  ? 'Zablokowano płótno - przesuwanie i łączenie komponentów jest wstrzymane.'
-                  : 'Odblokowano płótno - można przesuwać i łączyć komponenty.'
-              );
-              return next;
-            });
-          }}
-        >
-          {canvasLocked ? (
-            <>
-              <Lock size={12} /> Zablokowano
-            </>
-          ) : (
-            <>
-              <Unlock size={12} /> Zablokuj
-            </>
-          )}
-        </button>
-          </div>
-        </details>
-        )}
-
-        {!graphFocus && (
-          <ViewSwitcher
-            projectId={projectId ?? ''}
-            disabled={!tid}
-            savedViews={savedViews}
-            currentUserId={currentUserId}
-            canWritePersonal={canWritePersonalViews}
-            canWriteShared={canWriteSharedViews}
-            isProjectAdmin={isProjectAdminViews}
-            busy={busy}
-            onApplyPreset={(preset: BuiltinPresetDef) => {
-              if (preset.layout_preference === 'group_by_host' && !groupByHost) {
-                onToggleGroupByHost();
-              } else if (preset.layout_preference !== 'group_by_host' && groupByHost) {
-                onToggleGroupByHost();
-              }
-            }}
-            onSelectSavedView={onSelectSavedView}
-            onCreateSavedView={onCreateSavedView}
-            onUpdateActiveSavedView={onUpdateActiveSavedView}
-            onDeleteSavedView={onDeleteSavedView}
-          />
-        )}
-
-        {tid && !graphFocus && (
-          <button
-            type="button"
-            className="btn-xs"
-            data-testid="reset-view-btn"
-            onClick={triggerGlobalResetView}
-            title={t('views.resetTooltip')}
-          >
-            <RotateCcw size={12} /> {t('views.resetBtn')}
-          </button>
         )}
 
         {!docked && <button
@@ -1624,6 +1607,24 @@ export function GraphCanvas({
         )}
 
         {canvasLocked && <span className="canvas-hint"><Lock size={12} /> {t('docks.canvasLocked')}</span>}
+
+        {tid && !graphFocus && (
+          <div className="canvas-toolbar-relation-group">
+            <label
+              className={`rel-picker${!tid ? ' is-disabled' : ''}`}
+              title={!tid ? t('canvas.newRelationDisabledTooltip') : t('canvas.newRelationTooltip')}
+            >
+              <span>{t('canvas.newRelation')}</span>
+              <select value={relKind} disabled={!tid} onChange={(e) => onRelKindChange(e.target.value)}>
+                {rtypes.map((r) => (
+                  <option key={r.key} value={r.key}>
+                    {r.key}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
       </div>
 
       {!tid ? (

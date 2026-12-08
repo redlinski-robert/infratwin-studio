@@ -213,6 +213,10 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
       { wrapper: ReactFlowProvider }
     );
 
+    // Duplicate toolbar lock and collapsible Graph tools menu are removed
+    expect(screen.queryByTestId('canvas-lock-btn')).toBeNull();
+    expect(screen.queryByText(/Graph tools|Narzędzia grafu/i)).toBeNull();
+
     // Initially unlocked: nodesDraggable=true and all nodes draggable=true
     expect(capturedFlow.nodesDraggable).toBe(true);
     expect(capturedFlow.nodesConnectable).toBe(true);
@@ -225,7 +229,7 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
     expect(capturedFlow.nodesConnectable).toBe(false);
     expect(capturedFlow.elementsSelectable).toBe(false);
     expect(capturedFlow.nodes.every((n) => n.draggable === false)).toBe(true);
-    expect(screen.getByTestId('canvas-lock-btn').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText(/Płótno zablokowane/i)).toBeTruthy();
 
     // Drag/connect handlers ignore changes while locked
     act(() => {
@@ -235,8 +239,8 @@ describe('Locking & Infrastructure Layer Icons regressions', () => {
     expect(onNodesPositionChange).not.toHaveBeenCalled();
     expect(onConnectEdge).not.toHaveBeenCalled();
 
-    // Clicking toolbar lock button unlocks again
-    fireEvent.click(screen.getByTestId('canvas-lock-btn'));
+    // Clicking ReactFlow Controls padlock again unlocks canvas
+    fireEvent.click(screen.getByTestId('rf-controls-interactive-btn'));
     expect(capturedFlow.nodesDraggable).toBe(true);
     expect(capturedFlow.nodesConnectable).toBe(true);
     expect(capturedFlow.nodes.every((n) => n.draggable === true)).toBe(true);

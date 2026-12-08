@@ -9784,60 +9784,91 @@ textarea:focus {
   top: calc(100% + 6px);
   left: 0;
   z-index: 60;
-  min-width: 240px;
+  width: min(300px, calc(100vw - 24px));
+  border-radius: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.auto-layout-menu-head {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.auto-layout-menu-head strong {
+  font-size: 12px;
+  color: var(--text-strong);
+}
+
+.auto-layout-menu-head small {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.auto-layout-list {
   padding: 6px;
-  border-radius: 9px;
-  background: var(--bg-panel-alt);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.auto-layout-menu-title {
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--accent-text);
-  padding: 2px 6px 4px;
-  border-bottom: 1px solid var(--border);
-}
-
 .auto-layout-item {
+  width: 100%;
+  min-width: 0;
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  gap: 1px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  justify-content: flex-start;
+  white-space: normal;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--accent-text);
+  color: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .auto-layout-item:hover {
-  background: var(--accent-bg);
+  background: var(--bg-hover);
   border-color: var(--accent-border);
 }
 
+.auto-layout-item.is-active,
 .auto-layout-item.active {
-  background: var(--accent-bg-hover);
+  background: var(--accent-bg);
   border-color: var(--accent-border-strong);
+}
+
+.auto-layout-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .auto-layout-item strong {
   font-size: 12px;
   font-weight: 600;
-  color: var(--accent-text);
+  color: var(--text-strong);
 }
 
 .auto-layout-item span {
-  font-size: 10.5px;
-  color: var(--accent-text);
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .auto-layout-reset-btn {
