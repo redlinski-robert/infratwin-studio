@@ -456,4 +456,5 @@ def test_architecture_adr_numbering_is_unique_and_sequential():
     assert "## ADR-007: rozdzielenie 4 obszarow odpowiedzialnosci" in arch_text
     assert "## ADR-008: audyt renderera @xyflow/react" in arch_text
     assert "## ADR-009:" in arch_text
+    assert "ADR-009-cicd-security-pipeline.md" in arch_text
     assert "## ADR-010: Rozdzielenie modelu infrastruktury od modelu wdrożenia" in arch_text

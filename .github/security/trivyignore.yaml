@@ -1,0 +1,14 @@
+# Time-boxed Trivy VEX / misconfiguration exceptions for InfraTwin Studio.
+# Every entry MUST carry an explicit rationale, compensating controls, and an expired_at date.
+misconfigurations:
+  - id: AVD-DS-0002
+    paths:
+      - frontend/Dockerfile
+    expired_at: 2027-06-01
+    statement: >-
+      Caddy 2 binds container port 80 for compatibility with compose.yaml, compose.local.yaml,
+      compose.test.yml, and internal service URLs (http://frontend-test). Compensating controls:
+      minimal caddy:2-alpine image pinned by @sha256 digest, static SPA + reverse proxy only,
+      strict CSP/security headers in frontend/Caddyfile, loopback-only host binding (127.0.0.1).
+      Planned hardening: migrate internal container port to 8080 with non-root USER or
+      NET_BIND_SERVICE-only capability in a coordinated compose/proxy update.

@@ -1,0 +1,7 @@
+# Shared Hadolint configuration for InfraTwin Studio Dockerfiles.
+# Used by CI (.github/workflows/ci.yml) and local QA wrappers.
+failure-threshold: warning
+ignored:
+  # Package versions inside slim OS images are audited via Trivy image scans + @sha256 base pins.
+  - DL3008
+  - DL3018

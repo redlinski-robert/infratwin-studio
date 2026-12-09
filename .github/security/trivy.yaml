@@ -1,0 +1,19 @@
+# Shared Trivy configuration for InfraTwin Studio (CI + local QA).
+# Reports both HIGH and CRITICAL in SARIF/JSON; blocking gates enforce --severity CRITICAL --exit-code 1
+# (or HIGH+CRITICAL once approved upstream upgrades clear known HIGH advisories).
+severity:
+  - HIGH
+  - CRITICAL
+
+vulnerability:
+  ignore-unfixed: true
+
+scan:
+  skip-dirs:
+    - .git
+    - frontend/node_modules
+    - frontend/dist
+    - tests/e2e/node_modules
+    - backend/.pytest_cache
+    - backend/.ruff_cache
+    - backend/.hypothesis
