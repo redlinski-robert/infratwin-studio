@@ -79,7 +79,7 @@ async function selectContext(page: Page, projectId: string, twinId: string) {
 }
 
 test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
-  test('applies Auto-layout and restores component positions via view undo without mutating domain', async ({ page, request }) => {
+  test('applies Auto-layout as presentation-only without mutating saved domain positions', async ({ page, request }) => {
     const { project, twins } = await createHierarchy(request, 'PW-UndoLayout');
     const modelUrl = `/api/v1/twins/${twins[0].id}/model`;
     const layout = { x: 149, y: 352 };
@@ -96,19 +96,19 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await selectContext(page, project.id, twins[0].id);
       const node = page.locator('.react-flow__node[data-id="layout-db"]');
       await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
-      await page.locator('.canvas-tool-menu > summary').click();
       const autoLayout = page.getByTestId('auto-layout-menu-btn');
       await expect(autoLayout).toBeVisible();
       await autoLayout.click();
       await page.getByTestId('auto-layout-opt-hierarchical').click();
       await expect(node).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
       await expect(autoLayout).toHaveClass(/btn-active/);
-      await page.getByTestId('view-undo-btn').click();
-      await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
       await expect(page.getByRole('button', { name: 'Zapisz', exact: true })).toBeDisabled();
+      // Reloading restores original persisted manual layout untouched by auto-layout
+      await selectContext(page, project.id, twins[0].id);
+      await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
       const saved = await (await request.get(modelUrl)).json();
       expect(saved.revision).toBe(1);
-      expect(saved.model.components[0]).toMatchObject({ properties: { cpu_cores: 4 } });
+      expect(saved.model.components[0]).toMatchObject({ layout, properties: { cpu_cores: 4 } });
     } finally {
       await request.delete(`/api/v1/projects/${project.id}`);
     }
@@ -219,12 +219,10 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await selectContext(page, project.id, twinId);
       await expect(page.locator('.studio-node')).toHaveCount(2);
 
-      // Select HOSTED_ON relationship type on the canvas toolbar
-      await page.locator('.canvas-tool-menu > summary').click();
+      // Select HOSTED_ON relationship type directly on the flattened canvas toolbar
       const relSelect = page.locator('label', { hasText: 'Nowa relacja:' }).locator('select');
       await expect(relSelect).toBeVisible();
       await relSelect.selectOption('HOSTED_ON');
-      await page.locator('.canvas-tool-menu > summary').click();
 
       // Drag from PostgreSQL out-infra handle to Virtual Machine in-host handle
       const srcHandle = page
@@ -297,11 +295,12 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await page.getByRole('button', { name: /Wczytaj jako model/i }).click();
       await expect(page.locator('.studio-node').first()).toBeVisible();
 
-      // Re-open IaC modal and verify Export tab renders code
+      // Re-open IaC modal, trigger explicit audited export, and verify rendered Docker Compose code
       await page.getByRole('button', { name: /^Plik/i }).click();
       await page.getByRole('menuitem', { name: /Import \/ Eksport IaC/i }).click();
       await page.getByRole('button', { name: /Eksportuj model jako IaC/i }).click();
-      await expect(page.locator('.iac-modal pre, .iac-modal textarea').first()).toContainText(
+      await page.getByTestId('iac-generate-btn').click();
+      await expect(page.locator('.iac-modal pre.iac-code-preview')).toContainText(
         /services:/i
       );
 

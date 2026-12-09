@@ -73,7 +73,7 @@ test.describe('InfraTwin Studio RBAC Mode E2E (INFRA-5)', () => {
 
     // 2) Log out as Alice -> old session token is revoked (401)
     await page.getByRole('button', { name: /Sekrety i audyt/i }).click();
-    await page.getByRole('button', { name: /Dostęp|RBAC/i }).click();
+    await page.getByRole('button', { name: /Dostęp i tryb RBAC/i }).click();
     const [logout] = await Promise.all([
       page.waitForResponse((response) =>
         response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/auth/logout'
