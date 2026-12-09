@@ -33,9 +33,9 @@ COUNT_TABLES = (
 
 RESIDUE_PATTERNS: dict[str, re.Pattern[str]] = {
     "projects": re.compile(r"^(?:PW-|RefOracle-|RBAC-Project-)", re.I),
-    "secrets": re.compile(r"^(?:pw-secret-|test-secret-)", re.I),
     "users": re.compile(r"^rbac_(?:admin|alice|bob)$", re.I),
 }
+VAULT_TEST_LABEL_RE = re.compile(r"^(?:pw-secret-|test-secret-)", re.I)
 
 
 def _docker_bin() -> str:
@@ -75,30 +75,36 @@ def collect_state(args: argparse.Namespace) -> dict:
         rows = _psql_query(args, f"SELECT COUNT(*) FROM {table};")  # noqa: S608
         counts[table] = int(rows[0]) if rows else 0
 
-    identities: dict[str, dict[str, str]] = {"projects": {}, "secrets": {}, "users": {}}
+    identities: dict[str, dict[str, str]] = {"projects": {}, "users": {}}
     for line in _psql_query(args, "SELECT id, name FROM projects ORDER BY id;"):
         rid, _, name = line.partition("|")
         identities["projects"][rid] = name
-    for line in _psql_query(args, "SELECT id, name FROM secrets ORDER BY id;"):
-        rid, _, name = line.partition("|")
-        identities["secrets"][rid] = name
     for line in _psql_query(args, "SELECT id, username FROM users ORDER BY id;"):
         rid, _, username = line.partition("|")
         identities["users"][rid] = username
 
-    return {"counts": counts, "identities": identities}
+    # Never persist or log vault row names; retain only opaque row UUIDs and a boolean test-pattern flag.
+    vault_rows: dict[str, bool] = {}
+    for line in _psql_query(args, "SELECT id, name FROM secrets ORDER BY id;"):
+        rid, _, raw_label = line.partition("|")
+        vault_rows[rid] = bool(VAULT_TEST_LABEL_RE.search(raw_label))
+
+    return {"counts": counts, "identities": identities, "vault_rows": vault_rows}
 
 
-def find_residue(state: dict, *, forbid_secrets: bool = False) -> list[str]:
+def find_residue(state: dict, *, forbid_vault_rows: bool = False) -> list[str]:
     findings: list[str] = []
     identities: dict[str, dict[str, str]] = state.get("identities", {})
     for table, pattern in RESIDUE_PATTERNS.items():
         for rid, label in sorted(identities.get(table, {}).items()):
             if pattern.search(label):
                 findings.append(f"{table}: leftover test entry '{label}' (id={rid})")
-    if forbid_secrets:
-        for rid, label in sorted(identities.get("secrets", {}).items()):
-            findings.append(f"secrets: unexpected secret '{label}' (id={rid})")
+    vault_rows: dict[str, bool] = state.get("vault_rows", {})
+    for rid, is_test_residue in sorted(vault_rows.items()):
+        if is_test_residue:
+            findings.append(f"vault: leftover test row (id={rid})")
+        elif forbid_vault_rows:
+            findings.append(f"vault: unexpected row present (id={rid})")
     return findings
 
 
@@ -114,12 +120,16 @@ def diff_states(baseline: dict, current: dict) -> list[str]:
 
     base_ids: dict[str, dict[str, str]] = baseline.get("identities", {})
     curr_ids: dict[str, dict[str, str]] = current.get("identities", {})
-    for table in ("projects", "secrets", "users"):
+    for table in ("projects", "users"):
         added = sorted(set(curr_ids.get(table, {})) - set(base_ids.get(table, {})))
         for rid in added:
             errors.append(f"{table}: uncleaned record '{curr_ids[table][rid]}' (id={rid})")
 
-    errors.extend(find_residue(current, forbid_secrets=False))
+    added_vault = sorted(set(current.get("vault_rows", {})) - set(baseline.get("vault_rows", {})))
+    for rid in added_vault:
+        errors.append(f"vault: uncleaned row (id={rid})")
+
+    errors.extend(find_residue(current, forbid_vault_rows=False))
     # Deduplicate preserving order
     return list(dict.fromkeys(errors))
 
@@ -147,7 +157,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_aud = sub.add_parser("audit", help="Audit a running DB for known test residue patterns.")
     _add_db_args(p_aud)
-    p_aud.add_argument("--forbid-secrets", action="store_true", help="Fail if any secret metadata rows exist.")
+    p_aud.add_argument(
+        "--forbid-vault-rows",
+        "--forbid-secrets",
+        dest="forbid_vault_rows",
+        action="store_true",
+        help="Fail if any vault rows exist.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -172,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "audit":
         current = collect_state(args)
-        findings = find_residue(current, forbid_secrets=args.forbid_secrets)
+        findings = find_residue(current, forbid_vault_rows=args.forbid_vault_rows)
         if findings:
             print("DB hygiene audit FAILED:", file=sys.stderr)
             for item in findings:
