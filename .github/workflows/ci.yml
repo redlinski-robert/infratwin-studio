@@ -84,6 +84,15 @@ jobs:
               hadolint --config /.config/hadolint.yaml - < "$df"
           done
 
+      - name: Validate Docker Compose configurations
+        run: |
+          docker compose --env-file .env.example config --quiet
+          docker compose -f compose.test.yml config --quiet
+          INFRATWIN_FUZZ_PG_PASSWORD=validate_pg \
+            INFRATWIN_FUZZ_NEO4J_PASSWORD=validate_neo4j \
+            INFRATWIN_FUZZ_SECRETS_KEY=validate_key \
+            docker compose -f compose.fuzz.yml config --quiet
+
   secrets-scan:
     name: Secrets scan (Gitleaks)
     runs-on: ubuntu-latest
