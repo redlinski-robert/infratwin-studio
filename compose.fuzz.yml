@@ -106,3 +106,4 @@ services:
 networks:
   fuzz-net:
     driver: bridge
+    internal: true

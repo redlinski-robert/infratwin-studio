@@ -22,23 +22,77 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_NAME = "infratwin-fuzz"
 ALLOWED_TARGET_URL = "http://api-fuzz:8000"
-EXTERNAL_PATHS = "|".join(
-    [
-        r"/api/v1/ai/.*",
-        r"/api/v1/vulnerabilities/sync",
-        r"/api/v1/discovery/(?:probe|twins/[^/]+/proxmox/[^/]+/observations)",
-        r"/api/v1/manuals/(?:check-health|bulk-ai-resolve)",
-        r"/api/v1/twins/[^/]+/security/findings/[^/]+/ai-explain",
-    ]
-)
-# Schemathesis 3.39 resolves $ref trees in BaseOpenAPISchema.get_all_operations() BEFORE
-# evaluating --exclude-path-regex. Mutually recursive AST schemas (TransitionRule DSL)
-# explode memory (OOM / exit 137) during eager $ref resolution, so those path keys must
-# be stripped from the fetched OpenAPI document prior to invoking Schemathesis.
-# These endpoints remain covered by dedicated backend unit & integration suites.
-RECURSIVE_SCHEMA_PATHS = (
-    "/api/v1/projects/{project_id}/simulations/execute",
-)
+
+# Schemathesis 3.39 eagerly expands $ref trees in BaseOpenAPISchema.get_all_operations().
+# Mutually recursive AST schemas (e.g. TransitionRule ConditionExpr / ValueExpr on
+# POST /api/v1/projects/{project_id}/simulations/execute) cause unbounded memory growth
+# (OOM / exit 137) during eager resolution. Instead of excluding any endpoint, we break
+# only cyclic $ref back-edges in the ephemeral OpenAPI copy so all 100% of endpoints
+# (including simulations/execute) are fuzzed. Outbound internet calls are blocked at the
+# network layer via `internal: true` on `fuzz-net` in compose.fuzz.yml.
+_SCHEMA_BOOTSTRAP = r"""
+import json, subprocess, sys, urllib.request
+
+REF = "$ref"
+schema_url = sys.argv[1]
+st_args = json.loads(sys.argv[2])
+
+schema = json.loads(urllib.request.urlopen(schema_url, timeout=15).read())
+defs = schema.get("components", {}).get("schemas", {})
+
+edges = {}
+def collect_refs(node, acc):
+    if isinstance(node, dict):
+        ref = node.get(REF)
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            acc.add(ref.rsplit("/", 1)[-1])
+        for v in node.values():
+            collect_refs(v, acc)
+    elif isinstance(node, list):
+        for v in node:
+            collect_refs(v, acc)
+
+for name, body in defs.items():
+    acc = set()
+    collect_refs(body, acc)
+    edges[name] = acc
+
+cyclic = set()
+for start in defs:
+    stack = list(edges.get(start, ()))
+    seen = set()
+    while stack:
+        cur = stack.pop()
+        if cur == start:
+            cyclic.add(start)
+            break
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack.extend(edges.get(cur, ()))
+
+def strip_cyclic_backedges(node):
+    if isinstance(node, dict):
+        ref = node.get(REF)
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            if ref.rsplit("/", 1)[-1] in cyclic:
+                return {"type": "object"}
+        return {k: strip_cyclic_backedges(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [strip_cyclic_backedges(v) for v in node]
+    return node
+
+for name in cyclic:
+    defs[name] = strip_cyclic_backedges(defs[name])
+
+with open("/tmp/openapi.json", "w", encoding="utf-8") as fh:
+    json.dump(schema, fh)
+
+if cyclic:
+    print("Broken cyclic $ref back-edges for fuzzing (0 endpoints excluded):", sorted(cyclic), flush=True)
+
+raise SystemExit(subprocess.run(st_args, check=False).returncode)
+""".strip()
 
 
 def validate_fuzz_target(project_name: str, target_url: str) -> None:
@@ -153,8 +207,6 @@ def main(argv: list[str] | None = None) -> int:
             str(args.request_timeout_ms),
             "--workers",
             "1",
-            "--exclude-path-regex",
-            f"^(?:{EXTERNAL_PATHS})$",
         ]
 
         if args.junit_path is not None:
@@ -163,14 +215,17 @@ def main(argv: list[str] | None = None) -> int:
             docker_cmd.extend(["-v", f"{junit_path.parent}:/reports"])
             st_args.extend(["--junit-xml", f"/reports/{junit_path.name}"])
 
-        bootstrap = (
-            "import json, subprocess, urllib.request; "
-            f"s = json.loads(urllib.request.urlopen({f'{ALLOWED_TARGET_URL}/openapi.json'!r}, timeout=15).read()); "
-            f"[s.get('paths', {{}}).pop(p, None) for p in {list(RECURSIVE_SCHEMA_PATHS)!r}]; "
-            "open('/tmp/openapi.json', 'w', encoding='utf-8').write(json.dumps(s)); "
-            f"raise SystemExit(subprocess.run({json.dumps(st_args)}, check=False).returncode)"
+        docker_cmd.extend(
+            [
+                "--entrypoint",
+                "python",
+                "infratwin-qa-schemathesis:latest",
+                "-c",
+                _SCHEMA_BOOTSTRAP,
+                f"{ALLOWED_TARGET_URL}/openapi.json",
+                json.dumps(st_args),
+            ]
         )
-        docker_cmd.extend(["--entrypoint", "python", "infratwin-qa-schemathesis:latest", "-c", bootstrap])
 
         print(f"Running Schemathesis OpenAPI fuzz suite against ephemeral {ALLOWED_TARGET_URL}/openapi.json...")
         st_exit = _run(docker_cmd, env=env)
