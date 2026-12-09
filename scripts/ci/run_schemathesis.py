@@ -31,11 +31,12 @@ ALLOWED_TARGET_URL = "http://api-fuzz:8000"
 # (including simulations/execute) are fuzzed. Outbound internet calls are blocked at the
 # network layer via `internal: true` on `fuzz-net` in compose.fuzz.yml.
 _SCHEMA_BOOTSTRAP = r"""
-import json, subprocess, sys, urllib.request
+import json, os, subprocess, sys, tempfile, urllib.request
+from pathlib import Path
 
 REF = "$ref"
 schema_url = sys.argv[1]
-st_args = json.loads(sys.argv[2])
+st_tail_args = json.loads(sys.argv[2])
 
 schema = json.loads(urllib.request.urlopen(schema_url, timeout=15).read())
 defs = schema.get("components", {}).get("schemas", {})
@@ -85,13 +86,15 @@ def strip_cyclic_backedges(node):
 for name in cyclic:
     defs[name] = strip_cyclic_backedges(defs[name])
 
-with open("/tmp/openapi.json", "w", encoding="utf-8") as fh:
-    json.dump(schema, fh)
-
-if cyclic:
-    print("Broken cyclic $ref back-edges for fuzzing (0 endpoints excluded):", sorted(cyclic), flush=True)
-
-raise SystemExit(subprocess.run(st_args, check=False).returncode)
+with tempfile.TemporaryDirectory(prefix="infratwin-fuzz-") as tmpdir:
+    schema_path = Path(tmpdir) / "openapi.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    env = os.environ.copy()
+    env["HYPOTHESIS_STORAGE_DIRECTORY"] = str(Path(tmpdir) / "hyp")
+    if cyclic:
+        print("Broken cyclic $ref back-edges for fuzzing (0 endpoints excluded):", sorted(cyclic), flush=True)
+    cmd = ["schemathesis", "run", str(schema_path), *st_tail_args]
+    raise SystemExit(subprocess.run(cmd, env=env, check=False).returncode)
 """.strip()
 
 
@@ -183,13 +186,8 @@ def main(argv: list[str] | None = None) -> int:
             f"{PROJECT_NAME}_fuzz-net",
             "-e",
             "PYTHONUNBUFFERED=1",
-            "-e",
-            "HYPOTHESIS_STORAGE_DIRECTORY=/tmp/hyp",
         ]
-        st_args = [
-            "schemathesis",
-            "run",
-            "/tmp/openapi.json",
+        st_tail_args = [
             "--base-url",
             ALLOWED_TARGET_URL,
             "--header",
@@ -213,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             junit_path = args.junit_path.resolve()
             junit_path.parent.mkdir(parents=True, exist_ok=True)
             docker_cmd.extend(["-v", f"{junit_path.parent}:/reports"])
-            st_args.extend(["--junit-xml", f"/reports/{junit_path.name}"])
+            st_tail_args.extend(["--junit-xml", f"/reports/{junit_path.name}"])
 
         docker_cmd.extend(
             [
@@ -223,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
                 "-c",
                 _SCHEMA_BOOTSTRAP,
                 f"{ALLOWED_TARGET_URL}/openapi.json",
-                json.dumps(st_args),
+                json.dumps(st_tail_args),
             ]
         )
 
