@@ -11,6 +11,7 @@ Lifecycle:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import shutil
@@ -29,6 +30,14 @@ EXTERNAL_PATHS = "|".join(
         r"/api/v1/manuals/(?:check-health|bulk-ai-resolve)",
         r"/api/v1/twins/[^/]+/security/findings/[^/]+/ai-explain",
     ]
+)
+# Schemathesis 3.39 resolves $ref trees in BaseOpenAPISchema.get_all_operations() BEFORE
+# evaluating --exclude-path-regex. Mutually recursive AST schemas (TransitionRule DSL)
+# explode memory (OOM / exit 137) during eager $ref resolution, so those path keys must
+# be stripped from the fetched OpenAPI document prior to invoking Schemathesis.
+# These endpoints remain covered by dedicated backend unit & integration suites.
+RECURSIVE_SCHEMA_PATHS = (
+    "/api/v1/projects/{project_id}/simulations/execute",
 )
 
 
@@ -112,10 +121,21 @@ def main(argv: list[str] | None = None) -> int:
         if _run([*compose_base, "exec", "-T", "api-fuzz", "python", "-c", preflight], env=env) != 0:
             raise RuntimeError("Live /health/ready fuzz preflight verification failed")
 
-        docker_cmd = [docker, "run", "--rm", "--network", f"{PROJECT_NAME}_fuzz-net"]
-        st_args = [
+        docker_cmd = [
+            docker,
             "run",
-            f"{ALLOWED_TARGET_URL}/openapi.json",
+            "--rm",
+            "--network",
+            f"{PROJECT_NAME}_fuzz-net",
+            "-e",
+            "PYTHONUNBUFFERED=1",
+            "-e",
+            "HYPOTHESIS_STORAGE_DIRECTORY=/tmp/hyp",
+        ]
+        st_args = [
+            "schemathesis",
+            "run",
+            "/tmp/openapi.json",
             "--base-url",
             ALLOWED_TARGET_URL,
             "--header",
@@ -123,6 +143,10 @@ def main(argv: list[str] | None = None) -> int:
             "--experimental=openapi-3.1",
             "--checks",
             "not_a_server_error,response_schema_conformance",
+            "--hypothesis-database",
+            "none",
+            "--hypothesis-suppress-health-check",
+            "too_slow,filter_too_much,data_too_large",
             "--hypothesis-max-examples",
             str(args.max_examples),
             "--request-timeout",
@@ -139,8 +163,14 @@ def main(argv: list[str] | None = None) -> int:
             docker_cmd.extend(["-v", f"{junit_path.parent}:/reports"])
             st_args.extend(["--junit-xml", f"/reports/{junit_path.name}"])
 
-        docker_cmd.append("infratwin-qa-schemathesis:latest")
-        docker_cmd.extend(st_args)
+        bootstrap = (
+            "import json, subprocess, urllib.request; "
+            f"s = json.loads(urllib.request.urlopen({f'{ALLOWED_TARGET_URL}/openapi.json'!r}, timeout=15).read()); "
+            f"[s.get('paths', {{}}).pop(p, None) for p in {list(RECURSIVE_SCHEMA_PATHS)!r}]; "
+            "open('/tmp/openapi.json', 'w', encoding='utf-8').write(json.dumps(s)); "
+            f"raise SystemExit(subprocess.run({json.dumps(st_args)}, check=False).returncode)"
+        )
+        docker_cmd.extend(["--entrypoint", "python", "infratwin-qa-schemathesis:latest", "-c", bootstrap])
 
         print(f"Running Schemathesis OpenAPI fuzz suite against ephemeral {ALLOWED_TARGET_URL}/openapi.json...")
         st_exit = _run(docker_cmd, env=env)

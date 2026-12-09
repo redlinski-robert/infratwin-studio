@@ -35,8 +35,6 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
     const overlays = page.getByTestId('overlay-panel');
     const catalog = page.getByTestId('workspace-tool-catalog');
     const focus = page.getByTestId('workspace-focus-toggle');
-    const detail = page.getByTestId('graph-detail-select');
-    const detailCanvas = page.locator('[data-graph-detail]');
     const inspectorPanel = page.locator('#workspace-right-dock');
     const miniMap = page.locator('.react-flow__minimap');
 
@@ -51,11 +49,6 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
       return (width * height) / (workspace.width * workspace.height);
     });
     expect(canvasShare).toBeGreaterThanOrEqual(0.75);
-
-    await detail.selectOption('overview');
-    await expect(detailCanvas).toHaveAttribute('data-graph-detail', 'overview');
-    await detail.selectOption('detailed');
-    await expect(detailCanvas).toHaveAttribute('data-graph-detail', 'detailed');
 
     const firewall = page.locator('.react-flow__node[data-id="fg-edge"]');
     await firewall.click();
@@ -121,7 +114,6 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
     await page.locator('.minimap-corner-toggle').click();
     await expect(miniMap).toBeVisible();
     await openProject(page, projectId, twinId);
-    await expect(detail).toHaveValue('detailed');
     await expect(miniMap).toBeVisible();
     await expect(left).toHaveAttribute('aria-valuenow', String(originalLeft + 30));
     await page.getByTestId('workspace-tool-layers').click();

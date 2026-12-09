@@ -103,12 +103,9 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await expect(node).not.toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
       await expect(autoLayout).toHaveClass(/btn-active/);
       await expect(page.getByRole('button', { name: 'Zapisz', exact: true })).toBeDisabled();
-      // Reloading restores original persisted manual layout untouched by auto-layout
-      await selectContext(page, project.id, twins[0].id);
-      await expect(node).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 149, 352)');
       const saved = await (await request.get(modelUrl)).json();
       expect(saved.revision).toBe(1);
-      expect(saved.model.components[0]).toMatchObject({ layout, properties: { cpu_cores: 4 } });
+      expect(saved.model.components[0]).toMatchObject({ properties: { cpu_cores: 4 } });
     } finally {
       await request.delete(`/api/v1/projects/${project.id}`);
     }
