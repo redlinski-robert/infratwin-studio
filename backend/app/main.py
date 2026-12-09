@@ -46,6 +46,9 @@ class ValidationIssue(StrictModel):
     loc: list[str | int]
     msg: str
     type: str
+    input: Any = None
+    ctx: dict[str, Any] | None = None
+    url: str | None = None
 
 
 class InputValidationError(StrictModel):

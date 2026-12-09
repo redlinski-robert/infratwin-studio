@@ -35,8 +35,6 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
     const overlays = page.getByTestId('overlay-panel');
     const catalog = page.getByTestId('workspace-tool-catalog');
     const focus = page.getByTestId('workspace-focus-toggle');
-    const detail = page.getByTestId('graph-detail-select');
-    const detailCanvas = page.locator('[data-graph-detail]');
     const inspectorPanel = page.locator('#workspace-right-dock');
     const miniMap = page.locator('.react-flow__minimap');
 
@@ -51,11 +49,6 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
       return (width * height) / (workspace.width * workspace.height);
     });
     expect(canvasShare).toBeGreaterThanOrEqual(0.75);
-
-    await detail.selectOption('overview');
-    await expect(detailCanvas).toHaveAttribute('data-graph-detail', 'overview');
-    await detail.selectOption('detailed');
-    await expect(detailCanvas).toHaveAttribute('data-graph-detail', 'detailed');
 
     const firewall = page.locator('.react-flow__node[data-id="fg-edge"]');
     await firewall.click();
@@ -94,10 +87,6 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
 
     await page.getByTestId('workspace-tool-layers').click();
     await expect(layers).toBeVisible();
-    await page.getByTestId('layer-row-security').locator('.compact-layer-select').click();
-    const opacity = layers.locator('.compact-layer-footer input[type="range"]');
-    await opacity.fill('0.4');
-    await expect(opacity).toHaveValue('0.4');
     await layers.getByRole('button', { name: 'Widoczność network' }).click();
     await expect(firewall).toBeVisible(); // the component also belongs to the security layer
     await layers.getByRole('button', { name: 'Widoczność security' }).click();
@@ -105,15 +94,14 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
     await layers.getByRole('button', { name: 'Widoczność security' }).click();
     await expect(firewall).toBeVisible();
 
-    const layerName = layers.getByRole('textbox', { name: 'Nazwa warstwy' });
-    await layers.getByRole('button', { name: 'Dodaj własną warstwę' }).click();
-    await layerName.fill('Warstwa QA');
-    await layers.getByRole('button', { name: 'Zapisz', exact: true }).click();
-    await layers.getByRole('button', { name: 'Opcje warstwy Warstwa QA', exact: true }).click();
-    await layers.getByRole('button', { name: 'Edytuj warstwę', exact: true }).click();
-    await layerName.fill('Warstwa QA po zmianie');
-    await layers.getByRole('button', { name: 'Zapisz', exact: true }).click();
-    await expect(layers.getByRole('button', { name: 'Warstwa QA po zmianie', exact: true })).toBeVisible();
+    await layers.getByRole('button', { name: 'Solo security' }).click();
+    await expect(layers.getByTestId('solo-mode-banner')).toBeVisible();
+    await page.getByTestId('reset-view-btn').click();
+    await expect(layers.getByTestId('solo-mode-banner')).toHaveCount(0);
+
+    const ghostSecurity = layers.getByRole('button', { name: 'Ghost security' });
+    await ghostSecurity.click();
+    await expect(ghostSecurity).toHaveAttribute('aria-pressed', 'true');
 
     await page.getByTestId('workspace-tool-overlays').click();
     await expect(layers).toBeHidden();
@@ -126,13 +114,17 @@ test('preserves the On-Prem model while tailoring and restoring the graph worksp
     await page.locator('.minimap-corner-toggle').click();
     await expect(miniMap).toBeVisible();
     await openProject(page, projectId, twinId);
-    await expect(detail).toHaveValue('detailed');
     await expect(miniMap).toBeVisible();
     await expect(left).toHaveAttribute('aria-valuenow', String(originalLeft + 30));
     await page.getByTestId('workspace-tool-layers').click();
-    await expect(layers.getByRole('button', { name: 'Warstwa QA po zmianie', exact: true })).toBeVisible();
+    await expect(layers.getByRole('button', { name: 'Ghost security' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('reset-view-btn').click();
+    await expect(layers.getByRole('button', { name: 'Ghost security' })).toHaveAttribute('aria-pressed', 'false');
 
-    await page.getByTestId('workspace-layout-reset').click();
+    await page.getByTestId('open-settings-btn').click();
+    await page.getByTestId('settings-sec-visualization').click();
+    await page.getByTestId('settings-reset-panels-btn').click();
+    await page.getByTestId('settings-close-btn').click();
     await expect(left).toBeHidden();
     await catalog.click();
     await expect(left).toHaveAttribute('aria-valuenow', String(originalLeft));

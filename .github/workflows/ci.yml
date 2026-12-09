@@ -2,10 +2,9 @@ name: CI
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
-  schedule:
-    - cron: '25 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -13,159 +12,165 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  backend:
-    name: Backend lint and tests
+  detect-changes:
+    name: Detect changed scopes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine whether backend DB integration is required
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "$BASE_REF"
+          changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+          if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|\.github/workflows/ci\.yml)'; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  pipeline-hygiene:
+    name: Pipeline, Dockerfile and supply-chain hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Enforce supply-chain and pinning policy
+        run: python scripts/ci/check_supply_chain_policy.py
+
+      - name: Lint GitHub Actions workflows with actionlint
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo \
+            rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+
+      - name: Audit GitHub Actions security with zizmor
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo \
+            ghcr.io/zizmorcore/zizmor:1.6.0@sha256:c92dceb026c6858fd51814baf6b9bdc4328c0a36abf42dfa1bdc59f69a1deb77 \
+            --offline .github/workflows
+
+      - name: Lint Dockerfiles with Hadolint
+        run: |
+          for df in backend/Dockerfile frontend/Dockerfile scripts/ci/schemathesis.Dockerfile; do
+            docker run --rm -i \
+              -v "$GITHUB_WORKSPACE/.github/security/hadolint.yaml:/.config/hadolint.yaml:ro" \
+              hadolint/hadolint:v2.12.0-alpine@sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199 \
+              hadolint --config /.config/hadolint.yaml - < "$df"
+          done
+
+      - name: Validate Docker Compose configurations
+        run: |
+          docker compose --env-file .env.example config --quiet
+          docker compose -f compose.test.yml config --quiet
+          INFRATWIN_FUZZ_PG_PASSWORD=validate_pg \
+            INFRATWIN_FUZZ_NEO4J_PASSWORD=validate_neo4j \
+            INFRATWIN_FUZZ_SECRETS_KEY=validate_key \
+            docker compose -f compose.fuzz.yml config --quiet
+
+  secrets-scan:
+    name: Secrets scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks on repository and working tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          chmod 0777 "$RUNNER_TEMP/gitleaks"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/gitleaks:/reports" \
+            zricethezav/gitleaks:v8.24.2@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 \
+            detect --source=/repo --config=/repo/.github/security/gitleaks.toml \
+            --redact --report-format=json --report-path=/reports/gitleaks-report.json
+
+      - name: Upload redacted Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-report
+          path: ${{ runner.temp }}/gitleaks/gitleaks-report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  backend-fast:
+    name: Backend lint, unit, security and perf tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: backend/requirements*.txt
+          cache-dependency-path: backend/requirements-dev-lock.txt
 
-      - name: Install backend dev dependencies
+      - name: Install hashed backend dev dependencies
         working-directory: backend
-        run: pip install -r requirements-dev.txt
+        run: pip install --require-hashes --no-deps -r requirements-dev-lock.txt
 
       - name: Run Ruff lint and security checks
         working-directory: backend
-        run: ruff check app tests tests_integration tests_reference
-
-      - name: Run IaC semantic regression and Compose CLI validation
-        working-directory: backend
-        run: python -m pytest tests/test_iac_architecture.py -v
+        run: ruff check app tests tests_integration tests_reference ../scripts/ci
 
       - name: Run Pytest and Hypothesis suite
         working-directory: backend
         run: python -m pytest -q --junitxml=backend-junit.xml
 
-      - name: Upload backend test reports
+      - name: Upload backend JUnit report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: backend-test-reports
+          name: backend-junit
           path: backend/backend-junit.xml
-          retention-days: 30
-  
-  dependency-review:
-    name: Dependency review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+          if-no-files-found: ignore
+          retention-days: 14
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-
-      - name: Validate Docker Compose configuration
-        run: docker compose --env-file .env.example config --quiet
-
-      - name: Review dependencies
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-
-  security-gates:
-    name: Containerized security gates
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Run Gitleaks secrets scan
-        run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" zricethezav/gitleaks:v8.24.2 \
-            detect --source=/repo --redact --report-format=json --report-path=/tmp/gitleaks.json
-
-      - name: Run Trivy filesystem scan for critical findings
-        run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v trivy-ci-cache:/root/.cache/trivy \
-            aquasec/trivy:0.58.2 fs /repo --scanners vuln,misconfig --severity CRITICAL --exit-code 1 \
-            --skip-dirs /repo/.git --format json --output /tmp/trivy.json
-
-      - name: Run Semgrep on backend and frontend
-        run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo semgrep/semgrep:1.187.0 \
-            semgrep scan --metrics=off --error --strict --jobs 1 \
-            --config p/python --config p/typescript --config p/react --config p/security-audit \
-            --exclude __tests__ --severity ERROR --json --output /tmp/semgrep.json backend/app frontend/src
-
-      - name: Scan container images and generate SBOM
-        run: |
-          reports="$RUNNER_TEMP/security-reports"
-          mkdir -p "$reports"
-          scan_failed=0
-
-          for target in backend frontend; do
-            image="infratwin-ci-$target:qa"
-            archive="$RUNNER_TEMP/infratwin-$target.tar"
-
-            echo "Building $target image"
-
-            docker build -t "$image" "$target"
-            docker image save --output "$archive" "$image"
-
-            echo "Generating SBOM for $target"
-
-            docker run --rm \
-              -v "$archive:/image.tar:ro" \
-              -v "$reports:/reports" \
-              -v trivy-ci-cache:/root/.cache/trivy \
-              aquasec/trivy:0.58.2 image \
-              --input /image.tar \
-              --format cyclonedx \
-              --output "/reports/sbom-$target.cdx.json"
-
-            echo "Scanning $target for vulnerabilities"
-
-            docker run --rm \
-              -v "$archive:/image.tar:ro" \
-              -v "$reports:/reports" \
-              -v trivy-ci-cache:/root/.cache/trivy \
-              aquasec/trivy:0.58.2 image \
-              --input /image.tar \
-              --scanners vuln \
-              --severity CRITICAL \
-              --exit-code 1 \
-              --format json \
-              --output "/reports/trivy-$target.json" \
-              || scan_failed=1
-
-            rm -f "$archive"
-          done
-
-          exit "$scan_failed"
-
-      - name: Upload SBOM and security reports
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: container-security-reports
-          path: ${{ runner.temp }}/security-reports/
-          retention-days: 30
-          if-no-files-found: warn
-
-  frontend:
-    name: Frontend typecheck, unit tests, and build
+  frontend-fast:
+    name: Frontend typecheck, unit tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -174,9 +179,9 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install frontend dependencies
+      - name: Install frontend dependencies without lifecycle scripts
         working-directory: frontend
-        run: npm ci
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Run Vitest unit tests
         working-directory: frontend
@@ -185,3 +190,332 @@ jobs:
       - name: Typecheck and build production bundle
         working-directory: frontend
         run: npm run build
+
+  sast-and-pr-sca:
+    name: SAST (Semgrep) and SCA (Trivy + Dependency Review)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Dependency Review (PR diff)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+          deny-licenses: AGPL-3.0, GPL-3.0, GPL-2.0
+
+      - name: Run Semgrep SAST (with InfraTwin rules)
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-reports"
+          chmod 0777 "$RUNNER_TEMP/security-reports"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/security-reports:/reports" \
+            -w /repo \
+            semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 \
+            semgrep scan --metrics=off --error --strict --jobs 1 \
+            --config p/python --config p/typescript --config p/react --config p/security-audit \
+            --config .github/security/semgrep/infratwin-rules.yaml \
+            --exclude __tests__ --severity ERROR \
+            --sarif --sarif-output /reports/semgrep.sarif \
+            backend/app frontend/src
+
+      - name: Run Trivy filesystem SCA, misconfig and license scan
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-reports"
+          chmod 0777 "$RUNNER_TEMP/security-reports"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/security-reports:/reports" \
+            -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+            fs /repo \
+            --config /repo/.github/security/trivy.yaml \
+            --ignorefile /repo/.github/security/trivyignore.yaml \
+            --scanners vuln,misconfig,license \
+            --exit-code 0 \
+            --format sarif --output /reports/trivy-fs.sarif
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+            fs /repo \
+            --config /repo/.github/security/trivy.yaml \
+            --ignorefile /repo/.github/security/trivyignore.yaml \
+            --scanners vuln,misconfig,license \
+            --severity CRITICAL \
+            --exit-code 1
+
+      - name: Check generated SARIF reports
+        id: reports
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/security-reports/semgrep.sarif" ]; then
+            echo "semgrep=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "$RUNNER_TEMP/security-reports/trivy-fs.sarif" ]; then
+            echo "trivy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Semgrep SARIF to GitHub Code Scanning
+        if: always() && steps.reports.outputs.semgrep == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/security-reports/semgrep.sarif
+          category: semgrep
+
+      - name: Upload Trivy FS SARIF to GitHub Code Scanning
+        if: always() && steps.reports.outputs.trivy == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/security-reports/trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Upload SAST and SCA reports as artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sast-sca-reports
+          path: ${{ runner.temp }}/security-reports/*.sarif
+          if-no-files-found: ignore
+          retention-days: 14
+
+  db-migrations-integration:
+    name: PostgreSQL 17 + Neo4j 5.26 migrations and integration
+    needs: [detect-changes]
+    if: always() && (github.event_name != 'pull_request' || needs.detect-changes.outputs.backend == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_DB: infratwin_ci
+          POSTGRES_USER: infratwin_ci
+          POSTGRES_PASSWORD: TestPgPass2026LocalSafe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U infratwin_ci -d infratwin_ci"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      neo4j:
+        image: neo4j:5.26-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
+        env:
+          NEO4J_AUTH: neo4j/TestNeoPass2026LocalSafe
+          NEO4J_server_memory_heap_initial__size: 192m
+          NEO4J_server_memory_heap_max__size: 384m
+          NEO4J_server_memory_pagecache_size: 128m
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd="cypher-shell -u neo4j -p TestNeoPass2026LocalSafe 'RETURN 1'"
+          --health-interval=10s
+          --health-timeout=8s
+          --health-retries=30
+          --health-start-period=20s
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements-dev-lock.txt
+
+      - name: Install hashed backend dev dependencies
+        working-directory: backend
+        run: pip install --require-hashes --no-deps -r requirements-dev-lock.txt
+
+      - name: Verify Alembic migrations and schema drift
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://infratwin_ci:TestPgPass2026LocalSafe@127.0.0.1:5432/infratwin_ci
+          AUTO_CREATE_SCHEMA: '0'
+        run: |
+          alembic upgrade head
+          alembic check
+
+      - name: Run PostgreSQL + Neo4j integration tests
+        working-directory: backend
+        env:
+          INTEGRATION_PG_ADMIN_URL: postgresql+psycopg://infratwin_ci:TestPgPass2026LocalSafe@127.0.0.1:5432/postgres
+          NEO4J_URI: bolt://127.0.0.1:7687
+          NEO4J_USER: neo4j
+          NEO4J_PASSWORD: TestNeoPass2026LocalSafe
+          AUTO_CREATE_SCHEMA: '0'
+        run: python -m pytest -v tests_integration --junitxml=pg-neo4j-junit.xml
+
+      - name: Upload PG + Neo4j integration JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pg-neo4j-integration-junit
+          path: backend/pg-neo4j-junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  container-build-scan:
+    name: Container build and Trivy scan (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [backend, frontend]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build candidate image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./${{ matrix.target }}
+          load: true
+          tags: infratwin-ci-${{ matrix.target }}:pr
+          cache-from: type=gha,scope=ci-${{ matrix.target }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=min,scope=ci-{0}', matrix.target) || '' }}
+
+      - name: Verify production backend image excludes test and dev artifacts
+        if: matrix.target == 'backend'
+        run: |
+          docker run --rm --entrypoint python infratwin-ci-backend:pr -c "
+          from pathlib import Path
+          import sys
+          forbidden = [
+              'tests', 'tests_integration', 'tests_reference', 'scripts',
+              'pytest.ini', 'ruff.toml', 'requirements-dev.txt', 'requirements-dev-lock.txt',
+          ]
+          found = [p for p in forbidden if (Path('/app') / p).exists()]
+          if found:
+              print('Forbidden test/dev artifacts in backend image:', found, file=sys.stderr)
+              sys.exit(1)
+          print('Backend image runtime-only check PASSED:', sorted(p.name for p in Path('/app').iterdir()))
+          "
+
+      - name: Scan built image with Trivy
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/image-reports"
+          chmod 0777 "$RUNNER_TEMP/image-reports"
+          archive="$RUNNER_TEMP/infratwin-${TARGET}.tar"
+          docker image save --output "$archive" "infratwin-ci-${TARGET}:pr"
+          docker run --rm \
+            -v "$archive:/image.tar:ro" \
+            -v "$GITHUB_WORKSPACE/.github/security:/security:ro" \
+            -v "$RUNNER_TEMP/image-reports:/reports" \
+            -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+            image --input /image.tar \
+            --config /security/trivy.yaml \
+            --ignorefile /security/trivyignore.yaml \
+            --scanners vuln \
+            --exit-code 0 \
+            --format sarif --output "/reports/trivy-image-${TARGET}.sarif"
+          docker run --rm \
+            -v "$archive:/image.tar:ro" \
+            -v "$GITHUB_WORKSPACE/.github/security:/security:ro" \
+            -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+            image --input /image.tar \
+            --config /security/trivy.yaml \
+            --ignorefile /security/trivyignore.yaml \
+            --scanners vuln \
+            --severity CRITICAL \
+            --exit-code 1
+          rm -f "$archive"
+
+      - name: Check generated image SARIF report
+        id: img-report
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ -f "$RUNNER_TEMP/image-reports/trivy-image-${TARGET}.sarif" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload image SARIF to GitHub Code Scanning
+        if: always() && steps.img-report.outputs.exists == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/image-reports/trivy-image-${{ matrix.target }}.sarif
+          category: trivy-image-${{ matrix.target }}
+
+      - name: Upload image scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-image-${{ matrix.target }}-report
+          path: ${{ runner.temp }}/image-reports/trivy-image-${{ matrix.target }}.sarif
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs:
+      - pipeline-hygiene
+      - secrets-scan
+      - backend-fast
+      - frontend-fast
+      - sast-and-pr-sca
+      - db-migrations-integration
+      - container-build-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate required job outcomes
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          skippable = {"db-migrations-integration"}
+          failed = []
+          lines = ["## CI Gate Summary", "", "| Job | Result |", "|---|---|"]
+          for name, info in sorted(needs.items()):
+              result = info.get("result", "unknown")
+              lines.append(f"| `{name}` | `{result}` |")
+              if result == "success":
+                  continue
+              if result == "skipped" and name in skippable:
+                  continue
+              failed.append(f"{name}={result}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+
+          if failed:
+              print("CI Gate failed: " + ", ".join(failed), file=sys.stderr)
+              sys.exit(1)
+          print("CI Gate passed.")
+          PY

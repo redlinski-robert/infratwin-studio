@@ -95,6 +95,7 @@ test.describe('InfraTwin Studio P0 Smoke E2E (TEST stack)', () => {
 
   test('IT-SEC-001: creates and deletes a Vault secret in UI without exposing plaintext and logs audit trail', async ({
     page,
+    request,
   }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
@@ -102,29 +103,42 @@ test.describe('InfraTwin Studio P0 Smoke E2E (TEST stack)', () => {
     const secretName = `pw-secret-${Date.now()}`;
     const secretPlaintext = `SuperSecretPlaywrightToken_${Date.now()}_9999`;
 
-    await page.goto('/');
-    await page.getByRole('button', { name: /Sekrety i audyt/i }).click();
-    await expect(page.getByText(/Bezpieczeństwo platformy/i)).toBeVisible();
+    try {
+      await page.goto('/');
+      await page.getByRole('button', { name: /Sekrety i audyt/i }).click();
+      await expect(page.getByText(/Bezpieczeństwo platformy/i)).toBeVisible();
 
-    await page.locator('input[placeholder*="proxmox-lab-token"]').fill(secretName);
-    await page.locator('input[placeholder*="Wartość sekretu"]').fill(secretPlaintext);
-    await page.getByRole('button', { name: /Zaszyfruj i zapisz/i }).click();
+      await page.locator('input[placeholder*="proxmox-lab-token"]').fill(secretName);
+      await page.locator('input[placeholder*="Wartość sekretu"]').fill(secretPlaintext);
+      await page.getByRole('button', { name: /Zaszyfruj i zapisz/i }).click();
 
-    // Secret row appears with fingerprint, while plaintext is NEVER rendered in DOM
-    const row = page.locator('tbody tr', { hasText: secretName });
-    await expect(row).toBeVisible();
-    await expect(row).toContainText('sha256:');
-    await expect(page.locator('body')).not.toContainText(secretPlaintext);
+      // Secret row appears with fingerprint, while plaintext is NEVER rendered in DOM
+      const row = page.locator('tbody tr', { hasText: secretName });
+      await expect(row).toBeVisible();
+      await expect(row).toContainText('sha256:');
+      await expect(page.locator('body')).not.toContainText(secretPlaintext);
 
-    // Switch to Audit Log tab and verify secret.create event was recorded
-    await page.getByRole('button', { name: /Dziennik audytu/i }).click();
-    await expect(page.locator('tbody')).toContainText('secret.create');
+      // Switch to Audit Log tab and verify secret.create event was recorded
+      await page.getByRole('button', { name: /Dziennik audytu/i }).click();
+      await expect(page.locator('tbody')).toContainText('secret.create');
 
-    // Return to Secrets tab and delete the test secret
-    await page.getByRole('button', { name: /Magazyn sekretów/i }).click();
-    await row.locator('button[title="Usuń sekret"]').click();
-    await expect(row).toHaveCount(0);
+      // Return to Secrets tab and delete the test secret
+      await page.getByRole('button', { name: /Magazyn sekretów/i }).click();
+      await row.locator('button[title="Usuń sekret"]').click();
+      await expect(row).toHaveCount(0);
 
-    expect(pageErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      // Ensure no test secret remains even if an assertion fails mid-test
+      const listRes = await request.get('/api/v1/secrets');
+      if (listRes.ok()) {
+        const secrets = (await listRes.json()) as Array<{ id: string; name: string }>;
+        for (const item of secrets) {
+          if (item.name === secretName) {
+            await request.delete(`/api/v1/secrets/${item.id}`);
+          }
+        }
+      }
+    }
   });
 });

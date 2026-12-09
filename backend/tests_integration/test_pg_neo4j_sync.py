@@ -137,13 +137,18 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
         finally:
             fresh_engine.dispose()
 
-        # Walk migrations from base through 0001..0017
+        # Walk migrations from base through 0001..head (0018+) and verify single linear head
+        heads = run_alembic(fresh_url, "heads")
+        assert heads.returncode == 0, heads.stderr
+        head_lines = [line.strip() for line in heads.stdout.splitlines() if line.strip()]
+        assert len(head_lines) == 1, f"Expected a single Alembic head, got: {head_lines}"
+        head_rev = head_lines[0].split()[0]
+        assert head_rev.isdigit() and int(head_rev) >= 18, f"Expected head revision >= 0018, got: {head_rev}"
+
         hist = run_alembic(fresh_url, "history")
         assert hist.returncode == 0, hist.stderr
-        for rev in (
-            "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008",
-            "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017",
-        ):
+        for num in range(1, int(head_rev) + 1):
+            rev = f"{num:04d}"
             assert rev in hist.stdout, f"Missing migration {rev} in alembic history"
 
         up = run_alembic(fresh_url, "upgrade", "head")
@@ -151,7 +156,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
 
         cur = run_alembic(fresh_url, "current")
         assert cur.returncode == 0, cur.stderr
-        assert "0017 (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
+        assert f"{head_rev} (head)" in cur.stdout, f"Unexpected current revision: {cur.stdout}"
 
         chk = run_alembic(fresh_url, "check")
         assert chk.returncode == 0, f"alembic check detected drift:\n{chk.stdout}\n{chk.stderr}"

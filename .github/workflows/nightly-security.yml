@@ -1,0 +1,322 @@
+name: Nightly and Weekly Security Monitoring
+
+on:
+  schedule:
+    - cron: '0 3 * * *'   # Daily: SBOM and published image CVE rescan
+    - cron: '0 4 * * 0'   # Weekly (Sunday): deep fuzzing, full history secrets, deep SAST + CodeQL
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Scan scope to execute'
+        required: true
+        default: 'daily'
+        type: choice
+        options:
+          - daily
+          - weekly
+          - all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sbom-cve-rescan:
+    name: Daily SBOM and published image CVE rescan
+    if: github.event_name != 'workflow_dispatch' || inputs.mode == 'daily' || inputs.mode == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan repository dependencies and published main images for fresh CVEs
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nightly-cve"
+          chmod 0777 "$RUNNER_TEMP/nightly-cve"
+          owner_lower="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          fail=0
+
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/nightly-cve:/reports" \
+            -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+            fs /repo \
+            --config /repo/.github/security/trivy.yaml \
+            --ignorefile /repo/.github/security/trivyignore.yaml \
+            --scanners vuln,misconfig,license \
+            --exit-code 0 \
+            --format sarif --output /reports/nightly-trivy-fs.sarif
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+            fs /repo \
+            --config /repo/.github/security/trivy.yaml \
+            --ignorefile /repo/.github/security/trivyignore.yaml \
+            --scanners vuln,misconfig,license \
+            --severity CRITICAL \
+            --exit-code 1 || fail=1
+
+          for name in backend frontend; do
+            img="ghcr.io/${owner_lower}/infratwin-${name}:main"
+            if docker pull "$img"; then
+              archive="$RUNNER_TEMP/${name}.tar"
+              sbom="infratwin-${name}-main.cdx.json"
+              docker image save --output "$archive" "$img"
+              docker run --rm \
+                -v "$archive:/image.tar:ro" \
+                -v "$RUNNER_TEMP/nightly-cve:/reports" \
+                -v trivy-ci-cache:/root/.cache/trivy \
+                aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+                image --input /image.tar --format cyclonedx --output "/reports/${sbom}"
+              docker run --rm \
+                -v "$RUNNER_TEMP/nightly-cve:/reports" \
+                -v "$GITHUB_WORKSPACE/.github/security:/security:ro" \
+                -v trivy-ci-cache:/root/.cache/trivy \
+                aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+                sbom "/reports/${sbom}" \
+                --config /security/trivy.yaml \
+                --ignorefile /security/trivyignore.yaml \
+                --exit-code 0 \
+                --format sarif --output "/reports/nightly-sbom-${name}.sarif"
+              docker run --rm \
+                -v "$RUNNER_TEMP/nightly-cve:/reports:ro" \
+                -v "$GITHUB_WORKSPACE/.github/security:/security:ro" \
+                -v trivy-ci-cache:/root/.cache/trivy \
+                aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d \
+                sbom "/reports/${sbom}" \
+                --config /security/trivy.yaml \
+                --ignorefile /security/trivyignore.yaml \
+                --severity CRITICAL \
+                --exit-code 1 || fail=1
+              rm -f "$archive"
+            else
+              echo "Skipping ${img} (not yet published in GHCR)"
+            fi
+          done
+
+          exit "$fail"
+
+      - name: Check nightly SARIF outputs
+        id: reports
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nightly-cve/nightly-trivy-fs.sarif" ]; then
+            echo "fs=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "$RUNNER_TEMP/nightly-cve/nightly-sbom-backend.sarif" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "$RUNNER_TEMP/nightly-cve/nightly-sbom-frontend.sarif" ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload nightly FS SARIF
+        if: always() && steps.reports.outputs.fs == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/nightly-cve/nightly-trivy-fs.sarif
+          category: nightly-trivy-fs
+
+      - name: Upload nightly backend SBOM SARIF
+        if: always() && steps.reports.outputs.backend == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/nightly-cve/nightly-sbom-backend.sarif
+          category: nightly-sbom-backend
+
+      - name: Upload nightly frontend SBOM SARIF
+        if: always() && steps.reports.outputs.frontend == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/nightly-cve/nightly-sbom-frontend.sarif
+          category: nightly-sbom-frontend
+
+      - name: Upload nightly CVE and SBOM artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-cve-sbom-reports
+          path: ${{ runner.temp }}/nightly-cve
+          if-no-files-found: ignore
+          retention-days: 30
+
+  deep-fuzz-schemathesis:
+    name: Weekly deep OpenAPI fuzzing (Schemathesis 50 examples)
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'weekly' || inputs.mode == 'all'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Execute deep Schemathesis fuzz run
+        run: |
+          mkdir -p "$RUNNER_TEMP/deep-fuzz"
+          chmod 0777 "$RUNNER_TEMP/deep-fuzz"
+          python scripts/ci/run_schemathesis.py \
+            --max-examples 50 \
+            --junit-path "$RUNNER_TEMP/deep-fuzz/schemathesis-deep-junit.xml"
+
+      - name: Upload deep fuzz JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: schemathesis-deep-junit
+          path: ${{ runner.temp }}/deep-fuzz/schemathesis-deep-junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  full-history-gitleaks:
+    name: Weekly full Git history secrets scan (Gitleaks)
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'weekly' || inputs.mode == 'all'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run full-history Gitleaks scan
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks-full"
+          chmod 0777 "$RUNNER_TEMP/gitleaks-full"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/gitleaks-full:/reports" \
+            zricethezav/gitleaks:v8.24.2@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 \
+            detect --source=/repo --config=/repo/.github/security/gitleaks.toml \
+            --redact --report-format=json --report-path=/reports/gitleaks-full.json
+
+      - name: Upload redacted full-history Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-full-history-report
+          path: ${{ runner.temp }}/gitleaks-full/gitleaks-full.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  deep-sast:
+    name: Weekly deep SAST (Semgrep WARNING+ERROR)
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'weekly' || inputs.mode == 'all'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep at WARNING and ERROR severity
+        run: |
+          mkdir -p "$RUNNER_TEMP/deep-sast"
+          chmod 0777 "$RUNNER_TEMP/deep-sast"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/deep-sast:/reports" \
+            -w /repo \
+            semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 \
+            semgrep scan --metrics=off --strict --jobs 1 \
+            --config p/python --config p/typescript --config p/react --config p/security-audit \
+            --config .github/security/semgrep/infratwin-rules.yaml \
+            --exclude __tests__ \
+            --sarif --sarif-output /reports/semgrep-deep.sarif \
+            backend/app frontend/src
+
+      - name: Check deep Semgrep SARIF
+        id: deep-sarif
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/deep-sast/semgrep-deep.sarif" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload deep Semgrep SARIF
+        if: always() && steps.deep-sarif.outputs.exists == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/deep-sast/semgrep-deep.sarif
+          category: semgrep-deep
+
+      - name: Upload deep Semgrep SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: semgrep-deep-sarif
+          path: ${{ runner.temp }}/deep-sast/semgrep-deep.sarif
+          if-no-files-found: ignore
+          retention-days: 30
+
+  codeql-analysis:
+    name: Weekly CodeQL inter-procedural taint analysis (${{ matrix.language }})
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'weekly' || inputs.mode == 'all'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          category: /language:${{ matrix.language }}

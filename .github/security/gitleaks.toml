@@ -1,0 +1,44 @@
+# Shared Gitleaks configuration for InfraTwin Studio (CI + local pre-commit / QA).
+# Uses RE2-compatible regular expressions (no lookahead).
+title = "InfraTwin Studio Gitleaks Policy"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "infratwin-secrets-master-key"
+description = "Hardcoded INFRATWIN_SECRETS_KEY master key value"
+regex = '''(?i)\bINFRATWIN_SECRETS_KEY\s*[:=]\s*['"]?[A-Za-z0-9+/_=-]{16,}['"]?'''
+keywords = ["INFRATWIN_SECRETS_KEY"]
+  [[rules.allowlists]]
+  description = "Ignore template placeholders and isolated local test defaults"
+  regexes = [
+    '''TestSecretsMasterKey''',
+    '''change_this''',
+    '''\$\{''',
+  ]
+
+[[rules]]
+id = "infratwin-fernet-key"
+description = "Hardcoded Fernet 32-byte URL-safe base64 key"
+regex = '''(?i)(?:secrets_key|master_key|fernet_key)\s*[:=]\s*['"]?[A-Za-z0-9_-]{43}=['"]?'''
+keywords = ["secrets_key", "master_key", "fernet_key"]
+  [[rules.allowlists]]
+  description = "Ignore test fixture synthetic keys"
+  paths = [
+    '''^backend/tests/''',
+    '''^backend/tests_integration/''',
+  ]
+
+[allowlist]
+description = "Explicit non-secret placeholders and isolated local test defaults"
+paths = [
+  '''^\.env\.example$''',
+]
+regexes = [
+  '''TestPgPass2026LocalSafe''',
+  '''TestNeoPass2026LocalSafe''',
+  '''TestSecretsMasterKey2026LocalSafe''',
+  '''change_this_postgres_password_2026''',
+  '''change_this_neo4j_password_2026''',
+]
