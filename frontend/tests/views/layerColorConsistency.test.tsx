@@ -222,11 +222,15 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     capturedFlow.nodes = [];
     capturedFlow.miniMapNodeColor = undefined;
     workspaceStore.resetView();
+    workspaceStore.setShowMiniMap(false);
+    workspaceStore.setExplorerPerspective('infrastructure');
     workspaceStore.setBuiltinLayersRegistry(DEFAULT_LAYERS_REGISTRY);
     workspaceStore.setLocale('pl');
   });
 
   afterEach(() => {
+    workspaceStore.setShowMiniMap(false);
+    workspaceStore.setExplorerPerspective('infrastructure');
     workspaceStore.setBuiltinLayersRegistry(DEFAULT_LAYERS_REGISTRY);
   });
 
@@ -281,13 +285,19 @@ describe('Unified built-in layer colors (single source of truth)', () => {
   it('keeps BUILTIN_LAYERS_FALLBACK keys, colors, and order in parity with backend builtin_layers.yaml', async () => {
     const fsModuleName = 'node:' + 'fs';
     const pathModuleName = 'node:' + 'path';
+    const urlModuleName = 'node:' + 'url';
     const nodeFs = (await import(/* @vite-ignore */ fsModuleName)) as {
       readFileSync: (filePath: string, encoding: string) => string;
     };
     const nodePath = (await import(/* @vite-ignore */ pathModuleName)) as {
+      dirname: (p: string) => string;
       resolve: (...segments: string[]) => string;
     };
-    const yamlPath = nodePath.resolve('..', 'backend', 'registry', 'views', 'builtin_layers.yaml');
+    const nodeUrl = (await import(/* @vite-ignore */ urlModuleName)) as {
+      fileURLToPath: (url: string) => string;
+    };
+    const testDir = nodePath.dirname(nodeUrl.fileURLToPath(import.meta.url));
+    const yamlPath = nodePath.resolve(testDir, '..', '..', '..', 'backend', 'registry', 'views', 'builtin_layers.yaml');
     const yamlLayers = parseYamlLayerColors(nodeFs.readFileSync(yamlPath, 'utf8'));
     const tsLayers = BUILTIN_LAYERS_FALLBACK.map((layer) => ({
       key: layer.key,
@@ -295,6 +305,39 @@ describe('Unified built-in layer colors (single source of truth)', () => {
       order: layer.order,
     }));
     expect(yamlLayers).toEqual(tsLayers);
+  });
+
+  it('keeps component and category fallback colors consistent on empty or malformed registries', () => {
+    const emptyLayersRegistry: BuiltinLayersRegistryResponse = {
+      version: 3,
+      schema_version: '1.0',
+      default_fallback_layer: 'nonexistent_layer',
+      layers: [],
+      primary_type_map: {},
+      secondary_type_map: {},
+      category_map: {},
+    };
+    expect(getComponentLayerColor('custom_service', 'Custom', emptyLayersRegistry)).toBe('#10b981');
+    expect(getCategoryLayerColor('Custom', emptyLayersRegistry)).toBe('#10b981');
+    expect(getCategoryLayerColor('Network', emptyLayersRegistry)).toBe('#0ea5e9');
+
+    const missingFallbackRegistry: BuiltinLayersRegistryResponse = {
+      ...DEFAULT_LAYERS_REGISTRY,
+      version: 4,
+      default_fallback_layer: 'nonexistent_layer',
+    };
+    expect(getComponentLayerColor('custom_service', 'Custom', missingFallbackRegistry)).toBe('#10b981');
+    expect(getCategoryLayerColor('Custom', missingFallbackRegistry)).toBe('#10b981');
+
+    const emptyColorRegistry: BuiltinLayersRegistryResponse = {
+      ...DEFAULT_LAYERS_REGISTRY,
+      version: 5,
+      layers: BUILTIN_LAYERS_FALLBACK.map((layer) =>
+        layer.key === 'network' ? { ...layer, color: '' } : layer
+      ),
+    };
+    expect(getComponentLayerColor('subnet', 'Network', emptyColorRegistry)).toBe('#60a5fa');
+    expect(getCategoryLayerColor('Network', emptyColorRegistry)).toBe('#60a5fa');
   });
 
   it('respects custom backend built-in layer registry colors', () => {
@@ -371,7 +414,9 @@ describe('Unified built-in layer colors (single source of truth)', () => {
       { wrapper: ReactFlowProvider }
     );
     const hostEl = hostContainer.querySelector('.host-group-node') as HTMLElement;
+    const hostIconEl = hostContainer.querySelector('.studio-node-icon') as HTMLElement;
     expect(hostEl.style.getPropertyValue('--node-accent')).toBe('#64748b');
+    expect(hostIconEl.style.color).toBe('rgb(100, 116, 139)');
   });
 
   it('propagates live builtinLayersRegistry color updates through GraphCanvas nodes, MiniMap, and SimulationGraphPreview', () => {
@@ -417,6 +462,14 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     expect(capturedFlow.miniMapNodeColor?.(netNodeBefore)).toBe('#0ea5e9');
     expect(capturedFlow.miniMapNodeColor?.(dbNodeBefore)).toBe('#f59e0b');
     expect(capturedFlow.miniMapNodeColor?.(srvNodeBefore)).toBe('#64748b');
+    expect(capturedFlow.miniMapNodeColor?.({ ...netNodeBefore, selected: true })).toBe('var(--accent)');
+    expect(capturedFlow.miniMapNodeColor?.({ ...srvNodeBefore, type: 'hostGroup' })).toBe('var(--purple-bg-soft)');
+    expect(
+      capturedFlow.miniMapNodeColor?.({
+        ...netNodeBefore,
+        data: { ...(netNodeBefore.data as InfraNodeData), layerColor: undefined },
+      })
+    ).toBe('#0ea5e9');
 
     // Updating the runtime layer registry propagates immediately to GraphCanvas nodes and MiniMap
     const updatedRegistry: BuiltinLayersRegistryResponse = {
@@ -475,10 +528,17 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     expect((switchBtn.firstElementChild as HTMLElement).style.color).toBe('rgb(14, 165, 233)');
     expect((dbBasicBtn.firstElementChild as HTMLElement).style.color).toBe('rgb(245, 158, 11)');
     expect((veeamBtn.firstElementChild as HTMLElement).style.color).toBe('rgb(20, 184, 166)');
-    expect(catalogContainer.querySelector('.cat-dot')).toBeTruthy();
+    const catDots = Array.from(catalogContainer.querySelectorAll('.cat-dot')) as HTMLElement[];
+    expect(catDots.length).toBeGreaterThanOrEqual(3);
+    const catDotColors = catDots.map((dot) => dot.style.background);
+    expect(catDotColors).toContain('rgb(100, 116, 139)'); // Basic neutral slate
+    expect(catDotColors).toContain('rgb(14, 165, 233)'); // Network
+    expect(catDotColors).toContain('rgb(245, 158, 11)'); // Storage / Database
 
+    // ProjectExplorer 'layers' perspective preserves fallback layer headers even when registry.layers is empty
+    workspaceStore.setBuiltinLayersRegistry({ ...DEFAULT_LAYERS_REGISTRY, layers: [] });
     workspaceStore.setExplorerPerspective('layers');
-    const { container: explorerContainer } = render(
+    const { container: explorerContainer, rerender: rerenderExplorer } = render(
       <ProjectExplorer
         model={SAMPLE_MODEL}
         types={SAMPLE_TYPES}
@@ -503,6 +563,28 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     expect(netExplorerIcon.style.color).toBe('rgb(14, 165, 233)');
     expect(dbExplorerIcon.style.color).toBe('rgb(245, 158, 11)');
     expect(srvExplorerIcon.style.color).toBe('rgb(100, 116, 139)');
+    expect(explorerContainer.textContent).toContain('Sieć i ruch');
+    expect(explorerContainer.textContent).toContain('Dane i storage');
+
+    // Switch to 'types' perspective and verify category badge colors resolve from built-in layers
+    act(() => {
+      workspaceStore.setBuiltinLayersRegistry(DEFAULT_LAYERS_REGISTRY);
+      workspaceStore.setExplorerPerspective('types');
+    });
+    rerenderExplorer(
+      <ProjectExplorer
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        selection={null}
+        onSelectNode={vi.fn()}
+        onFocusNode={vi.fn()}
+        onIsolateNode={vi.fn()}
+        onShowDependencies={vi.fn()}
+        onShowDependents={vi.fn()}
+      />
+    );
+    expect(explorerContainer.textContent).toContain('Network');
+    expect(explorerContainer.textContent).toContain('Database');
 
     const baseProps = {
       model: SAMPLE_MODEL,

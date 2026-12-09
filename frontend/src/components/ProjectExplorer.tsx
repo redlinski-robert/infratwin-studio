@@ -26,10 +26,11 @@ import type {
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import {
-  BUILTIN_LAYERS_FALLBACK,
+  DEFAULT_FALLBACK_LAYER,
+  DEFAULT_LAYER_COLOR,
   getCategoryLayerColor,
   getComponentLayerColor,
-  resolveComponentBuiltinLayers,
+  resolvePrimaryBuiltinLayer,
 } from '../utils/builtinLayers';
 import { useI18n } from '../i18n';
 import { CategoryIcon } from './CategoryIcon';
@@ -108,11 +109,6 @@ export function ProjectExplorer({
     return [...list].sort((a, b) => a.name.localeCompare(b.name));
   }, [model.components, search, typeMap]);
 
-  const layerDefsByKey = useMemo(() => {
-    const list = layersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK;
-    return new Map(list.map((l) => [l.key, l]));
-  }, [layersRegistry]);
-
   // Nested children map for true parent -> children hierarchy in 'infrastructure' perspective
   const childrenByParentId = useMemo(() => {
     const map = new Map<string, ComponentNode[]>();
@@ -185,16 +181,12 @@ export function ProjectExplorer({
           color: getCategoryLayerColor(cat, layersRegistry),
         });
       } else {
-        const assigned = resolveComponentBuiltinLayers(c.type_key, tp?.category, c.properties, layersRegistry);
-        const primary =
-          assigned.find((a) => a.role === 'primary')?.layer_key ??
-          assigned[0]?.layer_key ??
-          'applications_services';
-        const layerDef = layerDefsByKey.get(primary);
+        const layerDef = resolvePrimaryBuiltinLayer(c.type_key, tp?.category, layersRegistry);
+        const primary = layerDef?.key ?? DEFAULT_FALLBACK_LAYER;
         const layerLabel = layerDef ? (locale === 'pl' ? layerDef.name_pl : layerDef.name) : primary;
         pushTo(`layer:${primary}`, layerLabel, c, {
           icon: layerDef?.icon ?? 'layers',
-          color: layerDef?.color,
+          color: layerDef?.color || DEFAULT_LAYER_COLOR,
           description: layerDef?.description,
           order: layerDef?.order ?? 999,
         });
@@ -209,7 +201,7 @@ export function ProjectExplorer({
         }
         return a.label.localeCompare(b.label);
       });
-  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, layerDefsByKey, locale]);
+  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, locale]);
 
   const countGroupNodes = (items: ComponentNode[]): number => {
     if (perspective !== 'infrastructure') return items.length;

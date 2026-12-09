@@ -15,7 +15,7 @@ test.describe('InfraTwin Studio RBAC Mode E2E (INFRA-5)', () => {
     }
     expect(statusRes.status()).toBe(401);
     if (!fixtures) {
-      throw new Error('RBAC test fixtures are missing. Start this suite with run-rbac-e2e.ps1.');
+      throw new Error('RBAC test fixtures are missing. Start this suite with scripts/ci/run_rbac_e2e.py.');
     }
     const { admin, alice, bob } = JSON.parse(fixtures) as Record<'admin' | 'alice' | 'bob', TestUser>;
 
@@ -50,7 +50,7 @@ test.describe('InfraTwin Studio RBAC Mode E2E (INFRA-5)', () => {
     // 1) Open UI and log in as Alice (architect on Alpha only)
     await page.goto('/');
     await page.getByRole('button', { name: /Sekrety i audyt/i }).click();
-    await page.getByRole('button', { name: /Dostęp|RBAC/i }).click();
+    await page.getByRole('button', { name: /Dostęp i tryb RBAC/i }).click();
 
     await page.getByPlaceholder('Nazwa użytkownika').fill(alice.username);
     await page.getByPlaceholder('Hasło', { exact: true }).fill(alice.password);

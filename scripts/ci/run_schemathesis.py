@@ -77,7 +77,7 @@ def strip_cyclic_backedges(node):
         ref = node.get(REF)
         if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
             if ref.rsplit("/", 1)[-1] in cyclic:
-                return {"type": "object"}
+                return {}
         return {k: strip_cyclic_backedges(v) for k, v in node.items()}
     if isinstance(node, list):
         return [strip_cyclic_backedges(v) for v in node]
@@ -144,8 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     env["INFRATWIN_FUZZ_NEO4J_PASSWORD"] = f"fuzzneo{secrets.token_hex(12)}"
     env["INFRATWIN_FUZZ_SECRETS_KEY"] = f"fuzzkey{secrets.token_hex(16)}"
     use_prebuilt = bool(args.backend_image)
-    if args.backend_image:
+    if use_prebuilt:
         env["INFRATWIN_BACKEND_IMAGE"] = args.backend_image
+    else:
+        env.pop("INFRATWIN_BACKEND_IMAGE", None)
 
     compose_base = [docker, "compose", "-p", PROJECT_NAME, "-f", str(compose_file)]
 
@@ -161,7 +163,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"Starting ephemeral '{PROJECT_NAME}' stack (PostgreSQL + Neo4j on tmpfs, INFRATWIN_ENV=fuzz)...")
         stack_started = True
-        up_cmd = [*compose_base, "up", "-d", "--no-build" if use_prebuilt else "--build", "--wait"]
+        up_cmd = [
+            *compose_base,
+            "up",
+            "-d",
+            "--no-build" if use_prebuilt else "--build",
+            "--wait",
+            "--wait-timeout",
+            "180",
+        ]
         if _run(up_cmd, env=env) != 0:
             raise RuntimeError(f"Failed to start ephemeral '{PROJECT_NAME}' stack")
 
@@ -210,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.junit_path is not None:
             junit_path = args.junit_path.resolve()
             junit_path.parent.mkdir(parents=True, exist_ok=True)
+            if os.name == "posix" and hasattr(os, "getuid") and hasattr(os, "getgid"):
+                docker_cmd.extend(["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"])
             docker_cmd.extend(["-v", f"{junit_path.parent}:/reports"])
             st_tail_args.extend(["--junit-xml", f"/reports/{junit_path.name}"])
 
@@ -230,7 +242,12 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if stack_started and not (args.keep_stack_on_failure and st_exit != 0):
             print(f"Destroying ephemeral '{PROJECT_NAME}' stack and all temporary tmpfs data...")
-            _run([*compose_base, "down", "-v", "--remove-orphans"], env=env)
+            cleanup_rc = _run([*compose_base, "down", "-v", "--remove-orphans"], env=env)
+            if cleanup_rc != 0:
+                msg = f"Could not clean up ephemeral '{PROJECT_NAME}' stack (exit {cleanup_rc})"
+                if st_exit == 0:
+                    raise RuntimeError(msg)
+                print(f"WARNING: {msg}", file=sys.stderr)
         elif args.keep_stack_on_failure and st_exit != 0:
             print(
                 f"WARNING: Keeping failed '{PROJECT_NAME}' stack for inspection. "

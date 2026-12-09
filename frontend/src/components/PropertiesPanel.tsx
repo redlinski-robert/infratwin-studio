@@ -565,7 +565,7 @@ export function PropertiesPanel({
           <Fragment key={`node:${selectedNode.id}`}>
             <div
               className="selected-banner"
-              style={{ borderLeftColor: selectedPrimaryLayer?.color ?? 'var(--accent)' }}
+              style={{ borderLeftColor: selectedPrimaryLayer?.color || 'var(--accent)' }}
             >
               <strong>{selectedType?.label ?? selectedNode.type_key}</strong>
               <small>
@@ -580,7 +580,7 @@ export function PropertiesPanel({
                       selectedPrimaryLayer !== undefined &&
                       (catLower === selectedPrimaryLayer.name.toLowerCase() ||
                         catLower === selectedPrimaryLayer.name_pl.toLowerCase());
-                    if (!isRedundantCategory) {
+                    if (selectedType.category && !isRedundantCategory) {
                       parts.push(selectedType.category);
                     }
                     parts.push(ROLE_LABELS[selectedType.resource_role ?? 'consumer']);

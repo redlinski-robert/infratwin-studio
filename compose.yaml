@@ -13,7 +13,7 @@ x-backend: &backend
     INFRATWIN_SECRETS_KEY: ${INFRATWIN_SECRETS_KEY:-}
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     environment:
       POSTGRES_DB: infratwin
       POSTGRES_USER: infratwin
@@ -25,7 +25,7 @@ services:
       timeout: 3s
       retries: 20
   neo4j:
-    image: neo4j:5.26-community
+    image: neo4j:5.26-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
       NEO4J_server_memory_heap_initial__size: 256m

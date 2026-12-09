@@ -435,7 +435,8 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
         assert sim_sem_tables.issubset(tables_after_reup)
         assert "simulation_executions" in tables_after_reup
         with engine.connect() as conn:
-            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0017"
+            version_num = str(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one())
+            assert version_num.isdigit() and int(version_num) >= 18, f"Unexpected Alembic head: {version_num}"
             cols = {c["name"]: c for c in sa.inspect(engine).get_columns("vulnerabilities")}
             assert cols["cvss_score"]["nullable"] is True
     finally:

@@ -31,7 +31,7 @@ DOCKER_RUN_IMG_RE = re.compile(
     r"(?<![/\w.-])(?:ghcr\.io|mcr\.microsoft\.com|docker\.io|aquasec|semgrep|zricethezav|hadolint|rhysd)/[^\s'\"\\]+"
 )
 REMOTE_PIPE_RE = re.compile(r"(?:curl|wget)\b[^\n|]*\|\s*(?:ba)?sh\b|Invoke-Expression|\biex\b", re.I)
-EVENT_INJECT_RE = re.compile(r"\$\{\{\s*github\.event\.[^}]+\}\}")
+EVENT_INJECT_RE = re.compile(r"\$\{\{\s*github\.(?:event\.[^}]+|head_ref|ref_name)\s*\}\}")
 FROM_RE = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 EXPIRED_AT_RE = re.compile(r"^\s*expired_at:\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?\s*$")
 CADDY_FORBIDDEN_DIRECTIVE_RE = re.compile(
@@ -68,25 +68,29 @@ def check_workflows(errors: list[str]) -> None:
             if REMOTE_PIPE_RE.search(line):
                 errors.append(f"{rel}:{idx}: remote-pipe command detected")
 
-            # Track run: blocks to catch direct ${{ github.event.* }} shell interpolation
-            if re.match(r"^\s*-?\s*run:\s*[|>][+-]?\s*$", line):
+            # Track run: blocks to catch direct ${{ github.event.* / head_ref / ref_name }} shell interpolation
+            m_run_block = re.match(r"^(\s*-?\s*)run:\s*[|>][+-]?\s*$", line)
+            if m_run_block:
                 in_run_block = True
-                run_indent = indent
+                run_indent = len(m_run_block.group(1))
             elif re.match(r"^\s*-?\s*run:\s+\S", line):
                 if EVENT_INJECT_RE.search(line):
-                    errors.append(f"{rel}:{idx}: direct github.event interpolation in run step (use env:)")
+                    errors.append(f"{rel}:{idx}: direct untrusted github.* interpolation in run step (use env:)")
                 in_run_block = False
             elif in_run_block:
                 if stripped and not stripped.startswith("#") and indent <= run_indent:
                     in_run_block = False
                 elif EVENT_INJECT_RE.search(line):
-                    errors.append(f"{rel}:{idx}: direct github.event interpolation in run block (use env:)")
+                    errors.append(f"{rel}:{idx}: direct untrusted github.* interpolation in run block (use env:)")
 
-            # Check external GitHub Action SHA pinning
+            # Check external GitHub Action SHA pinning (and docker:// digest pinning)
             m_uses = USES_RE.match(line)
             if m_uses:
                 ref_full = m_uses.group(1).strip("'\"")
-                if not ref_full.startswith("./") and not ref_full.startswith("docker://"):
+                if ref_full.startswith("docker://"):
+                    if not DIGEST_RE.search(ref_full):
+                        errors.append(f"{rel}:{idx}: docker action '{ref_full}' must be pinned with @sha256:")
+                elif not ref_full.startswith("./"):
                     if "@" not in ref_full:
                         errors.append(f"{rel}:{idx}: unpinned action '{ref_full}'")
                     else:
@@ -161,15 +165,53 @@ def check_dockerfiles(errors: list[str]) -> None:
                 errors.append(f"backend/.dockerignore: must exclude '{required_exclude}'")
 
 
+def check_compose_files(errors: list[str]) -> None:
+    for compose_rel in ("compose.yaml", "compose.test.yml", "compose.fuzz.yml"):
+        p = REPO_ROOT / compose_rel
+        if not p.is_file():
+            continue
+        for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue
+            m_img = SERVICE_IMAGE_RE.match(line)
+            if m_img:
+                img = m_img.group(1)
+                if "${" not in img and not DIGEST_RE.search(img):
+                    errors.append(f"{compose_rel}:{idx}: Compose image '{img}' must be pinned with @sha256:")
+
+
 def check_lockfiles(errors: list[str]) -> None:
     for lock_rel in ("backend/requirements-lock.txt", "backend/requirements-dev-lock.txt"):
         p = REPO_ROOT / lock_rel
         if not p.is_file():
             errors.append(f"{lock_rel}: missing hashed Python lockfile")
             continue
-        content = p.read_text(encoding="utf-8")
-        if "--hash=sha256:" not in content:
-            errors.append(f"{lock_rel}: missing '--hash=sha256:' entries")
+        logical_entries: list[str] = []
+        buf = ""
+        for raw_line in p.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                if buf:
+                    logical_entries.append(buf)
+                    buf = ""
+                continue
+            if line.endswith("\\"):
+                buf += " " + line[:-1].strip()
+            else:
+                buf += " " + line
+                logical_entries.append(buf.strip())
+                buf = ""
+        if buf:
+            logical_entries.append(buf.strip())
+        pkg_entries = [entry for entry in logical_entries if entry and not entry.startswith("-")]
+        if not pkg_entries:
+            errors.append(f"{lock_rel}: no package entries found")
+            continue
+        for entry in pkg_entries:
+            if "--hash=sha256:" not in entry:
+                pkg_name = entry.split()[0]
+                errors.append(f"{lock_rel}: package '{pkg_name}' is missing '--hash=sha256:'")
 
     for req in sorted((REPO_ROOT / "backend").glob("requirements*")):
         rel = req.relative_to(REPO_ROOT).as_posix()
@@ -231,6 +273,7 @@ def main() -> int:
     errors: list[str] = []
     check_workflows(errors)
     check_dockerfiles(errors)
+    check_compose_files(errors)
     check_lockfiles(errors)
     check_trivy_exceptions(errors)
     check_caddyfile(errors)

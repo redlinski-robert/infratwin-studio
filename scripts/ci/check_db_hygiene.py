@@ -48,7 +48,7 @@ def _docker_bin() -> str:
 def _psql_query(args: argparse.Namespace, sql: str) -> list[str]:
     docker = _docker_bin()
     if args.container:
-        cmd = [docker, "exec", "-i", args.container]
+        cmd = [docker, "exec", args.container]
     else:
         cmd = [
             docker,
@@ -62,7 +62,15 @@ def _psql_query(args: argparse.Namespace, sql: str) -> list[str]:
             args.pg_service,
         ]
     cmd.extend(["psql", "-U", args.pg_user, "-d", args.pg_db, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-F", "|", "-c", sql])
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+    proc = subprocess.run(  # noqa: S603
+        cmd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"psql query failed ({proc.returncode}): {proc.stderr.strip()}")
     return [line for line in proc.stdout.splitlines() if line.strip()]

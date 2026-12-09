@@ -437,7 +437,9 @@ function resolvePrimaryLayerMatch(
   registry?: BuiltinLayersRegistryResponse | null
 ): PrimaryLayerMatch {
   const index = getOrBuildLookupIndex(registry);
-  const fallbackKey = registry?.default_fallback_layer ?? DEFAULT_FALLBACK_LAYER;
+  const hasCustomLayers = Array.isArray(registry?.layers) && registry.layers.length > 0;
+  const fallbackKey =
+    (hasCustomLayers && registry?.default_fallback_layer) || DEFAULT_FALLBACK_LAYER;
   let primaryKey = typeKey ? index.primaryTypeMap.get(typeKey) : undefined;
   let matchSource: PrimaryLayerMatch['matchSource'] = 'explicit_type_key';
   if (!primaryKey && category) {
@@ -475,7 +477,7 @@ export function getComponentLayerColor(
   category?: string | null,
   registry?: BuiltinLayersRegistryResponse | null
 ): string {
-  return resolvePrimaryBuiltinLayer(typeKey, category, registry)?.color ?? DEFAULT_LAYER_COLOR;
+  return resolvePrimaryBuiltinLayer(typeKey, category, registry)?.color || DEFAULT_LAYER_COLOR;
 }
 
 /**
@@ -489,13 +491,7 @@ export function getCategoryLayerColor(
 ): string {
   if (!category) return DEFAULT_LAYER_COLOR;
   if (category === 'Basic') return NEUTRAL_CATEGORY_COLOR;
-  const index = getOrBuildLookupIndex(registry);
-  const mappedKey = index.categoryMap.get(category);
-  if (mappedKey) {
-    return index.byKey.get(mappedKey)?.color ?? DEFAULT_LAYER_COLOR;
-  }
-  const fallbackKey = registry?.default_fallback_layer ?? DEFAULT_FALLBACK_LAYER;
-  return index.byKey.get(fallbackKey)?.color ?? DEFAULT_LAYER_COLOR;
+  return getComponentLayerColor(undefined, category, registry);
 }
 
 export function resolveComponentBuiltinLayers(

@@ -26,7 +26,9 @@ concurrency:
 jobs:
   sbom-cve-rescan:
     name: Daily SBOM and published image CVE rescan
-    if: github.event_name != 'workflow_dispatch' || inputs.mode == 'daily' || inputs.mode == 'all'
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'daily' || inputs.mode == 'all'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
