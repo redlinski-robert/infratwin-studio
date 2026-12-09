@@ -389,6 +389,23 @@ jobs:
           cache-from: type=gha,scope=ci-${{ matrix.target }}
           cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=min,scope=ci-{0}', matrix.target) || '' }}
 
+      - name: Verify production backend image excludes test and dev artifacts
+        if: matrix.target == 'backend'
+        run: |
+          docker run --rm --entrypoint python infratwin-ci-backend:pr -c "
+          from pathlib import Path
+          import sys
+          forbidden = [
+              'tests', 'tests_integration', 'tests_reference', 'scripts',
+              'pytest.ini', 'ruff.toml', 'requirements-dev.txt', 'requirements-dev-lock.txt',
+          ]
+          found = [p for p in forbidden if (Path('/app') / p).exists()]
+          if found:
+              print('Forbidden test/dev artifacts in backend image:', found, file=sys.stderr)
+              sys.exit(1)
+          print('Backend image runtime-only check PASSED:', sorted(p.name for p in Path('/app').iterdir()))
+          "
+
       - name: Scan built image with Trivy
         env:
           TARGET: ${{ matrix.target }}

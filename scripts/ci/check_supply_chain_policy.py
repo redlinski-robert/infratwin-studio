@@ -37,6 +37,7 @@ EXPIRED_AT_RE = re.compile(r"^\s*expired_at:\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?\s
 CADDY_FORBIDDEN_DIRECTIVE_RE = re.compile(
     r"^\s*(?:templates|browse)(?:\s|\{|$)|^\s*file_server\b[^\n]*\bbrowse\b"
 )
+BROAD_COPY_RE = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*\.(?:/|\s)", re.I)
 
 
 def check_workflows(errors: list[str]) -> None:
@@ -140,6 +141,24 @@ def check_dockerfiles(errors: list[str]) -> None:
                 errors.append(f"{rel}:{idx}: use 'npm ci --ignore-scripts' instead of 'npm install'")
             if require_pip_hashes and re.search(r"\bpip\s+install\b", line) and "--require-hashes" not in line:
                 errors.append(f"{rel}:{idx}: pip install must enforce '--require-hashes'")
+            if rel == "backend/Dockerfile" and BROAD_COPY_RE.match(line):
+                errors.append(
+                    f"{rel}:{idx}: broad 'COPY . .' is forbidden in backend/Dockerfile "
+                    "(use explicit runtime allowlist copies so tests/dev files never enter production images)"
+                )
+
+    backend_ignore = REPO_ROOT / "backend" / ".dockerignore"
+    if not backend_ignore.is_file():
+        errors.append("backend/.dockerignore: missing .dockerignore")
+    else:
+        ignored_entries = {
+            line.strip().rstrip("/")
+            for line in backend_ignore.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        for required_exclude in ("tests", "tests_integration", "tests_reference", "scripts"):
+            if required_exclude not in ignored_entries:
+                errors.append(f"backend/.dockerignore: must exclude '{required_exclude}'")
 
 
 def check_lockfiles(errors: list[str]) -> None:

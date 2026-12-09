@@ -13,7 +13,11 @@ RUN apt-get update \
 COPY requirements-lock.txt .
 RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements-lock.txt \
     && useradd -m appuser
-COPY --chown=appuser:appuser . .
+COPY --chown=appuser:appuser alembic.ini ./
+COPY --chown=appuser:appuser app ./app
+COPY --chown=appuser:appuser migrations ./migrations
+COPY --chown=appuser:appuser registry ./registry
+COPY --chown=appuser:appuser templates ./templates
 USER appuser
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
