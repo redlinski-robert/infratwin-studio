@@ -121,11 +121,12 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     cleanup();
   });
 
-  it('CSS Guardrail: studio.css contains zero hardcoded hex or rgb/rgba color literals and tokens.css defines all theme palettes', async () => {
+  it('CSS & TSX Guardrail: all non-token stylesheets and src/components/*.tsx contain zero hardcoded color literals and tokens.css defines all theme palettes', async () => {
     const fsModuleName = 'node:' + 'fs';
     const pathModuleName = 'node:' + 'path';
     const nodeFs = (await import(/* @vite-ignore */ fsModuleName)) as {
       readFileSync: (filePath: string, encoding: string) => string;
+      readdirSync: (dirPath: string) => string[];
     };
     const nodePath = (await import(/* @vite-ignore */ pathModuleName)) as {
       resolve: (...segments: string[]) => string;
@@ -135,13 +136,32 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     expect(studioCss.length).toBeGreaterThan(10000);
     expect(tokensCss.length).toBeGreaterThan(2000);
 
-    const hexMatches = studioCss.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
-    const rgbMatches = studioCss.match(/rgba?\([^)]+\)/g) ?? [];
-    expect(hexMatches).toEqual([]);
-    expect(rgbMatches).toEqual([]);
+    const colorLiteralRe = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)|hsla?\([^)]+\)/g;
+    const styleFiles = nodeFs
+      .readdirSync(nodePath.resolve('src/styles'))
+      .filter((f) => f.endsWith('.css') && f !== 'tokens.css');
+    expect(styleFiles.length).toBeGreaterThanOrEqual(4);
+    for (const file of styleFiles) {
+      const cssText = nodeFs.readFileSync(nodePath.resolve('src/styles', file), 'utf8');
+      expect(cssText.match(colorLiteralRe) ?? [], `Hardcoded color in src/styles/${file}`).toEqual([]);
+    }
+
+    // All React components under src/components/*.tsx must rely on CSS tokens instead of hardcoded hex/rgb/hsl colors
+    const componentFiles = nodeFs
+      .readdirSync(nodePath.resolve('src/components'))
+      .filter((f) => f.endsWith('.tsx'));
+    expect(componentFiles.length).toBeGreaterThan(10);
+    for (const file of componentFiles) {
+      const tsxText = nodeFs.readFileSync(nodePath.resolve('src/components', file), 'utf8');
+      expect(tsxText.match(colorLiteralRe) ?? [], `Hardcoded color in src/components/${file}`).toEqual([]);
+    }
+
+    // ThreatDiagramCanvas must read live computed CSS tokens for SVG export rather than duplicating theme tables
+    const threatDiagramSrc = nodeFs.readFileSync(nodePath.resolve('src/components/ThreatDiagramCanvas.tsx'), 'utf8');
+    expect(threatDiagramSrc).toContain('getComputedStyle(document.documentElement)');
 
     // Guard against undefined CSS custom properties referenced via var(--*)
-    const definedTokens = new Set<string>(['--bp-accent', '--node-accent']);
+    const definedTokens = new Set<string>(['--bp-accent', '--node-accent', '--layer-accent']);
     for (const m of tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/g)) definedTokens.add(m[1]);
     for (const m of studioCss.matchAll(/(--[a-z0-9-]+)\s*:/g)) definedTokens.add(m[1]);
     const undefinedVars = new Set<string>();
@@ -158,6 +178,11 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     expect(studioCss).toContain('.bp-flow-canvas');
     // Compact mode must be token-driven, never overriding all button/input paddings globally
     expect(studioCss).not.toContain(":root[data-density='compact'] button");
+    // Light-mode safety: blueprint ReactFlow edge labels and Security HTML preview must never use dark text tokens as fills/backgrounds
+    expect(studioCss).not.toMatch(/\.react-flow__edge-textbg\s*\{[^}]*var\(--text-on-warn\)/);
+    expect(studioCss).toMatch(/\.react-flow__edge-textbg\s*\{[^}]*fill:\s*var\(--bg-panel\)/);
+    expect(studioCss).not.toMatch(/\.sec-html-preview\s*\{[^}]*background:\s*var\(--text-strong\)/);
+    expect(studioCss).toMatch(/\.sec-html-preview\s*\{[^}]*background:\s*var\(--bg-panel\)/);
 
     // tokens.css must define dark, light, high-contrast, okabe_ito, and compact blocks
     for (const requiredBlock of [
@@ -539,6 +564,13 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     expect(simPreviewSrc).not.toContain('#243144');
     expect(simPreviewSrc).not.toContain('fill="#ffffff"');
     expect(simPreviewSrc).not.toContain('#ff2d55');
+    expect(threatSrc).not.toContain('rgba(17, 25, 38');
+    expect(threatSrc).not.toContain('rgba(30, 27, 56');
+    expect(threatSrc).not.toContain('color="#1e293b"');
+    expect(threatSrc).not.toContain("color: '#09111b'");
+    expect(threatSrc).not.toContain("text: '#bbf7d0'");
+    expect(threatSrc).not.toContain("text: '#fecaca'");
+    expect(simPreviewSrc).not.toContain('color="#243144"');
 
     // Render LayerPanel, OverlayPanel & ProjectExplorer in English locale
     act(() => {

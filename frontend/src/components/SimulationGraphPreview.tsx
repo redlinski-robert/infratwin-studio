@@ -153,7 +153,7 @@ function AttackPacketEdge({
 
   const isBlocked = d.outcome === 'blocked' || d.weight === 1;
   const strokeColor = isBlocked ? 'var(--ok-strong)' : d.active ? 'var(--crit-strong)' : 'var(--crit)';
-  const packetColor = isBlocked ? 'var(--ok)' : 'var(--warn)';
+  const packetColor = isBlocked ? 'var(--ok)' : 'var(--warn-strong)';
 
   return (
     <>
@@ -173,7 +173,7 @@ function AttackPacketEdge({
           <circle r={5.5} fill={packetColor} style={{ filter: `drop-shadow(0 0 6px ${packetColor})` }}>
             <animateMotion dur={isBlocked ? '1.1s' : '0.85s'} repeatCount="indefinite" path={edgePath} />
           </circle>
-          <circle r={3} fill="var(--text-strong)">
+          <circle r={3} fill="var(--bg-node)" stroke={packetColor} strokeWidth={1.2}>
             <animateMotion
               dur={isBlocked ? '1.1s' : '0.85s'}
               begin="0.22s"

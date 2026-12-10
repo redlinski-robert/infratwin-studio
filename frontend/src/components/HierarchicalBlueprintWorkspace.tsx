@@ -335,6 +335,15 @@ export function HierarchicalBlueprintWorkspace({
       });
     }
 
+    // Count unpositioned backend-default (0,0) children so batch imports still auto-spread cleanly,
+    // while any dragged child (including y <= 0 or x <= 0) moves freely with zero boundary snap-back.
+    let zeroOriginCount = 0;
+    for (const ch of visibleChildren) {
+      if (ch.layout && ch.layout.x === 0 && ch.layout.y === 0) {
+        zeroOriginCount += 1;
+      }
+    }
+
     // Internal first-class child nodes
     visibleChildren.forEach((ch, idx) => {
       const ct = typeMap.get(`${ch.type_key}@${ch.type_version}`);
@@ -346,8 +355,14 @@ export function HierarchicalBlueprintWorkspace({
         summaryParts.push(`${k}=${typeof v === 'boolean' ? (v ? 'tak' : 'nie') : v}`);
         if (summaryParts.length >= 2) break;
       }
-      const x = ch.layout?.x && ch.layout.x > 0 ? ch.layout.x : 260 + (idx % 3) * 230;
-      const y = ch.layout?.y && ch.layout.y > 0 ? ch.layout.y : 40 + Math.floor(idx / 3) * 125;
+      const isBatchDefaultOrigin =
+        zeroOriginCount > 1 && ch.layout?.x === 0 && ch.layout?.y === 0;
+      const hasValidX =
+        !isBatchDefaultOrigin && typeof ch.layout?.x === 'number' && Number.isFinite(ch.layout.x);
+      const hasValidY =
+        !isBatchDefaultOrigin && typeof ch.layout?.y === 'number' && Number.isFinite(ch.layout.y);
+      const x = hasValidX ? ch.layout!.x : 260 + (idx % 3) * 230;
+      const y = hasValidY ? ch.layout!.y : 40 + Math.floor(idx / 3) * 125;
 
       nodes.push({
         id: ch.id,

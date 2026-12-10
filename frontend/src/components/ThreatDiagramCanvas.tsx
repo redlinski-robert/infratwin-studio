@@ -104,23 +104,78 @@ const VIEW_TABS: { key: ThreatDiagramView; label: string; desc: string }[] = [
 ];
 
 function heatColor(score: number): { bg: string; border: string; text: string } {
-  if (score >= 16) return { bg: 'rgba(239, 68, 68, 0.24)', border: '#ef4444', text: '#fecaca' };
-  if (score >= 10) return { bg: 'rgba(249, 115, 22, 0.22)', border: '#f97316', text: '#fed7aa' };
-  if (score >= 5) return { bg: 'rgba(234, 179, 8, 0.20)', border: '#eab308', text: '#fef08a' };
-  return { bg: 'rgba(34, 197, 94, 0.14)', border: '#22c55e', text: '#bbf7d0' };
+  if (score >= 16) return { bg: 'var(--crit-bg)', border: 'var(--crit)', text: 'var(--crit-text)' };
+  if (score >= 10) return { bg: 'var(--orange-bg-soft)', border: 'var(--orange)', text: 'var(--orange-text)' };
+  if (score >= 5) return { bg: 'var(--warn-bg)', border: 'var(--warn)', text: 'var(--warn-text)' };
+  return { bg: 'var(--ok-bg)', border: 'var(--ok)', text: 'var(--ok-text)' };
 }
 
 function boundaryStyle(btype: string): { border: string; bg: string; badge: string } {
   switch (btype) {
     case 'internet_dmz':
-      return { border: '#f97316', bg: 'rgba(249, 115, 22, 0.05)', badge: '#fb923c' };
+      return { border: 'var(--orange)', bg: 'var(--orange-bg-soft)', badge: 'var(--orange-text)' };
     case 'data_restricted':
-      return { border: '#ef4444', bg: 'rgba(239, 68, 68, 0.05)', badge: '#f87171' };
+      return { border: 'var(--crit)', bg: 'var(--crit-bg-soft)', badge: 'var(--crit-text)' };
     case 'management':
-      return { border: '#a855f7', bg: 'rgba(168, 85, 247, 0.05)', badge: '#c084fc' };
+      return { border: 'var(--purple)', bg: 'var(--purple-bg-soft)', badge: 'var(--purple-text)' };
     default:
-      return { border: '#38bdf8', bg: 'rgba(56, 189, 248, 0.045)', badge: '#7dd3fc' };
+      return { border: 'var(--accent)', bg: 'var(--accent-bg)', badge: 'var(--accent-text)' };
   }
+}
+
+function resolveSvgExportPalette(): {
+  canvasBg: string;
+  titleText: string;
+  nodeFill: string;
+  nodeTitle: string;
+  nodeSub: string;
+  nodeThreats: string;
+  nodeRisk: string;
+  pillFill: string;
+  pillText: string;
+  resolveStroke: (cssVal: string) => string;
+  boundaryHex: (btype: string) => { border: string; bg: string; badge: string };
+  heatBorderHex: (score: number) => string;
+} {
+  const cs =
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(document.documentElement)
+      : null;
+
+  const readToken = (tokenName: string, fallback: string): string => {
+    const raw = cs?.getPropertyValue(tokenName).trim();
+    return raw || fallback;
+  };
+
+  const resolveVar = (cssVal: string, fallback = 'currentColor'): string => {
+    const match = cssVal.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+    if (!match) return cssVal;
+    return readToken(match[1], fallback);
+  };
+
+  return {
+    canvasBg: readToken('--bg-canvas', 'Canvas'),
+    titleText: readToken('--text', 'CanvasText'),
+    nodeFill: readToken('--bg-node', 'Canvas'),
+    nodeTitle: readToken('--accent-text', 'CanvasText'),
+    nodeSub: readToken('--text-muted', 'GrayText'),
+    nodeThreats: readToken('--crit-text', 'CanvasText'),
+    nodeRisk: readToken('--ok-text', 'CanvasText'),
+    pillFill: readToken('--bg-panel', 'Canvas'),
+    pillText: readToken('--text-strong', 'CanvasText'),
+    resolveStroke: (cssVal: string) => resolveVar(cssVal, readToken('--border-strong', 'GrayText')),
+    boundaryHex: (btype: string) => {
+      const st = boundaryStyle(btype);
+      return {
+        border: resolveVar(st.border),
+        bg: resolveVar(st.bg),
+        badge: resolveVar(st.badge),
+      };
+    },
+    heatBorderHex: (score: number) => resolveVar(heatColor(score).border),
+  };
 }
 
 function estimateNodeHeight(
@@ -155,7 +210,7 @@ const BoundaryGroupCard = memo(function BoundaryGroupCard({ data }: NodeProps<No
       style={{ borderColor: st.border, background: st.bg }}
     >
       <div className="sec-boundary-header">
-        <span className="sec-code-pill" style={{ background: st.border, color: '#09111b' }}>
+        <span className="sec-code-pill" style={{ background: st.border, color: 'var(--text-on-accent)', borderColor: st.border }}>
           {boundary.code}
         </span>
         <strong>{boundary.name}</strong>
@@ -193,29 +248,29 @@ const ThreatNodeCard = memo(function ThreatNodeCard({ id, data }: NodeProps<Node
   const heat = heatColor(riskScore);
 
   const borderColor = isSelected
-    ? '#38bdf8'
+    ? 'var(--accent)'
     : view === 'risk_heatmap'
       ? heat.border
       : view === 'controls_map'
         ? dnode.missing_controls_count > 0
-          ? '#f87171'
+          ? 'var(--crit)'
           : dnode.implemented_controls_count > 0
-            ? '#34d399'
-            : '#64748b'
+            ? 'var(--ok)'
+            : 'var(--border-strong)'
         : highlighted
-          ? '#f43f5e'
+          ? 'var(--crit-strong)'
           : dnode.is_internal
-            ? '#a78bfa'
-            : '#38bdf8';
+            ? 'var(--purple)'
+            : 'var(--accent)';
 
   const bg =
     view === 'risk_heatmap'
       ? heat.bg
       : highlighted
-        ? 'rgba(244, 63, 94, 0.16)'
+        ? 'var(--crit-bg)'
         : dnode.is_internal
-          ? 'rgba(30, 27, 56, 0.96)'
-          : 'rgba(17, 25, 38, 0.98)';
+          ? 'var(--bg-node-provider)'
+          : 'var(--bg-node)';
 
   const allCodes = [...dnode.finding_codes, ...dnode.child_finding_codes];
   const visibleCodes = allCodes.slice(0, 6);
@@ -430,16 +485,18 @@ function buildStandaloneSvg(
 ): string {
   const esc = (s: string) =>
     String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const svgPalette = resolveSvgExportPalette();
   const markers = new Map<string, string>();
   const routes = edges.flatMap((edge) => {
     const source = positions.get(edge.source);
     const target = positions.get(edge.target);
     if (!source || !target || !edge.data) return [];
     const data = edge.data;
-    if (!markers.has(data.stroke)) markers.set(data.stroke, `arrow-${markers.size}`);
+    const strokeHex = svgPalette.resolveStroke(data.stroke);
+    if (!markers.has(strokeHex)) markers.set(strokeHex, `arrow-${markers.size}`);
     return [{
       ...routeFromPositions(source, target, data.geometry),
-      data,
+      data: { ...data, stroke: strokeHex },
       labelWidth: data.showLabel && data.label ? data.label.length * 6.6 + 16 : 0,
     }];
   });
@@ -473,11 +530,11 @@ function buildStandaloneSvg(
       `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="${color}"/></marker>`
     ),
     '</defs>',
-    `<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#0b1017"/>`,
-    `<text x="${left + 20}" y="${top + 28}" fill="#e2eaf4" font-size="15" font-weight="700">InfraTwin Security Diagram (${esc(view)}) - rew. ${diagram.model_revision} | katalog ${esc(diagram.catalog_version)}</text>`,
+    `<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="${svgPalette.canvasBg}"/>`,
+    `<text x="${left + 20}" y="${top + 28}" fill="${svgPalette.titleText}" font-size="15" font-weight="700">InfraTwin Security Diagram (${esc(view)}) - rew. ${diagram.model_revision} | katalog ${esc(diagram.catalog_version)}</text>`,
   ];
   for (const r of boundaryRects) {
-    const st = boundaryStyle(r.b.boundary_type);
+    const st = svgPalette.boundaryHex(r.b.boundary_type);
     parts.push(
       `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="10" fill="${st.bg}" stroke="${st.border}" stroke-width="2" stroke-dasharray="6 4" />`,
       `<text x="${r.x + 12}" y="${r.y + 22}" fill="${st.badge}" font-size="12" font-weight="700">${esc(r.b.code)}: ${esc(r.b.name)}</text>`
@@ -486,28 +543,32 @@ function buildStandaloneSvg(
   for (const { path, waypoints, data } of routes) {
     parts.push(`<path d="${path}" fill="none" stroke="${data.stroke}" stroke-linejoin="round" stroke-width="${data.emphasized ? 3.2 : 1.9}" opacity="${data.dimmed ? 0.14 : 0.94}" marker-end="url(#${markers.get(data.stroke)})"${data.dashed ? ' stroke-dasharray="6 4"' : ''}><title>${esc(data.label || data.dedge.type_key)}</title></path>`);
     for (const { x, y } of waypoints) {
-      parts.push(`<circle class="sec-route-waypoint" cx="${x}" cy="${y}" r="4.5" fill="#0b1017" stroke="${data.stroke}" stroke-width="2" opacity="${data.dimmed ? 0.14 : 0.94}"/>`);
+      parts.push(`<circle class="sec-route-waypoint" cx="${x}" cy="${y}" r="4.5" fill="${svgPalette.canvasBg}" stroke="${data.stroke}" stroke-width="2" opacity="${data.dimmed ? 0.14 : 0.94}"/>`);
     }
   }
   for (const n of diagram.nodes) {
     const p = positions.get(n.id);
     if (!p) continue;
     const score = riskMode === 'residual' ? n.residual_risk_max : n.inherent_risk_max;
-    const h = heatColor(score);
-    const stroke = view === 'risk_heatmap' ? h.border : n.is_internal ? '#a78bfa' : '#38bdf8';
+    const stroke =
+      view === 'risk_heatmap'
+        ? svgPalette.heatBorderHex(score)
+        : n.is_internal
+          ? svgPalette.resolveStroke('var(--purple)')
+          : svgPalette.resolveStroke('var(--accent)');
     parts.push(
-      `<rect x="${p.x}" y="${p.y}" width="${THREAT_NODE_WIDTH}" height="${p.h}" rx="8" fill="#131c2b" stroke="${stroke}" stroke-width="2" />`,
-      `<text x="${p.x + 10}" y="${p.y + 22}" fill="#38bdf8" font-size="11" font-weight="700">${esc(n.code)} ${esc(n.name.slice(0, 26))}</text>`,
-      `<text x="${p.x + 10}" y="${p.y + 40}" fill="#94a3b8" font-size="10">${esc(n.type_label)}</text>`,
-      `<text x="${p.x + 10}" y="${p.y + 62}" fill="#fca5a5" font-size="10">Zagrożenia: ${esc(n.finding_codes.slice(0, 5).join(', ') || 'brak')}</text>`,
-      `<text x="${p.x + 10}" y="${p.y + 82}" fill="#86efac" font-size="10">Ryzyko: ${score.toFixed(1)} | Zab.: ${n.implemented_controls_count}</text>`
+      `<rect x="${p.x}" y="${p.y}" width="${THREAT_NODE_WIDTH}" height="${p.h}" rx="8" fill="${svgPalette.nodeFill}" stroke="${stroke}" stroke-width="2" />`,
+      `<text x="${p.x + 10}" y="${p.y + 22}" fill="${svgPalette.nodeTitle}" font-size="11" font-weight="700">${esc(n.code)} ${esc(n.name.slice(0, 26))}</text>`,
+      `<text x="${p.x + 10}" y="${p.y + 40}" fill="${svgPalette.nodeSub}" font-size="10">${esc(n.type_label)}</text>`,
+      `<text x="${p.x + 10}" y="${p.y + 62}" fill="${svgPalette.nodeThreats}" font-size="10">Zagrożenia: ${esc(n.finding_codes.slice(0, 5).join(', ') || 'brak')}</text>`,
+      `<text x="${p.x + 10}" y="${p.y + 82}" fill="${svgPalette.nodeRisk}" font-size="10">Ryzyko: ${score.toFixed(1)} | Zab.: ${n.implemented_controls_count}</text>`
     );
   }
   for (const { labelX: x, labelY: y, labelWidth: w, data } of routes) {
     if (w === 0) continue;
     parts.push(
-      `<rect x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="7" fill="#111926" stroke="${data.stroke}"/>`,
-      `<text x="${x}" y="${y + 4}" fill="#e2eaf4" font-size="11" text-anchor="middle">${esc(data.label)}</text>`
+      `<rect x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="7" fill="${svgPalette.pillFill}" stroke="${data.stroke}"/>`,
+      `<text x="${x}" y="${y + 4}" fill="${svgPalette.pillText}" font-size="11" text-anchor="middle">${esc(data.label)}</text>`
     );
   }
   parts.push('</svg>');
@@ -756,26 +817,26 @@ function ThreatDiagramInner({
           (hasFocusFilter && !connectedEdgeIds.has(e.id) && hoveredEdgeId !== e.id) ||
           (view === 'attack_path' && !!activeAttackPath && !isPathEdge);
 
-        let stroke = '#64748b';
+        let stroke = 'var(--text-subtle)';
         let compactLabel = e.type_key;
         let fullLabel = e.type_key;
 
         if (view === 'dfd') {
-          stroke = e.tls_state === 'plaintext' ? '#ef4444' : e.tls_state === 'encrypted' ? '#34d399' : '#fbbf24';
+          stroke = e.tls_state === 'plaintext' ? 'var(--crit)' : e.tls_state === 'encrypted' ? 'var(--ok)' : 'var(--warn)';
           const tlsTag = e.tls_state === 'encrypted' ? 'TLS' : e.tls_state === 'plaintext' ? 'NO-TLS!' : 'TLS?';
           compactLabel = `${tlsTag}${e.data_classification !== 'unclassified' ? ` · ${e.data_classification}` : ''}`;
           fullLabel = `${e.type_key} · ${tlsTag} · ${e.data_classification}${e.crosses_boundary ? ` [${e.source_boundary_code}→${e.target_boundary_code}]` : ''}`;
         } else if (view === 'attack_path') {
-          stroke = isPathEdge ? '#f43f5e' : '#334155';
+          stroke = isPathEdge ? 'var(--crit-strong)' : 'var(--border-strong)';
           compactLabel = isPathEdge ? `⚡ ${e.type_key}` : '';
           fullLabel = isPathEdge ? `⚡ ${e.type_key}` : e.type_key;
         } else if (view === 'controls_map') {
-          stroke = e.controls.some((c) => c.status === 'implemented') ? '#34d399' : '#fbbf24';
+          stroke = e.controls.some((c) => c.status === 'implemented') ? 'var(--ok)' : 'var(--warn)';
           compactLabel = e.controls.length > 0 ? e.controls.map((c) => c.code).join(', ') : e.type_key;
           fullLabel = e.controls.length > 0 ? `${e.type_key} (${e.controls.map((c) => c.code).join(', ')})` : e.type_key;
         } else {
-          if (e.active_finding_count > 0) stroke = '#f97316';
-          else if (e.crosses_boundary) stroke = '#38bdf8';
+          if (e.active_finding_count > 0) stroke = 'var(--orange)';
+          else if (e.crosses_boundary) stroke = 'var(--accent)';
           const fTag = showThreats && e.finding_codes.length > 0 ? ` [${e.finding_codes.slice(0, 2).join(',')}]` : '';
           compactLabel = `${e.type_key}${fTag}`;
           fullLabel = `${e.type_key}${fTag}${e.crosses_boundary ? ` (${e.source_boundary_code}→${e.target_boundary_code})` : ''}`;
@@ -1052,7 +1113,7 @@ function ThreatDiagramInner({
             }}
             proOptions={{ hideAttribution: true }}
           >
-            <Background color="#1e293b" gap={20} />
+            <Background color="var(--canvas-dot)" gap={20} />
             <Controls showFitView={false} showInteractive={false}>
               <ControlButton onClick={fitDiagram} title="Dopasuj diagram" aria-label="Dopasuj diagram">
                 <Maximize size={14} />

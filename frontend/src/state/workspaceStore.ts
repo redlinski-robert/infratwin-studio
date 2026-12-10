@@ -46,6 +46,17 @@ import { findWorkspaceByKey } from '../utils/builtinWorkspaces';
 import type { TimelinePlaybackSpeed } from '../utils/simulationTimeline';
 import { DEFAULT_DOCK_SIZES, clampDockSize, type WorkspaceDock } from '../utils/workspaceDocks';
 import type { GraphDetailMode } from '../utils/semanticZoom';
+import {
+  clampCameraState3D,
+  createDefaultLayer3DState,
+  DATA_GROWTH_OVERLAY_KEY,
+  type CameraPreset3D,
+  type CameraProjection3D,
+  type CameraState3D,
+  type Layer3DState,
+  type RenderMode,
+  type ViewMode3D,
+} from '../features/layer3d/types3d';
 
 export type LayerVisibilityMode = LayerVisMode | 'solo';
 
@@ -148,6 +159,8 @@ export interface WorkspaceViewState {
   resourceProfile: 'eco' | 'balanced' | 'performance' | 'custom';
   performanceProfilerEnabled: boolean;
   displayCurrency: 'PLN' | 'EUR' | 'USD' | 'GBP';
+  // Experimental 3D Exploded Layer View (strictly presentation-only; never mutates InfraModel)
+  layer3d: Layer3DState;
 }
 
 export interface WorkspaceStoreState {
@@ -375,6 +388,7 @@ function initialViewState(): WorkspaceViewState {
     resourceProfile: 'balanced',
     performanceProfilerEnabled: false,
     displayCurrency: 'PLN',
+    layer3d: createDefaultLayer3DState(),
   };
 }
 
@@ -608,6 +622,7 @@ class WorkspaceStore {
   invalidateWorkspacePreferences(resetDocks = false): void {
     this.preferenceScope = null;
     const base = initialViewState();
+    const curL3 = this.state.view.layer3d;
     this.patchView({
       ...(resetDocks ? { ...dockPreferences(base), activeWorkspaceKey: base.activeWorkspaceKey } : {}),
       showMiniMap: base.showMiniMap,
@@ -615,6 +630,7 @@ class WorkspaceStore {
       activePresetKey: null,
       layerVisibility: base.layerVisibility,
       layerOpacity: base.layerOpacity,
+      customMembershipsByUid: {},
       strictExcludeLayers: base.strictExcludeLayers,
       layerLocks: base.layerLocks,
       soloLayerKeys: base.soloLayerKeys,
@@ -631,6 +647,11 @@ class WorkspaceStore {
       tempRevealedLayerKeys: base.tempRevealedLayerKeys,
       overrideHiddenComponentIds: base.overrideHiddenComponentIds,
       neighborhoodHighlight: null,
+      layer3d: {
+        ...createDefaultLayer3DState(),
+        enabled: curL3.enabled,
+        renderMode: resetDocks ? '2d' : curL3.renderMode,
+      },
     });
   }
 
@@ -697,6 +718,12 @@ class WorkspaceStore {
               layoutError: null,
               hasSavedCamera: false,
               simTimeline: defaultSimTimeline(this.state.view.simTimeline.speed),
+              layer3d: {
+                ...this.state.view.layer3d,
+                selectedLayerKey: null,
+                isolatedLayerKey: null,
+                webglFallbackReason: null,
+              },
             },
           }
         : {}),
@@ -1057,6 +1084,11 @@ class WorkspaceStore {
       simTimeline: defaultSimTimeline(cur.simTimeline.speed),
       focusScope: null,
       navHistory: [],
+      layer3d: {
+        ...createDefaultLayer3DState(),
+        enabled: cur.layer3d.enabled,
+        renderMode: cur.layer3d.renderMode,
+      },
     });
     this.saveProjectPresentation();
   }
@@ -1101,6 +1133,16 @@ class WorkspaceStore {
       edgeVisibilityMode: edgeMode,
       selectedEdgeTypes: [],
       masterFilter: defaultMasterFilter(),
+      layer3d: {
+        ...this.state.view.layer3d,
+        viewMode:
+          this.state.view.layer3d.viewMode === 'isolated'
+            ? 'exploded'
+            : this.state.view.layer3d.viewMode,
+        isolatedLayerKey: null,
+        hiddenEdgeTypes: [],
+        layerOpacityOverrides: {},
+      },
     });
     this.saveProjectPresentation();
   }
@@ -1142,6 +1184,12 @@ class WorkspaceStore {
       focusScope: null,
       navHistory: [],
       neighborhoodHighlight: null,
+      layer3d: {
+        ...createDefaultLayer3DState(),
+        enabled: curView.layer3d.enabled,
+        renderMode: '2d',
+        cameraByContext: curView.layer3d.cameraByContext,
+      },
       ...patch,
     });
   }
@@ -1408,6 +1456,273 @@ class WorkspaceStore {
 
   setDisplayCurrency(displayCurrency: 'PLN' | 'EUR' | 'USD' | 'GBP'): void {
     this.patchView({ displayCurrency });
+  }
+
+  // Experimental 3D Exploded Layer View presentation-only mutators
+  private patchLayer3D(patch: Partial<Layer3DState>): void {
+    this.patchView({
+      layer3d: {
+        ...this.state.view.layer3d,
+        ...patch,
+      },
+    });
+  }
+
+  setLayer3DEnabled(enabled: boolean): void {
+    const curView = this.state.view;
+    const nextRenderMode: RenderMode = enabled ? curView.layer3d.renderMode : '2d';
+    const returningTo2D = !enabled && curView.layer3d.renderMode === '3d';
+    const needsEdgeReset =
+      returningTo2D &&
+      (curView.edgeVisibilityMode === 'cross_layer' ||
+        curView.edgeVisibilityMode === 'internal' ||
+        curView.edgeVisibilityMode === 'selected_components');
+    const needsOverlayReset = returningTo2D && curView.activeOverlayKey === DATA_GROWTH_OVERLAY_KEY;
+    this.patchView({
+      ...(needsEdgeReset ? { edgeVisibilityMode: 'all' } : {}),
+      ...(needsOverlayReset ? { activeOverlayKey: null, activeOverlayIds: [] } : {}),
+      layer3d: {
+        ...curView.layer3d,
+        enabled,
+        renderMode: nextRenderMode,
+      },
+    });
+  }
+
+  setRenderMode(renderMode: RenderMode): void {
+    const curView = this.state.view;
+    if (renderMode === '3d' && !curView.layer3d.enabled) return;
+    const returningTo2D = renderMode === '2d' && curView.layer3d.renderMode === '3d';
+    const needsEdgeReset =
+      returningTo2D &&
+      (curView.edgeVisibilityMode === 'cross_layer' ||
+        curView.edgeVisibilityMode === 'internal' ||
+        curView.edgeVisibilityMode === 'selected_components');
+    const needsOverlayReset = returningTo2D && curView.activeOverlayKey === DATA_GROWTH_OVERLAY_KEY;
+    this.patchView({
+      ...(needsEdgeReset ? { edgeVisibilityMode: 'all' } : {}),
+      ...(needsOverlayReset ? { activeOverlayKey: null, activeOverlayIds: [] } : {}),
+      layer3d: {
+        ...curView.layer3d,
+        renderMode,
+        ...(renderMode === '3d' ? { webglFallbackReason: null } : {}),
+        ...(returningTo2D ? { selectedLayerKey: null } : {}),
+      },
+    });
+  }
+
+  setLayer3DViewMode(viewMode: ViewMode3D): void {
+    const cur = this.state.view.layer3d;
+    const remembered =
+      cur.viewMode !== 'flattened' && cur.explodeFactor > 0
+        ? cur.explodeFactor
+        : cur.lastNonFlatExplodeFactor || 65;
+    let nextExplode: number;
+    if (viewMode === 'flattened') {
+      nextExplode = 0;
+    } else if (viewMode === 'stacked') {
+      nextExplode = Math.min(remembered, 24);
+    } else if (viewMode === 'exploded') {
+      nextExplode = cur.viewMode === 'flattened' ? remembered : cur.explodeFactor < 25 ? Math.max(remembered, 65) : cur.explodeFactor;
+    } else {
+      // isolated
+      nextExplode = cur.viewMode === 'flattened' ? remembered : cur.explodeFactor;
+    }
+    this.patchLayer3D({
+      viewMode,
+      explodeFactor: nextExplode,
+      lastNonFlatExplodeFactor: remembered,
+    });
+  }
+
+  setExplodeFactor(explodeFactor: number): void {
+    const clamped = Number.isFinite(explodeFactor)
+      ? Math.max(0, Math.min(100, Math.round(explodeFactor)))
+      : 0;
+    this.patchLayer3D({
+      explodeFactor: clamped,
+      ...(clamped > 0 ? { lastNonFlatExplodeFactor: clamped } : {}),
+    });
+  }
+
+  setIsolatedLayerKey(isolatedLayerKey: string | null): void {
+    this.patchLayer3D({ isolatedLayerKey });
+  }
+
+  setShowExternalDepsInIsolated(showExternalDepsInIsolated: boolean): void {
+    this.patchLayer3D({ showExternalDepsInIsolated });
+  }
+
+  setLayer3DOrder(layerOrder: string[]): void {
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const k of layerOrder) {
+      if (typeof k !== 'string') continue;
+      const trimmed = k.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      deduped.push(trimmed);
+      if (deduped.length >= 64) break;
+    }
+    this.patchLayer3D({ layerOrder: deduped });
+  }
+
+  moveLayer3DOrder(
+    layerKey: string,
+    direction: 'up' | 'down',
+    currentOrderedKeys: string[],
+    visibleKeys?: ReadonlySet<string>
+  ): void {
+    const list = [...currentOrderedKeys];
+    const idx = list.indexOf(layerKey);
+    if (idx === -1) return;
+    // Stack index 0 is bottom, N-1 is top (LayerPanel renders top-to-bottom: N-1 at top).
+    // 'up' moves to a higher elevation index (+1); 'down' moves to a lower elevation index (-1).
+    // Skip hidden/empty layers when visibleKeys is provided so every click produces an immediate visual move.
+    const step = direction === 'up' ? 1 : -1;
+    let targetIdx = idx + step;
+    if (visibleKeys && visibleKeys.size > 0) {
+      while (targetIdx >= 0 && targetIdx < list.length && !visibleKeys.has(list[targetIdx])) {
+        targetIdx += step;
+      }
+    }
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const tmp = list[idx];
+    list[idx] = list[targetIdx];
+    list[targetIdx] = tmp;
+    this.patchLayer3D({ layerOrder: list });
+  }
+
+  setLayer3DSpacing(layerKey: string, spacing: number): void {
+    const safe = Number.isFinite(spacing) ? Math.max(0.25, Math.min(3.0, Math.round(spacing * 20) / 20)) : 1.0;
+    this.patchLayer3D({
+      layerSpacingOverrides: {
+        ...this.state.view.layer3d.layerSpacingOverrides,
+        [layerKey]: safe,
+      },
+    });
+  }
+
+  setLayer3DOpacity(layerKey: string, opacity: number | null): void {
+    const next = { ...this.state.view.layer3d.layerOpacityOverrides };
+    if (opacity === null || !Number.isFinite(opacity)) {
+      delete next[layerKey];
+    } else {
+      next[layerKey] = Math.max(0.05, Math.min(1.0, Math.round(opacity * 100) / 100));
+    }
+    this.patchLayer3D({ layerOpacityOverrides: next });
+  }
+
+  setLayer3DColorOverride(layerKey: string, color: string | null): void {
+    const next = { ...this.state.view.layer3d.layerColorOverrides };
+    if (color && /^#[0-9a-fA-F]{6}$/.test(color.trim())) {
+      next[layerKey] = color.trim().toLowerCase();
+    } else {
+      delete next[layerKey];
+    }
+    this.patchLayer3D({ layerColorOverrides: next });
+  }
+
+  setLayer3DShowGrid(layerKey: string, show: boolean): void {
+    this.patchLayer3D({
+      layerShowGrid: {
+        ...this.state.view.layer3d.layerShowGrid,
+        [layerKey]: show,
+      },
+    });
+  }
+
+  setLayer3DShowBorder(layerKey: string, show: boolean): void {
+    this.patchLayer3D({
+      layerShowBorder: {
+        ...this.state.view.layer3d.layerShowBorder,
+        [layerKey]: show,
+      },
+    });
+  }
+
+  setSelectedLayer3DKey(selectedLayerKey: string | null): void {
+    this.patchLayer3D({ selectedLayerKey });
+  }
+
+  toggleHiddenEdgeType3D(typeKey: string): void {
+    const cur = this.state.view.layer3d.hiddenEdgeTypes;
+    const next = cur.includes(typeKey) ? cur.filter((k) => k !== typeKey) : [...cur, typeKey];
+    this.patchLayer3D({ hiddenEdgeTypes: next });
+  }
+
+  setCamera3DProjection(cameraProjection: CameraProjection3D, contextKey?: string): void {
+    const cur = this.state.view.layer3d;
+    const nextByContext =
+      contextKey
+        ? {
+            ...cur.cameraByContext,
+            [contextKey]: {
+              cameraState: cur.cameraByContext[contextKey]?.cameraState ?? cur.cameraState,
+              cameraProjection,
+              cameraPreset: cur.cameraByContext[contextKey]?.cameraPreset ?? cur.cameraPreset,
+            },
+          }
+        : cur.cameraByContext;
+    this.patchLayer3D({
+      cameraProjection,
+      cameraByContext: nextByContext,
+    });
+  }
+
+  setCamera3DPreset(cameraPreset: CameraPreset3D): void {
+    this.patchLayer3D({ cameraPreset });
+  }
+
+  setCamera3DState(cameraState: CameraState3D, contextKey?: string, preset?: CameraPreset3D): void {
+    const cur = this.state.view.layer3d;
+    const safeState = clampCameraState3D(cameraState, cur.cameraState);
+    const nextPreset = preset ?? cur.cameraPreset;
+    const nextByContext = contextKey
+      ? {
+          ...cur.cameraByContext,
+          [contextKey]: {
+            cameraState: safeState,
+            cameraProjection: cur.cameraProjection,
+            cameraPreset: nextPreset,
+          },
+        }
+      : cur.cameraByContext;
+    this.patchLayer3D({
+      cameraState: safeState,
+      cameraPreset: nextPreset,
+      cameraByContext: nextByContext,
+    });
+  }
+
+  restoreCamera3DForContext(contextKey: string): boolean {
+    const saved = this.state.view.layer3d.cameraByContext[contextKey];
+    if (!saved) return false;
+    this.patchLayer3D({
+      cameraState: {
+        ...saved.cameraState,
+        target: [...saved.cameraState.target],
+      },
+      cameraProjection: saved.cameraProjection,
+      cameraPreset: saved.cameraPreset,
+    });
+    return true;
+  }
+
+  setWebGLFallbackReason(reason: string | null): void {
+    this.patchLayer3D({
+      webglFallbackReason: reason,
+      ...(reason ? { renderMode: '2d' } : {}),
+    });
+  }
+
+  resetLayer3DView(): void {
+    const cur = this.state.view.layer3d;
+    this.patchLayer3D({
+      ...createDefaultLayer3DState(),
+      enabled: cur.enabled,
+      renderMode: cur.renderMode,
+    });
   }
 
   setExplorerPerspective(explorerPerspective: ExplorerPerspective): void {

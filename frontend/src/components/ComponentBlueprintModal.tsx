@@ -904,7 +904,10 @@ export function ComponentBlueprintModal({
         type_version: ct.version,
         parent_id: node.id,
         properties: cleanProps,
-        layout: { x: bn.x || 240 + (idx % 3) * 230, y: bn.y || 60 + Math.floor(idx / 3) * 120 },
+        layout: {
+          x: typeof bn.x === 'number' && Number.isFinite(bn.x) ? bn.x : 240 + (idx % 3) * 230,
+          y: typeof bn.y === 'number' && Number.isFinite(bn.y) ? bn.y : 60 + Math.floor(idx / 3) * 120,
+        },
       });
     });
 
