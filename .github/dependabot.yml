@@ -1,0 +1,169 @@
+# GitHub Dependabot configuration for InfraTwin Studio.
+#
+# Supply-chain defense-in-depth (cooldown / minimum release age):
+#   - Major updates: 30 days (manual review required; never auto-merged)
+#   - Minor updates: 14 days (eligible for auto-merge after CI Gate + Full QA Gate pass)
+#   - Patch updates:  7 days (eligible for auto-merge after CI Gate + Full QA Gate pass)
+#   - Docker / Docker Compose: 7 days (GitHub supports default-days only for non-SemVer ecosystems)
+#   - GitHub Actions: 14 days (extra buffer against compromised CI actions)
+#   - Security updates: bypass cooldown automatically so verified CVE patches land promptly.
+#
+# Custom `groups` with `applies-to: security-updates` override GitHub's basic UI toggle
+# ("Grouped security updates") once this file is merged to `main`.
+
+version: 2
+updates:
+  # 1. Frontend npm dependencies (React, Vite, Vitest, XYFlow)
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Warsaw"
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      frontend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+      frontend-non-major:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # 2. Playwright E2E runner dependencies (verified against mcr.microsoft.com/playwright in Full QA Gate)
+  - package-ecosystem: "npm"
+    directory: "/tests/e2e"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Warsaw"
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps-e2e)"
+    groups:
+      e2e-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+      e2e-non-major:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # 3. Backend Python dependencies (requirements*.txt + hashed requirements*-lock.txt)
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Warsaw"
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps-py)"
+    groups:
+      backend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+      backend-non-major:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # 4. Container base images in backend/Dockerfile and frontend/Dockerfile (pinned @sha256:)
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Warsaw"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 4
+    commit-message:
+      prefix: "chore(deps-docker)"
+    groups:
+      docker-base-images:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # 5. Service images in compose.yaml, compose.test.yml, compose.fuzz.yml (PostgreSQL, Neo4j)
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Warsaw"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 4
+    commit-message:
+      prefix: "chore(deps-compose)"
+    groups:
+      docker-compose-services:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # 6. GitHub Actions workflow actions (kept pinned to 40-char commit SHAs)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Warsaw"
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps-actions)"
+    groups:
+      github-actions-non-major:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

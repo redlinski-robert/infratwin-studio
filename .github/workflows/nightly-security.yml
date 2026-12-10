@@ -307,6 +307,45 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
 
+  deep-dast-zap:
+    name: Weekly deep active DAST (OWASP ZAP OpenAPI + Full AJAX Spider)
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode == 'weekly' || inputs.mode == 'all'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Execute weekly deep OWASP ZAP DAST (Active OpenAPI + Full AJAX Spider)
+        run: |
+          mkdir -p "$RUNNER_TEMP/deep-dast"
+          chmod 0777 "$RUNNER_TEMP/deep-dast"
+          python scripts/ci/run_dast_zap.py \
+            --mode deep \
+            --report-dir "$RUNNER_TEMP/deep-dast" \
+            --fail-on-risk high \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload weekly deep DAST artifacts (SARIF, HTML, JSON, Markdown)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dast-zap-deep-reports
+          path: ${{ runner.temp }}/deep-dast
+          if-no-files-found: ignore
+          retention-days: 30
+
   cleanup-stale-sarif:
     name: Purge legacy nightly-* Code Scanning configurations on main
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'cleanup-stale-sarif'

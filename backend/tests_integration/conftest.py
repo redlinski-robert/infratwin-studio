@@ -116,6 +116,22 @@ def pg_admin_url() -> str:
     return _PG_ADMIN_URL
 
 
+@pytest.fixture
+def fresh_pg_db_url(pg_admin_url: str):
+    """Provision an isolated empty PostgreSQL 17 database for migration/trigger tests."""
+    explicit = os.getenv("PG_MIGRATION_TEST_DATABASE_URL", "").strip()
+    if explicit and explicit.startswith("postgresql"):
+        yield explicit
+        return
+    db_name = f"infratwin_mig_it_{uuid.uuid4().hex[:10]}"
+    db_url = make_url(pg_admin_url).set(database=db_name).render_as_string(hide_password=False)
+    _create_database(pg_admin_url, db_name)
+    try:
+        yield db_url
+    finally:
+        _drop_database(pg_admin_url, db_name)
+
+
 @pytest.fixture(scope="session")
 def integration_db_url() -> str:
     return _EPHEMERAL_DB_URL

@@ -57,10 +57,10 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.integration
-def test_pg17_event_explorer_pagination_rbac_export_and_append_only_trigger():
-    db_url = os.getenv("PG_MIGRATION_TEST_DATABASE_URL", "").strip()
+def test_pg17_event_explorer_pagination_rbac_export_and_append_only_trigger(fresh_pg_db_url: str):
+    db_url = fresh_pg_db_url.strip()
     if not db_url or not db_url.startswith("postgresql"):
-        pytest.skip("Set PG_MIGRATION_TEST_DATABASE_URL to a PostgreSQL 17 database to run this integration test.")
+        pytest.skip("Set PG_MIGRATION_TEST_DATABASE_URL or INTEGRATION_PG_ADMIN_URL to a PostgreSQL 17 database.")
 
     up = _run_alembic(db_url, "upgrade", "head")
     assert up.returncode == 0, up.stderr + up.stdout
@@ -420,3 +420,4 @@ def test_pg17_event_explorer_pagination_rbac_export_and_append_only_trigger():
 
         rep_final = verify_audit_chain(db)
         assert rep_final["valid"] is True, rep_final["issues"]
+    engine.dispose()

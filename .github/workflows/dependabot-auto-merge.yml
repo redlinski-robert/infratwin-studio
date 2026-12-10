@@ -1,0 +1,64 @@
+name: Dependabot Auto-Merge
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-automerge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Evaluate and enable auto-merge for safe Dependabot PRs
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.repository == 'redlinski-robert/infratwin-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide auto-merge eligibility (never auto-merge breaking major updates)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+          DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
+          DEP_GROUP: ${{ steps.metadata.outputs.dependency-group }}
+          ALERT_STATE: ${{ steps.metadata.outputs.alert-state }}
+          AUTO_APPROVE: ${{ vars.DEPENDABOT_AUTO_APPROVE }}
+        run: |
+          {
+            echo "## Dependabot Auto-Merge Evaluation"
+            echo ""
+            echo "- Ecosystem: \`${ECOSYSTEM:-unknown}\`"
+            echo "- Update type: \`${UPDATE_TYPE:-digest/unspecified}\`"
+            echo "- Group: \`${DEP_GROUP:-single}\`"
+            echo "- Alert state: \`${ALERT_STATE:-none}\`"
+            echo "- Dependencies: \`${DEP_NAMES:-n/a}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$UPDATE_TYPE" = "version-update:semver-major" ]; then
+            echo "- Decision: **MANUAL REVIEW REQUIRED** (major version bump is never auto-merged; 30-day cooldown applied)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping auto-merge for semver-major update."
+            exit 0
+          fi
+
+          if [ "$AUTO_APPROVE" = "true" ]; then
+            gh pr review --approve "$PR_URL"
+          fi
+
+          gh pr merge --auto --squash "$PR_URL"
+          echo "- Decision: **AUTO-MERGE ENABLED (squash)** — waiting for required Branch Protection checks (\`CI Gate\` + \`Full QA Gate\`)." >> "$GITHUB_STEP_SUMMARY"

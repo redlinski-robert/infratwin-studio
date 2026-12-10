@@ -5,15 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [labeled, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: >-
-    integration-supply-${{ github.ref }}${{ (github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'full-qa') || (github.event.action == 'labeled' && github.event.label.name != 'full-qa'))) && format('-noop-{0}', github.run_id) || '' }}
+  group: integration-supply-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -21,8 +20,8 @@ jobs:
     name: Build immutable candidate images
     if: >-
       github.event_name != 'pull_request' ||
-      (contains(github.event.pull_request.labels.*.name, 'full-qa') &&
-      (github.event.action != 'labeled' || github.event.label.name == 'full-qa'))
+      github.event.pull_request.user.login == 'dependabot[bot]' ||
+      contains(github.event.pull_request.labels.*.name, 'full-qa')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -122,7 +121,7 @@ jobs:
 
   sbom-and-attestations:
     name: Generate CycloneDX SBOM, SLSA Provenance, Cosign signatures and promote main tag
-    needs: [build-publish-candidates, e2e-and-oracles, e2e-rbac-security, api-fuzz-smoke]
+    needs: [build-publish-candidates, e2e-and-oracles, e2e-rbac-security, api-fuzz-smoke, dast-zap-scan]
     if: needs.build-publish-candidates.outputs.pushed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -229,7 +228,7 @@ jobs:
           retention-days: 90
 
   e2e-and-oracles:
-    name: Reference oracles, Playwright E2E and OWASP ZAP Baseline
+    name: Reference oracles and Playwright E2E
     needs: [build-publish-candidates]
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -287,7 +286,7 @@ jobs:
           INFRATWIN_REFERENCE_BASE_URL: http://127.0.0.1:18081
         run: python -m pytest -v tests_reference --junitxml=reference-oracles-junit.xml
 
-      - name: Run Playwright E2E suite (smoke, workspace, regression)
+      - name: Run Playwright E2E suite (smoke, workspace, regression, layer3d)
         run: |
           mkdir -p "$RUNNER_TEMP/e2e-reports"
           chmod 0777 "$RUNNER_TEMP/e2e-reports"
@@ -299,7 +298,7 @@ jobs:
             -e PW_HTML_REPORT=/reports/playwright-html \
             -e PW_JUNIT_REPORT=/reports/playwright-junit.xml \
             mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5 \
-            bash -lc 'set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts'
+            bash -lc 'set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts specs/layer3d.spec.ts'
 
       - name: Verify post-test DB hygiene (zero leftover test records)
         run: |
@@ -308,29 +307,18 @@ jobs:
             --compose-file compose.test.yml \
             --baseline "$RUNNER_TEMP/db-hygiene-baseline.json"
 
-      - name: Run OWASP ZAP Baseline scan against Caddy + API
-        run: |
-          mkdir -p "$RUNNER_TEMP/zap-reports"
-          chmod 0777 "$RUNNER_TEMP/zap-reports"
-          docker run --rm --network infratwin-test_test-net \
-            -v "$RUNNER_TEMP/zap-reports:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap-baseline.py -t http://frontend-test -I \
-            -r zap-baseline.html -J zap-baseline.json -w zap-baseline.md
-
       - name: Tear down TEST stack
         if: always()
         run: docker compose -p infratwin-test -f compose.test.yml down -v --remove-orphans
 
-      - name: Upload E2E, oracle and ZAP reports
+      - name: Upload E2E and oracle reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-oracles-zap-reports
+          name: e2e-and-oracles-reports
           path: |
             backend/reference-oracles-junit.xml
             ${{ runner.temp }}/e2e-reports
-            ${{ runner.temp }}/zap-reports
           if-no-files-found: ignore
           retention-days: 14
 
@@ -428,3 +416,111 @@ jobs:
           path: ${{ runner.temp }}/fuzz-reports/schemathesis-smoke-junit.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  dast-zap-scan:
+    name: DAST scan (OWASP ZAP Baseline + Active OpenAPI API)
+    needs: [build-publish-candidates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Log in to GitHub Container Registry
+        if: needs.build-publish-candidates.outputs.pushed == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Execute OWASP ZAP Baseline + Active OpenAPI DAST
+        env:
+          BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dast-reports"
+          chmod 0777 "$RUNNER_TEMP/dast-reports"
+          python scripts/ci/run_dast_zap.py \
+            --mode full \
+            --report-dir "$RUNNER_TEMP/dast-reports" \
+            --backend-image "$BACKEND_REF" \
+            --frontend-image "$FRONTEND_REF" \
+            --fail-on-risk high \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload DAST reports (SARIF, HTML, JSON, Markdown) as artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dast-zap-reports
+          path: ${{ runner.temp }}/dast-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
+  full-qa-gate:
+    name: Full QA Gate
+    if: always()
+    needs:
+      - build-publish-candidates
+      - e2e-and-oracles
+      - e2e-rbac-security
+      - api-fuzz-smoke
+      - dast-zap-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate full-system integration and DAST gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HAS_FULL_QA_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-qa') }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          event_name = os.environ.get("EVENT_NAME", "")
+          pr_author = os.environ.get("PR_AUTHOR", "")
+          has_full_qa = os.environ.get("HAS_FULL_QA_LABEL", "").lower() == "true"
+          required = (event_name != "pull_request") or (pr_author == "dependabot[bot]") or has_full_qa
+
+          failed = []
+          lines = [
+              "## Full QA Gate Summary",
+              "",
+              f"- Mode: `{'REQUIRED (full-stack E2E + RBAC + Fuzz + DAST)' if required else 'SKIPPED (standard PR without full-qa label)'}`",
+              "",
+              "| Job | Result |",
+              "|---|---|",
+          ]
+          for name, info in sorted(needs.items()):
+              result = info.get("result", "unknown")
+              lines.append(f"| `{name}` | `{result}` |")
+              if result == "success":
+                  continue
+              if not required and result == "skipped":
+                  continue
+              failed.append(f"{name}={result}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+
+          if failed:
+              print("Full QA Gate failed: " + ", ".join(failed), file=sys.stderr)
+              sys.exit(1)
+          print("Full QA Gate passed.")
+          PY

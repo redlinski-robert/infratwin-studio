@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       backend: ${{ steps.scope.outputs.backend }}
+      fullstack: ${{ steps.scope.outputs.fullstack }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -28,24 +29,31 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Determine whether backend DB integration is required
+      - name: Determine whether backend DB and full-stack container integration are required
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$PR_AUTHOR" = "dependabot[bot]" ]; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
+            echo "fullstack=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
             git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           fi
           changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
-          if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|\.github/workflows/ci\.yml)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|compose\.fuzz\.yml|scripts/ci/|\.github/workflows/ci\.yml)'; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
           else
             echo "backend=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(backend/|frontend/|compose\.|scripts/ci/|\.github/workflows/ci\.yml)'; then
+            echo "fullstack=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fullstack=false" >> "$GITHUB_OUTPUT"
           fi
 
   pipeline-hygiene:
@@ -89,6 +97,11 @@ jobs:
       - name: Validate Docker Compose configurations
         run: |
           docker compose --env-file .env.example config --quiet
+          INFRATWIN_LOCAL_ORIGIN=http://127.0.0.1:8080 \
+            INFRATWIN_LOCAL_SITE=:80 \
+            INFRATWIN_LOCAL_PORT=8080 \
+            INFRATWIN_LOCAL_TARGET=80 \
+            docker compose --env-file .env.example -f compose.yaml -f compose.local.yaml config --quiet
           docker compose -f compose.test.yml config --quiet
           INFRATWIN_FUZZ_PG_PASSWORD=validate_pg \
             INFRATWIN_FUZZ_NEO4J_PASSWORD=validate_neo4j \
@@ -480,6 +493,59 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  fullstack-container-integration:
+    name: Full-system 6-container integration (Caddy + API + Worker + PG + Neo4j)
+    needs: [detect-changes, container-build-scan]
+    if: github.event_name != 'pull_request' || needs.detect-changes.outputs.fullstack == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build candidate backend image (cached)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./backend
+          load: true
+          tags: infratwin-ci-backend:fullstack
+          cache-from: type=gha,scope=ci-backend
+
+      - name: Build candidate frontend image (cached)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./frontend
+          load: true
+          tags: infratwin-ci-frontend:fullstack
+          cache-from: type=gha,scope=ci-frontend
+
+      - name: Run full-system 6-container integration suite
+        run: |
+          mkdir -p "$RUNNER_TEMP/fullstack-reports"
+          python scripts/ci/run_fullstack_container_integration.py \
+            --backend-image infratwin-ci-backend:fullstack \
+            --frontend-image infratwin-ci-frontend:fullstack \
+            --junit-path "$RUNNER_TEMP/fullstack-reports/fullstack-container-junit.xml"
+
+      - name: Upload full-stack container integration JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fullstack-container-integration-junit
+          path: ${{ runner.temp }}/fullstack-reports/fullstack-container-junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
   ci-gate:
     name: CI Gate
     if: always()
@@ -492,6 +558,7 @@ jobs:
       - sast-and-pr-sca
       - db-migrations-integration
       - container-build-scan
+      - fullstack-container-integration
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -503,7 +570,7 @@ jobs:
           import json, os, sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
-          skippable = {"db-migrations-integration"}
+          skippable = {"db-migrations-integration", "fullstack-container-integration"}
           failed = []
           lines = ["## CI Gate Summary", "", "| Job | Result |", "|---|---|"]
           for name, info in sorted(needs.items()):

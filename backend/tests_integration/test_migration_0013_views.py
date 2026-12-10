@@ -32,10 +32,10 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.integration
-def test_pg17_migration_0013_upgrade_downgrade_upgrade_with_data_and_constraints():
-    db_url = os.getenv("PG_MIGRATION_TEST_DATABASE_URL", "").strip()
+def test_pg17_migration_0013_upgrade_downgrade_upgrade_with_data_and_constraints(fresh_pg_db_url: str):
+    db_url = fresh_pg_db_url.strip()
     if not db_url or not db_url.startswith("postgresql"):
-        pytest.skip("Set PG_MIGRATION_TEST_DATABASE_URL to a PostgreSQL 17 database to run 0013 migration test.")
+        pytest.skip("Set PG_MIGRATION_TEST_DATABASE_URL or INTEGRATION_PG_ADMIN_URL to a PostgreSQL 17 database.")
 
     # 1. Start at revision 0012 with realistic project/twin/component/relationship/snapshot data
     res = _run_alembic(db_url, "upgrade", "0012")
