@@ -15,6 +15,17 @@
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/__fixtures__/**",
+    "backend/tests/**",
+    "backend/tests_integration/**",
+    "backend/tests_reference/**",
+    "frontend/tests/**",
     "backend/requirements-lock.txt",
     "backend/requirements-dev-lock.txt"
   ],
@@ -23,14 +34,15 @@
       "customType": "regex",
       "description": "Track digest-pinned Playwright E2E runner image alongside @playwright/test",
       "managerFilePatterns": [
-        "/^\\.github/workflows/integration-and-supply-chain\\.yml$/",
-        "/^scripts/ci/run_rbac_e2e\\.py$/"
+        ".github/workflows/integration-and-supply-chain.yml",
+        "scripts/ci/run_rbac_e2e.py"
       ],
       "matchStrings": [
         "(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v[0-9.]+-noble)@(?<currentDigest>sha256:[0-9a-f]{64})",
         "\"(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v[0-9.]+-noble)\"\\s+\"@(?<currentDigest>sha256:[0-9a-f]{64})\""
       ],
-      "datasourceTemplate": "docker"
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ],
   "vulnerabilityAlerts": {

@@ -39,7 +39,7 @@ jobs:
             exit 0
           fi
           if ! git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
-            git fetch --no-tags origin "$BASE_REF"
+            git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           fi
           changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
           if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|\.github/workflows/ci\.yml)'; then

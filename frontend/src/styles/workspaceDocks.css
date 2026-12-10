@@ -187,7 +187,12 @@
   padding: 0 4px;
   flex-shrink: 0;
 }
-.compact-layer-color { flex: 0 0 7px; height: 7px; border-radius: 50%; }
+.compact-layer-color {
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base));
+}
 .view-switcher-saved-section {
   flex-shrink: 0;
   max-height: 40%;

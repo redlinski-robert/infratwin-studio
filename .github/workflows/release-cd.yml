@@ -133,7 +133,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          REPO_OWNER: ${{ github.repository_owner }}
+          SOURCE_COMMIT_SHA: ${{ steps.meta.outputs.source_commit_sha }}
           BACKEND_REF: ${{ steps.digests.outputs.backend_ref }}
           FRONTEND_REF: ${{ steps.digests.outputs.frontend_ref }}
         run: |
@@ -147,11 +147,13 @@ jobs:
             gh attestation verify "oci://${ref}" \
               --repo "$REPO" \
               --signer-workflow "$signer_wf" \
-              --source-ref "refs/heads/main"
+              --source-ref "refs/heads/main" \
+              --source-digest "$SOURCE_COMMIT_SHA"
             gh attestation verify "oci://${ref}" \
               --repo "$REPO" \
               --signer-workflow "$signer_wf" \
               --source-ref "refs/heads/main" \
+              --source-digest "$SOURCE_COMMIT_SHA" \
               --predicate-type "https://cyclonedx.org/bom"
           done
 
@@ -250,11 +252,11 @@ jobs:
           RELEASE_TAG: ${{ needs.verify-release-candidate.outputs.release_tag }}
           IS_PRERELEASE: ${{ needs.verify-release-candidate.outputs.is_prerelease }}
         run: |
-          docker buildx imagetools create -t "${BACKEND_NAME}:staging" "$BACKEND_REF"
-          docker buildx imagetools create -t "${FRONTEND_NAME}:staging" "$FRONTEND_REF"
+          docker buildx imagetools create --prefer-index=false -t "${BACKEND_NAME}:staging" "$BACKEND_REF"
+          docker buildx imagetools create --prefer-index=false -t "${FRONTEND_NAME}:staging" "$FRONTEND_REF"
           if [ "$IS_PRERELEASE" = "true" ]; then
-            docker buildx imagetools create -t "${BACKEND_NAME}:${RELEASE_TAG}" "$BACKEND_REF"
-            docker buildx imagetools create -t "${FRONTEND_NAME}:${RELEASE_TAG}" "$FRONTEND_REF"
+            docker buildx imagetools create --prefer-index=false -t "${BACKEND_NAME}:${RELEASE_TAG}" "$BACKEND_REF"
+            docker buildx imagetools create --prefer-index=false -t "${FRONTEND_NAME}:${RELEASE_TAG}" "$FRONTEND_REF"
           fi
           {
             echo "## Staging Promotion (${RELEASE_TAG})"
@@ -291,6 +293,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          SOURCE_COMMIT_SHA: ${{ needs.verify-release-candidate.outputs.source_commit_sha }}
           BACKEND_NAME: ${{ needs.verify-release-candidate.outputs.backend_name }}
           FRONTEND_NAME: ${{ needs.verify-release-candidate.outputs.frontend_name }}
           BACKEND_REF: ${{ needs.verify-release-candidate.outputs.backend_ref }}
@@ -302,15 +305,15 @@ jobs:
           signer_wf="${REPO}/.github/workflows/integration-and-supply-chain.yml"
           for ref in "$BACKEND_REF" "$FRONTEND_REF"; do
             cosign verify --certificate-identity-regexp "$id_regex" --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$ref"
-            gh attestation verify "oci://${ref}" --repo "$REPO" --signer-workflow "$signer_wf" --source-ref "refs/heads/main"
-            gh attestation verify "oci://${ref}" --repo "$REPO" --signer-workflow "$signer_wf" --source-ref "refs/heads/main" --predicate-type "https://cyclonedx.org/bom"
+            gh attestation verify "oci://${ref}" --repo "$REPO" --signer-workflow "$signer_wf" --source-ref "refs/heads/main" --source-digest "$SOURCE_COMMIT_SHA"
+            gh attestation verify "oci://${ref}" --repo "$REPO" --signer-workflow "$signer_wf" --source-ref "refs/heads/main" --source-digest "$SOURCE_COMMIT_SHA" --predicate-type "https://cyclonedx.org/bom"
           done
           if [ "$IS_PRERELEASE" = "true" ]; then
-            docker buildx imagetools create -t "${BACKEND_NAME}:${RELEASE_TAG}" "$BACKEND_REF"
-            docker buildx imagetools create -t "${FRONTEND_NAME}:${RELEASE_TAG}" "$FRONTEND_REF"
+            docker buildx imagetools create --prefer-index=false -t "${BACKEND_NAME}:${RELEASE_TAG}" "$BACKEND_REF"
+            docker buildx imagetools create --prefer-index=false -t "${FRONTEND_NAME}:${RELEASE_TAG}" "$FRONTEND_REF"
           else
-            docker buildx imagetools create -t "${BACKEND_NAME}:${RELEASE_TAG}" -t "${BACKEND_NAME}:latest" "$BACKEND_REF"
-            docker buildx imagetools create -t "${FRONTEND_NAME}:${RELEASE_TAG}" -t "${FRONTEND_NAME}:latest" "$FRONTEND_REF"
+            docker buildx imagetools create --prefer-index=false -t "${BACKEND_NAME}:${RELEASE_TAG}" -t "${BACKEND_NAME}:latest" "$BACKEND_REF"
+            docker buildx imagetools create --prefer-index=false -t "${FRONTEND_NAME}:${RELEASE_TAG}" -t "${FRONTEND_NAME}:latest" "$FRONTEND_REF"
           fi
           {
             echo "## Production Promotion (${RELEASE_TAG})"

@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: integration-supply-${{ github.ref }}
+  group: >-
+    integration-supply-${{ github.ref }}${{ (github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'full-qa') || (github.event.action == 'labeled' && github.event.label.name != 'full-qa'))) && format('-noop-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -20,10 +21,8 @@ jobs:
     name: Build immutable candidate images
     if: >-
       github.event_name != 'pull_request' ||
-      (
-        contains(github.event.pull_request.labels.*.name, 'full-qa') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'full-qa')
-      )
+      (contains(github.event.pull_request.labels.*.name, 'full-qa') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-qa'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -219,8 +218,8 @@ jobs:
           BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
           FRONTEND_REF: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
         run: |
-          docker buildx imagetools create -t "${BACKEND_NAME}:main" "$BACKEND_REF"
-          docker buildx imagetools create -t "${FRONTEND_NAME}:main" "$FRONTEND_REF"
+          docker buildx imagetools create --prefer-index=false -t "${BACKEND_NAME}:main" "$BACKEND_REF"
+          docker buildx imagetools create --prefer-index=false -t "${FRONTEND_NAME}:main" "$FRONTEND_REF"
 
       - name: Upload CycloneDX SBOM artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -375,7 +375,7 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     const nodeEl = container.querySelector('.studio-node') as HTMLElement;
     const iconEl = container.querySelector('.studio-node-icon') as HTMLElement;
     expect(nodeEl.style.getPropertyValue('--node-accent')).toBe('#0ea5e9');
-    expect(iconEl.style.color).toBe('rgb(14, 165, 233)');
+    expect(iconEl.style.getPropertyValue('--layer-accent')).toBe('#0ea5e9');
 
     // Active analytical overlay still overrides --node-accent cleanly
     rerender(
@@ -416,7 +416,7 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     const hostEl = hostContainer.querySelector('.host-group-node') as HTMLElement;
     const hostIconEl = hostContainer.querySelector('.studio-node-icon') as HTMLElement;
     expect(hostEl.style.getPropertyValue('--node-accent')).toBe('#64748b');
-    expect(hostIconEl.style.color).toBe('rgb(100, 116, 139)');
+    expect(hostIconEl.style.getPropertyValue('--layer-accent')).toBe('#64748b');
   });
 
   it('propagates live builtinLayersRegistry color updates through GraphCanvas nodes, MiniMap, and SimulationGraphPreview', () => {
@@ -525,15 +525,15 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     const switchBtn = screen.getByText('Switch (Basic)').closest('button')!;
     const dbBasicBtn = screen.getByText('Baza (Basic)').closest('button')!;
     const veeamBtn = screen.getByText('Veeam Backup').closest('button')!;
-    expect((switchBtn.firstElementChild as HTMLElement).style.color).toBe('rgb(14, 165, 233)');
-    expect((dbBasicBtn.firstElementChild as HTMLElement).style.color).toBe('rgb(245, 158, 11)');
-    expect((veeamBtn.firstElementChild as HTMLElement).style.color).toBe('rgb(20, 184, 166)');
+    expect((switchBtn.firstElementChild as HTMLElement).style.getPropertyValue('--layer-accent')).toBe('#0ea5e9');
+    expect((dbBasicBtn.firstElementChild as HTMLElement).style.getPropertyValue('--layer-accent')).toBe('#f59e0b');
+    expect((veeamBtn.firstElementChild as HTMLElement).style.getPropertyValue('--layer-accent')).toBe('#14b8a6');
     const catDots = Array.from(catalogContainer.querySelectorAll('.cat-dot')) as HTMLElement[];
     expect(catDots.length).toBeGreaterThanOrEqual(3);
-    const catDotColors = catDots.map((dot) => dot.style.background);
-    expect(catDotColors).toContain('rgb(100, 116, 139)'); // Basic neutral slate
-    expect(catDotColors).toContain('rgb(14, 165, 233)'); // Network
-    expect(catDotColors).toContain('rgb(245, 158, 11)'); // Storage / Database
+    const catDotColors = catDots.map((dot) => dot.style.getPropertyValue('--layer-accent'));
+    expect(catDotColors).toContain('#64748b'); // Basic neutral slate
+    expect(catDotColors).toContain('#0ea5e9'); // Network
+    expect(catDotColors).toContain('#f59e0b'); // Storage / Database
 
     // ProjectExplorer 'layers' perspective preserves fallback layer headers even when registry.layers is empty
     workspaceStore.setBuiltinLayersRegistry({ ...DEFAULT_LAYERS_REGISTRY, layers: [] });
@@ -560,9 +560,9 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     const srvExplorerIcon = explorerContainer.querySelector(
       '[data-testid="explorer-node-srv-1"] .explorer-node-icon'
     ) as HTMLElement;
-    expect(netExplorerIcon.style.color).toBe('rgb(14, 165, 233)');
-    expect(dbExplorerIcon.style.color).toBe('rgb(245, 158, 11)');
-    expect(srvExplorerIcon.style.color).toBe('rgb(100, 116, 139)');
+    expect(netExplorerIcon.style.getPropertyValue('--layer-accent')).toBe('#0ea5e9');
+    expect(dbExplorerIcon.style.getPropertyValue('--layer-accent')).toBe('#f59e0b');
+    expect(srvExplorerIcon.style.getPropertyValue('--layer-accent')).toBe('#64748b');
     expect(explorerContainer.textContent).toContain('Sieć i ruch');
     expect(explorerContainer.textContent).toContain('Dane i storage');
 
@@ -613,15 +613,39 @@ describe('Unified built-in layer colors (single source of truth)', () => {
 
     // Network category matches layer name ('Network'), so redundant category is omitted
     const netBanner = propContainer.querySelector('.selected-banner') as HTMLElement;
-    expect(netBanner.style.borderLeftColor).toBe('rgb(14, 165, 233)');
+    expect(netBanner.style.getPropertyValue('--layer-accent')).toBe('#0ea5e9');
     expect(netBanner.textContent).toContain('Sieć i ruch');
     expect(netBanner.textContent).not.toContain('Network');
 
     // Database category adds detail inside 'Dane i storage', so both layer and category are displayed
     rerenderProps(<PropertiesPanel {...baseProps} selection={{ kind: 'node', id: 'db-1' }} />);
     const dbBanner = propContainer.querySelector('.selected-banner') as HTMLElement;
-    expect(dbBanner.style.borderLeftColor).toBe('rgb(245, 158, 11)');
+    expect(dbBanner.style.getPropertyValue('--layer-accent')).toBe('#f59e0b');
     expect(dbBanner.textContent).toContain('Dane i storage');
     expect(dbBanner.textContent).toContain('Database');
+  });
+
+  it('defines theme-adaptive layer accent CSS tokens for Dark, Light, and High-Contrast themes', async () => {
+    const fsModuleName = 'node:' + 'fs';
+    const pathModuleName = 'node:' + 'path';
+    const urlModuleName = 'node:' + 'url';
+    const nodeFs = (await import(/* @vite-ignore */ fsModuleName)) as {
+      readFileSync: (filePath: string, encoding: string) => string;
+    };
+    const nodePath = (await import(/* @vite-ignore */ pathModuleName)) as {
+      dirname: (p: string) => string;
+      resolve: (...segments: string[]) => string;
+    };
+    const nodeUrl = (await import(/* @vite-ignore */ urlModuleName)) as {
+      fileURLToPath: (url: string) => string;
+    };
+    const testDir = nodePath.dirname(nodeUrl.fileURLToPath(import.meta.url));
+    const tokensCss = nodeFs.readFileSync(nodePath.resolve(testDir, '..', '..', 'src', 'styles', 'tokens.css'), 'utf8');
+    const studioCss = nodeFs.readFileSync(nodePath.resolve(testDir, '..', '..', 'src', 'styles', 'studio.css'), 'utf8');
+
+    expect(tokensCss).toContain('--layer-accent-mix: 100%;');
+    expect(tokensCss).toContain('--layer-accent-mix: 72%;');
+    expect(tokensCss).toContain('--layer-accent-mix: 86%;');
+    expect(studioCss).toContain('color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base))');
   });
 });

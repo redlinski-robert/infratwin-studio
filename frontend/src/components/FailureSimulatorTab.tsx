@@ -675,7 +675,7 @@ export function FailureSimulatorTab({
               types={types}
               overlays={graphOverlays}
               highlightEdgeIds={highlightEdges}
-              highlightEdgeColor="#f97316"
+              highlightEdgeColor="var(--orange)"
               onNodeClick={onFocusComponent}
               legend={[
                 { tone: 'crit', label: 'Bezpośrednie uszkodzenie' },

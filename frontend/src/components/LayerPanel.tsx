@@ -4,7 +4,7 @@
  * - 3 connection visibility modes (All / Selected types / None)
  * - Strictly presentation-only: never modifies domain model or simulation results
  */
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import {
   Eye,
   EyeOff,
@@ -169,10 +169,14 @@ export function LayerPanel({
                         {mode === 'hidden' ? <EyeOff size={12} /> : mode === 'ghost' ? <Ghost size={12} /> : <Eye size={12} />}
                       </button>
 
-                      <span className="compact-layer-color" style={{ backgroundColor: layer.color }} aria-hidden="true" />
                       <span
-                        className="layer-dot"
-                        style={{ color: layer.color }}
+                        className="compact-layer-color"
+                        style={{ '--layer-accent': layer.color } as CSSProperties}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="layer-dot has-layer-accent"
+                        style={{ '--layer-accent': layer.color } as CSSProperties}
                         data-testid={`layer-icon-${layer.key}`}
                         data-layer-icon={layer.icon}
                       >

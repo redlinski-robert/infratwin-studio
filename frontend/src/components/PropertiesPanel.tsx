@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -565,7 +565,7 @@ export function PropertiesPanel({
           <Fragment key={`node:${selectedNode.id}`}>
             <div
               className="selected-banner"
-              style={{ borderLeftColor: selectedPrimaryLayer?.color || 'var(--accent)' }}
+              style={{ '--layer-accent': selectedPrimaryLayer?.color || 'var(--accent)' } as CSSProperties}
             >
               <strong>{selectedType?.label ?? selectedNode.type_key}</strong>
               <small>
@@ -575,7 +575,7 @@ export function PropertiesPanel({
                     parts.push(locale === 'pl' ? selectedPrimaryLayer.name_pl : selectedPrimaryLayer.name);
                   }
                   if (selectedType) {
-                    const catLower = selectedType.category.toLowerCase();
+                    const catLower = (selectedType.category ?? '').toLowerCase();
                     const isRedundantCategory =
                       selectedPrimaryLayer !== undefined &&
                       (catLower === selectedPrimaryLayer.name.toLowerCase() ||

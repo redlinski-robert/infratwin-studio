@@ -40,7 +40,7 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
         );
       })}
       <div className="host-group-header">
-        <span className="studio-node-icon" style={{ color: accent }}>
+        <span className="studio-node-icon" style={{ '--layer-accent': accent } as React.CSSProperties}>
           <CategoryIcon category={d.category} size={15} />
         </span>
         <strong>{d.name}</strong>

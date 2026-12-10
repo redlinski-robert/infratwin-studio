@@ -4,7 +4,7 @@
  * across 5 perspectives: Infrastructure hierarchy, Component Types, Built-in Layers,
  * Locations / Security Zones, and Systems / Applications.
  */
-import { type ReactNode, useMemo, useState } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -245,7 +245,11 @@ export function ProjectExplorer({
           >
             <span
               className="explorer-node-icon"
-              style={{ color: getComponentLayerColor(node.type_key, tp?.category, layersRegistry) }}
+              style={
+                {
+                  '--layer-accent': getComponentLayerColor(node.type_key, tp?.category, layersRegistry),
+                } as CSSProperties
+              }
               aria-hidden="true"
             >
               <CategoryIcon category={tp?.category ?? 'Custom'} size={12} />
@@ -384,8 +388,8 @@ export function ProjectExplorer({
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   {perspective === 'layers' ? (
                     <span
-                      className="explorer-layer-badge"
-                      style={grp.color ? { color: grp.color } : undefined}
+                      className={grp.color ? 'explorer-layer-badge has-layer-accent' : 'explorer-layer-badge'}
+                      style={grp.color ? ({ '--layer-accent': grp.color } as CSSProperties) : undefined}
                       data-testid={`explorer-layer-icon-${grp.key.replace('layer:', '')}`}
                       data-layer-icon={grp.icon ?? 'layers'}
                     >
@@ -393,8 +397,8 @@ export function ProjectExplorer({
                     </span>
                   ) : perspective === 'types' ? (
                     <span
-                      className="explorer-layer-badge"
-                      style={grp.color ? { color: grp.color } : undefined}
+                      className={grp.color ? 'explorer-layer-badge has-layer-accent' : 'explorer-layer-badge'}
+                      style={grp.color ? ({ '--layer-accent': grp.color } as CSSProperties) : undefined}
                       aria-hidden="true"
                     >
                       <CategoryIcon category={grp.category ?? 'Custom'} size={13} />

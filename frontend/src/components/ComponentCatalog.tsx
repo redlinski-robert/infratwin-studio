@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { ChevronDown, ChevronRight, PackagePlus, Plus, Search, Trash2, X } from 'lucide-react';
 import type { ComponentTypeDef } from '../types/infratwin';
 import { useWorkspaceStore } from '../state/workspaceStore';
@@ -199,7 +199,7 @@ export function ComponentCatalog({
             <section className="catalog-group" key={cat}>
               <button className="catalog-group-head" onClick={() => toggleCat(cat)}>
                 {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                <span className="cat-dot" style={{ background: groupColor }} />
+                <span className="cat-dot" style={{ '--layer-accent': groupColor } as CSSProperties} />
                 <span>{cat}</span>
                 <small>{items.length}</small>
               </button>
@@ -223,7 +223,7 @@ export function ComponentCatalog({
                       onClick={() => onAddComponent(t)}
                       title={`Przeciągnij na graf lub kliknij, aby dodać ${t.label}`}
                     >
-                      <span style={{ color: itemColor }}>
+                      <span className="catalog-item-icon" style={{ '--layer-accent': itemColor } as CSSProperties}>
                         <CategoryIcon category={t.category} size={13} />
                       </span>
                       <span className="catalog-item-label">{t.label}</span>

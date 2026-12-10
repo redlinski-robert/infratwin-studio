@@ -916,7 +916,7 @@ export function AttackSimulatorTab({
                   ? 'Insider / Supply Chain'
                   : 'Internet / Atakujący'
               }
-              highlightEdgeColor="#f43f5e"
+              highlightEdgeColor="var(--crit-strong)"
               onNodeClick={onFocusComponent}
               toolbarSlot={
                 result.kill_chain.length > 0 ? (
