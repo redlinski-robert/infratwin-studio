@@ -770,11 +770,11 @@ export function PropertiesPanel({
                       <Cpu size={14} />
                     </span>
                     <div className="bp-launch-text">
-                      <strong>Stos wykonawczy</strong>
+                      <strong>Stos technologiczny</strong>
                       <small>
                         {Array.isArray(selectedNode.properties.runtime_stack)
-                          ? `${(selectedNode.properties.runtime_stack as RuntimeStackItem[]).filter((s) => s.enabled !== false).length} aktywnych silników / CVE`
-                          : 'Runtime, silniki, pluginy i CVE'}
+                          ? `${(selectedNode.properties.runtime_stack as RuntimeStackItem[]).filter((s) => s.enabled !== false).length} aktywnych technologii / referencji`
+                          : 'Technologie osadzone, referencje, role i CVE'}
                       </small>
                     </div>
                     <ChevronRight size={13} className="bp-launch-arrow" />

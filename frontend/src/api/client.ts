@@ -85,6 +85,7 @@ import type {
   SecurityZoneItem,
   SnapshotSummary,
   SystemItem,
+  TechnologyCatalogResponse,
   TemplateFull,
   TemplateSummary,
   ThreatAssessmentDetail,
@@ -257,6 +258,21 @@ export const api = {
   listRelationshipTypes: () => request<RelationshipTypeDef[]>('/registry/relationships'),
   listTypeMisconfigs: (typeKey: string) =>
     request<MisconfigCatalogItem[]>(`/registry/misconfigs/${encodeURIComponent(typeKey)}`),
+  getTechnologyCatalog: () =>
+    request<TechnologyCatalogResponse>('/registry/technology-catalog'),
+  resolveTechnologyStack: (payload: {
+    type_key: string;
+    version?: string | null;
+    enabled_roles?: string[];
+    include_optional?: boolean;
+  }) =>
+    request<{
+      type_key: string;
+      profile_status: 'complete' | 'incomplete';
+      incomplete_reason?: string | null;
+      catalog_version: number;
+      stack: import('../types/infratwin').RuntimeStackItem[];
+    }>('/registry/technology-stack/resolve', 'POST', payload),
 
   // Model & Serialization
   getModel: (twinId: string) =>

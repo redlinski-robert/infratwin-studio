@@ -15,7 +15,7 @@ interface DiscoveryChecklistModalProps {
 
 const SCOPE_LABELS: Record<DiscoveryChangeItem['scope'], string> = {
   property: 'Właściwość',
-  runtime_stack: 'Stos wykonawczy',
+  runtime_stack: 'Stos technologiczny',
   logical_group: 'Vhost / Grupa',
   logical_node: 'Obiekt logiczny',
   logical_wire: 'Połączenie / Binding',

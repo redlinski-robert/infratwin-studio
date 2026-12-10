@@ -390,7 +390,7 @@ export function AppModalsHost({
                   ),
                 };
               });
-              onSetNotice('Zapisano Blueprint, zasoby wewnętrzne, Stos wykonawczy oraz ustawienia IaC.');
+              onSetNotice('Zapisano Blueprint, zasoby wewnętrzne, Stos technologiczny oraz ustawienia IaC.');
             }}
           />
         </Suspense>

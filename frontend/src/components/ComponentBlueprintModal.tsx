@@ -25,9 +25,11 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   FileUp,
   GitBranch,
   Layers,
+  Link2,
   Play,
   Plus,
   RefreshCw,
@@ -67,6 +69,10 @@ import type {
   RelationshipTypeDef,
   RuntimeStackItem,
   RuntimeSubRole,
+  StackRelationKind,
+  TechnologyCatalogItem,
+  TechnologyCatalogResponse,
+  TechnologyStackSpec,
 } from '../types/infratwin';
 import { downloadTextFile, formatCvss } from '../utils/format';
 import { getAllowedChildTypes, getDescendants } from '../utils/hierarchy';
@@ -83,14 +89,64 @@ import {
   PIN_STYLES,
   RUNTIME_ROLE_COLORS,
   RUNTIME_ROLE_LABELS,
-  RUNTIME_SUBCOMPONENT_CATALOG,
+  STACK_ORIGIN_LABELS,
+  STACK_PATCH_LABELS,
+  STACK_RELATION_LABELS,
   buildDefaultLogicalBlueprint,
-  buildDefaultRuntimeStack,
+  buildDefaultRuntimeStackFromProfile,
   compileComponentBlueprint,
   inferBlueprintPreset,
   readLogicalBlueprint,
   readRuntimeStack,
+  stackSpecToItem,
 } from '../utils/blueprints';
+
+let cachedTechnologyCatalog: TechnologyCatalogResponse | null = null;
+let technologyCatalogPromise: Promise<TechnologyCatalogResponse | null> | null = null;
+
+function loadTechnologyCatalogOnce(): Promise<TechnologyCatalogResponse | null> {
+  if (cachedTechnologyCatalog) return Promise.resolve(cachedTechnologyCatalog);
+  if (!technologyCatalogPromise) {
+    technologyCatalogPromise = api
+      .getTechnologyCatalog()
+      .then((res) => {
+        cachedTechnologyCatalog = res;
+        return res;
+      })
+      .catch(() => {
+        technologyCatalogPromise = null;
+        return null;
+      });
+  }
+  return technologyCatalogPromise;
+}
+
+function inferRoleAndRelationForTarget(
+  target: ComponentNode,
+  targetType: ComponentTypeDef | undefined
+): { role: RuntimeSubRole; relation_kind: StackRelationKind } {
+  const tk = target.type_key;
+  const cat = targetType?.category ?? '';
+  if (cat === 'Operating system' || ['windows_server', 'ubuntu', 'debian', 'almalinux'].includes(tk)) {
+    return { role: 'operating_system', relation_kind: 'runs_on' };
+  }
+  if (['proxmox', 'vmware_esxi', 'vmware_workstation', 'hyperv'].includes(tk)) {
+    return { role: 'hypervisor', relation_kind: 'runs_on' };
+  }
+  if (['docker', 'podman'].includes(tk)) {
+    return { role: 'container_runtime', relation_kind: 'runs_on' };
+  }
+  if (['kubernetes', 'managed_k8s'].includes(tk)) {
+    return { role: 'cluster_manager', relation_kind: 'runs_on' };
+  }
+  if (cat === 'Database') {
+    return { role: 'metadata_db', relation_kind: 'uses' };
+  }
+  if (cat === 'Identity & IAM' || tk === 'active_directory') {
+    return { role: 'management_service', relation_kind: 'uses' };
+  }
+  return { role: 'system_service', relation_kind: 'uses' };
+}
 
 interface ComponentBlueprintModalProps {
   open: boolean;
@@ -259,6 +315,8 @@ export function ComponentBlueprintModal({
 }: ComponentBlueprintModalProps) {
   const [tab, setTab] = useState<BlueprintEditorTab>(initialTab);
   const [stack, setStack] = useState<RuntimeStackItem[]>([]);
+  const [enabledRoles, setEnabledRoles] = useState<string[]>([]);
+  const [techCatalog, setTechCatalog] = useState<TechnologyCatalogResponse | null>(cachedTechnologyCatalog);
   const [bp, setBp] = useState<LogicalBlueprint | null>(null);
   const [draftModel, setDraftModel] = useState<InfraModel>(model);
   const latestModel = useRef(model);
@@ -361,9 +419,13 @@ export function ComponentBlueprintModal({
     });
     setDraftModelTouched(false);
     const cat = nodeType?.category ?? 'Custom';
+    const loadedRoles = Array.isArray(node.properties.enabled_roles)
+      ? (node.properties.enabled_roles as string[]).filter((r) => typeof r === 'string')
+      : [];
+    setEnabledRoles(loadedRoles);
     const loadedStack = importOnly
       ? Array.isArray(node.properties.runtime_stack) ? node.properties.runtime_stack as RuntimeStackItem[] : []
-      : readRuntimeStack(node, cat);
+      : readRuntimeStack(node, nodeType);
     const loadedBp = readLogicalBlueprint(
       node,
       cat,
@@ -455,7 +517,11 @@ export function ComponentBlueprintModal({
   useEffect(() => {
     if (!open || !node || externalSyncVersion === 0) return;
     const cat = nodeType?.category ?? 'Custom';
-    const loadedStack = readRuntimeStack(node, cat);
+    const loadedStack = readRuntimeStack(node, nodeType);
+    const loadedRoles = Array.isArray(node.properties.enabled_roles)
+      ? (node.properties.enabled_roles as string[]).filter((r) => typeof r === 'string')
+      : [];
+    setEnabledRoles(loadedRoles);
     const loadedBp = readLogicalBlueprint(
       node,
       cat,
@@ -496,6 +562,18 @@ export function ComponentBlueprintModal({
   useEffect(() => {
     if (open && node && bp) onBlueprintSnapshot?.(node.id, bp);
   }, [open, node?.id, bp, onBlueprintSnapshot]);
+
+  // Fetch authoritative backend technology catalog once per session
+  useEffect(() => {
+    if (!open || techCatalog) return;
+    let cancelled = false;
+    loadTechnologyCatalogOnce().then((cat) => {
+      if (!cancelled && cat) setTechCatalog(cat);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, techCatalog]);
 
   // Fetch authoritative documented misconfigurations catalog for this component type
   useEffect(() => {
@@ -573,8 +651,8 @@ export function ComponentBlueprintModal({
 
   const compileReport = useMemo(() => {
     if (!node || !bp) return { status: 'ok' as const, diagnostics: [] };
-    return compileComponentBlueprint(node, stack, bp);
-  }, [node, stack, bp]);
+    return compileComponentBlueprint(node, stack, bp, draftModelTouched ? draftModel : model, nodeType);
+  }, [node, stack, bp, draftModel, draftModelTouched, model, nodeType]);
 
   const nodeVulns = useMemo(() => {
     if (!node || !vulnMatch) return [];
@@ -675,13 +753,33 @@ export function ComponentBlueprintModal({
   }, [bp, activeGroup, incomingNeighbors, outgoingNeighbors, palette, selectedBpNodeId, selectedWireId, warnTargetIds]);
 
   const allowedChildTypes = useMemo(
-    () => getAllowedChildTypes(nodeType, allTypes),
-    [nodeType, allTypes]
+    () => getAllowedChildTypes(nodeType, allTypes, enabledRoles),
+    [nodeType, allTypes, enabledRoles]
   );
   const currentDescendants = useMemo(
     () => (node ? getDescendants(node.id, draftModel.components) : []),
     [node, draftModel.components]
   );
+  const referenceableComponents = useMemo(() => {
+    if (!node) return [];
+    const activeModel = draftModelTouched ? draftModel : model;
+    return activeModel.components.filter((c) => c.id !== node.id);
+  }, [node, draftModel, draftModelTouched, model]);
+  const componentById = useMemo(() => {
+    const activeModel = draftModelTouched ? draftModel : model;
+    return new Map(activeModel.components.map((c) => [c.id, c]));
+  }, [draftModel, draftModelTouched, model]);
+  const typeByKeyMap = useMemo(
+    () => new Map(allTypes.map((t) => [t.key, t])),
+    [allTypes]
+  );
+  const catalogByProductKey = useMemo(() => {
+    const m = new Map<string, TechnologyCatalogItem>();
+    for (const item of techCatalog?.technologies ?? []) {
+      m.set(item.product_key, item);
+    }
+    return m;
+  }, [techCatalog]);
 
   if (!open || !node || !bp) return null;
 
@@ -693,20 +791,74 @@ export function ComponentBlueprintModal({
     setStack((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
-  const addRuntimeFromCatalog = (tplKey: string) => {
-    const tpl = RUNTIME_SUBCOMPONENT_CATALOG.find((t) => t.key === tplKey);
+  const addTechnologyFromCatalog = (productKey: string) => {
+    const tpl = catalogByProductKey.get(productKey);
     if (!tpl) return;
     const created: RuntimeStackItem = {
-      id: uid('rt'),
-      key: tpl.key,
+      id: uid('stack'),
+      key: tpl.product_key,
+      product_key: tpl.product_key,
       name: tpl.name,
-      role: tpl.role,
-      version: tpl.defaultVersion,
+      role: tpl.default_role,
+      version: null,
+      product_version: null,
+      catalog_version: techCatalog?.catalog_version ?? 1,
+      representation: 'embedded',
+      component_ref: null,
+      relation_kind: tpl.installable ? 'installed' : 'uses',
+      origin: 'manual',
+      required: false,
       enabled: true,
-      patch_level: tpl.knownVersions[0]?.patch_level ?? 'up_to_date',
-      cve_product: tpl.cve_product,
-      port: tpl.port,
-      failure_note: tpl.failure_note,
+      patch_level: 'unknown',
+      cve_product: tpl.cve_product ?? undefined,
+      port: tpl.default_port ?? undefined,
+      failure_note: tpl.failure_note ?? undefined,
+    };
+    setStack((prev) => [...prev, created]);
+    setSelectedStackId(created.id);
+  };
+
+  const addOptionalSpecToStack = (spec: TechnologyStackSpec) => {
+    const existing = stack.find((s) => (s.product_key || s.key) === spec.product_key);
+    if (existing) {
+      updateStackItem(existing.id, { enabled: true });
+      setSelectedStackId(existing.id);
+      return;
+    }
+    const created: RuntimeStackItem = {
+      ...stackSpecToItem(spec, nodeType?.technology_profile?.catalog_version ?? 1, 'manual'),
+      id: uid('stack'),
+      enabled: true,
+    };
+    setStack((prev) => [...prev, created]);
+    setSelectedStackId(created.id);
+  };
+
+  const addReferenceToComponent = (targetId: string) => {
+    const target = componentById.get(targetId);
+    if (!target) return;
+    const targetType = typeByKeyMap.get(target.type_key);
+    const { role, relation_kind } = inferRoleAndRelationForTarget(target, targetType);
+    const targetVer =
+      typeof target.properties.version === 'string' && target.properties.version.trim()
+        ? target.properties.version.trim()
+        : null;
+    const created: RuntimeStackItem = {
+      id: uid('ref'),
+      key: target.type_key,
+      product_key: target.type_key,
+      name: target.name,
+      role,
+      version: targetVer,
+      product_version: targetVer,
+      representation: 'reference',
+      component_ref: target.id,
+      component_ref_uid: target.component_uid ?? null,
+      relation_kind,
+      origin: 'manual',
+      required: relation_kind === 'runs_on' || relation_kind === 'requires',
+      enabled: true,
+      patch_level: 'unknown',
     };
     setStack((prev) => [...prev, created]);
     setSelectedStackId(created.id);
@@ -714,24 +866,64 @@ export function ComponentBlueprintModal({
 
   const addCustomRuntimeItem = () => {
     const created: RuntimeStackItem = {
-      id: uid('rt'),
+      id: uid('stack'),
       key: 'custom_lib',
-      name: 'Nowy podkomponent / biblioteka',
+      product_key: 'custom_lib',
+      name: 'Nowa technologia / biblioteka',
       role: 'library',
-      version: '1.0.0',
+      version: null,
+      product_version: null,
+      representation: 'embedded',
+      component_ref: null,
+      relation_kind: 'installed',
+      origin: 'manual',
+      required: false,
       enabled: true,
-      patch_level: 'up_to_date',
+      patch_level: 'unknown',
     };
     setStack((prev) => [...prev, created]);
     setSelectedStackId(created.id);
   };
 
+  const toggleProductRole = (roleKey: string) => {
+    const roleDef = nodeType?.technology_profile?.optional_roles?.find((r) => r.key === roleKey);
+    const isActive = enabledRoles.includes(roleKey);
+    const nextRoles = isActive ? enabledRoles.filter((r) => r !== roleKey) : [...enabledRoles, roleKey];
+    setEnabledRoles(nextRoles);
+    if (roleDef && roleDef.adds_stack_items.length > 0) {
+      const catVer = nodeType?.technology_profile?.catalog_version ?? 1;
+      setStack((prev) => {
+        if (isActive) {
+          const rolePkeys = new Set(roleDef.adds_stack_items.map((s) => s.product_key));
+          return prev.map((item) =>
+            rolePkeys.has(item.product_key || item.key) && item.representation !== 'reference'
+              ? { ...item, enabled: false }
+              : item
+          );
+        }
+        const next = [...prev];
+        for (const spec of roleDef.adds_stack_items) {
+          const idx = next.findIndex((x) => (x.product_key || x.key) === spec.product_key);
+          if (idx >= 0) {
+            next[idx] = { ...next[idx], enabled: true };
+          } else {
+            next.push({ ...stackSpecToItem(spec, catVer, 'template'), enabled: true });
+          }
+        }
+        return next;
+      });
+    }
+  };
+
   const swapMnesiaToKhepri = (id: string) => {
     updateStackItem(id, {
       key: 'khepri',
+      product_key: 'khepri',
       name: 'Khepri (Raft Metadata Store)',
-      version: '0.16',
-      patch_level: 'up_to_date',
+      version: null,
+      product_version: null,
+      patch_level: 'unknown',
+      origin: 'manual',
       failure_note: 'Konsensus Raft - odporny na split-brain przy zachowaniu kworum.',
     });
   };
@@ -818,7 +1010,7 @@ export function ComponentBlueprintModal({
     const cat = nodeType?.category ?? 'Custom';
     const ver = typeof node.properties.version === 'string' ? node.properties.version : undefined;
     if (tab === 'stack') {
-      const defStack = buildDefaultRuntimeStack(node.type_key, cat, ver);
+      const defStack = buildDefaultRuntimeStackFromProfile(nodeType, ver, enabledRoles);
       setStack(defStack);
       setSelectedStackId(defStack[0]?.id ?? null);
     } else {
@@ -966,7 +1158,7 @@ export function ComponentBlueprintModal({
               className={`bp-mode-btn${tab === 'stack' ? ' bp-mode-active' : ''}`}
               onClick={() => setTab('stack')}
             >
-              <Cpu size={14} /> Stos wykonawczy ({activeStackCount}/{stack.length})
+              <Cpu size={14} /> Stos technologiczny ({activeStackCount}/{stack.length})
             </button>
             <button
               type="button"
@@ -1051,6 +1243,9 @@ export function ComponentBlueprintModal({
                   ...(iacImportedProps ?? {}),
                   active_misconfigs: activeMisconfigs,
                 };
+                if (enabledRoles.length > 0 || Array.isArray(node.properties.enabled_roles)) {
+                  extra.enabled_roles = enabledRoles;
+                }
                 if (Object.keys(misconfigDocUrls).length > 0) {
                   extra.misconfig_doc_urls = misconfigDocUrls;
                 }
@@ -1072,27 +1267,75 @@ export function ComponentBlueprintModal({
           </div>
         </div>
 
-        {/* TAB 1: RUNTIME STACK (UE Components Tree + Context Details) */}
+        {/* TAB 1: TECHNOLOGY STACK (Embedded Technologies, Component References & Product Roles) */}
         {tab === 'stack' && (
           <div className="bp-stack-layout">
             <aside className="bp-side-panel">
               <div className="bp-panel-head">
                 <strong>
-                  <Layers size={13} /> Drzewo stosu (Components)
+                  <Layers size={13} /> Stos technologiczny
                 </strong>
                 <span className="unit-tag">{activeStackCount} aktywnych</span>
               </div>
               <small className="field-hint">
-                Wbudowane silniki, runtime&apos;y, bazy metadanych i pluginy z własnymi wersjami i podatnościami CVE.
+                Technologie osadzone, referencje do istniejących komponentów oraz role i funkcje produktu.
               </small>
 
+              {nodeType?.technology_profile?.profile_status === 'incomplete' && (
+                <div className="empty-card" style={{ padding: '8px 10px', marginBottom: 8, fontSize: 12 }}>
+                  <strong>Profil niekompletny:</strong>{' '}
+                  {nodeType.technology_profile.incomplete_reason ||
+                    'Brak zweryfikowanego profilu technologicznego w katalogu backendu — dodaj elementy ręcznie lub wskaż referencję.'}
+                </div>
+              )}
+
+              {(nodeType?.technology_profile?.optional_roles?.length ?? 0) > 0 && (
+                <div className="bp-add-block" style={{ marginBottom: 8 }}>
+                  <span className="bp-sec-label">Role i funkcje produktu</span>
+                  <div className="bp-group-tabs" style={{ flexWrap: 'wrap', gap: 4 }}>
+                    {nodeType!.technology_profile!.optional_roles.map((rdef) => {
+                      const active = enabledRoles.includes(rdef.key);
+                      return (
+                        <button
+                          key={rdef.key}
+                          type="button"
+                          className={`bp-group-chip${active ? ' is-active' : ''}`}
+                          title={rdef.description || rdef.label}
+                          onClick={() => toggleProductRole(rdef.key)}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {rdef.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="bp-tree-list">
+                {stack.length === 0 && (
+                  <div className="empty-card" style={{ padding: '10px', fontSize: 12 }}>
+                    Brak elementów w stosie technologicznym. Wybierz technologię z katalogu lub wskaż referencję do istniejącego komponentu poniżej.
+                  </div>
+                )}
                 {stack.map((item) => {
-                  const subCves = nodeVulns.filter(
-                    (v) => v.matched_product_key === (item.cve_product || item.key)
-                  );
+                  const isRef = item.representation === 'reference';
+                  const refTarget = isRef && item.component_ref ? componentById.get(item.component_ref) : undefined;
+                  const isBrokenRef = isRef && (!item.component_ref || !refTarget);
+                  const subCves = isRef
+                    ? []
+                    : nodeVulns.filter(
+                        (v) => v.matched_product_key === (item.cve_product || item.product_key || item.key)
+                      );
                   const isSel = selectedStackId === item.id;
                   const roleCol = RUNTIME_ROLE_COLORS[item.role] ?? 'var(--text-muted)';
+                  const verDisplay = isRef
+                    ? refTarget
+                      ? `→ ${refTarget.name}`
+                      : 'brak celu!'
+                    : item.version
+                      ? `v${item.version}`
+                      : 'wersja nieznana';
                   return (
                     <div
                       key={item.id}
@@ -1102,22 +1345,27 @@ export function ComponentBlueprintModal({
                       <input
                         type="checkbox"
                         checked={item.enabled}
-                        title={item.enabled ? 'Podkomponent aktywny' : 'Podkomponent wyłączony'}
+                        title={item.enabled ? 'Element aktywny' : 'Element wyłączony'}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => updateStackItem(item.id, { enabled: e.target.checked })}
                       />
                       <span className="rel-dot" style={{ background: roleCol }} />
                       <div className="bp-tree-text">
-                        <strong>{item.name}</strong>
+                        <strong>
+                          {isRef && <Link2 size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
+                          {item.name}
+                        </strong>
                         <small>
-                          {RUNTIME_ROLE_LABELS[item.role]} · v{item.version}
-                          {item.port ? ` · :${item.port}` : ''}
+                          {RUNTIME_ROLE_LABELS[item.role] ?? item.role} · {verDisplay}
+                          {!isRef && item.port ? ` · :${item.port}` : ''}
                         </small>
                       </div>
+                      {isRef && !isBrokenRef && <span className="unit-tag">REF</span>}
+                      {isBrokenRef && <span className="sev-pill sev-critical">BRAK REF</span>}
                       {subCves.length > 0 && item.enabled && (
                         <span className="chip chip-crit">{subCves.length} CVE</span>
                       )}
-                      {item.patch_level === 'eol' && item.enabled && (
+                      {!isRef && item.patch_level === 'eol' && item.enabled && (
                         <span className="sev-pill sev-critical">EOL</span>
                       )}
                     </div>
@@ -1125,219 +1373,380 @@ export function ComponentBlueprintModal({
                 })}
               </div>
 
+              {(nodeType?.technology_profile?.optional_stack?.length ?? 0) > 0 && (
+                <div className="bp-add-block">
+                  <span className="bp-sec-label">+ Opcjonalne dla produktu</span>
+                  <div className="bp-group-tabs" style={{ flexWrap: 'wrap', gap: 4 }}>
+                    {nodeType!.technology_profile!.optional_stack.map((opt) => (
+                      <button
+                        key={opt.product_key}
+                        type="button"
+                        className="btn-xs"
+                        title={opt.notes || opt.name}
+                        onClick={() => addOptionalSpecToStack(opt)}
+                      >
+                        <Plus size={11} /> {opt.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="bp-add-block">
-                <span className="bp-sec-label">+ Dodaj podkomponent</span>
+                <span className="bp-sec-label">+ Dodaj technologię osadzoną (katalog)</span>
                 <select
+                  aria-label="Dodaj technologię osadzoną z katalogu"
                   value=""
                   onChange={(e) => {
-                    if (e.target.value) addRuntimeFromCatalog(e.target.value);
+                    if (e.target.value) addTechnologyFromCatalog(e.target.value);
                   }}
                 >
-                  <option value="">Wybierz z katalogu silników / pluginów...</option>
-                  {RUNTIME_SUBCOMPONENT_CATALOG.map((tpl) => (
-                    <option key={tpl.key} value={tpl.key}>
-                      {tpl.name} ({RUNTIME_ROLE_LABELS[tpl.role]})
+                  <option value="">Wybierz technologię z katalogu backendu...</option>
+                  {(techCatalog?.technologies ?? []).map((tpl) => (
+                    <option key={tpl.product_key} value={tpl.product_key}>
+                      {tpl.name} ({RUNTIME_ROLE_LABELS[tpl.default_role] ?? tpl.default_role})
                     </option>
                   ))}
                 </select>
+                {referenceableComponents.length > 0 && (
+                  <>
+                    <span className="bp-sec-label" style={{ marginTop: 6 }}>
+                      + Referencja do istniejącego komponentu
+                    </span>
+                    <select
+                      aria-label="Dodaj referencję do istniejącego komponentu"
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) addReferenceToComponent(e.target.value);
+                      }}
+                    >
+                      <option value="">Wskaż istniejący komponent z modelu...</option>
+                      {referenceableComponents.map((comp) => (
+                        <option key={comp.id} value={comp.id}>
+                          {comp.name} ({comp.type_key}
+                          {typeof comp.properties.version === 'string' && comp.properties.version
+                            ? ` · v${comp.properties.version}`
+                            : ''}
+                          )
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
                 <button type="button" className="btn-xs" onClick={addCustomRuntimeItem}>
-                  <Plus size={12} /> Dodaj własny podkomponent / bibliotekę
+                  <Plus size={12} /> Dodaj własną technologię / bibliotekę
                 </button>
               </div>
             </aside>
 
             <section className="bp-details-main">
               {!selectedStackItem ? (
-                <div className="empty-card">Wybierz element z drzewa stosu po lewej, aby edytować jego szczegóły.</div>
-              ) : (
-                <div className="bp-details-form">
-                  <div className="bp-details-head">
-                    <div>
-                      <h4>{selectedStackItem.name}</h4>
-                      <small className="muted-text">
-                        Klucz: <code>{selectedStackItem.key}</code> · Rola:{' '}
-                        {RUNTIME_ROLE_LABELS[selectedStackItem.role]}
-                      </small>
-                    </div>
-                    <div className="bp-topbar-actions">
-                      {selectedStackItem.key === 'mnesia' && (
+                <div className="empty-card">Wybierz element ze stosu technologicznego po lewej, aby edytować jego szczegóły.</div>
+              ) : (() => {
+                const isRef = selectedStackItem.representation === 'reference';
+                const refTarget =
+                  isRef && selectedStackItem.component_ref
+                    ? componentById.get(selectedStackItem.component_ref)
+                    : undefined;
+                const pkey = selectedStackItem.product_key || selectedStackItem.key;
+                const tpl = catalogByProductKey.get(pkey);
+                return (
+                  <div className="bp-details-form">
+                    <div className="bp-details-head">
+                      <div>
+                        <h4>{selectedStackItem.name}</h4>
+                        <small className="muted-text">
+                          Klucz: <code>{pkey}</code> · Rola:{' '}
+                          {RUNTIME_ROLE_LABELS[selectedStackItem.role] ?? selectedStackItem.role} ·{' '}
+                          {isRef ? 'Referencja komponentu' : 'Technologia osadzona'}
+                          {selectedStackItem.origin
+                            ? ` · Źródło: ${STACK_ORIGIN_LABELS[selectedStackItem.origin] ?? selectedStackItem.origin}`
+                            : ''}
+                        </small>
+                      </div>
+                      <div className="bp-topbar-actions">
+                        {isRef && refTarget && onSwitchBlueprint && (
+                          <button
+                            type="button"
+                            className="btn-xs btn-primary"
+                            onClick={() => onSwitchBlueprint(refTarget.id)}
+                            title={`Przejdź do komponentu ${refTarget.name}`}
+                          >
+                            <ExternalLink size={11} /> Przejdź do komponentu
+                          </button>
+                        )}
+                        {!isRef && pkey === 'mnesia' && (
+                          <button
+                            type="button"
+                            className="btn-xs btn-primary"
+                            onClick={() => swapMnesiaToKhepri(selectedStackItem.id)}
+                            title="Przełącz bazę metadanych RabbitMQ z Mnesii na Khepri (Raft)"
+                          >
+                            <Play size={11} /> Migruj Mnesia → Khepri (Raft)
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="btn-xs btn-primary"
-                          onClick={() => swapMnesiaToKhepri(selectedStackItem.id)}
-                          title="Przełącz bazę metadanych RabbitMQ z Mnesii na Khepri (Raft)"
+                          className="btn-xs btn-danger-outline"
+                          onClick={() => {
+                            setStack((prev) => prev.filter((x) => x.id !== selectedStackItem.id));
+                            setSelectedStackId(null);
+                          }}
                         >
-                          <Play size={11} /> Migruj Mnesia → Khepri (Raft)
+                          <Trash2 size={12} /> Usuń
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn-xs btn-danger-outline"
-                        onClick={() => {
-                          setStack((prev) => prev.filter((x) => x.id !== selectedStackItem.id));
-                          setSelectedStackId(null);
-                        }}
-                      >
-                        <Trash2 size={12} /> Usuń
-                      </button>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="two-col-grid">
-                    <label className="prop-field">
-                      <span>Nazwa podkomponentu</span>
-                      <input
-                        value={selectedStackItem.name}
-                        onChange={(e) => updateStackItem(selectedStackItem.id, { name: e.target.value })}
-                      />
-                    </label>
-                    <label className="prop-field">
-                      <span>Rola w stosie</span>
-                      <select
-                        value={selectedStackItem.role}
-                        onChange={(e) =>
-                          updateStackItem(selectedStackItem.id, { role: e.target.value as RuntimeSubRole })
-                        }
-                      >
-                        {Object.entries(RUNTIME_ROLE_LABELS).map(([k, lbl]) => (
-                          <option key={k} value={k}>
-                            {lbl}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
+                    <div className="two-col-grid">
+                      <label className="prop-field">
+                        <span>Nazwa elementu stosu</span>
+                        <input
+                          value={selectedStackItem.name}
+                          onChange={(e) => updateStackItem(selectedStackItem.id, { name: e.target.value })}
+                        />
+                      </label>
+                      <label className="prop-field">
+                        <span>Rola technologiczna</span>
+                        <select
+                          value={selectedStackItem.role}
+                          onChange={(e) =>
+                            updateStackItem(selectedStackItem.id, { role: e.target.value as RuntimeSubRole })
+                          }
+                        >
+                          {Object.entries(RUNTIME_ROLE_LABELS).map(([k, lbl]) => (
+                            <option key={k} value={k}>
+                              {lbl}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
 
-                  {(() => {
-                    const tpl = RUNTIME_SUBCOMPONENT_CATALOG.find((t) => t.key === selectedStackItem.key);
-                    return (
-                      <div className="two-col-grid">
-                        <label className="prop-field">
-                          <span>Wersja podkomponentu</span>
-                          {tpl && tpl.knownVersions.length > 0 ? (
-                            <select
-                              value={
-                                tpl.knownVersions.some((kv) => kv.version === selectedStackItem.version)
-                                  ? selectedStackItem.version
-                                  : '__custom__'
-                              }
-                              onChange={(e) => {
-                                const kv = tpl.knownVersions.find((x) => x.version === e.target.value);
-                                if (kv) {
-                                  updateStackItem(selectedStackItem.id, {
-                                    version: kv.version,
-                                    patch_level: kv.patch_level,
-                                  });
-                                }
-                              }}
-                            >
-                              {tpl.knownVersions.map((kv) => (
-                                <option key={kv.version} value={kv.version}>
-                                  {kv.version} ({kv.patch_level}){kv.note ? ` - ${kv.note}` : ''}
-                                </option>
-                              ))}
-                              <option value="__custom__">Własna wersja ({selectedStackItem.version})</option>
-                            </select>
-                          ) : null}
+                    <div className="two-col-grid">
+                      <label className="prop-field">
+                        <span>Typ relacji w stosie (relation_kind)</span>
+                        <select
+                          value={selectedStackItem.relation_kind ?? (isRef ? 'uses' : 'bundled')}
+                          onChange={(e) =>
+                            updateStackItem(selectedStackItem.id, {
+                              relation_kind: e.target.value as StackRelationKind,
+                            })
+                          }
+                        >
+                          {Object.entries(STACK_RELATION_LABELS).map(([k, lbl]) => (
+                            <option key={k} value={k}>
+                              {lbl}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="prop-field" style={{ justifyContent: 'center' }}>
+                        <span>Wymagany do działania</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 4 }}>
                           <input
-                            value={selectedStackItem.version}
-                            placeholder="np. 26.2.5"
-                            onChange={(e) => updateStackItem(selectedStackItem.id, { version: e.target.value })}
-                          />
-                        </label>
-                        <label className="prop-field">
-                          <span>Poziom aktualizacji (patch_level)</span>
-                          <select
-                            value={selectedStackItem.patch_level}
+                            type="checkbox"
+                            checked={selectedStackItem.required !== false}
                             onChange={(e) =>
-                              updateStackItem(selectedStackItem.id, {
-                                patch_level: e.target.value as RuntimeStackItem['patch_level'],
-                              })
+                              updateStackItem(selectedStackItem.id, { required: e.target.checked })
                             }
+                          />
+                          <small className="muted-text">
+                            {selectedStackItem.required !== false
+                              ? 'Wymagany (awaria może wpływać na komponent)'
+                              : 'Opcjonalny (nie powoduje pełnej niedostępności)'}
+                          </small>
+                        </div>
+                      </label>
+                    </div>
+
+                    {isRef ? (
+                      <div className="bp-cve-preview">
+                        <label className="prop-field">
+                          <span>Referencjonowany komponent w modelu (component_ref)</span>
+                          <select
+                            value={selectedStackItem.component_ref ?? ''}
+                            onChange={(e) => {
+                              const tgt = componentById.get(e.target.value);
+                              updateStackItem(selectedStackItem.id, {
+                                component_ref: e.target.value || null,
+                                component_ref_uid: tgt?.component_uid ?? null,
+                                name: tgt ? tgt.name : selectedStackItem.name,
+                                key: tgt ? tgt.type_key : selectedStackItem.key,
+                                product_key: tgt ? tgt.type_key : selectedStackItem.product_key,
+                                version:
+                                  tgt && typeof tgt.properties.version === 'string'
+                                    ? tgt.properties.version
+                                    : null,
+                              });
+                            }}
                           >
-                            <option value="up_to_date">Aktualny (up_to_date)</option>
-                            <option value="minor_lag">Lekkie opóźnienie (minor_lag)</option>
-                            <option value="outdated">Nieaktualny (outdated)</option>
-                            <option value="eol">Koniec wsparcia (EOL)</option>
+                            <option value="">-- wybierz komponent --</option>
+                            {referenceableComponents.map((comp) => (
+                              <option key={comp.id} value={comp.id}>
+                                {comp.name} ({comp.type_key})
+                              </option>
+                            ))}
                           </select>
                         </label>
+                        <p className="muted-text" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                          {refTarget
+                            ? `Wskazuje istniejącą instancję „${refTarget.name}” (${refTarget.type_key}). Zasoby, koszty oraz podatności CVE są liczone wyłącznie raz na komponencie docelowym (brak duplikacji).`
+                            : 'Uwaga: wskazany komponent nie istnieje w modelu — wybierz poprawny cel lub usuń tę referencję.'}
+                        </p>
                       </div>
-                    );
-                  })()}
-
-                  <div className="two-col-grid">
-                    <label className="prop-field">
-                      <span>Klucz produktu CVE (do dopasowania NVD/KEV)</span>
-                      <input
-                        value={selectedStackItem.cve_product ?? ''}
-                        placeholder="np. erlang_otp, openssl, openjdk"
-                        onChange={(e) =>
-                          updateStackItem(selectedStackItem.id, {
-                            cve_product: e.target.value.trim() || undefined,
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="prop-field">
-                      <span>Port wewnętrzny / wystawiony</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={65535}
-                        value={selectedStackItem.port ?? ''}
-                        placeholder="Opcjonalnie (np. 15672)"
-                        onChange={(e) =>
-                          updateStackItem(selectedStackItem.id, {
-                            port: e.target.value ? Number(e.target.value) : undefined,
-                          })
-                        }
-                      />
-                    </label>
-                  </div>
-
-                  <label className="prop-field">
-                    <span>Wpływ na awarie i ciągłość działania</span>
-                    <input
-                      value={selectedStackItem.failure_note ?? ''}
-                      placeholder="np. split-brain przy partycji sieciowej"
-                      onChange={(e) => updateStackItem(selectedStackItem.id, { failure_note: e.target.value })}
-                    />
-                  </label>
-
-                  {/* Live CVE preview for this subcomponent */}
-                  <div className="bp-cve-preview">
-                    <div className="bp-panel-head">
-                      <strong>
-                        <ShieldAlert size={13} /> Dopasowane CVE dla tego podkomponentu
-                      </strong>
-                      <small className="muted-text">Aktualizowane po kliknięciu „Zastosuj”</small>
-                    </div>
-                    {(() => {
-                      const matched = nodeVulns.filter(
-                        (v) => v.matched_product_key === (selectedStackItem.cve_product || selectedStackItem.key)
-                      );
-                      if (matched.length === 0) {
-                        return (
-                          <p className="muted-text" style={{ margin: 0 }}>
-                            Brak aktywnych dopasowań CVE dla bieżącej zapisanej wersji. Po zmianie wersji (np. na starszy Erlang/OTP lub OpenSSL) kliknij „Zastosuj”, aby przeskanować bazę podatności.
-                          </p>
-                        );
-                      }
-                      return (
-                        <div className="cve-mini-list">
-                          {matched.map((v) => (
-                            <div key={v.cve_id} className="cve-mini-row">
-                              <span className="chip chip-crit">{v.cve_id}</span>
-                              <span>{v.title}</span>
-                              <span className="sev-pill sev-critical">CVSS {formatCvss(v.cvss_score)}</span>
-                            </div>
-                          ))}
+                    ) : (
+                      <>
+                        <div className="two-col-grid">
+                          <label className="prop-field">
+                            <span>Wersja technologii (puste = nieznana)</span>
+                            {tpl && tpl.known_versions.length > 0 ? (
+                              <select
+                                value={
+                                  selectedStackItem.version &&
+                                  tpl.known_versions.some((kv) => kv.version === selectedStackItem.version)
+                                    ? selectedStackItem.version
+                                    : '__custom__'
+                                }
+                                onChange={(e) => {
+                                  if (e.target.value === '__unknown__') {
+                                    updateStackItem(selectedStackItem.id, {
+                                      version: null,
+                                      product_version: null,
+                                      patch_level: 'unknown',
+                                    });
+                                    return;
+                                  }
+                                  const kv = tpl.known_versions.find((x) => x.version === e.target.value);
+                                  if (kv) {
+                                    updateStackItem(selectedStackItem.id, {
+                                      version: kv.version,
+                                      product_version: kv.version,
+                                      patch_level: kv.patch_level,
+                                    });
+                                  }
+                                }}
+                              >
+                                <option value="__unknown__">Nieznana wersja (brak weryfikacji)</option>
+                                {tpl.known_versions.map((kv) => (
+                                  <option key={kv.version} value={kv.version}>
+                                    {kv.version} ({kv.patch_level}){kv.note ? ` - ${kv.note}` : ''}
+                                  </option>
+                                ))}
+                                <option value="__custom__">
+                                  Własna wersja ({selectedStackItem.version || 'nieznana'})
+                                </option>
+                              </select>
+                            ) : null}
+                            <input
+                              value={selectedStackItem.version ?? ''}
+                              placeholder="nieznana (wpisz po weryfikacji, np. 26.2.5)"
+                              onChange={(e) => {
+                                const nextVer = e.target.value.trim() ? e.target.value : null;
+                                updateStackItem(selectedStackItem.id, {
+                                  version: nextVer,
+                                  product_version: nextVer,
+                                });
+                              }}
+                            />
+                          </label>
+                          <label className="prop-field">
+                            <span>Poziom aktualizacji (patch_level)</span>
+                            <select
+                              value={selectedStackItem.patch_level ?? 'unknown'}
+                              onChange={(e) =>
+                                updateStackItem(selectedStackItem.id, {
+                                  patch_level: e.target.value as RuntimeStackItem['patch_level'],
+                                })
+                              }
+                            >
+                              {Object.entries(STACK_PATCH_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                         </div>
-                      );
-                    })()}
+
+                        <div className="two-col-grid">
+                          <label className="prop-field">
+                            <span>Klucz produktu CVE (do dopasowania NVD/KEV)</span>
+                            <input
+                              value={selectedStackItem.cve_product ?? ''}
+                              placeholder="np. erlang_otp, openssl, openjdk"
+                              onChange={(e) =>
+                                updateStackItem(selectedStackItem.id, {
+                                  cve_product: e.target.value.trim() || undefined,
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="prop-field">
+                            <span>Port wewnętrzny / wystawiony</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={65535}
+                              value={selectedStackItem.port ?? ''}
+                              placeholder="Opcjonalnie (np. 15672)"
+                              onChange={(e) =>
+                                updateStackItem(selectedStackItem.id, {
+                                  port: e.target.value ? Number(e.target.value) : undefined,
+                                })
+                              }
+                            />
+                          </label>
+                        </div>
+
+                        <label className="prop-field">
+                          <span>Wpływ na awarie i ciągłość działania</span>
+                          <input
+                            value={selectedStackItem.failure_note ?? ''}
+                            placeholder="np. split-brain przy partycji sieciowej"
+                            onChange={(e) =>
+                              updateStackItem(selectedStackItem.id, { failure_note: e.target.value })
+                            }
+                          />
+                        </label>
+
+                        {/* Live CVE preview for this embedded technology */}
+                        <div className="bp-cve-preview">
+                          <div className="bp-panel-head">
+                            <strong>
+                              <ShieldAlert size={13} /> Dopasowane CVE dla tej technologii osadzonej
+                            </strong>
+                            <small className="muted-text">Aktualizowane po kliknięciu „Zastosuj”</small>
+                          </div>
+                          {(() => {
+                            const matched = nodeVulns.filter(
+                              (v) => v.matched_product_key === (selectedStackItem.cve_product || pkey)
+                            );
+                            if (matched.length === 0) {
+                              return (
+                                <p className="muted-text" style={{ margin: 0 }}>
+                                  Brak potwierdzonych dopasowań CVE dla bieżącej zapisanej wersji. Jeśli wersja jest nieznana, skaner oznaczy wynik jako niezweryfikowany (INDETERMINATE) zamiast zakładać brak luk.
+                                </p>
+                              );
+                            }
+                            return (
+                              <div className="cve-mini-list">
+                                {matched.map((v) => (
+                                  <div key={v.cve_id} className="cve-mini-row">
+                                    <span className="chip chip-crit">{v.cve_id}</span>
+                                    <span>{v.title}</span>
+                                    <span className="sev-pill sev-critical">CVSS {formatCvss(v.cvss_score)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      </>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </section>
           </div>
         )}
@@ -1350,6 +1759,7 @@ export function ComponentBlueprintModal({
             initialChildId={focusChildId}
             initialFieldKey={focusChildField}
             parentType={nodeType}
+            enabledRoles={enabledRoles}
             allTypes={allTypes}
             relationshipTypes={relationshipTypes}
             draftModel={draftModel}
@@ -1368,6 +1778,9 @@ export function ComponentBlueprintModal({
                         ...(iacImportedProps ?? {}),
                         active_misconfigs: activeMisconfigs,
                       };
+                      if (enabledRoles.length > 0 || Array.isArray(node.properties.enabled_roles)) {
+                        extra.enabled_roles = enabledRoles;
+                      }
                       onSave(node.id, stack, bp, extra, draftModel);
                     }
                     onSwitchBlueprint(targetId);

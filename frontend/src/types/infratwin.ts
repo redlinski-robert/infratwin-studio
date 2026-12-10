@@ -1,19 +1,141 @@
 export type PropValue = string | number | boolean;
 
-export type RuntimeSubRole = 'runtime' | 'metadata_db' | 'crypto' | 'plugin' | 'extension' | 'library';
+export type RuntimeSubRole =
+  | 'runtime'
+  | 'metadata_db'
+  | 'crypto'
+  | 'plugin'
+  | 'extension'
+  | 'library'
+  | 'operating_system'
+  | 'kernel'
+  | 'hypervisor'
+  | 'container_runtime'
+  | 'filesystem'
+  | 'system_service'
+  | 'driver'
+  | 'cluster_manager'
+  | 'management_service'
+  | 'shell'
+  | 'protocol';
+
+export type StackRepresentation = 'embedded' | 'reference';
+
+export type StackRelationKind =
+  | 'bundled'
+  | 'installed'
+  | 'requires'
+  | 'runs_on'
+  | 'based_on'
+  | 'uses';
+
+export type StackOrigin = 'template' | 'manual' | 'discovered' | 'imported';
+
+export type StackPatchLevel = 'up_to_date' | 'minor_lag' | 'outdated' | 'eol' | 'unknown';
 
 export interface RuntimeStackItem {
   id: string;
   key: string;
+  product_key?: string;
   name: string;
   role: RuntimeSubRole;
-  version: string;
+  version: string | null;
+  product_version?: string | null;
+  catalog_version?: number | null;
+  representation?: StackRepresentation;
+  component_ref?: string | null;
+  component_ref_uid?: string | null;
+  relation_kind?: StackRelationKind;
+  origin?: StackOrigin;
+  required?: boolean;
   enabled: boolean;
-  patch_level: 'up_to_date' | 'minor_lag' | 'outdated' | 'eol';
+  patch_level: StackPatchLevel;
+  version_constraint?: string | null;
+  capabilities?: string[];
   cve_product?: string;
   port?: number;
   failure_note?: string;
   notes?: string;
+}
+
+export interface TechnologyKnownVersion {
+  version: string;
+  patch_level: StackPatchLevel;
+  note?: string;
+}
+
+export interface TechnologyCatalogItem {
+  product_key: string;
+  name: string;
+  default_role: RuntimeSubRole;
+  category: string;
+  standalone_component_type?: string | null;
+  cve_product?: string | null;
+  default_port?: number | null;
+  installable: boolean;
+  known_versions: TechnologyKnownVersion[];
+  failure_note?: string | null;
+}
+
+export interface TechnologyCatalogResponse {
+  schema_version: string;
+  catalog_version: number;
+  roles: Record<string, { label: string; label_en?: string; description?: string }>;
+  relation_kinds: Record<string, { label: string; label_en?: string; description?: string }>;
+  technologies: TechnologyCatalogItem[];
+}
+
+export interface TechnologyStackSpec {
+  product_key: string;
+  name: string;
+  role: RuntimeSubRole;
+  relation_kind: StackRelationKind;
+  required: boolean;
+  enabled_by_default: boolean;
+  representation: StackRepresentation;
+  version_constraint?: string | null;
+  when_version_prefix?: string | null;
+  when_version_lt?: string | null;
+  capabilities?: string[];
+  cve_product?: string | null;
+  default_port?: number | null;
+  failure_note?: string | null;
+  notes?: string | null;
+}
+
+export interface ComponentRoleExtension {
+  key: string;
+  label: string;
+  description?: string;
+  adds_capabilities: string[];
+  adds_child_types: string[];
+  adds_stack_items: TechnologyStackSpec[];
+}
+
+export interface VersionCompatibilityRule {
+  when_product_version: string;
+  target_product_key: string;
+  requires_version: string;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+export interface ComponentTechnologyProfile {
+  product_key: string;
+  catalog_version: number;
+  component_type_version: number;
+  category?: string | null;
+  profile_status: 'complete' | 'incomplete';
+  incomplete_reason?: string | null;
+  compatible_component_types: string[];
+  capabilities: string[];
+  requires_host_os: boolean;
+  recommended_host_types: string[];
+  managed_resources: string[];
+  default_stack: TechnologyStackSpec[];
+  optional_stack: TechnologyStackSpec[];
+  optional_roles: ComponentRoleExtension[];
+  version_compatibility_rules: VersionCompatibilityRule[];
 }
 
 export type BlueprintPinType = 'message' | 'dlx' | 'policy' | 'data' | 'route' | 'auth';
@@ -538,6 +660,14 @@ export type PresentationScope = 'main_graph' | 'blueprint_only' | 'both';
 export interface HierarchyRules {
   allowed_parent_types?: string[];
   allowed_child_types?: string[];
+  required_parent_roles?: string[];
+  role_extensions?: Record<
+    string,
+    {
+      allowed_child_types?: string[];
+      capabilities?: string[];
+    }
+  >;
   default_parent_type?: string;
   group_field?: string;
   default_group?: string;
@@ -625,6 +755,7 @@ export interface ComponentTypeDef {
   versions?: ComponentVersionSpec[];
   doc_url?: string;
   iac_profile?: ComponentTypeIacProfile;
+  technology_profile?: ComponentTechnologyProfile;
 }
 
 export interface RelationshipTypeDef {
@@ -1038,6 +1169,11 @@ export interface VulnerabilityItem {
   updated_at: string | null;
   match_reason?: string;
   matched_product_key?: string;
+  vulnerability_source?: 'component' | 'embedded_stack';
+  stack_item_id?: string | null;
+  stack_item_name?: string | null;
+  stack_item_role?: string | null;
+  stack_product_key?: string | null;
 }
 
 export interface VulnerabilitySyncRun {

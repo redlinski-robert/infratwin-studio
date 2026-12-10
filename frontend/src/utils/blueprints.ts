@@ -3,23 +3,17 @@ import type {
   BlueprintPinType,
   BlueprintPresetKey,
   ComponentNode,
+  ComponentTypeDef,
+  InfraModel,
   LogicalBlueprint,
   PropValue,
   RuntimeStackItem,
   RuntimeSubRole,
+  StackOrigin,
+  StackPatchLevel,
+  StackRelationKind,
+  TechnologyStackSpec,
 } from '../types/infratwin';
-
-export interface RuntimeCatalogTemplate {
-  key: string;
-  name: string;
-  role: RuntimeSubRole;
-  cve_product?: string;
-  defaultVersion: string;
-  knownVersions: { version: string; patch_level: RuntimeStackItem['patch_level']; note?: string }[];
-  port?: number;
-  failure_note?: string;
-  notes?: string;
-}
 
 export const RUNTIME_ROLE_LABELS: Record<RuntimeSubRole, string> = {
   runtime: 'Runtime / VM',
@@ -28,6 +22,17 @@ export const RUNTIME_ROLE_LABELS: Record<RuntimeSubRole, string> = {
   plugin: 'Plugin / Moduł',
   extension: 'Rozszerzenie',
   library: 'Biblioteka',
+  operating_system: 'System operacyjny',
+  kernel: 'Jądro systemu',
+  hypervisor: 'Hypervisor',
+  container_runtime: 'Runtime kontenerów',
+  filesystem: 'System plików',
+  system_service: 'Usługa systemowa',
+  driver: 'Sterownik',
+  cluster_manager: 'Zarządzanie klastrem',
+  management_service: 'Usługa zarządzająca',
+  shell: 'Powłoka / CLI',
+  protocol: 'Protokół / Interfejs',
 };
 
 export const RUNTIME_ROLE_COLORS: Record<RuntimeSubRole, string> = {
@@ -37,247 +42,131 @@ export const RUNTIME_ROLE_COLORS: Record<RuntimeSubRole, string> = {
   plugin: '#a855f7',
   extension: '#34d399',
   library: '#94a3b8',
+  operating_system: '#6366f1',
+  kernel: '#ec4899',
+  hypervisor: '#8b5cf6',
+  container_runtime: '#06b6d4',
+  filesystem: '#eab308',
+  system_service: '#14b8a6',
+  driver: '#78716c',
+  cluster_manager: '#f97316',
+  management_service: '#3b82f6',
+  shell: '#64748b',
+  protocol: '#22c55e',
 };
 
-export const RUNTIME_SUBCOMPONENT_CATALOG: RuntimeCatalogTemplate[] = [
-  {
-    key: 'erlang_otp',
-    name: 'Erlang/OTP Runtime',
-    role: 'runtime',
-    cve_product: 'erlang_otp',
-    defaultVersion: '26.2.5',
-    knownVersions: [
-      { version: '27.3.3', patch_level: 'up_to_date', note: 'Załatane CVE-2025-32433' },
-      { version: '26.2.5', patch_level: 'minor_lag', note: 'Popularne dla RabbitMQ 3.13' },
-      { version: '25.0.4', patch_level: 'outdated', note: 'Podatne na CVE-2022-37026 i CVE-2025-32433' },
-      { version: '24.3', patch_level: 'eol', note: 'Wersja EOL bez wsparcia' },
-    ],
-    port: 4369,
-    failure_note: 'Błąd maszyny BEAM lub dystrybucji EPMD rozłącza klaster RabbitMQ.',
-  },
-  {
-    key: 'mnesia',
-    name: 'Mnesia (Metadata DB)',
-    role: 'metadata_db',
-    defaultVersion: '4.23',
-    knownVersions: [
-      { version: '4.23', patch_level: 'up_to_date', note: 'Domyślna baza metadanych RabbitMQ 3.x' },
-      { version: '4.21', patch_level: 'minor_lag' },
-    ],
-    failure_note: 'Podatna na split-brain przy partycji sieciowej w klastrze ≥2 węzłów (zalecana migracja na Khepri).',
-  },
-  {
-    key: 'khepri',
-    name: 'Khepri (Raft Metadata Store)',
-    role: 'metadata_db',
-    defaultVersion: '0.16',
-    knownVersions: [
-      { version: '0.16', patch_level: 'up_to_date', note: 'Następca Mnesii oparty na algorytmie Raft (RabbitMQ 4.x)' },
-    ],
-    failure_note: 'Wymaga kworum większości węzłów, ale eliminuje klasyczny split-brain Mnesii.',
-  },
-  {
-    key: 'rabbitmq_management',
-    name: 'Management UI & HTTP API Plugin',
-    role: 'plugin',
-    cve_product: 'rabbitmq_management',
-    defaultVersion: '3.13.7',
-    knownVersions: [
-      { version: '3.13.7', patch_level: 'up_to_date' },
-      { version: '3.12.4', patch_level: 'outdated', note: 'Podatny na CVE-2021-32719 (Management UI)' },
-    ],
-    port: 15672,
-    failure_note: 'Dodatkowa powierzchnia ataku HTTP/UI - nie wystawiać bezpośrednio do Internetu.',
-  },
-  {
-    key: 'openssl',
-    name: 'OpenSSL (TLS / Crypto)',
-    role: 'crypto',
-    cve_product: 'openssl',
-    defaultVersion: '3.0.15',
-    knownVersions: [
-      { version: '3.3.2', patch_level: 'up_to_date' },
-      { version: '3.0.15', patch_level: 'up_to_date', note: 'LTS załatane' },
-      { version: '3.0.11', patch_level: 'outdated', note: 'Podatne na CVE-2024-5535' },
-      { version: '3.0.7', patch_level: 'outdated', note: 'Podatne na CVE-2023-0286 i CVE-2024-5535' },
-      { version: '1.1.1w', patch_level: 'eol', note: 'Wersja EOL' },
-    ],
-    failure_note: 'Błąd TLS/certyfikatów przerywa szyfrowane połączenia klientów.',
-  },
-  {
-    key: 'openjdk',
-    name: 'OpenJDK / JVM',
-    role: 'runtime',
-    cve_product: 'openjdk',
-    defaultVersion: '21.0.5',
-    knownVersions: [
-      { version: '21.0.5', patch_level: 'up_to_date', note: 'LTS załatane' },
-      { version: '21.0.2', patch_level: 'outdated', note: 'Podatne na CVE-2024-21147' },
-      { version: '17.0.10', patch_level: 'minor_lag' },
-      { version: '11.0.18', patch_level: 'eol' },
-    ],
-    failure_note: 'Pauzy GC lub OOM Killer zatrzymują proces JVM.',
-  },
-  {
-    key: 'kraft',
-    name: 'KRaft (Kafka Raft Quorum)',
-    role: 'metadata_db',
-    defaultVersion: '3.8',
-    knownVersions: [{ version: '3.8', patch_level: 'up_to_date' }],
-    failure_note: 'Wbudowany konsensus Raft bez zewnętrznego ZooKeepera.',
-  },
-  {
-    key: 'zookeeper_embedded',
-    name: 'ZooKeeper (Metadata Coordination)',
-    role: 'metadata_db',
-    defaultVersion: '3.8.4',
-    knownVersions: [
-      { version: '3.8.4', patch_level: 'up_to_date' },
-      { version: '3.6.3', patch_level: 'eol', note: 'Legacy / EOL' },
-    ],
-    port: 2181,
-    failure_note: 'Utrata kworum ZooKeepera blokuje wybór lidera partycji.',
-  },
-  {
-    key: 'python_runtime',
-    name: 'Python Runtime (CPython)',
-    role: 'runtime',
-    cve_product: 'python_runtime',
-    defaultVersion: '3.12.7',
-    knownVersions: [
-      { version: '3.12.7', patch_level: 'up_to_date' },
-      { version: '3.12.4', patch_level: 'outdated', note: 'Podatny na CVE-2024-6232' },
-      { version: '3.9.18', patch_level: 'minor_lag' },
-      { version: '3.8.18', patch_level: 'eol' },
-    ],
-  },
-  {
-    key: 'nodejs_runtime',
-    name: 'Node.js Runtime (V8)',
-    role: 'runtime',
-    cve_product: 'nodejs_runtime',
-    defaultVersion: '20.18.0',
-    knownVersions: [
-      { version: '22.11.0', patch_level: 'up_to_date' },
-      { version: '20.18.0', patch_level: 'up_to_date' },
-      { version: '20.11.0', patch_level: 'outdated', note: 'Podatny na CVE-2024-22019' },
-      { version: '16.20.2', patch_level: 'eol' },
-    ],
-  },
-  {
-    key: 'go_runtime',
-    name: 'Go Runtime (glibc / musl)',
-    role: 'runtime',
-    defaultVersion: '1.23.2',
-    knownVersions: [
-      { version: '1.23.2', patch_level: 'up_to_date' },
-      { version: '1.21.5', patch_level: 'minor_lag' },
-    ],
-  },
-  {
-    key: 'lua_engine',
-    name: 'Lua 5.1 Embedded Scripting',
-    role: 'runtime',
-    defaultVersion: '5.1.5',
-    knownVersions: [{ version: '5.1.5', patch_level: 'up_to_date' }],
-    failure_note: 'Błędy sandboxa Lua w Redis/Nginx pozwalają na eskalację lub blokadę wątku.',
-  },
-  {
-    key: 'redis_sentinel',
-    name: 'Redis Sentinel / Cluster Coordinator',
-    role: 'metadata_db',
-    defaultVersion: '7.4',
-    knownVersions: [{ version: '7.4', patch_level: 'up_to_date' }],
-    port: 26379,
-    failure_note: 'Wymaga nieparzystej liczby węzłów (kworum ≥ 3) do bezpiecznego failoveru.',
-  },
-  {
-    key: 'postgis',
-    name: 'PostGIS / pgvector Extension',
-    role: 'extension',
-    defaultVersion: '3.4',
-    knownVersions: [{ version: '3.4', patch_level: 'up_to_date' }],
-  },
-  {
-    key: 'modsecurity',
-    name: 'ModSecurity / OWASP CRS WAF',
-    role: 'plugin',
-    defaultVersion: '3.0.12',
-    knownVersions: [{ version: '3.0.12', patch_level: 'up_to_date' }],
-  },
-  {
-    key: 'ips_dpi',
-    name: 'Silnik IPS / Deep Packet Inspection',
-    role: 'plugin',
-    defaultVersion: '7.4',
-    knownVersions: [{ version: '7.4', patch_level: 'up_to_date' }],
-    failure_note: 'Przeciążenie inspekcji SSL/DPI obniża przepustowość łącza.',
-  },
-  {
-    key: 'ssl_vpn_portal',
-    name: 'Portal SSL-VPN (eksponowany)',
-    role: 'plugin',
-    defaultVersion: '7.4',
-    knownVersions: [
-      { version: '7.4', patch_level: 'up_to_date' },
-      { version: '7.0', patch_level: 'outdated', note: 'Częsty wektor ataków ransomware (CISA KEV)' },
-    ],
-    port: 443,
-    failure_note: 'Główna powierzchnia ataku na firewallach brzegowych - wymagane MFA i szybkie łatanie.',
-  },
-  {
-    key: 'kerberos_ldap',
-    name: 'Kerberos KDC / LDAPS Engine',
-    role: 'crypto',
-    defaultVersion: '2022',
-    knownVersions: [{ version: '2022', patch_level: 'up_to_date' }],
-    port: 636,
-    failure_note: 'Kompromitacja KRBTGT umożliwia atak Golden Ticket w całej domenie.',
-  },
-  {
-    key: 'etcd_store',
-    name: 'etcd (Cluster State Store)',
-    role: 'metadata_db',
-    defaultVersion: '3.5.15',
-    knownVersions: [{ version: '3.5.15', patch_level: 'up_to_date' }],
-    port: 2379,
-    failure_note: 'Utrata kworum etcd paraliżuje control plane klastra.',
-  },
-  {
-    key: 'containerd_runc',
-    name: 'containerd / runc Runtime',
-    role: 'runtime',
-    cve_product: 'docker',
-    defaultVersion: '1.7.22',
-    knownVersions: [
-      { version: '1.7.22', patch_level: 'up_to_date' },
-      { version: '1.6.20', patch_level: 'outdated', note: 'Podatność ucieczki z kontenera (runc)' },
-    ],
-  },
-  {
-    key: 'kvm_hypervisor',
-    name: 'KVM / QEMU / Hypervisor Kernel',
-    role: 'runtime',
-    defaultVersion: '8.2',
-    knownVersions: [{ version: '8.2', patch_level: 'up_to_date' }],
-    failure_note: 'Awaria jądra hypervisora zatrzymuje wszystkie maszyny wirtualne na hoście.',
-  },
-  {
-    key: 'cuda_pytorch',
-    name: 'CUDA / PyTorch Inference Engine',
-    role: 'runtime',
-    defaultVersion: '12.4',
-    knownVersions: [{ version: '12.4', patch_level: 'up_to_date' }],
-    failure_note: 'Wyczerpanie VRAM lub błąd sterownika GPU przerywa inferencję modeli.',
-  },
-  {
-    key: 'lucene_engine',
-    name: 'Apache Lucene Indexing Engine',
-    role: 'library',
-    defaultVersion: '9.11',
-    knownVersions: [{ version: '9.11', patch_level: 'up_to_date' }],
-  },
-];
+export const STACK_RELATION_LABELS: Record<StackRelationKind, string> = {
+  bundled: 'Wbudowany (bundled)',
+  installed: 'Zainstalowany (installed)',
+  requires: 'Wymagany (requires)',
+  runs_on: 'Działa na (runs_on)',
+  based_on: 'Bazuje na (based_on)',
+  uses: 'Używa (uses)',
+};
+
+export const STACK_ORIGIN_LABELS: Record<StackOrigin, string> = {
+  template: 'Szablon katalogu',
+  manual: 'Ręczny',
+  discovered: 'Wykryty (Discovery)',
+  imported: 'Zaimportowany',
+};
+
+export const STACK_PATCH_LABELS: Record<StackPatchLevel, string> = {
+  unknown: 'Nieznany (unknown)',
+  up_to_date: 'Aktualny (up_to_date)',
+  minor_lag: 'Lekkie opóźnienie (minor_lag)',
+  outdated: 'Nieaktualny (outdated)',
+  eol: 'Koniec wsparcia (EOL)',
+};
+
+function parseVersionTuple(v: string | null | undefined): number[] | null {
+  if (!v) return null;
+  const nums = v.match(/\d+/g);
+  if (!nums || nums.length === 0) return null;
+  return nums.slice(0, 4).map((n) => Number.parseInt(n, 10));
+}
+
+function compareVersionTuples(a: number[], b: number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av !== bv) return av - bv;
+  }
+  return 0;
+}
+
+export function satisfiesVersionConstraint(
+  version: string | null | undefined,
+  constraint: string | null | undefined
+): boolean | null {
+  if (!constraint || !constraint.trim()) return true;
+  const parsed = parseVersionTuple(version);
+  if (!parsed) return null;
+  const parts = constraint
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const m = part.match(/^(>=|<=|>|<|==|=)?\s*(\d+(?:\.\d+)*)$/);
+    if (!m) continue;
+    const op = m[1] || '>=';
+    const target = parseVersionTuple(m[2]);
+    if (!target) continue;
+    const cmp = compareVersionTuples(parsed, target);
+    if (op === '>=' && cmp < 0) return false;
+    if (op === '<=' && cmp > 0) return false;
+    if (op === '>' && cmp <= 0) return false;
+    if (op === '<' && cmp >= 0) return false;
+    if ((op === '=' || op === '==') && cmp !== 0) return false;
+  }
+  return true;
+}
+
+function specMatchesProductVersion(spec: TechnologyStackSpec, productVersion?: string): boolean {
+  if (spec.when_version_prefix) {
+    if (!productVersion || !productVersion.startsWith(spec.when_version_prefix)) return false;
+  }
+  if (spec.when_version_lt) {
+    if (productVersion) {
+      const pv = parseVersionTuple(productVersion);
+      const tv = parseVersionTuple(spec.when_version_lt);
+      if (pv && tv && compareVersionTuples(pv, tv) >= 0) return false;
+    }
+  }
+  return true;
+}
+
+export function stackSpecToItem(
+  spec: TechnologyStackSpec,
+  catalogVersion = 1,
+  origin: StackOrigin = 'template'
+): RuntimeStackItem {
+  const pkey = spec.product_key;
+  return {
+    id: `stack-${pkey}`,
+    key: pkey,
+    product_key: pkey,
+    name: spec.name,
+    role: spec.role,
+    version: null,
+    product_version: null,
+    catalog_version: catalogVersion,
+    representation: spec.representation ?? 'embedded',
+    component_ref: null,
+    relation_kind: spec.relation_kind ?? 'bundled',
+    origin,
+    required: spec.required,
+    enabled: spec.enabled_by_default,
+    patch_level: 'unknown',
+    version_constraint: spec.version_constraint ?? null,
+    capabilities: spec.capabilities ? [...spec.capabilities] : undefined,
+    cve_product: spec.cve_product ?? undefined,
+    port: spec.default_port ?? undefined,
+    failure_note: spec.failure_note ?? undefined,
+    notes: spec.notes ?? undefined,
+  };
+}
 
 export const PIN_STYLES: Record<BlueprintPinType, { label: string; color: string }> = {
   message: { label: 'Wiadomość / Strumień', color: '#38bdf8' },
@@ -840,190 +729,42 @@ export function inferBlueprintPreset(typeKey: string, category: string): Bluepri
   return 'generic';
 }
 
-export function buildDefaultRuntimeStack(
-  typeKey: string,
-  category: string,
-  version?: string
+/**
+ * Build default Technology Stack strictly from the authoritative backend `technology_profile`.
+ * Never falls back to hardcoded KVM/QEMU or fabricated OpenSSL versions for unknown products.
+ */
+export function buildDefaultRuntimeStackFromProfile(
+  nodeType: ComponentTypeDef | undefined,
+  version?: string,
+  enabledRoles?: string[]
 ): RuntimeStackItem[] {
-  const v = (version || '').toLowerCase();
-  const preset = inferBlueprintPreset(typeKey, category);
+  const profile = nodeType?.technology_profile;
+  if (!profile || profile.profile_status === 'incomplete') {
+    return [];
+  }
+  const catVer = profile.catalog_version ?? 1;
+  const items: RuntimeStackItem[] = [];
+  const seenKeys = new Set<string>();
 
-  if (preset === 'rabbitmq') {
-    const isOld = v.startsWith('3.11') || v.startsWith('3.12') || v.startsWith('3.9');
-    const isV4 = v.startsWith('4.');
-    return [
-      {
-        id: 'rt-erlang',
-        key: 'erlang_otp',
-        name: 'Erlang/OTP Runtime',
-        role: 'runtime',
-        version: isV4 ? '27.3.3' : isOld ? '25.0.4' : '26.2.5',
-        enabled: true,
-        patch_level: isV4 ? 'up_to_date' : isOld ? 'outdated' : 'minor_lag',
-        cve_product: 'erlang_otp',
-        port: 4369,
-        failure_note: 'Błąd maszyny BEAM lub dystrybucji EPMD rozłącza klaster RabbitMQ.',
-      },
-      {
-        id: 'rt-meta',
-        key: isV4 ? 'khepri' : 'mnesia',
-        name: isV4 ? 'Khepri (Raft Metadata Store)' : 'Mnesia (Metadata DB)',
-        role: 'metadata_db',
-        version: isV4 ? '0.16' : '4.23',
-        enabled: true,
-        patch_level: 'up_to_date',
-        failure_note: isV4
-          ? 'Konsensus Raft - odporny na split-brain przy zachowaniu kworum.'
-          : 'Podatna na split-brain przy partycji sieciowej w klastrze ≥2 węzłów.',
-      },
-      {
-        id: 'rt-openssl',
-        key: 'openssl',
-        name: 'OpenSSL (TLS / Crypto)',
-        role: 'crypto',
-        version: isOld ? '3.0.11' : '3.0.15',
-        enabled: true,
-        patch_level: isOld ? 'outdated' : 'up_to_date',
-        cve_product: 'openssl',
-      },
-      {
-        id: 'rt-mgmt',
-        key: 'rabbitmq_management',
-        name: 'Management UI & HTTP API Plugin',
-        role: 'plugin',
-        version: isOld ? '3.12.4' : '3.13.7',
-        enabled: true,
-        patch_level: isOld ? 'outdated' : 'up_to_date',
-        cve_product: 'rabbitmq_management',
-        port: 15672,
-        failure_note: 'Panel administracyjny HTTP - dodatkowa powierzchnia ataku jeśli wystawiony bez WAF.',
-      },
-    ];
+  for (const spec of profile.default_stack ?? []) {
+    if (!specMatchesProductVersion(spec, version)) continue;
+    if (seenKeys.has(spec.product_key)) continue;
+    seenKeys.add(spec.product_key);
+    items.push(stackSpecToItem(spec, catVer, 'template'));
   }
 
-  if (preset === 'kafka') {
-    return [
-      { id: 'rt-jvm', key: 'openjdk', name: 'OpenJDK / JVM', role: 'runtime', version: '21.0.5', enabled: true, patch_level: 'up_to_date', cve_product: 'openjdk', failure_note: 'Pauzy GC lub OOM zatrzymują broker.' },
-      { id: 'rt-kraft', key: 'kraft', name: 'KRaft (Kafka Raft Quorum)', role: 'metadata_db', version: '3.8', enabled: true, patch_level: 'up_to_date', failure_note: 'Wbudowany konsensus metadanych partycji.' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL / SASL-TLS', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'cache') {
-    return [
-      { id: 'rt-lua', key: 'lua_engine', name: 'Lua 5.1 Embedded Scripting', role: 'runtime', version: '5.1.5', enabled: true, patch_level: 'up_to_date' },
-      { id: 'rt-sent', key: 'redis_sentinel', name: 'Redis Sentinel / Cluster', role: 'metadata_db', version: '7.4', enabled: true, patch_level: 'up_to_date', port: 26379 },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'firewall') {
-    return [
-      { id: 'rt-ips', key: 'ips_dpi', name: 'Silnik IPS / Deep Packet Inspection', role: 'plugin', version: '7.4', enabled: true, patch_level: 'up_to_date' },
-      { id: 'rt-vpn', key: 'ssl_vpn_portal', name: 'Portal SSL-VPN', role: 'plugin', version: '7.4', enabled: typeKey.includes('vpn') || typeKey === 'fortigate' || typeKey === 'paloalto_panos', patch_level: 'up_to_date', port: 443 },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL / IPsec Crypto', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'web_proxy') {
-    return [
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS 1.3 / HTTP3)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-      { id: 'rt-modsec', key: 'modsecurity', name: 'ModSecurity / OWASP CRS WAF', role: 'plugin', version: '3.0.12', enabled: typeKey.includes('waf'), patch_level: 'up_to_date' },
-      { id: 'rt-lua', key: 'lua_engine', name: 'Lua / Scripting Module', role: 'extension', version: '5.1.5', enabled: false, patch_level: 'up_to_date' },
-    ];
-  }
-
-  if (preset === 'iam') {
-    const isAd = typeKey === 'active_directory';
-    const isVault = typeKey === 'hashicorp_vault';
-    return [
-      isVault
-        ? { id: 'rt-go', key: 'go_runtime', name: 'Go Runtime', role: 'runtime', version: '1.23.2', enabled: true, patch_level: 'up_to_date' }
-        : isAd
-        ? { id: 'rt-krb', key: 'kerberos_ldap', name: 'Kerberos KDC / LDAPS', role: 'crypto', version: '2022', enabled: true, patch_level: 'up_to_date', port: 636 }
-        : { id: 'rt-jvm', key: 'openjdk', name: 'OpenJDK / Quarkus JVM', role: 'runtime', version: '21.0.5', enabled: true, patch_level: 'up_to_date', cve_product: 'openjdk' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL / PKI TLS', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'observability') {
-    const isJvm = typeKey === 'elasticsearch' || typeKey === 'splunk';
-    return [
-      isJvm
-        ? { id: 'rt-jvm', key: 'openjdk', name: 'OpenJDK / JVM', role: 'runtime', version: '21.0.5', enabled: true, patch_level: 'up_to_date', cve_product: 'openjdk' }
-        : { id: 'rt-go', key: 'go_runtime', name: 'Go Runtime', role: 'runtime', version: '1.23.2', enabled: true, patch_level: 'up_to_date' },
-      ...(typeKey === 'elasticsearch'
-        ? [{ id: 'rt-luc', key: 'lucene_engine', name: 'Apache Lucene Indexing Engine', role: 'library' as const, version: '9.11', enabled: true, patch_level: 'up_to_date' as const }]
-        : []),
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'devops') {
-    const isJvm = typeKey === 'jenkins' || typeKey === 'sonatype_nexus';
-    return [
-      isJvm
-        ? { id: 'rt-jvm', key: 'openjdk', name: 'OpenJDK / JVM', role: 'runtime', version: '21.0.5', enabled: true, patch_level: 'up_to_date', cve_product: 'openjdk' }
-        : { id: 'rt-go', key: 'go_runtime', name: 'Go / Git Runner Runtime', role: 'runtime', version: '1.23.2', enabled: true, patch_level: 'up_to_date' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS / SSH)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'storage') {
-    return [
-      { id: 'rt-go', key: 'go_runtime', name: 'Silnik Storage / S3 / Erasure Coding', role: 'runtime', version: '1.23.2', enabled: true, patch_level: 'up_to_date' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (SSE-KMS / TLS)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'ai_analytics') {
-    return [
-      { id: 'rt-py', key: 'python_runtime', name: 'Python Runtime (CPython)', role: 'runtime', version: '3.12.7', enabled: true, patch_level: 'up_to_date', cve_product: 'python_runtime' },
-      { id: 'rt-cuda', key: 'cuda_pytorch', name: 'CUDA / PyTorch Inference Engine', role: 'runtime', version: '12.4', enabled: typeKey === 'vllm_inference', patch_level: 'up_to_date' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (preset === 'database') {
-    return [
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS / Szyfrowanie)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-      { id: 'rt-ext', key: 'postgis', name: 'Rozszerzenia bazy (PostGIS / pgvector)', role: 'extension', version: '3.4', enabled: false, patch_level: 'up_to_date' },
-    ];
-  }
-
-  if (preset === 'platform') {
-    if (typeKey === 'kubernetes' || typeKey === 'docker' || typeKey === 'podman') {
-      return [
-        { id: 'rt-ctr', key: 'containerd_runc', name: 'containerd / runc Runtime', role: 'runtime', version: '1.7.22', enabled: true, patch_level: 'up_to_date', cve_product: 'docker' },
-        ...(typeKey === 'kubernetes'
-          ? [{ id: 'rt-etcd', key: 'etcd_store', name: 'etcd (Cluster State Store)', role: 'metadata_db' as const, version: '3.5.15', enabled: true, patch_level: 'up_to_date' as const, port: 2379 }]
-          : []),
-        { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL / PKI CA', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-      ];
+  const activeRoleSet = new Set(enabledRoles ?? []);
+  if (activeRoleSet.size > 0) {
+    for (const roleDef of profile.optional_roles ?? []) {
+      if (!activeRoleSet.has(roleDef.key)) continue;
+      for (const spec of roleDef.adds_stack_items ?? []) {
+        if (seenKeys.has(spec.product_key)) continue;
+        seenKeys.add(spec.product_key);
+        items.push({ ...stackSpecToItem(spec, catVer, 'template'), enabled: true });
+      }
     }
-    return [
-      { id: 'rt-kvm', key: 'kvm_hypervisor', name: 'KVM / QEMU / Hypervisor Kernel', role: 'runtime', version: '8.2', enabled: true, patch_level: 'up_to_date' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL / OpenSSH', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
   }
-
-  if (typeKey === 'nextjs' || typeKey === 'react' || typeKey === 'frontend') {
-    return [
-      { id: 'rt-node', key: 'nodejs_runtime', name: 'Node.js Runtime (V8)', role: 'runtime', version: '20.18.0', enabled: true, patch_level: 'up_to_date', cve_product: 'nodejs_runtime' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  if (typeKey === 'fastapi' || typeKey === 'worker' || typeKey === 'backend' || typeKey === 'microservice') {
-    return [
-      { id: 'rt-py', key: 'python_runtime', name: 'Python Runtime (CPython)', role: 'runtime', version: '3.12.7', enabled: true, patch_level: 'up_to_date', cve_product: 'python_runtime' },
-      { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS / Crypto)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-    ];
-  }
-
-  return [
-    { id: 'rt-openssl', key: 'openssl', name: 'OpenSSL (TLS / Crypto)', role: 'crypto', version: '3.0.15', enabled: true, patch_level: 'up_to_date', cve_product: 'openssl' },
-  ];
+  return items;
 }
 
 export function buildDefaultLogicalBlueprint(
@@ -1290,13 +1031,25 @@ export function buildDefaultLogicalBlueprint(
   };
 }
 
-export function readRuntimeStack(node: ComponentNode, category: string): RuntimeStackItem[] {
+export function readRuntimeStack(
+  node: ComponentNode,
+  nodeType?: ComponentTypeDef
+): RuntimeStackItem[] {
   const existing = node.properties.runtime_stack;
   if (Array.isArray(existing)) {
-    return existing as RuntimeStackItem[];
+    return (existing as RuntimeStackItem[]).map((item) => ({
+      ...item,
+      product_key: item.product_key ?? item.key,
+      representation: item.representation ?? 'embedded',
+      patch_level: item.patch_level ?? 'unknown',
+      version: item.version ?? null,
+    }));
   }
   const ver = typeof node.properties.version === 'string' ? node.properties.version : undefined;
-  return buildDefaultRuntimeStack(node.type_key, category, ver);
+  const enabledRoles = Array.isArray(node.properties.enabled_roles)
+    ? (node.properties.enabled_roles as string[])
+    : undefined;
+  return buildDefaultRuntimeStackFromProfile(nodeType, ver, enabledRoles);
 }
 
 export function readLogicalBlueprint(
@@ -1323,18 +1076,53 @@ export interface CompileDiagnostic {
 export function compileComponentBlueprint(
   node: ComponentNode,
   stack: RuntimeStackItem[],
-  bp: LogicalBlueprint
+  bp: LogicalBlueprint,
+  model?: InfraModel,
+  nodeType?: ComponentTypeDef
 ): { status: 'ok' | 'warning' | 'error'; diagnostics: CompileDiagnostic[] } {
   const diagnostics: CompileDiagnostic[] = [];
   const replicas = typeof node.properties.replica_count === 'number' ? node.properties.replica_count : 1;
+  const componentIds = model ? new Set(model.components.map((c) => c.id)) : null;
 
   for (const item of stack) {
     if (!item.enabled) continue;
+    const itemKey = item.product_key || item.key;
+    const isRef = item.representation === 'reference';
+
+    if (isRef) {
+      if (!item.component_ref) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'STACK_REF_MISSING',
+          message: `Referencja „${item.name}” nie wskazuje żadnego istniejącego komponentu.`,
+          targetTab: 'stack',
+          targetId: item.id,
+        });
+      } else if (item.component_ref === node.id) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'STACK_REF_SELF',
+          message: `Referencja „${item.name}” nie może wskazywać na ten sam komponent.`,
+          targetTab: 'stack',
+          targetId: item.id,
+        });
+      } else if (componentIds && !componentIds.has(item.component_ref)) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'STACK_REF_BROKEN',
+          message: `Referencja „${item.name}” wskazuje na nieistniejący lub usunięty komponent (${item.component_ref}).`,
+          targetTab: 'stack',
+          targetId: item.id,
+        });
+      }
+      continue;
+    }
+
     if (item.patch_level === 'eol') {
       diagnostics.push({
         severity: 'error',
         code: 'STACK_EOL',
-        message: `${item.name} (${item.version}) ma status EOL - krytyczne ryzyko niezałatanych podatności.`,
+        message: `${item.name} (${item.version || 'nieznana wersja'}) ma status EOL - krytyczne ryzyko niezałatanych podatności.`,
         targetTab: 'stack',
         targetId: item.id,
       });
@@ -1342,12 +1130,20 @@ export function compileComponentBlueprint(
       diagnostics.push({
         severity: 'warning',
         code: 'STACK_OUTDATED',
-        message: `${item.name} (${item.version}) ma nieaktualne poprawki - sprawdź dopasowane CVE w zakładce Podatności.`,
+        message: `${item.name} (${item.version || 'nieznana wersja'}) ma nieaktualne poprawki - sprawdź dopasowane CVE w zakładce Podatności.`,
+        targetTab: 'stack',
+        targetId: item.id,
+      });
+    } else if (!item.version && item.patch_level === 'unknown') {
+      diagnostics.push({
+        severity: 'info',
+        code: 'STACK_UNVERIFIED_VERSION',
+        message: `${item.name}: wersja i poziom aktualizacji są nieznane (brak danych potwierdzających).`,
         targetTab: 'stack',
         targetId: item.id,
       });
     }
-    if (item.key === 'mnesia' && replicas >= 2) {
+    if (itemKey === 'mnesia' && replicas >= 2) {
       diagnostics.push({
         severity: 'warning',
         code: 'MNESIA_SPLIT_BRAIN',
@@ -1357,7 +1153,7 @@ export function compileComponentBlueprint(
       });
     }
     if (
-      item.key === 'rabbitmq_management' &&
+      itemKey === 'rabbitmq_management' &&
       node.properties.exposed_public === true &&
       node.properties.waf_protected !== true
     ) {
@@ -1371,14 +1167,35 @@ export function compileComponentBlueprint(
     }
   }
 
-  if (node.type_key === 'rabbitmq') {
-    const ver = typeof node.properties.version === 'string' ? node.properties.version : '';
-    const erl = stack.find((s) => s.key === 'erlang_otp' && s.enabled);
-    if (ver.startsWith('4.') && erl && Number.parseFloat(erl.version) < 26) {
+  // Evaluate backend declarative version compatibility rules
+  const productVer = typeof node.properties.version === 'string' ? node.properties.version : '';
+  const compatRules = nodeType?.technology_profile?.version_compatibility_rules ?? [];
+  if (compatRules.length > 0 && productVer) {
+    for (const rule of compatRules) {
+      if (satisfiesVersionConstraint(productVer, rule.when_product_version) !== true) continue;
+      for (const item of stack) {
+        if (!item.enabled) continue;
+        const pkey = item.product_key || item.key;
+        if (pkey !== rule.target_product_key) continue;
+        const itemVer = item.product_version ?? item.version;
+        if (itemVer && satisfiesVersionConstraint(itemVer, rule.requires_version) === false) {
+          diagnostics.push({
+            severity: rule.severity,
+            code: 'STACK_VERSION_INCOMPATIBLE',
+            message: `${rule.message} (aktualnie: ${itemVer}).`,
+            targetTab: 'stack',
+            targetId: item.id,
+          });
+        }
+      }
+    }
+  } else if (node.type_key === 'rabbitmq' && productVer.startsWith('4.')) {
+    const erl = stack.find((s) => (s.product_key || s.key) === 'erlang_otp' && s.enabled);
+    if (erl && erl.version && Number.parseFloat(erl.version) < 26) {
       diagnostics.push({
         severity: 'error',
         code: 'ERLANG_INCOMPATIBLE',
-        message: `RabbitMQ ${ver} wymaga Erlang/OTP ≥ 26.0 (obecnie ustawiono ${erl.version}).`,
+        message: `RabbitMQ ${productVer} wymaga Erlang/OTP ≥ 26.0 (obecnie ustawiono ${erl.version}).`,
         targetTab: 'stack',
         targetId: erl.id,
       });

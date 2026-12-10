@@ -49,6 +49,7 @@ interface HierarchicalBlueprintWorkspaceProps {
   initialChildId?: string;
   initialFieldKey?: string;
   parentType: ComponentTypeDef;
+  enabledRoles?: string[];
   allTypes: ComponentTypeDef[];
   relationshipTypes: RelationshipTypeDef[];
   draftModel: InfraModel;
@@ -193,6 +194,11 @@ const CROSS_REL_TYPES = [
   'CONNECTS_TO',
   'AUTHENTICATES_VIA',
   'REPLICATES_TO',
+  'PUBLISHES_TO',
+  'CONSUMES_FROM',
+  'USES',
+  'BASED_ON',
+  'PROVIDES',
 ];
 
 export function HierarchicalBlueprintWorkspace({
@@ -200,6 +206,7 @@ export function HierarchicalBlueprintWorkspace({
   initialChildId,
   initialFieldKey,
   parentType,
+  enabledRoles,
   allTypes,
   relationshipTypes,
   draftModel,
@@ -230,8 +237,8 @@ export function HierarchicalBlueprintWorkspace({
   );
 
   const allowedChildTypes = useMemo(
-    () => getAllowedChildTypes(parentType, allTypes),
-    [parentType, allTypes]
+    () => getAllowedChildTypes(parentType, allTypes, enabledRoles),
+    [parentType, allTypes, enabledRoles]
   );
 
   const descendants = useMemo(
@@ -896,14 +903,27 @@ export function HierarchicalBlueprintWorkspace({
           <div className="bp-details-form">
             <div className="bp-panel-head">
               <strong>{selectedChildType.label}</strong>
-              <button
-                type="button"
-                className="icon-btn icon-btn-danger"
-                title="Usuń zasób wewnętrzny"
-                onClick={() => handleDeleteChild(selectedChild.id)}
-              >
-                <Trash2 size={13} />
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {onJumpToBlueprint &&
+                  selectedChildType.presentation_scope !== 'blueprint_only' && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      title="Otwórz Stos technologiczny i Blueprint tego komponentu"
+                      onClick={() => onJumpToBlueprint(selectedChild.id)}
+                    >
+                      <ExternalLink size={12} /> Otwórz Blueprint
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-danger"
+                  title="Usuń zasób wewnętrzny"
+                  onClick={() => handleDeleteChild(selectedChild.id)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
 
             <label className="prop-field">

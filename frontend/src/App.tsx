@@ -44,6 +44,7 @@ import type {
   PropValue,
   RelationshipEdge,
   RelationshipTypeDef,
+  RuntimeStackItem,
   Selection,
   SnapshotSummary,
   TemplateSummary,
@@ -403,6 +404,27 @@ export function App() {
   const deleteSelected = useCallback(() => {
     if (!selection) return;
     const descendants = selection.kind === 'node' ? getDescendants(selection.id, model.components) : [];
+    const candidateRemoveIds =
+      selection.kind === 'node'
+        ? new Set([selection.id, ...descendants.map((node) => node.id)])
+        : new Set<string>();
+    const referencingComponents =
+      selection.kind === 'node'
+        ? model.components.filter((node) => {
+            if (candidateRemoveIds.has(node.id)) return false;
+            const rawStack = node.properties.runtime_stack;
+            if (!Array.isArray(rawStack)) return false;
+            const rstack = rawStack as RuntimeStackItem[];
+            return rstack.some(
+              (item) =>
+                item &&
+                typeof item === 'object' &&
+                item.representation === 'reference' &&
+                typeof item.component_ref === 'string' &&
+                candidateRemoveIds.has(item.component_ref)
+            );
+          })
+        : [];
     const remove = () => {
       mutateModel((m) => {
         if (selection.kind === 'edge') {
@@ -411,19 +433,51 @@ export function App() {
         const removeIds = new Set([selection.id, ...getDescendants(selection.id, m.components).map((node) => node.id)]);
         return {
           ...m,
-          components: m.components.filter((node) => !removeIds.has(node.id)),
+          components: m.components
+            .filter((node) => !removeIds.has(node.id))
+            .map((node) => {
+              const rawStack = node.properties.runtime_stack;
+              if (!Array.isArray(rawStack)) return node;
+              const rstack = rawStack as RuntimeStackItem[];
+              const cleaned: RuntimeStackItem[] = rstack.filter(
+                (item) =>
+                  !(
+                    item &&
+                    typeof item === 'object' &&
+                    item.representation === 'reference' &&
+                    typeof item.component_ref === 'string' &&
+                    removeIds.has(item.component_ref)
+                  )
+              );
+              if (cleaned.length === rstack.length) return node;
+              return {
+                ...node,
+                properties: { ...node.properties, runtime_stack: cleaned },
+              };
+            }),
           relationships: m.relationships.filter((edge) => !removeIds.has(edge.source) && !removeIds.has(edge.target)),
         };
       });
       setSelection(null);
     };
-    if (descendants.length) {
+    if (descendants.length || referencingComponents.length) {
       const name = model.components.find((node) => node.id === selection.id)?.name ?? selection.id;
+      const parts: string[] = [];
+      if (descendants.length) {
+        parts.push(`${descendants.length} powiązanych zasobów podrzędnych oraz ich relacje`);
+      }
+      if (referencingComponents.length) {
+        const refNames = referencingComponents.slice(0, 5).map((c) => c.name).join(', ');
+        const suffix = referencingComponents.length > 5 ? ` (+${referencingComponents.length - 5})` : '';
+        parts.push(
+          `referencje w stosie technologicznym ${referencingComponents.length} komponentów (${refNames}${suffix})`
+        );
+      }
       setDialog({
         mode: 'confirm',
-        title: `Usunąć „${name}” wraz z zasobami?`,
-        message: `Z modelu zniknie ten komponent, ${descendants.length} powiązanych zasobów podrzędnych oraz ich relacje.`,
-        confirmLabel: 'Usuń zasoby',
+        title: `Usunąć „${name}”?`,
+        message: `Z modelu zniknie ten komponent oraz ${parts.join(' i ')}.`,
+        confirmLabel: 'Usuń komponent',
         danger: true,
         onConfirm: remove,
       });
