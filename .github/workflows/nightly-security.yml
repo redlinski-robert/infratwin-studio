@@ -139,7 +139,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           sarif_file: ${{ runner.temp }}/nightly-cve/nightly-trivy-fs.sarif
-          category: nightly-trivy-fs
+          category: trivy-fs
 
       - name: Upload nightly backend SBOM SARIF
         if: always() && steps.reports.outputs.backend == 'true'
@@ -147,7 +147,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           sarif_file: ${{ runner.temp }}/nightly-cve/nightly-sbom-backend.sarif
-          category: nightly-sbom-backend
+          category: trivy-image-backend
 
       - name: Upload nightly frontend SBOM SARIF
         if: always() && steps.reports.outputs.frontend == 'true'
@@ -155,7 +155,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           sarif_file: ${{ runner.temp }}/nightly-cve/nightly-sbom-frontend.sarif
-          category: nightly-sbom-frontend
+          category: trivy-image-frontend
 
       - name: Upload nightly CVE and SBOM artifacts
         if: always()
@@ -244,7 +244,6 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
-      security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -266,22 +265,6 @@ jobs:
             --exclude __tests__ \
             --sarif --sarif-output /reports/semgrep-deep.sarif \
             backend/app frontend/src
-
-      - name: Check deep Semgrep SARIF
-        id: deep-sarif
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/deep-sast/semgrep-deep.sarif" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload deep Semgrep SARIF
-        if: always() && steps.deep-sarif.outputs.exists == 'true'
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
-        with:
-          sarif_file: ${{ runner.temp }}/deep-sast/semgrep-deep.sarif
-          category: semgrep-deep
 
       - name: Upload deep Semgrep SARIF artifact
         if: always()
