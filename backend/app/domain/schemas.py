@@ -7,6 +7,67 @@ from app.domain.base_schemas import StrictModel
 
 _SAFE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]+$"
 
+ALLOWED_STACK_ROLES: tuple[str, ...] = (
+    "runtime",
+    "metadata_db",
+    "crypto",
+    "plugin",
+    "extension",
+    "library",
+    "operating_system",
+    "kernel",
+    "hypervisor",
+    "container_runtime",
+    "filesystem",
+    "system_service",
+    "driver",
+    "cluster_manager",
+    "management_service",
+    "shell",
+    "protocol",
+)
+ALLOWED_STACK_REPRESENTATIONS: tuple[str, ...] = ("embedded", "reference")
+ALLOWED_STACK_RELATION_KINDS: tuple[str, ...] = (
+    "bundled",
+    "installed",
+    "requires",
+    "runs_on",
+    "based_on",
+    "uses",
+)
+ALLOWED_STACK_ORIGINS: tuple[str, ...] = ("template", "manual", "discovered", "imported")
+ALLOWED_STACK_PATCH_LEVELS: tuple[str, ...] = (
+    "up_to_date",
+    "minor_lag",
+    "outdated",
+    "eol",
+    "unknown",
+)
+
+StackRoleLiteral = Literal[
+    "runtime",
+    "metadata_db",
+    "crypto",
+    "plugin",
+    "extension",
+    "library",
+    "operating_system",
+    "kernel",
+    "hypervisor",
+    "container_runtime",
+    "filesystem",
+    "system_service",
+    "driver",
+    "cluster_manager",
+    "management_service",
+    "shell",
+    "protocol",
+]
+StackRepresentationLiteral = Literal["embedded", "reference"]
+StackRelationKindLiteral = Literal["bundled", "installed", "requires", "runs_on", "based_on", "uses"]
+StackOriginLiteral = Literal["template", "manual", "discovered", "imported"]
+StackPatchLevelLiteral = Literal["up_to_date", "minor_lag", "outdated", "eol", "unknown"]
+
 Name = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=_SAFE_LINE_PATTERN),

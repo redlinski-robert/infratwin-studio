@@ -11,8 +11,17 @@ from jsonschema import Draft202012Validator, SchemaError
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.core.security import has_null_byte, validate_safe_http_url
-from app.domain.schemas import DiscoverySource, Model, TypeInput
+from app.core.security import has_null_byte, validate_safe_http_url, validate_safe_multiline_text, validate_safe_single_line_text
+from app.domain.schemas import (
+    ALLOWED_STACK_ORIGINS,
+    ALLOWED_STACK_PATCH_LEVELS,
+    ALLOWED_STACK_RELATION_KINDS,
+    ALLOWED_STACK_REPRESENTATIONS,
+    ALLOWED_STACK_ROLES,
+    DiscoverySource,
+    Model,
+    TypeInput,
+)
 from app.persistence.models import ComponentType, RelationshipType
 
 ALLOWED_SCHEMA_ROOT_KEYS = {
@@ -62,15 +71,202 @@ def _all_finite(value) -> bool:
     return True
 
 
+_STACK_ID_RE = re.compile(r"^[a-zA-Z0-9_.:-]{1,80}$")
+_STACK_PRODUCT_KEY_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$")
+_ROLE_EXT_KEY_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+_ALLOWED_STACK_ROLES_SET = frozenset(ALLOWED_STACK_ROLES)
+_ALLOWED_STACK_REPRS_SET = frozenset(ALLOWED_STACK_REPRESENTATIONS)
+_ALLOWED_STACK_RELS_SET = frozenset(ALLOWED_STACK_RELATION_KINDS)
+_ALLOWED_STACK_ORIGINS_SET = frozenset(ALLOWED_STACK_ORIGINS)
+_ALLOWED_STACK_PATCHES_SET = frozenset(ALLOWED_STACK_PATCH_LEVELS)
+_ALLOWED_RUNTIME_STACK_ITEM_KEYS = frozenset(
+    {
+        "id",
+        "key",
+        "product_key",
+        "name",
+        "role",
+        "version",
+        "product_version",
+        "catalog_version",
+        "representation",
+        "component_ref",
+        "component_ref_uid",
+        "relation_kind",
+        "origin",
+        "required",
+        "enabled",
+        "patch_level",
+        "version_constraint",
+        "capabilities",
+        "cve_product",
+        "port",
+        "failure_note",
+        "notes",
+    }
+)
+_MAX_RUNTIME_STACK_JSON_BYTES = 65_536
+
+
+def _validate_runtime_stack(rs: Any, where: str) -> None:
+    if not isinstance(rs, list) or len(rs) > 50:
+        raise InvalidModel(f"{where}: runtime_stack must be a list of at most 50 items")
+    try:
+        serialized_size = len(json.dumps(rs, ensure_ascii=False).encode("utf-8"))
+    except (TypeError, ValueError) as exc:
+        raise InvalidModel(f"{where}: runtime_stack must be JSON-serializable") from exc
+    if serialized_size > _MAX_RUNTIME_STACK_JSON_BYTES:
+        raise InvalidModel(
+            f"{where}: runtime_stack payload exceeds maximum allowed size ({_MAX_RUNTIME_STACK_JSON_BYTES} bytes)"
+        )
+
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(rs):
+        loc = f"{where}: runtime_stack[{idx}]"
+        if not isinstance(item, dict):
+            raise InvalidModel(f"{loc} must be an object")
+        unknown_keys = set(item.keys()) - _ALLOWED_RUNTIME_STACK_ITEM_KEYS
+        if unknown_keys:
+            raise InvalidModel(f"{loc} has unsupported keys: {', '.join(sorted(unknown_keys))}")
+
+        raw_key = item.get("key")
+        raw_product_key = item.get("product_key")
+        if raw_key is None and raw_product_key is None:
+            raise InvalidModel(f"{loc} requires string key or product_key")
+        for field_name, field_val in (("key", raw_key), ("product_key", raw_product_key)):
+            if field_val is not None:
+                if not isinstance(field_val, str) or not _STACK_PRODUCT_KEY_RE.fullmatch(field_val.strip()):
+                    raise InvalidModel(f"{loc}.{field_name} must be a valid technology identifier")
+
+        name_val = item.get("name")
+        if not isinstance(name_val, str) or not name_val.strip() or len(name_val.strip()) > 160:
+            raise InvalidModel(f"{loc} requires string key and name (1-160 chars)")
+        if _CTRL_OR_NEWLINE_RE.search(name_val):
+            raise InvalidModel(f"{loc}.name must not contain newlines or control characters")
+        try:
+            validate_safe_single_line_text(name_val)
+        except ValueError as exc:
+            raise InvalidModel(f"{loc}.name: {exc}") from exc
+
+        item_id = item.get("id")
+        if item_id is not None:
+            if not isinstance(item_id, str) or not _STACK_ID_RE.fullmatch(item_id):
+                raise InvalidModel(f"{loc}.id must match ^[a-zA-Z0-9_.:-]{{1,80}}$")
+            if item_id in seen_ids:
+                raise InvalidModel(f"{loc}.id '{item_id}' is duplicated in runtime_stack")
+            seen_ids.add(item_id)
+
+        role = item.get("role")
+        if role is not None and (not isinstance(role, str) or role not in _ALLOWED_STACK_ROLES_SET):
+            raise InvalidModel(f"{loc}.role '{role}' is not an allowed technology stack role")
+
+        representation = item.get("representation", "embedded")
+        if not isinstance(representation, str) or representation not in _ALLOWED_STACK_REPRS_SET:
+            raise InvalidModel(f"{loc}.representation must be 'embedded' or 'reference'")
+
+        comp_ref = item.get("component_ref")
+        if representation == "reference":
+            if not isinstance(comp_ref, str) or not _STACK_ID_RE.fullmatch(comp_ref):
+                raise InvalidModel(f"{loc}.component_ref is required and must be a valid component ID for reference items")
+        elif comp_ref is not None:
+            raise InvalidModel(f"{loc}.component_ref must be omitted/null when representation is 'embedded'")
+
+        comp_ref_uid = item.get("component_ref_uid")
+        if comp_ref_uid is not None and (
+            not isinstance(comp_ref_uid, str) or not (1 <= len(comp_ref_uid.strip()) <= 36)
+        ):
+            raise InvalidModel(f"{loc}.component_ref_uid must be a valid component UID (1-36 chars)")
+
+        rel_kind = item.get("relation_kind")
+        if rel_kind is not None:
+            if not isinstance(rel_kind, str) or rel_kind not in _ALLOWED_STACK_RELS_SET:
+                raise InvalidModel(f"{loc}.relation_kind '{rel_kind}' is not allowed")
+            if role == "protocol" and rel_kind == "installed":
+                raise InvalidModel(
+                    f"{loc}: protocol entries without an implementation product cannot use relation_kind='installed'"
+                )
+
+        origin = item.get("origin")
+        if origin is not None and (not isinstance(origin, str) or origin not in _ALLOWED_STACK_ORIGINS_SET):
+            raise InvalidModel(f"{loc}.origin '{origin}' is not allowed")
+
+        patch_level = item.get("patch_level")
+        if patch_level is not None and (
+            not isinstance(patch_level, str) or patch_level not in _ALLOWED_STACK_PATCHES_SET
+        ):
+            raise InvalidModel(f"{loc}.patch_level '{patch_level}' is not allowed")
+
+        for ver_key in ("version", "product_version"):
+            ver_val = item.get(ver_key)
+            if ver_val is not None:
+                if not isinstance(ver_val, str) or len(ver_val) > 80 or _CTRL_OR_NEWLINE_RE.search(ver_val):
+                    raise InvalidModel(f"{loc}.{ver_key} must be a safe string (max 80 chars)")
+                if ver_val.strip():
+                    try:
+                        validate_safe_single_line_text(ver_val)
+                    except ValueError as exc:
+                        raise InvalidModel(f"{loc}.{ver_key}: {exc}") from exc
+
+        cat_ver = item.get("catalog_version")
+        if cat_ver is not None and (isinstance(cat_ver, bool) or not isinstance(cat_ver, int) or cat_ver < 1):
+            raise InvalidModel(f"{loc}.catalog_version must be a positive integer")
+
+        vc = item.get("version_constraint")
+        if vc is not None:
+            if not isinstance(vc, str) or len(vc) > 120 or _CTRL_OR_NEWLINE_RE.search(vc):
+                raise InvalidModel(f"{loc}.version_constraint must be a safe string (max 120 chars)")
+
+        for bool_k in ("enabled", "required"):
+            bv = item.get(bool_k)
+            if bv is not None and not isinstance(bv, bool):
+                raise InvalidModel(f"{loc}.{bool_k} must be a boolean")
+
+        port_val = item.get("port")
+        if port_val is not None:
+            if isinstance(port_val, bool) or not isinstance(port_val, int) or not (1 <= port_val <= 65535):
+                raise InvalidModel(f"{loc}.port must be an integer between 1 and 65535")
+
+        cve_prod = item.get("cve_product")
+        if cve_prod is not None:
+            if not isinstance(cve_prod, str) or (cve_prod.strip() and not _STACK_PRODUCT_KEY_RE.fullmatch(cve_prod.strip())):
+                raise InvalidModel(f"{loc}.cve_product must be a valid product identifier")
+
+        caps = item.get("capabilities")
+        if caps is not None:
+            if not isinstance(caps, list) or len(caps) > 20:
+                raise InvalidModel(f"{loc}.capabilities must be a list of at most 20 strings")
+            for cap_idx, cap in enumerate(caps):
+                if not isinstance(cap, str) or not _ROLE_EXT_KEY_RE.fullmatch(cap.strip()):
+                    raise InvalidModel(f"{loc}.capabilities[{cap_idx}] must be a valid capability identifier")
+
+        for text_key in ("failure_note", "notes"):
+            tv = item.get(text_key)
+            if tv is not None:
+                if not isinstance(tv, str) or len(tv) > 500:
+                    raise InvalidModel(f"{loc}.{text_key} must be a string (max 500 chars)")
+                try:
+                    validate_safe_multiline_text(tv)
+                except ValueError as exc:
+                    raise InvalidModel(f"{loc}.{text_key}: {exc}") from exc
+
+
 def _validate_component_internals(properties: dict, where: str) -> None:
-    """Validate optional Unreal-Blueprint-style `runtime_stack` and `logical_blueprint` payloads."""
+    """Validate optional Technology Stack (`runtime_stack`), `enabled_roles`, and `logical_blueprint` payloads."""
     rs = properties.get("runtime_stack")
     if rs is not None:
-        if not isinstance(rs, list) or len(rs) > 50:
-            raise InvalidModel(f"{where}: runtime_stack must be a list of at most 50 items")
-        for idx, item in enumerate(rs):
-            if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not isinstance(item.get("key"), str):
-                raise InvalidModel(f"{where}: runtime_stack[{idx}] requires string key and name")
+        _validate_runtime_stack(rs, where)
+
+    enabled_roles = properties.get("enabled_roles")
+    if enabled_roles is not None:
+        if not isinstance(enabled_roles, list) or len(enabled_roles) > 30:
+            raise InvalidModel(f"{where}: enabled_roles must be a list of at most 30 role identifiers")
+        seen_roles: set[str] = set()
+        for r_idx, role_key in enumerate(enabled_roles):
+            if not isinstance(role_key, str) or not _ROLE_EXT_KEY_RE.fullmatch(role_key):
+                raise InvalidModel(f"{where}: enabled_roles[{r_idx}] must be a valid role identifier")
+            if role_key in seen_roles:
+                raise InvalidModel(f"{where}: duplicate enabled_roles entry '{role_key}'")
+            seen_roles.add(role_key)
 
     if "discovery_source" in properties:
         try:
@@ -450,6 +646,7 @@ def _validate_deployment_spec(dep_spec: Any, where: str) -> None:
 _INTERNAL_PROPERTY_KEYS: frozenset[str] = frozenset(
     {
         "runtime_stack",
+        "enabled_roles",
         "discovery_source",
         "logical_blueprint",
         "active_misconfigs",
@@ -654,6 +851,7 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
     rel_validators: dict[str, Draft202012Validator] = {}
 
     containment: dict[str, set[str]] = defaultdict(set)
+    nodes_by_uid = {n.component_uid: n for n in model.components if n.component_uid}
 
     for node in model.components:
         type_pair = (node.type_key, node.type_version)
@@ -668,6 +866,28 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
             comp_validators[type_pair] = c_val
         validate_properties(ctype.schema, node.properties, node.name, validator=c_val)
 
+        # Validate cross-component Technology Stack references strictly within the current model scope
+        rstack = node.properties.get("runtime_stack")
+        if isinstance(rstack, list):
+            for idx, item in enumerate(rstack):
+                if not isinstance(item, dict) or item.get("representation") != "reference":
+                    continue
+                ref_key = str(item.get("component_ref") or "").strip()
+                target_node = nodes.get(ref_key) or nodes_by_uid.get(ref_key)
+                if target_node is None:
+                    raise InvalidModel(
+                        f"{node.name}: runtime_stack[{idx}].component_ref references missing component '{ref_key}'"
+                    )
+                if target_node.id == node.id:
+                    raise InvalidModel(
+                        f"{node.name}: runtime_stack[{idx}].component_ref cannot reference the component itself"
+                    )
+                ref_uid = item.get("component_ref_uid")
+                if ref_uid and target_node.component_uid and ref_uid != target_node.component_uid:
+                    raise InvalidModel(
+                        f"{node.name}: runtime_stack[{idx}].component_ref_uid does not match target component '{target_node.id}'"
+                    )
+
         if node.parent_id is not None:
             if node.parent_id == node.id:
                 raise InvalidModel(f"{node.name}: component cannot be its own parent")
@@ -675,8 +895,30 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
             if not parent_node:
                 raise InvalidModel(f"{node.name}: parent_id references missing component '{node.parent_id}'")
             rules = getattr(ctype, "hierarchy_rules", None) or {}
+            parent_ctype = types.get((parent_node.type_key, parent_node.type_version))
+            parent_rules = getattr(parent_ctype, "hierarchy_rules", None) or {}
+            parent_enabled_roles = set(parent_node.properties.get("enabled_roles") or [])
+            role_extensions = parent_rules.get("role_extensions") or {}
+            role_allowed_children: set[str] = set()
+            if isinstance(role_extensions, dict):
+                for r_key in parent_enabled_roles:
+                    r_ext = role_extensions.get(r_key)
+                    if isinstance(r_ext, dict):
+                        role_allowed_children.update(r_ext.get("allowed_child_types") or [])
+
             allowed_parents = rules.get("allowed_parent_types") or []
-            if allowed_parents and parent_node.type_key not in allowed_parents:
+            required_parent_roles = rules.get("required_parent_roles") or {}
+            if isinstance(required_parent_roles, dict) and parent_node.type_key in required_parent_roles:
+                req_role = required_parent_roles[parent_node.type_key]
+                if req_role and req_role not in parent_enabled_roles:
+                    raise InvalidModel(
+                        f"{node.name}: type '{node.type_key}' inside '{parent_node.type_key}' requires role '{req_role}' to be enabled"
+                    )
+            if (
+                allowed_parents
+                and parent_node.type_key not in allowed_parents
+                and node.type_key not in role_allowed_children
+            ):
                 raise InvalidModel(
                     f"{node.name}: type '{node.type_key}' cannot be nested inside '{parent_node.type_key}' "
                     f"(allowed parents: {', '.join(allowed_parents)})"
