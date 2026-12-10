@@ -37,6 +37,7 @@ import type {
   BlueprintEditorTab,
   BuiltinPresetDef,
   ComponentTypeDef,
+  CustomLayerMembershipInput,
   ImpactResult,
   InfraModel,
   LayerVisMode,
@@ -287,7 +288,7 @@ export function GraphCanvas({
             )
           );
           if (cancelled) return;
-          const byUid: Record<string, import('../types/infratwin').CustomLayerMembershipInput[]> = {};
+          const byUid: Record<string, CustomLayerMembershipInput[]> = {};
           for (const { layer, rows } of membershipLists) {
             for (const row of rows) {
               if (!row.component_uid) continue;

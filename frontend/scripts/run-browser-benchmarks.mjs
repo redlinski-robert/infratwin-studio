@@ -17,17 +17,12 @@ const frontendDir = path.resolve(process.cwd());
 const repoDir = path.resolve(frontendDir, '..');
 const distDir = path.join(frontendDir, 'dist');
 
-// Load Playwright from env override, existing e2e node_modules, or standard resolution (zero new installs)
+// Load Playwright from existing e2e node_modules or standard module resolution (zero new installs)
 const localPlaywrightPath = path.join(repoDir, 'tests/e2e/node_modules/playwright');
-const playwrightPath = process.env.PLAYWRIGHT_PATH
-  ? path.resolve(process.env.PLAYWRIGHT_PATH)
-  : fs.existsSync(localPlaywrightPath)
-    ? localPlaywrightPath
-    : 'playwright';
+const playwrightPath = fs.existsSync(localPlaywrightPath) ? localPlaywrightPath : 'playwright';
 const { chromium } = require(playwrightPath);
 
 const CHROME_CANDIDATES = [
-  process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
@@ -35,7 +30,7 @@ const CHROME_CANDIDATES = [
   '/usr/bin/chromium-browser',
   '/usr/bin/google-chrome',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].filter(Boolean);
+];
 const executablePath = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
 if (!executablePath) {
   throw new Error('No local Chromium/Chrome/Edge executable found.');
@@ -51,17 +46,41 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+function indexDistFiles(rootDir) {
+  const index = new Map();
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      const urlPath = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(fullPath, urlPath);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name);
+        index.set(urlPath, {
+          content: fs.readFileSync(fullPath),
+          contentType: MIME_TYPES[ext] || 'application/octet-stream',
+        });
+      }
+    }
+  };
+  walk(rootDir, '');
+  return index;
+}
+
 function startStaticServer() {
+  const staticAssets = indexDistFiles(distDir);
+  const indexAsset = staticAssets.get('/index.html');
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const reqPath = (req.url || '/').split('?')[0];
-      let filePath = path.join(distDir, reqPath === '/' ? 'index.html' : reqPath);
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(distDir, 'index.html');
+      const asset = staticAssets.get(reqPath === '/' ? '/index.html' : reqPath) ?? indexAsset;
+      if (!asset) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
       }
-      const ext = path.extname(filePath);
-      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
+      res.writeHead(200, { 'Content-Type': asset.contentType });
+      res.end(asset.content);
     });
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
@@ -286,9 +305,7 @@ async function attachApiMock(page, twinsById) {
 
 async function main() {
   const baseUrl = 'http://infratwin.local';
-  const screenshotsDir = process.env.SCREENSHOTS_DIR
-    ? path.resolve(process.env.SCREENSHOTS_DIR)
-    : path.resolve(repoDir, 'docs/experiments/benchmarks/screenshots');
+  const screenshotsDir = path.resolve(repoDir, 'docs/experiments/benchmarks/screenshots');
   fs.mkdirSync(screenshotsDir, { recursive: true });
 
   const browser = await chromium.launch({
