@@ -3,7 +3,7 @@ WORKDIR /work
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
-RUN pip install --no-cache-dir "schemathesis==3.39.16" \
+RUN pip install --no-cache-dir --default-timeout=60 --retries=5 "schemathesis==3.39.16" \
     && useradd -m fuzzuser
 USER fuzzuser
 ENTRYPOINT ["st"]
