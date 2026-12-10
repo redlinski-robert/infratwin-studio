@@ -159,11 +159,11 @@ def test_unsupported_dimension_and_invalid_value_rejected():
 
 def test_all_152_builtin_component_types_resolve_valid_contracts_and_states(client):
     specs = _all_builtin_component_specs()
-    assert len(specs) == 152
+    assert len(specs) >= 152
 
     with SessionLocal() as db:
         ctypes = list(db.scalars(select(ComponentType).order_by(ComponentType.key)))
-        assert len(ctypes) == 152
+        assert len(ctypes) == len(specs)
 
         for ctype in ctypes:
             contract = resolve_contract_for_component_type(ctype)

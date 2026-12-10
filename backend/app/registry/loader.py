@@ -662,13 +662,171 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
     components: list[dict] = []
 
     BUILTIN_HIERARCHY_META: dict[str, dict] = {
-        "physical_server": {"presentation_scope": "both"},
-        "virtual_machine": {"presentation_scope": "both"},
+        "physical_server": {
+            "presentation_scope": "both",
+            "blueprint_domain": "compute_host",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "proxmox",
+                    "vmware_esxi",
+                    "hyperv",
+                    "windows_server",
+                    "ubuntu",
+                    "debian",
+                    "almalinux",
+                    "os_network_interface",
+                    "os_volume_mount",
+                ],
+            },
+        },
+        "virtual_machine": {
+            "presentation_scope": "both",
+            "blueprint_domain": "virtual_machine",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "windows_server",
+                    "ubuntu",
+                    "debian",
+                    "almalinux",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "hyperv_vhd",
+                    "hyperv_checkpoint",
+                    "proxmox_snapshot",
+                ],
+            },
+        },
+        "windows_server": {
+            "presentation_scope": "both",
+            "blueprint_domain": "windows_server",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "windows_server_role",
+                    "active_directory",
+                    "bind_dns",
+                    "vmware_workstation",
+                    "docker",
+                ],
+                "role_extensions": {
+                    "ad_ds": {
+                        "allowed_child_types": ["active_directory", "ad_domain", "ad_ou", "ad_gpo", "ad_user_group"],
+                    },
+                    "dns": {
+                        "allowed_child_types": ["bind_dns"],
+                    },
+                    "dhcp": {
+                        "allowed_child_types": ["os_service"],
+                    },
+                    "iis": {
+                        "allowed_child_types": ["os_service"],
+                    },
+                    "hyper_v": {
+                        "allowed_child_types": ["hyperv", "virtual_machine", "hyperv_vswitch", "hyperv_vhd", "hyperv_checkpoint"],
+                    },
+                    "file_services": {
+                        "allowed_child_types": ["os_volume_mount"],
+                    },
+                },
+            },
+        },
+        "ubuntu": {
+            "presentation_scope": "both",
+            "blueprint_domain": "linux_os",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "docker",
+                    "podman",
+                    "vmware_workstation",
+                ],
+            },
+        },
+        "debian": {
+            "presentation_scope": "both",
+            "blueprint_domain": "linux_os",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "docker",
+                    "podman",
+                    "vmware_workstation",
+                ],
+            },
+        },
+        "almalinux": {
+            "presentation_scope": "both",
+            "blueprint_domain": "linux_os",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "docker",
+                    "podman",
+                    "vmware_workstation",
+                ],
+            },
+        },
+        "docker": {
+            "presentation_scope": "both",
+            "blueprint_domain": "docker",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "docker_container",
+                    "docker_network",
+                    "docker_volume",
+                    "docker_image",
+                    "docker_compose_app",
+                    "rabbitmq",
+                    "postgresql",
+                    "redis",
+                    "nginx",
+                    "fastapi",
+                    "backend",
+                    "microservice",
+                ],
+            },
+        },
+        "podman": {
+            "presentation_scope": "both",
+            "blueprint_domain": "docker",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "docker_container",
+                    "docker_network",
+                    "docker_volume",
+                    "docker_image",
+                ],
+            },
+        },
         "rabbitmq": {
             "presentation_scope": "main_graph",
             "blueprint_domain": "rabbitmq",
             "hierarchy_rules": {
-                "allowed_child_types": ["rabbitmq_vhost", "rabbitmq_exchange", "rabbitmq_queue", "rabbitmq_policy"],
+                "allowed_child_types": [
+                    "rabbitmq_vhost",
+                    "rabbitmq_exchange",
+                    "rabbitmq_queue",
+                    "rabbitmq_stream",
+                    "rabbitmq_binding",
+                    "rabbitmq_policy",
+                    "rabbitmq_permission",
+                ],
                 "group_field": "vhost",
                 "default_group": "/prod",
             },
@@ -686,7 +844,14 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             "presentation_scope": "main_graph",
             "blueprint_domain": "kubernetes",
             "hierarchy_rules": {
-                "allowed_child_types": ["k8s_namespace", "k8s_deployment", "k8s_pod", "k8s_service"],
+                "allowed_child_types": [
+                    "k8s_node",
+                    "k8s_namespace",
+                    "k8s_deployment",
+                    "k8s_pod",
+                    "k8s_service",
+                    "k8s_persistent_volume",
+                ],
                 "group_field": "namespace",
                 "default_group": "default",
             },

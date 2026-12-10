@@ -55,9 +55,18 @@
   label: Proxmox VE Hypervisor
   category: Compute
   resource_role: provider
+  presentation_scope: both
   blueprint_domain: proxmox
   hierarchy_rules:
-    allowed_child_types: [physical_server, virtual_machine, proxmox_lxc, proxmox_storage, proxmox_network]
+    allowed_child_types:
+      - physical_server
+      - virtual_machine
+      - proxmox_lxc
+      - proxmox_storage
+      - proxmox_network
+      - proxmox_backup
+      - proxmox_snapshot
+      - proxmox_resource_pool
   schema:
     type: object
     additionalProperties: false
@@ -113,6 +122,16 @@
   label: VMware ESXi / vSphere
   category: Compute
   resource_role: provider
+  presentation_scope: both
+  blueprint_domain: vmware_esxi
+  hierarchy_rules:
+    allowed_child_types:
+      - virtual_machine
+      - esxi_datastore
+      - esxi_vswitch
+      - esxi_port_group
+      - os_network_interface
+      - esxi_resource_pool
   schema:
     type: object
     additionalProperties: false
@@ -123,6 +142,57 @@
       cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
       memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
       storage_gb: { type: number, title: Datastore, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: vmware_workstation
+  version: 1
+  label: VMware Workstation
+  category: Compute
+  resource_role: provider
+  presentation_scope: both
+  blueprint_domain: vmware_workstation
+  hierarchy_rules:
+    allowed_child_types:
+      - virtual_machine
+      - esxi_vswitch
+      - os_network_interface
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja VMware Workstation, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_cores: { type: integer, title: Przydzielone vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: Przydzielony RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń na dyski VM, minimum: 0, x-unit: GB, x-profile: resource }
+      monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
+      setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
+
+- key: hyperv
+  version: 1
+  label: Microsoft Hyper-V
+  category: Compute
+  resource_role: provider
+  presentation_scope: both
+  blueprint_domain: hyperv
+  hierarchy_rules:
+    allowed_child_types:
+      - virtual_machine
+      - hyperv_vswitch
+      - hyperv_vhd
+      - os_network_interface
+      - hyperv_checkpoint
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      version: { type: string, title: Wersja Hyper-V, x-profile: identity }
+      description: { type: string, title: Opis, x-profile: identity }
+      location: { type: string, title: Lokalizacja / DC, x-profile: identity }
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+      storage_gb: { type: number, title: Przestrzeń VHDX, minimum: 0, x-unit: GB, x-profile: resource }
       monthly_cost_pln: { type: number, title: Bezpośredni koszt miesięczny, minimum: 0, x-unit: PLN, x-profile: economic }
       setup_cost_pln: { type: number, title: Koszt jednorazowy (CAPEX), minimum: 0, x-unit: PLN, x-profile: economic }
 
