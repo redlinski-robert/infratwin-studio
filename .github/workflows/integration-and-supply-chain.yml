@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: integration-supply-${{ github.ref }}
+  group: >-
+    integration-supply-${{ github.ref }}${{ (github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'full-qa') || (github.event.action == 'labeled' && github.event.label.name != 'full-qa'))) && format('-noop-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -20,7 +21,8 @@ jobs:
     name: Build immutable candidate images
     if: >-
       github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'full-qa')
+      (contains(github.event.pull_request.labels.*.name, 'full-qa') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-qa'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -45,6 +47,7 @@ jobs:
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
           REPO_OWNER: ${{ github.repository_owner }}
           GIT_SHA: ${{ github.sha }}
         run: |
@@ -54,7 +57,7 @@ jobs:
             echo "backend_name=ghcr.io/${owner_lower}/infratwin-backend"
             echo "frontend_name=ghcr.io/${owner_lower}/infratwin-frontend"
             echo "short_sha=${short_sha}"
-            if [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GIT_REF" = "refs/heads/main" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; }; then
               echo "pushed=true"
             else
               echo "pushed=false"
@@ -81,7 +84,6 @@ jobs:
           push: true
           tags: |
             ${{ steps.meta.outputs.backend_name }}:sha-${{ steps.meta.outputs.short_sha }}
-            ${{ steps.meta.outputs.backend_name }}:main
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -96,7 +98,6 @@ jobs:
           push: true
           tags: |
             ${{ steps.meta.outputs.frontend_name }}:sha-${{ steps.meta.outputs.short_sha }}
-            ${{ steps.meta.outputs.frontend_name }}:main
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -120,8 +121,8 @@ jobs:
           fi
 
   sbom-and-attestations:
-    name: Generate CycloneDX SBOM, SLSA Provenance and Cosign signatures
-    needs: [build-publish-candidates]
+    name: Generate CycloneDX SBOM, SLSA Provenance, Cosign signatures and promote main tag
+    needs: [build-publish-candidates, e2e-and-oracles, e2e-rbac-security, api-fuzz-smoke]
     if: needs.build-publish-candidates.outputs.pushed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -209,6 +210,16 @@ jobs:
         run: |
           cosign sign --yes "$BACKEND_REF"
           cosign sign --yes "$FRONTEND_REF"
+
+      - name: Promote verified immutable digests to floating main tag
+        env:
+          BACKEND_NAME: ${{ needs.build-publish-candidates.outputs.backend_name }}
+          FRONTEND_NAME: ${{ needs.build-publish-candidates.outputs.frontend_name }}
+          BACKEND_REF: ${{ needs.build-publish-candidates.outputs.backend_ref }}
+          FRONTEND_REF: ${{ needs.build-publish-candidates.outputs.frontend_ref }}
+        run: |
+          docker buildx imagetools create --prefer-index=false -t "${BACKEND_NAME}:main" "$BACKEND_REF"
+          docker buildx imagetools create --prefer-index=false -t "${FRONTEND_NAME}:main" "$FRONTEND_REF"
 
       - name: Upload CycloneDX SBOM artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

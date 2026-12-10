@@ -18,7 +18,8 @@ import {
 } from '@xyflow/react';
 import { Globe } from 'lucide-react';
 import type { ComponentTypeDef, InfraModel } from '../types/infratwin';
-import { CATEGORY_COLORS } from '../utils/format';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getDescendants, getMainGraphComponents, getMainGraphRepresentativeId } from '../utils/hierarchy';
 import { autoLayoutModel } from '../utils/layout';
 import { CategoryIcon } from './CategoryIcon';
@@ -52,14 +53,16 @@ export interface AnimatedAttackFlowEdgeSpec {
 interface SimNodeData {
   [key: string]: unknown;
   name: string;
+  typeKey?: string;
   typeLabel: string;
   category: string;
+  layerColor?: string;
   overlay?: SimNodeOverlay;
 }
 
 function SimNode({ data }: NodeProps) {
   const d = data as SimNodeData;
-  const accent = CATEGORY_COLORS[d.category] ?? '#60a5fa';
+  const accent = d.layerColor ?? getComponentLayerColor(d.typeKey, d.category);
   const toneClass = d.overlay ? ` sim-tone-${d.overlay.tone}` : '';
   const pulseClass = d.overlay?.activePulse ? ` sim-pulse-${d.overlay.activePulse}` : '';
 
@@ -79,7 +82,7 @@ function SimNode({ data }: NodeProps) {
         </div>
       )}
       <div className="sim-node-head">
-        <span style={{ color: accent }}>
+        <span className="sim-node-icon" style={{ '--layer-accent': accent } as React.CSSProperties}>
           <CategoryIcon category={d.category} size={14} />
         </span>
         <div className="sim-node-titles">
@@ -149,8 +152,8 @@ function AttackPacketEdge({
   const labelY = (sourceY + 3 * (a.y + b.y) + targetY) / 8;
 
   const isBlocked = d.outcome === 'blocked' || d.weight === 1;
-  const strokeColor = isBlocked ? '#10b981' : d.active ? '#ff2d55' : '#f43f5e';
-  const packetColor = isBlocked ? '#34d399' : '#fde047';
+  const strokeColor = isBlocked ? 'var(--ok-strong)' : d.active ? 'var(--crit-strong)' : 'var(--crit)';
+  const packetColor = isBlocked ? 'var(--ok)' : 'var(--warn)';
 
   return (
     <>
@@ -170,7 +173,7 @@ function AttackPacketEdge({
           <circle r={5.5} fill={packetColor} style={{ filter: `drop-shadow(0 0 6px ${packetColor})` }}>
             <animateMotion dur={isBlocked ? '1.1s' : '0.85s'} repeatCount="indefinite" path={edgePath} />
           </circle>
-          <circle r={3} fill="#ffffff">
+          <circle r={3} fill="var(--text-strong)">
             <animateMotion
               dur={isBlocked ? '1.1s' : '0.85s'}
               begin="0.22s"
@@ -231,12 +234,13 @@ function SimulationGraphInner({
   showAttackerOrigin = false,
   attackerOriginActive = false,
   attackerOriginLabel,
-  highlightEdgeColor = '#f43f5e',
+  highlightEdgeColor = 'var(--crit-strong)',
   legend,
   toolbarSlot,
   onNodeClick,
 }: SimulationGraphPreviewProps) {
   const flow = useReactFlow();
+  const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
   const [useSavedLayout, setUseSavedLayout] = useState(false);
   const [focusOnly, setFocusOnly] = useState(false);
   const typeMap = useMemo(
@@ -302,8 +306,10 @@ function SimulationGraphInner({
       const t = typeMap.get(`${c.type_key}@${c.type_version}`);
       const data: SimNodeData = {
         name: c.name,
+        typeKey: c.type_key,
         typeLabel: t?.label ?? c.type_key,
         category: t?.category ?? 'Custom',
+        layerColor: getComponentLayerColor(c.type_key, t?.category, layersRegistry),
         overlay: effectiveOverlays[c.id],
       };
       return {
@@ -335,7 +341,7 @@ function SimulationGraphInner({
     }
 
     return baseNodes;
-  }, [displayComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel]);
+  }, [displayComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel, layersRegistry]);
 
   const flowEdges = useMemo(() => {
     const toRoot = (id: string) => getMainGraphRepresentativeId(id, nodesById, typeMap);
@@ -361,7 +367,7 @@ function SimulationGraphInner({
       const isBlocked = !isHit && !!blockedEdgeIds?.has(e.id);
       const weight = isHit ? 2 : isBlocked ? 1 : 0;
       if ((baseEdges.get(pairKey)?.data?.weight ?? -1) >= weight) continue;
-      const color = isHit ? highlightEdgeColor : isBlocked ? '#10b981' : '#3b4e68';
+      const color = isHit ? highlightEdgeColor : isBlocked ? 'var(--ok-strong)' : 'var(--border-strong)';
       baseEdges.set(pairKey, {
         id: e.id,
         source: src,
@@ -372,7 +378,7 @@ function SimulationGraphInner({
         animated: isHit,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isHit ? highlightEdgeColor : isBlocked ? '#10b981' : '#3b4e68',
+          color: isHit ? highlightEdgeColor : isBlocked ? 'var(--ok-strong)' : 'var(--border-strong)',
         },
         style: {
           stroke: color,
@@ -391,7 +397,7 @@ function SimulationGraphInner({
       zIndex: f.active ? 20 : 10,
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: f.outcome === 'blocked' ? '#10b981' : f.active ? '#ff2d55' : '#f43f5e',
+        color: f.outcome === 'blocked' ? 'var(--ok-strong)' : f.active ? 'var(--crit-strong)' : 'var(--crit)',
       },
       data: {
         outcome: f.outcome,
@@ -479,7 +485,7 @@ function SimulationGraphInner({
           minZoom={0.08}
           maxZoom={1.8}
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#243144" />
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--canvas-dot)" />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>

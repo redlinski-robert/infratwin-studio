@@ -77,7 +77,7 @@ def strip_cyclic_backedges(node):
         ref = node.get(REF)
         if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
             if ref.rsplit("/", 1)[-1] in cyclic:
-                return {"type": "object"}
+                return {}
         return {k: strip_cyclic_backedges(v) for k, v in node.items()}
     if isinstance(node, list):
         return [strip_cyclic_backedges(v) for v in node]
@@ -144,8 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     env["INFRATWIN_FUZZ_NEO4J_PASSWORD"] = f"fuzzneo{secrets.token_hex(12)}"
     env["INFRATWIN_FUZZ_SECRETS_KEY"] = f"fuzzkey{secrets.token_hex(16)}"
     use_prebuilt = bool(args.backend_image)
-    if args.backend_image:
+    if use_prebuilt:
         env["INFRATWIN_BACKEND_IMAGE"] = args.backend_image
+    else:
+        env.pop("INFRATWIN_BACKEND_IMAGE", None)
 
     compose_base = [docker, "compose", "-p", PROJECT_NAME, "-f", str(compose_file)]
 
@@ -153,7 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     if _run([docker, "build", "-t", "infratwin-qa-schemathesis:latest", "-f", str(dockerfile), str(dockerfile.parent)], env=env) != 0:
         raise RuntimeError("Failed to build Schemathesis image")
 
-    st_exit = 0
+    st_exit: int | None = None
+    test_passed = False
     stack_started = False
     try:
         print(f"Cleaning any stale ephemeral '{PROJECT_NAME}' resources...")
@@ -161,7 +164,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"Starting ephemeral '{PROJECT_NAME}' stack (PostgreSQL + Neo4j on tmpfs, INFRATWIN_ENV=fuzz)...")
         stack_started = True
-        up_cmd = [*compose_base, "up", "-d", "--no-build" if use_prebuilt else "--build", "--wait"]
+        up_cmd = [
+            *compose_base,
+            "up",
+            "-d",
+            "--no-build" if use_prebuilt else "--build",
+            "--wait",
+            "--wait-timeout",
+            "180",
+        ]
         if _run(up_cmd, env=env) != 0:
             raise RuntimeError(f"Failed to start ephemeral '{PROJECT_NAME}' stack")
 
@@ -210,6 +221,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.junit_path is not None:
             junit_path = args.junit_path.resolve()
             junit_path.parent.mkdir(parents=True, exist_ok=True)
+            if os.name == "posix" and hasattr(os, "getuid") and hasattr(os, "getgid"):
+                docker_cmd.extend(
+                    ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-e", "USER=fuzzuser"]
+                )
             docker_cmd.extend(["-v", f"{junit_path.parent}:/reports"])
             st_tail_args.extend(["--junit-xml", f"/reports/{junit_path.name}"])
 
@@ -227,11 +242,17 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"Running Schemathesis OpenAPI fuzz suite against ephemeral {ALLOWED_TARGET_URL}/openapi.json...")
         st_exit = _run(docker_cmd, env=env)
+        test_passed = st_exit == 0
     finally:
-        if stack_started and not (args.keep_stack_on_failure and st_exit != 0):
+        if stack_started and not (args.keep_stack_on_failure and not test_passed):
             print(f"Destroying ephemeral '{PROJECT_NAME}' stack and all temporary tmpfs data...")
-            _run([*compose_base, "down", "-v", "--remove-orphans"], env=env)
-        elif args.keep_stack_on_failure and st_exit != 0:
+            cleanup_rc = _run([*compose_base, "down", "-v", "--remove-orphans"], env=env)
+            if cleanup_rc != 0:
+                msg = f"Could not clean up ephemeral '{PROJECT_NAME}' stack (exit {cleanup_rc})"
+                if test_passed:
+                    raise RuntimeError(msg)
+                print(f"WARNING: {msg}", file=sys.stderr)
+        elif stack_started and args.keep_stack_on_failure and not test_passed:
             print(
                 f"WARNING: Keeping failed '{PROJECT_NAME}' stack for inspection. "
                 f"Clean up with: docker compose -p {PROJECT_NAME} -f \"{compose_file}\" down -v --remove-orphans",
@@ -240,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if st_exit != 0:
         print(f"Schemathesis detected OpenAPI contract violations or 5xx responses (exit {st_exit})", file=sys.stderr)
-        return st_exit
+        return st_exit if st_exit is not None else 1
     return 0
 
 

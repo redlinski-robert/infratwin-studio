@@ -387,6 +387,7 @@ textarea:focus {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  background: color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base));
 }
 
 .catalog-items {
@@ -582,7 +583,7 @@ textarea:focus {
   right: 0;
   height: 3px;
   border-radius: 8px 8px 0 0;
-  background: var(--node-accent, var(--accent));
+  background: color-mix(in srgb, var(--node-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base));
 }
 
 .studio-node.role-provider {
@@ -626,6 +627,7 @@ textarea:focus {
 .studio-node-icon {
   margin-top: 1px;
   flex-shrink: 0;
+  color: color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base));
 }
 
 .studio-node-titles {
@@ -817,7 +819,7 @@ textarea:focus {
   padding: 9px 11px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base));
   border-radius: 6px;
 }
 
@@ -2416,6 +2418,14 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+
+.sim-node-icon,
+.catalog-item-icon,
+.explorer-node-icon,
+.explorer-layer-badge.has-layer-accent,
+.layer-dot.has-layer-accent {
+  color: color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base));
 }
 
 .sim-node-titles {

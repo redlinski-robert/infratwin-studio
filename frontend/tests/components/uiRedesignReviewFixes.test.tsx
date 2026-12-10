@@ -523,6 +523,10 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
       nodePath.resolve('src/components/ThreatDiagramCanvas.tsx'),
       'utf8'
     );
+    const simPreviewSrc = nodeFs.readFileSync(
+      nodePath.resolve('src/components/SimulationGraphPreview.tsx'),
+      'utf8'
+    );
     expect(catalogSrc).not.toContain('#bae6fd');
     expect(bpSrc).not.toContain('#93c5fd');
     expect(bpSrc).not.toContain('#fbbf24');
@@ -531,6 +535,10 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
     expect(modalSrc).not.toContain("'#ffffff'");
     expect(canvasSrc).not.toContain('#fde047');
     expect(threatSrc).not.toContain('bgColor="#0d1522"');
+    expect(simPreviewSrc).not.toContain('#fde047');
+    expect(simPreviewSrc).not.toContain('#243144');
+    expect(simPreviewSrc).not.toContain('fill="#ffffff"');
+    expect(simPreviewSrc).not.toContain('#ff2d55');
 
     // Render LayerPanel, OverlayPanel & ProjectExplorer in English locale
     act(() => {

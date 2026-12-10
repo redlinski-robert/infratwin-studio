@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { ChevronDown, ChevronRight, PackagePlus, Plus, Search, Trash2, X } from 'lucide-react';
 import type { ComponentTypeDef } from '../types/infratwin';
-import { CATEGORY_COLORS } from '../utils/format';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { getCategoryLayerColor, getComponentLayerColor } from '../utils/builtinLayers';
 import type { InfraModuleDef } from '../utils/modules';
 import { CategoryIcon } from './CategoryIcon';
 import { useI18n } from '../i18n';
@@ -50,6 +51,7 @@ export function ComponentCatalog({
   onRegisterCustomType,
 }: ComponentCatalogProps) {
   const { t } = useI18n();
+  const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'provider' | 'consumer' | 'logical'>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -191,19 +193,21 @@ export function ComponentCatalog({
           });
           if (items.length === 0) return null;
           const isCollapsed = collapsed[cat] && !q;
-          const color = CATEGORY_COLORS[cat] ?? '#60a5fa';
+          const groupColor = getCategoryLayerColor(cat, layersRegistry);
 
           return (
             <section className="catalog-group" key={cat}>
               <button className="catalog-group-head" onClick={() => toggleCat(cat)}>
                 {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                <span className="cat-dot" style={{ background: color }} />
+                <span className="cat-dot" style={{ '--layer-accent': groupColor } as CSSProperties} />
                 <span>{cat}</span>
                 <small>{items.length}</small>
               </button>
               {!isCollapsed && (
                 <div className="catalog-items">
-                  {items.map((t) => (
+                  {items.map((t) => {
+                    const itemColor = getComponentLayerColor(t.key, t.category, layersRegistry);
+                    return (
                     <button
                       key={`${t.key}@${t.version}`}
                       className="catalog-item"
@@ -219,7 +223,7 @@ export function ComponentCatalog({
                       onClick={() => onAddComponent(t)}
                       title={`Przeciągnij na graf lub kliknij, aby dodać ${t.label}`}
                     >
-                      <span style={{ color }}>
+                      <span className="catalog-item-icon" style={{ '--layer-accent': itemColor } as CSSProperties}>
                         <CategoryIcon category={t.category} size={13} />
                       </span>
                       <span className="catalog-item-label">{t.label}</span>
@@ -231,7 +235,8 @@ export function ComponentCatalog({
                           : `v${t.version}`}
                       </span>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

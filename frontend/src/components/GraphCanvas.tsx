@@ -53,7 +53,7 @@ import {
   useWorkspaceStore,
   workspaceStore,
 } from '../state/workspaceStore';
-import { computeLayerCounts } from '../utils/builtinLayers';
+import { computeLayerCounts, getComponentLayerColor } from '../utils/builtinLayers';
 import { computeNeighborhoodHighlight, resolveCrossLayerEdges } from '../utils/crossLayerEdges';
 import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
 import {
@@ -67,7 +67,7 @@ import { ViewSwitcher } from './ViewSwitcher';
 import { SimulationContextBar } from './SimulationContextBar';
 import { SimulationTimelineBar } from './SimulationTimelineBar';
 import { buildSimulationTimelineIndex, projectTimelineToOverlay } from '../utils/simulationTimeline';
-import { CATEGORY_COLORS, EDGE_STYLES } from '../utils/format';
+import { EDGE_STYLES } from '../utils/format';
 import {
   computeLocalParentRollups,
   computeLocalVirtualMainEdges,
@@ -899,6 +899,7 @@ export function GraphCanvas({
         typeKey: n.type_key,
         typeLabel: t?.label ?? n.type_key,
         category: t?.category ?? 'Custom',
+        layerColor: getComponentLayerColor(n.type_key, t?.category, viewState.builtinLayersRegistry),
         role: t?.resource_role ?? 'consumer',
         version: typeof n.properties.version === 'string' ? n.properties.version : undefined,
         cpu: typeof n.properties.cpu_cores === 'number' ? n.properties.cpu_cores : undefined,
@@ -957,6 +958,7 @@ export function GraphCanvas({
     impactLookup,
     onOpenBlueprint,
     activeOverlayEval,
+    viewState.builtinLayersRegistry,
   ]);
 
   // Preserve exact FlowNode object identity for unchanged nodes so React.memo skips re-rendering them
@@ -1905,7 +1907,10 @@ export function GraphCanvas({
                   const d = n.data as InfraNodeData;
                   if (n.selected) return 'var(--accent)';
                   if (n.type === 'hostGroup') return 'var(--purple-bg-soft)';
-                  return CATEGORY_COLORS[d?.category] ?? 'var(--accent)';
+                  return (
+                    d?.layerColor ??
+                    getComponentLayerColor(d?.typeKey, d?.category, viewState.builtinLayersRegistry)
+                  );
                 }}
               />
             )}

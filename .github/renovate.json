@@ -14,6 +14,37 @@
   "pinDigests": true,
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/__fixtures__/**",
+    "backend/tests/**",
+    "backend/tests_integration/**",
+    "backend/tests_reference/**",
+    "frontend/tests/**",
+    "backend/requirements-lock.txt",
+    "backend/requirements-dev-lock.txt"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track digest-pinned Playwright E2E runner image alongside @playwright/test",
+      "managerFilePatterns": [
+        ".github/workflows/integration-and-supply-chain.yml",
+        "scripts/ci/run_rbac_e2e.py"
+      ],
+      "matchStrings": [
+        "(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v[0-9.]+-noble)@(?<currentDigest>sha256:[0-9a-f]{64})",
+        "\"(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v[0-9.]+-noble)\"\\s+\"@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
+  ],
   "vulnerabilityAlerts": {
     "enabled": true,
     "minimumReleaseAge": "0 days",
@@ -63,12 +94,21 @@
       "groupName": "frontend-npm-minor"
     },
     {
-      "description": "Group non-major Python backend dependencies",
+      "description": "Keep Playwright npm package and browser container image in lockstep",
+      "matchPackageNames": [
+        "@playwright/test",
+        "mcr.microsoft.com/playwright"
+      ],
+      "groupName": "playwright-e2e"
+    },
+    {
+      "description": "Group non-major Python backend direct dependencies (hashed lockfiles regenerated manually via uv)",
       "matchManagers": [
         "pip_requirements"
       ],
       "matchFileNames": [
-        "backend/requirements*.txt"
+        "backend/requirements.txt",
+        "backend/requirements-dev.txt"
       ],
       "matchUpdateTypes": [
         "minor",

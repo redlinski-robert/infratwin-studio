@@ -3,7 +3,7 @@ import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { AlertTriangle, Cpu, Eye, GitBranch, Link2, Lock, ShieldAlert } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { BlueprintEditorTab, CustomPortConfig, NodeOverlayEvaluation } from '../types/infratwin';
-import { CATEGORY_COLORS } from '../utils/format';
+import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
 import { CategoryIcon } from './CategoryIcon';
 
@@ -14,6 +14,7 @@ export interface InfraNodeData {
   typeKey?: string;
   typeLabel: string;
   category: string;
+  layerColor?: string;
   role: 'provider' | 'consumer' | 'logical';
   version?: string;
   cpu?: number;
@@ -88,7 +89,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
   const d = data as InfraNodeData;
   const securityFindingCount = d.securityFindingCount ?? 0;
   const updateNodeInternals = useUpdateNodeInternals();
-  const accent = CATEGORY_COLORS[d.category] ?? '#60a5fa';
+  const accent = d.layerColor ?? getComponentLayerColor(d.typeKey, d.category);
   const impactClass = d.impactState ? ` impact-${d.impactState}` : '';
   const ghostClass = d.visibilityMode === 'ghost' ? ' node-ghost-mode' : '';
   const neighborClass = d.neighborhoodState ? ` node-neighbor-${d.neighborhoodState}` : '';
@@ -154,7 +155,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
 
       <div className="studio-node-stripe" />
       <div className="studio-node-head">
-        <span className="studio-node-icon" style={{ color: accent }}>
+        <span className="studio-node-icon" style={{ '--layer-accent': accent } as React.CSSProperties}>
           <CategoryIcon category={d.category} size={15} />
         </span>
         <div

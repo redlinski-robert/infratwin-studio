@@ -71,6 +71,11 @@
   --accent-surface: #163750;
   --accent-surface-border: #1e5274;
 
+  /* Built-in layer accents (canonical YAML hexes on Dark, WCAG-adapted on Light/HC) */
+  --layer-accent: var(--accent);
+  --layer-accent-mix: 100%;
+  --layer-accent-mix-base: transparent;
+
   /* Semantic Statuses */
   --ok: #34d399;
   --ok-strong: #10b981;
@@ -206,6 +211,8 @@
   --accent-text: #075985;
   --accent-surface: #e0f2fe;
   --accent-surface-border: #38bdf8;
+  --layer-accent-mix: 72%;
+  --layer-accent-mix-base: #0f172a;
 
   /* Semantic Statuses */
   --ok: #047857;
@@ -321,6 +328,8 @@
   --accent-text: #ffffff;
   --accent-surface: #0a2a42;
   --accent-surface-border: #7dd3fc;
+  --layer-accent-mix: 86%;
+  --layer-accent-mix-base: #ffffff;
 
   --ok: #30d158;
   --ok-strong: #30d158;

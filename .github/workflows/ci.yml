@@ -38,7 +38,9 @@ jobs:
             echo "backend=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags origin "$BASE_REF"
+          if ! git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
+            git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          fi
           changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
           if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|\.github/workflows/ci\.yml)'; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
@@ -200,6 +202,7 @@ jobs:
       security-events: write
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -212,6 +215,7 @@ jobs:
           deny-licenses: AGPL-3.0, GPL-3.0, GPL-2.0
 
       - name: Run Semgrep SAST (with InfraTwin rules)
+        if: steps.checkout.outcome == 'success' && !cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/security-reports"
           chmod 0777 "$RUNNER_TEMP/security-reports"
@@ -228,6 +232,7 @@ jobs:
             backend/app frontend/src
 
       - name: Run Trivy filesystem SCA, misconfig and license scan
+        if: steps.checkout.outcome == 'success' && !cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/security-reports"
           chmod 0777 "$RUNNER_TEMP/security-reports"
@@ -292,7 +297,7 @@ jobs:
   db-migrations-integration:
     name: PostgreSQL 17 + Neo4j 5.26 migrations and integration
     needs: [detect-changes]
-    if: always() && (github.event_name != 'pull_request' || needs.detect-changes.outputs.backend == 'true')
+    if: github.event_name != 'pull_request' || needs.detect-changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -479,6 +484,7 @@ jobs:
     name: CI Gate
     if: always()
     needs:
+      - detect-changes
       - pipeline-hygiene
       - secrets-scan
       - backend-fast

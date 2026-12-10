@@ -111,6 +111,9 @@ def main(argv: list[str] | None = None) -> int:
         report_dir = args.report_dir.resolve()
         report_dir.mkdir(parents=True, exist_ok=True)
 
+    if bool(args.backend_image) != bool(args.frontend_image):
+        raise ValueError("Pass both --backend-image and --frontend-image together, or neither.")
+
     env = os.environ.copy()
     env["INFRATWIN_TEST_PORT"] = str(args.test_port)
     env["INFRATWIN_TEST_AUTH_MODE"] = "single_user"
@@ -118,10 +121,12 @@ def main(argv: list[str] | None = None) -> int:
     env["INFRATWIN_TEST_POSTGRES_PASSWORD"] = f"rbacpg{secrets.token_hex(12)}"
     env["INFRATWIN_TEST_NEO4J_PASSWORD"] = f"rbacneo{secrets.token_hex(12)}"
     use_prebuilt = bool(args.backend_image and args.frontend_image)
-    if args.backend_image:
+    if use_prebuilt:
         env["INFRATWIN_BACKEND_IMAGE"] = args.backend_image
-    if args.frontend_image:
         env["INFRATWIN_FRONTEND_IMAGE"] = args.frontend_image
+    else:
+        env.pop("INFRATWIN_BACKEND_IMAGE", None)
+        env.pop("INFRATWIN_FRONTEND_IMAGE", None)
 
     test_passed = False
     try:
@@ -177,15 +182,17 @@ def main(argv: list[str] | None = None) -> int:
             "INFRATWIN_RBAC_FIXTURES",
             "-e",
             "INFRATWIN_BASE_URL=http://frontend-test",
-            "-e",
-            "PW_RESULTS_DIR=/tmp/pw-results-rbac",
         ]
         report_root = "/pw-reports"
+        results_dir = "/tmp/pw-results-rbac"  # noqa: S108
         if report_dir is not None:
             pw_cmd.extend(["-v", f"{report_dir}:/reports"])
             report_root = "/reports"
+            results_dir = f"{report_root}/test-results"
         pw_cmd.extend(
             [
+                "-e",
+                f"PW_RESULTS_DIR={results_dir}",
                 "-e",
                 f"PW_HTML_REPORT={report_root}/playwright-html-rbac",
                 "-e",

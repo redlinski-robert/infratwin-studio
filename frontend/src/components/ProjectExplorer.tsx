@@ -4,7 +4,7 @@
  * across 5 perspectives: Infrastructure hierarchy, Component Types, Built-in Layers,
  * Locations / Security Zones, and Systems / Applications.
  */
-import { type ReactNode, useMemo, useState } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -25,8 +25,13 @@ import type {
   Selection,
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
-import { BUILTIN_LAYERS_FALLBACK, resolveComponentBuiltinLayers } from '../utils/builtinLayers';
-import { CATEGORY_COLORS } from '../utils/format';
+import {
+  DEFAULT_FALLBACK_LAYER,
+  DEFAULT_LAYER_COLOR,
+  getCategoryLayerColor,
+  getComponentLayerColor,
+  resolvePrimaryBuiltinLayer,
+} from '../utils/builtinLayers';
 import { useI18n } from '../i18n';
 import { CategoryIcon } from './CategoryIcon';
 import { LayerIcon } from './LayerIcon';
@@ -104,11 +109,6 @@ export function ProjectExplorer({
     return [...list].sort((a, b) => a.name.localeCompare(b.name));
   }, [model.components, search, typeMap]);
 
-  const layerDefsByKey = useMemo(() => {
-    const list = layersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK;
-    return new Map(list.map((l) => [l.key, l]));
-  }, [layersRegistry]);
-
   // Nested children map for true parent -> children hierarchy in 'infrastructure' perspective
   const childrenByParentId = useMemo(() => {
     const map = new Map<string, ComponentNode[]>();
@@ -178,19 +178,15 @@ export function ProjectExplorer({
         const cat = tp?.category || 'Custom';
         pushTo(`cat:${cat}`, cat, c, {
           category: cat,
-          color: CATEGORY_COLORS[cat],
+          color: getCategoryLayerColor(cat, layersRegistry),
         });
       } else {
-        const assigned = resolveComponentBuiltinLayers(c.type_key, tp?.category, c.properties, layersRegistry);
-        const primary =
-          assigned.find((a) => a.role === 'primary')?.layer_key ??
-          assigned[0]?.layer_key ??
-          'applications_services';
-        const layerDef = layerDefsByKey.get(primary);
+        const layerDef = resolvePrimaryBuiltinLayer(c.type_key, tp?.category, layersRegistry);
+        const primary = layerDef?.key ?? DEFAULT_FALLBACK_LAYER;
         const layerLabel = layerDef ? (locale === 'pl' ? layerDef.name_pl : layerDef.name) : primary;
         pushTo(`layer:${primary}`, layerLabel, c, {
           icon: layerDef?.icon ?? 'layers',
-          color: layerDef?.color,
+          color: layerDef?.color || DEFAULT_LAYER_COLOR,
           description: layerDef?.description,
           order: layerDef?.order ?? 999,
         });
@@ -205,7 +201,7 @@ export function ProjectExplorer({
         }
         return a.label.localeCompare(b.label);
       });
-  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, layerDefsByKey, locale]);
+  }, [filteredComponents, perspective, typeMap, nodesById, layersRegistry, locale]);
 
   const countGroupNodes = (items: ComponentNode[]): number => {
     if (perspective !== 'infrastructure') return items.length;
@@ -249,7 +245,11 @@ export function ProjectExplorer({
           >
             <span
               className="explorer-node-icon"
-              style={tp?.category && CATEGORY_COLORS[tp.category] ? { color: CATEGORY_COLORS[tp.category] } : undefined}
+              style={
+                {
+                  '--layer-accent': getComponentLayerColor(node.type_key, tp?.category, layersRegistry),
+                } as CSSProperties
+              }
               aria-hidden="true"
             >
               <CategoryIcon category={tp?.category ?? 'Custom'} size={12} />
@@ -388,8 +388,8 @@ export function ProjectExplorer({
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   {perspective === 'layers' ? (
                     <span
-                      className="explorer-layer-badge"
-                      style={grp.color ? { color: grp.color } : undefined}
+                      className={grp.color ? 'explorer-layer-badge has-layer-accent' : 'explorer-layer-badge'}
+                      style={grp.color ? ({ '--layer-accent': grp.color } as CSSProperties) : undefined}
                       data-testid={`explorer-layer-icon-${grp.key.replace('layer:', '')}`}
                       data-layer-icon={grp.icon ?? 'layers'}
                     >
@@ -397,8 +397,8 @@ export function ProjectExplorer({
                     </span>
                   ) : perspective === 'types' ? (
                     <span
-                      className="explorer-layer-badge"
-                      style={grp.color ? { color: grp.color } : undefined}
+                      className={grp.color ? 'explorer-layer-badge has-layer-accent' : 'explorer-layer-badge'}
+                      style={grp.color ? ({ '--layer-accent': grp.color } as CSSProperties) : undefined}
                       aria-hidden="true"
                     >
                       <CategoryIcon category={grp.category ?? 'Custom'} size={13} />
