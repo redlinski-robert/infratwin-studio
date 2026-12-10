@@ -224,13 +224,50 @@ describe('ComponentBlueprintModal – Technology Stack UI', () => {
     expect(screen.getByText('REF')).toBeTruthy();
     const jumpBtn = screen.getByRole('button', { name: /Przejdź do komponentu/ });
     fireEvent.click(jumpBtn);
+    // M3: clicking "Przejdź do komponentu" flushes pending stack reference before switching!
+    expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSwitchBlueprint).toHaveBeenCalledWith('ws-1');
-
-    fireEvent.click(screen.getByRole('button', { name: /Zastosuj/ }));
     const [, savedStack] = onSave.mock.calls[0];
     expect(savedStack).toHaveLength(1);
     expect(savedStack[0].representation).toBe('reference');
     expect(savedStack[0].component_ref).toBe('ws-1');
     expect(savedStack[0].relation_kind).toBe('runs_on');
+  });
+
+  it('defaults version dropdown to __unknown__ for unverified embedded technologies and prevents protocol+installed', async () => {
+    const appNode: ComponentNode = {
+      id: 'app-2',
+      name: 'API-2',
+      type_key: 'dotnet_api',
+      type_version: 1,
+      properties: {},
+      layout: { x: 0, y: 0 },
+    };
+    const model: InfraModel = { schema_version: '0.1', components: [appNode], relationships: [] };
+
+    render(
+      <ComponentBlueprintModal
+        open
+        initialTab="stack"
+        node={appNode}
+        nodeType={APP_TYPE}
+        allTypes={[WINDOWS_TYPE, APP_TYPE]}
+        model={model}
+        vulnMatch={null}
+        onClose={vi.fn()}
+        onApplyInventory={vi.fn()}
+        onSave={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Dodaj technologię osadzoną z katalogu')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByLabelText('Dodaj technologię osadzoną z katalogu'), {
+      target: { value: 'dotnet_runtime' },
+    });
+
+    const verSelect = screen.getByLabelText('Znana wersja z katalogu') as HTMLSelectElement;
+    expect(verSelect.value).toBe('__unknown__');
   });
 });

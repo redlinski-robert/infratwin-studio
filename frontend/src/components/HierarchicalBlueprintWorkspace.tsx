@@ -35,6 +35,7 @@ import type {
   RelationshipEdge,
   RelationshipTypeDef,
   RabbitMQRoute,
+  RuntimeStackItem,
 } from '../types/infratwin';
 import { ENUM_LABELS } from '../utils/format';
 import {
@@ -590,13 +591,39 @@ export function HierarchicalBlueprintWorkspace({
   const handleDeleteChild = (childId: string) => {
     const nested = getDescendants(childId, draftModel.components);
     const removeIds = new Set<string>([childId, ...nested.map((d) => d.id)]);
-    onChangeDraftModel((m) => ({
-      ...m,
-      components: m.components.filter((c) => !removeIds.has(c.id)),
-      relationships: m.relationships.filter(
-        (e) => !removeIds.has(e.source) && !removeIds.has(e.target)
-      ),
-    }));
+    onChangeDraftModel((m) => {
+      const removeRefs = new Set<string>(removeIds);
+      for (const comp of m.components) {
+        if (removeIds.has(comp.id) && comp.component_uid) {
+          removeRefs.add(comp.component_uid);
+        }
+      }
+      return {
+        ...m,
+        components: m.components
+          .filter((c) => !removeIds.has(c.id))
+          .map((c) => {
+            const rawStack = c.properties.runtime_stack;
+            if (!Array.isArray(rawStack)) return c;
+            const rstack = rawStack as RuntimeStackItem[];
+            const cleaned: RuntimeStackItem[] = rstack.filter(
+              (item) =>
+                !(
+                  item &&
+                  typeof item === 'object' &&
+                  item.representation === 'reference' &&
+                  typeof item.component_ref === 'string' &&
+                  removeRefs.has(item.component_ref)
+                )
+            );
+            if (cleaned.length === rstack.length) return c;
+            return { ...c, properties: { ...c.properties, runtime_stack: cleaned } };
+          }),
+        relationships: m.relationships.filter(
+          (e) => !removeIds.has(e.source) && !removeIds.has(e.target)
+        ),
+      };
+    });
     setSelectedChildId(null);
   };
 

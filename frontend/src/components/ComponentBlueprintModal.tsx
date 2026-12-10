@@ -42,6 +42,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { useI18n } from '../i18n';
 import type {
   BlueprintEditorTab,
   BlueprintNode,
@@ -95,6 +96,8 @@ import {
   buildDefaultLogicalBlueprint,
   buildDefaultRuntimeStackFromProfile,
   compileComponentBlueprint,
+  findStackRefTarget,
+  getConditionalStackNotes,
   inferBlueprintPreset,
   readLogicalBlueprint,
   readRuntimeStack,
@@ -313,8 +316,10 @@ export function ComponentBlueprintModal({
   onObservationSaved,
   onSave,
 }: ComponentBlueprintModalProps) {
+  const { locale } = useI18n();
   const [tab, setTab] = useState<BlueprintEditorTab>(initialTab);
   const [stack, setStack] = useState<RuntimeStackItem[]>([]);
+  const [stackTouched, setStackTouched] = useState(false);
   const [enabledRoles, setEnabledRoles] = useState<string[]>([]);
   const [techCatalog, setTechCatalog] = useState<TechnologyCatalogResponse | null>(cachedTechnologyCatalog);
   const [bp, setBp] = useState<LogicalBlueprint | null>(null);
@@ -418,6 +423,7 @@ export function ComponentBlueprintModal({
       relationships: model.relationships.map((r) => ({ ...r, properties: { ...r.properties } })),
     });
     setDraftModelTouched(false);
+    setStackTouched(false);
     const cat = nodeType?.category ?? 'Custom';
     const loadedRoles = Array.isArray(node.properties.enabled_roles)
       ? (node.properties.enabled_roles as string[]).filter((r) => typeof r === 'string')
@@ -512,6 +518,18 @@ export function ComponentBlueprintModal({
       setTab((prev) => (prev === 'iac' ? 'stack' : prev));
     }
   }, [open, node?.id, node?.type_key, nodeType?.category, nodeType?.iac_profile]);
+
+  // Re-hydrate default Technology Stack if nodeType resolves asynchronously while stack is untouched & empty
+  useEffect(() => {
+    if (!open || !node || importOnly || stackTouched) return;
+    if (Array.isArray(node.properties.runtime_stack)) return;
+    if (stack.length > 0 || !nodeType?.technology_profile) return;
+    const loadedStack = readRuntimeStack(node, nodeType);
+    if (loadedStack.length > 0) {
+      setStack(loadedStack.map((i) => ({ ...i })));
+      setSelectedStackId(loadedStack[0]?.id ?? null);
+    }
+  }, [open, node?.id, importOnly, stackTouched, stack.length, nodeType?.technology_profile]);
 
   // Live sync when AI Assistant mutates the currently open component's internals
   useEffect(() => {
@@ -610,6 +628,9 @@ export function ComponentBlueprintModal({
                 ...(iacImportedProps ?? {}),
                 runtime_stack: stack,
                 logical_blueprint: bp,
+                ...(enabledRoles.length > 0 || Array.isArray(node.properties.enabled_roles)
+                  ? { enabled_roles: enabledRoles }
+                  : {}),
               },
             }
           : c
@@ -760,15 +781,27 @@ export function ComponentBlueprintModal({
     () => (node ? getDescendants(node.id, draftModel.components) : []),
     [node, draftModel.components]
   );
+  const activeModelForRefs = useMemo(
+    () => (draftModelTouched ? draftModel : model),
+    [draftModel, draftModelTouched, model]
+  );
   const referenceableComponents = useMemo(() => {
     if (!node) return [];
-    const activeModel = draftModelTouched ? draftModel : model;
-    return activeModel.components.filter((c) => c.id !== node.id);
-  }, [node, draftModel, draftModelTouched, model]);
+    return activeModelForRefs.components.filter((c) => c.id !== node.id);
+  }, [node, activeModelForRefs]);
   const componentById = useMemo(() => {
-    const activeModel = draftModelTouched ? draftModel : model;
-    return new Map(activeModel.components.map((c) => [c.id, c]));
-  }, [draftModel, draftModelTouched, model]);
+    const m = new Map<string, ComponentNode>();
+    for (const c of activeModelForRefs.components) {
+      m.set(c.id, c);
+      if (c.component_uid) m.set(c.component_uid, c);
+    }
+    return m;
+  }, [activeModelForRefs]);
+  const conditionalStackNotes = useMemo(() => {
+    if (!node) return [];
+    const ver = typeof node.properties.version === 'string' ? node.properties.version : undefined;
+    return getConditionalStackNotes(nodeType, ver);
+  }, [node, nodeType]);
   const typeByKeyMap = useMemo(
     () => new Map(allTypes.map((t) => [t.key, t])),
     [allTypes]
@@ -788,6 +821,7 @@ export function ComponentBlueprintModal({
   const selectedWire = bp.wires.find((w) => w.id === selectedWireId) ?? null;
 
   const updateStackItem = (id: string, patch: Partial<RuntimeStackItem>) => {
+    setStackTouched(true);
     setStack((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
@@ -805,7 +839,7 @@ export function ComponentBlueprintModal({
       catalog_version: techCatalog?.catalog_version ?? 1,
       representation: 'embedded',
       component_ref: null,
-      relation_kind: tpl.installable ? 'installed' : 'uses',
+      relation_kind: tpl.installable && tpl.default_role !== 'protocol' ? 'installed' : 'uses',
       origin: 'manual',
       required: false,
       enabled: true,
@@ -814,6 +848,7 @@ export function ComponentBlueprintModal({
       port: tpl.default_port ?? undefined,
       failure_note: tpl.failure_note ?? undefined,
     };
+    setStackTouched(true);
     setStack((prev) => [...prev, created]);
     setSelectedStackId(created.id);
   };
@@ -830,6 +865,7 @@ export function ComponentBlueprintModal({
       id: uid('stack'),
       enabled: true,
     };
+    setStackTouched(true);
     setStack((prev) => [...prev, created]);
     setSelectedStackId(created.id);
   };
@@ -860,6 +896,7 @@ export function ComponentBlueprintModal({
       enabled: true,
       patch_level: 'unknown',
     };
+    setStackTouched(true);
     setStack((prev) => [...prev, created]);
     setSelectedStackId(created.id);
   };
@@ -881,6 +918,7 @@ export function ComponentBlueprintModal({
       enabled: true,
       patch_level: 'unknown',
     };
+    setStackTouched(true);
     setStack((prev) => [...prev, created]);
     setSelectedStackId(created.id);
   };
@@ -890,6 +928,7 @@ export function ComponentBlueprintModal({
     const isActive = enabledRoles.includes(roleKey);
     const nextRoles = isActive ? enabledRoles.filter((r) => r !== roleKey) : [...enabledRoles, roleKey];
     setEnabledRoles(nextRoles);
+    setStackTouched(true);
     if (roleDef && roleDef.additional_stack_items.length > 0) {
       const catVer = nodeType?.technology_profile?.catalog_version ?? 1;
       setStack((prev) => {
@@ -1011,6 +1050,7 @@ export function ComponentBlueprintModal({
     const ver = typeof node.properties.version === 'string' ? node.properties.version : undefined;
     if (tab === 'stack') {
       const defStack = buildDefaultRuntimeStackFromProfile(nodeType, ver, enabledRoles);
+      setStackTouched(true);
       setStack(defStack);
       setSelectedStackId(defStack[0]?.id ?? null);
     } else {
@@ -1289,13 +1329,22 @@ export function ComponentBlueprintModal({
                 </div>
               )}
 
+              {conditionalStackNotes.length > 0 && (
+                <div className="empty-card" style={{ padding: '8px 10px', marginBottom: 8, fontSize: 12 }}>
+                  <strong>Elementy warunkowe:</strong> {conditionalStackNotes.join(' ')}
+                </div>
+              )}
+
               {(nodeType?.technology_profile?.optional_roles?.length ?? 0) > 0 && (
                 <div className="bp-add-block" style={{ marginBottom: 8 }}>
                   <span className="bp-sec-label">Role i funkcje produktu</span>
                   <div className="bp-group-tabs" style={{ flexWrap: 'wrap', gap: 4 }}>
                     {nodeType!.technology_profile!.optional_roles.map((rdef) => {
                       const active = enabledRoles.includes(rdef.key);
-                      const roleLabel = rdef.label_pl || rdef.label_en || rdef.key;
+                      const roleLabel =
+                        locale === 'en'
+                          ? rdef.label_en || rdef.label_pl || rdef.key
+                          : rdef.label_pl || rdef.label_en || rdef.key;
                       return (
                         <button
                           key={rdef.key}
@@ -1321,7 +1370,9 @@ export function ComponentBlueprintModal({
                 )}
                 {stack.map((item) => {
                   const isRef = item.representation === 'reference';
-                  const refTarget = isRef && item.component_ref ? componentById.get(item.component_ref) : undefined;
+                  const refTarget = isRef
+                    ? findStackRefTarget(item.component_ref, activeModelForRefs.components)
+                    : undefined;
                   const isBrokenRef = isRef && (!item.component_ref || !refTarget);
                   const subCves = isRef
                     ? []
@@ -1445,10 +1496,9 @@ export function ComponentBlueprintModal({
                 <div className="empty-card">Wybierz element ze stosu technologicznego po lewej, aby edytować jego szczegóły.</div>
               ) : (() => {
                 const isRef = selectedStackItem.representation === 'reference';
-                const refTarget =
-                  isRef && selectedStackItem.component_ref
-                    ? componentById.get(selectedStackItem.component_ref)
-                    : undefined;
+                const refTarget = isRef
+                  ? findStackRefTarget(selectedStackItem.component_ref, activeModelForRefs.components)
+                  : undefined;
                 const pkey = selectedStackItem.product_key || selectedStackItem.key;
                 const tpl = catalogByProductKey.get(pkey);
                 return (
@@ -1470,7 +1520,28 @@ export function ComponentBlueprintModal({
                           <button
                             type="button"
                             className="btn-xs btn-primary"
-                            onClick={() => onSwitchBlueprint(refTarget.id)}
+                            onClick={() => {
+                              if (stackTouched || draftModelTouched) {
+                                const extra: Record<string, ComponentPropValue> = {
+                                  ...(iacImportedProps ?? {}),
+                                  active_misconfigs: activeMisconfigs,
+                                };
+                                if (enabledRoles.length > 0 || Array.isArray(node.properties.enabled_roles)) {
+                                  extra.enabled_roles = enabledRoles;
+                                }
+                                if (Object.keys(misconfigDocUrls).length > 0) {
+                                  extra.misconfig_doc_urls = misconfigDocUrls;
+                                }
+                                onSave(
+                                  node.id,
+                                  stack,
+                                  bp,
+                                  extra,
+                                  draftModelTouched ? draftModel : undefined
+                                );
+                              }
+                              onSwitchBlueprint(refTarget.id);
+                            }}
                             title={`Przejdź do komponentu ${refTarget.name}`}
                           >
                             <ExternalLink size={11} /> Przejdź do komponentu
@@ -1490,6 +1561,7 @@ export function ComponentBlueprintModal({
                           type="button"
                           className="btn-xs btn-danger-outline"
                           onClick={() => {
+                            setStackTouched(true);
                             setStack((prev) => prev.filter((x) => x.id !== selectedStackItem.id));
                             setSelectedStackId(null);
                           }}
@@ -1511,9 +1583,14 @@ export function ComponentBlueprintModal({
                         <span>Rola technologiczna</span>
                         <select
                           value={selectedStackItem.role}
-                          onChange={(e) =>
-                            updateStackItem(selectedStackItem.id, { role: e.target.value as RuntimeSubRole })
-                          }
+                          onChange={(e) => {
+                            const nextRole = e.target.value as RuntimeSubRole;
+                            const patch: Partial<RuntimeStackItem> = { role: nextRole };
+                            if (nextRole === 'protocol' && selectedStackItem.relation_kind === 'installed') {
+                              patch.relation_kind = 'uses';
+                            }
+                            updateStackItem(selectedStackItem.id, patch);
+                          }}
                         >
                           {Object.entries(RUNTIME_ROLE_LABELS).map(([k, lbl]) => (
                             <option key={k} value={k}>
@@ -1536,7 +1613,11 @@ export function ComponentBlueprintModal({
                           }
                         >
                           {Object.entries(STACK_RELATION_LABELS).map(([k, lbl]) => (
-                            <option key={k} value={k}>
+                            <option
+                              key={k}
+                              value={k}
+                              disabled={selectedStackItem.role === 'protocol' && k === 'installed'}
+                            >
                               {lbl}
                             </option>
                           ))}
@@ -1566,19 +1647,21 @@ export function ComponentBlueprintModal({
                         <label className="prop-field">
                           <span>Referencjonowany komponent w modelu (component_ref)</span>
                           <select
-                            value={selectedStackItem.component_ref ?? ''}
+                            value={refTarget?.id ?? selectedStackItem.component_ref ?? ''}
                             onChange={(e) => {
                               const tgt = componentById.get(e.target.value);
+                              const tgtVer =
+                                tgt && typeof tgt.properties.version === 'string' && tgt.properties.version.trim()
+                                  ? tgt.properties.version.trim()
+                                  : null;
                               updateStackItem(selectedStackItem.id, {
                                 component_ref: e.target.value || null,
                                 component_ref_uid: tgt?.component_uid ?? null,
                                 name: tgt ? tgt.name : selectedStackItem.name,
                                 key: tgt ? tgt.type_key : selectedStackItem.key,
                                 product_key: tgt ? tgt.type_key : selectedStackItem.product_key,
-                                version:
-                                  tgt && typeof tgt.properties.version === 'string'
-                                    ? tgt.properties.version
-                                    : null,
+                                version: tgtVer,
+                                product_version: tgtVer,
                               });
                             }}
                           >
@@ -1603,11 +1686,13 @@ export function ComponentBlueprintModal({
                             <span>Wersja technologii (puste = nieznana)</span>
                             {tpl && tpl.known_versions.length > 0 ? (
                               <select
+                                aria-label="Znana wersja z katalogu"
                                 value={
-                                  selectedStackItem.version &&
-                                  tpl.known_versions.some((kv) => kv.version === selectedStackItem.version)
-                                    ? selectedStackItem.version
-                                    : '__custom__'
+                                  !selectedStackItem.version
+                                    ? '__unknown__'
+                                    : tpl.known_versions.some((kv) => kv.version === selectedStackItem.version)
+                                      ? selectedStackItem.version
+                                      : '__custom__'
                                 }
                                 onChange={(e) => {
                                   if (e.target.value === '__unknown__') {
@@ -1774,7 +1859,7 @@ export function ComponentBlueprintModal({
             onJumpToBlueprint={
               onSwitchBlueprint
                 ? (targetId) => {
-                    if (draftModelTouched) {
+                    if (draftModelTouched || stackTouched) {
                       const extra: Record<string, ComponentPropValue> = {
                         ...(iacImportedProps ?? {}),
                         active_misconfigs: activeMisconfigs,
@@ -1782,7 +1867,7 @@ export function ComponentBlueprintModal({
                       if (enabledRoles.length > 0 || Array.isArray(node.properties.enabled_roles)) {
                         extra.enabled_roles = enabledRoles;
                       }
-                      onSave(node.id, stack, bp, extra, draftModel);
+                      onSave(node.id, stack, bp, extra, draftModelTouched ? draftModel : undefined);
                     }
                     onSwitchBlueprint(targetId);
                   }

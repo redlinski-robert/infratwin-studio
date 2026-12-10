@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.security import has_null_byte, validate_safe_http_url, validate_safe_multiline_text, validate_safe_single_line_text
+from app.domain.hierarchy import resolve_stack_reference_node
 from app.domain.schemas import (
     ALLOWED_STACK_ORIGINS,
     ALLOWED_STACK_PATCH_LEVELS,
@@ -853,6 +854,10 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
     containment: dict[str, set[str]] = defaultdict(set)
     nodes_by_uid = {n.component_uid: n for n in model.components if n.component_uid}
 
+    from app.registry.technology_stacks import get_technology_profile_for_type
+
+    # Pass 1: Validate every component's type, properties, runtime_stack structure, and declared enabled_roles
+    # BEFORE any cross-component or parent_id hierarchy checks (prevents ordering bugs / 500s on invalid parent props).
     for node in model.components:
         type_pair = (node.type_key, node.type_version)
         ctype = types.get(type_pair)
@@ -866,14 +871,34 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
             comp_validators[type_pair] = c_val
         validate_properties(ctype.schema, node.properties, node.name, validator=c_val)
 
-        # Validate cross-component Technology Stack references strictly within the current model scope
+        enabled_roles = node.properties.get("enabled_roles")
+        if enabled_roles:
+            rules = getattr(ctype, "hierarchy_rules", None) or {}
+            role_exts = rules.get("role_extensions") if isinstance(rules, dict) else None
+            tprofile = get_technology_profile_for_type(ctype)
+            declared_roles: set[str] = set()
+            if isinstance(role_exts, dict):
+                declared_roles.update(str(rk) for rk in role_exts.keys())
+            for rspec in tprofile.get("optional_roles") or []:
+                if isinstance(rspec, dict) and rspec.get("key"):
+                    declared_roles.add(str(rspec["key"]))
+            for rk in enabled_roles:
+                if rk not in declared_roles:
+                    raise InvalidModel(
+                        f"{node.name}: enabled_roles contains undeclared role '{rk}' for type '{node.type_key}'"
+                    )
+
+    # Pass 2: Validate cross-component Technology Stack references and parent_id hierarchy constraints
+    for node in model.components:
+        ctype = types[(node.type_key, node.type_version)]
+
         rstack = node.properties.get("runtime_stack")
         if isinstance(rstack, list):
             for idx, item in enumerate(rstack):
                 if not isinstance(item, dict) or item.get("representation") != "reference":
                     continue
                 ref_key = str(item.get("component_ref") or "").strip()
-                target_node = nodes.get(ref_key) or nodes_by_uid.get(ref_key)
+                target_node = resolve_stack_reference_node(ref_key, nodes, nodes_by_uid)
                 if target_node is None:
                     raise InvalidModel(
                         f"{node.name}: runtime_stack[{idx}].component_ref references missing component '{ref_key}'"
@@ -897,7 +922,12 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
             rules = getattr(ctype, "hierarchy_rules", None) or {}
             parent_ctype = types.get((parent_node.type_key, parent_node.type_version))
             parent_rules = getattr(parent_ctype, "hierarchy_rules", None) or {}
-            parent_enabled_roles = set(parent_node.properties.get("enabled_roles") or [])
+            raw_parent_roles = parent_node.properties.get("enabled_roles")
+            parent_enabled_roles = (
+                {r for r in raw_parent_roles if isinstance(r, str)}
+                if isinstance(raw_parent_roles, list)
+                else set()
+            )
             role_extensions = parent_rules.get("role_extensions") or {}
             role_allowed_children: set[str] = set()
             if isinstance(role_extensions, dict):

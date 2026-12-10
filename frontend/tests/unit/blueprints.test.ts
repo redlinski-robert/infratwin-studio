@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { getDeleteSelectionLockError } from '../../src/hooks/useModelEditLock';
 import type { ComponentNode, ComponentTypeDef, InfraModel } from '../../src/types/infratwin';
 import {
   buildDefaultRuntimeStackFromProfile,
   compileComponentBlueprint,
+  findStackRefTarget,
+  getConditionalStackNotes,
   readLogicalBlueprint,
   readRuntimeStack,
 } from '../../src/utils/blueprints';
@@ -139,7 +142,19 @@ describe('Unified Product & Technology Stack utilities (blueprints.ts + hierarch
     const allTypes: ComponentTypeDef[] = [
       WINDOWS_TYPE,
       { key: 'os_service', version: 1, label: 'OS Service', category: 'Blueprint Resource', resource_role: 'logical', presentation_scope: 'blueprint_only', schema: { type: 'object', properties: {} } },
-      { key: 'hyperv_vswitch', version: 1, label: 'Hyper-V vSwitch', category: 'Blueprint Resource', resource_role: 'logical', presentation_scope: 'blueprint_only', schema: { type: 'object', properties: {} } },
+      {
+        key: 'hyperv_vswitch',
+        version: 1,
+        label: 'Hyper-V vSwitch',
+        category: 'Blueprint Resource',
+        resource_role: 'logical',
+        presentation_scope: 'blueprint_only',
+        hierarchy_rules: {
+          allowed_parent_types: ['hyperv', 'windows_server'],
+          required_parent_roles: { windows_server: 'hyper_v' },
+        },
+        schema: { type: 'object', properties: {} },
+      },
       { key: 'virtual_machine', version: 1, label: 'VM', category: 'Compute', resource_role: 'provider', schema: { type: 'object', properties: {} } },
     ];
 
@@ -201,5 +216,116 @@ describe('Unified Product & Technology Stack utilities (blueprints.ts + hierarch
     expect(compiled.diagnostics.some((d) => d.code === 'STACK_REF_BROKEN')).toBe(true);
     // Reference item must NOT emit duplicated STACK_EOL alert
     expect(compiled.diagnostics.some((d) => d.code === 'STACK_EOL')).toBe(false);
+  });
+
+  it('resolves component_uid references, flags protocol+installed, surfaces conditional notes, and enforces edit locks on stack refs', () => {
+    const wsNode: ComponentNode = {
+      id: 'ws-1',
+      component_uid: 'uid-ws-1',
+      name: 'WinSrv-01',
+      type_key: 'windows_server',
+      type_version: 1,
+      properties: {},
+      layout: { x: 0, y: 0 },
+    };
+    const appNode: ComponentNode = {
+      id: 'app-1',
+      name: 'Locked-App',
+      type_key: 'dotnet_api',
+      type_version: 1,
+      properties: {
+        runtime_stack: [
+          {
+            id: 'ref-uid',
+            key: 'windows_server',
+            product_key: 'windows_server',
+            name: 'WinSrv-01',
+            role: 'operating_system',
+            representation: 'reference',
+            component_ref: 'uid-ws-1',
+            relation_kind: 'runs_on',
+            version: null,
+            enabled: true,
+            patch_level: 'unknown',
+          },
+          {
+            id: 'proto-bad',
+            key: 'amqp_protocol',
+            product_key: 'amqp_protocol',
+            name: 'AMQP',
+            role: 'protocol',
+            representation: 'embedded',
+            relation_kind: 'installed',
+            version: null,
+            enabled: true,
+            patch_level: 'unknown',
+          },
+        ],
+      },
+      layout: { x: 200, y: 0 },
+    };
+    const model: InfraModel = { schema_version: '0.1', components: [wsNode, appNode], relationships: [] };
+
+    // H3: resolve by component_uid
+    expect(findStackRefTarget('uid-ws-1', model.components)?.id).toBe('ws-1');
+    const bp = readLogicalBlueprint(appNode, 'Application', [], []);
+    const compiled = compileComponentBlueprint(
+      appNode,
+      appNode.properties.runtime_stack as import('../../src/types/infratwin').RuntimeStackItem[],
+      bp,
+      model
+    );
+    expect(compiled.diagnostics.some((d) => d.code === 'STACK_REF_BROKEN')).toBe(false);
+    // M6: protocol + installed flagged in frontend compile
+    expect(compiled.diagnostics.some((d) => d.code === 'STACK_PROTOCOL_INSTALLED')).toBe(true);
+
+    // M2: delete lock guard blocks deleting ws-1 when app-1 is edit-locked and references ws-1 via runtime_stack
+    const lockErr = getDeleteSelectionLockError(
+      { kind: 'node', id: 'ws-1' },
+      model,
+      (cid) =>
+        cid === 'app-1'
+          ? { locked: true, layers: ['applications_services'], reason: 'Aplikacja zablokowana' }
+          : { locked: false, layers: [], reason: '' }
+    );
+    expect(lockErr).toBe('Aplikacja zablokowana');
+
+    // L2: conditional notes shown when product version is omitted
+    const rmqType: ComponentTypeDef = {
+      key: 'rabbitmq',
+      version: 1,
+      label: 'RabbitMQ',
+      category: 'Messaging',
+      resource_role: 'consumer',
+      schema: { type: 'object', properties: {} },
+      technology_profile: {
+        product_key: 'rabbitmq',
+        catalog_version: 1,
+        component_type_version: 1,
+        profile_status: 'complete',
+        compatible_component_types: ['rabbitmq'],
+        capabilities: [],
+        requires_host_os: false,
+        recommended_host_types: [],
+        managed_resources: [],
+        default_stack: [
+          {
+            product_key: 'khepri',
+            name: 'Khepri',
+            role: 'metadata_db',
+            relation_kind: 'bundled',
+            required: true,
+            enabled: true,
+            representation: 'embedded',
+            when_product_version: '>=4.0',
+          },
+        ],
+        optional_stack: [],
+        optional_roles: [],
+        version_compatibility_rules: [],
+      },
+    };
+    expect(getConditionalStackNotes(rmqType, undefined)).toHaveLength(1);
+    expect(getConditionalStackNotes(rmqType, '4.0.4')).toHaveLength(0);
   });
 });

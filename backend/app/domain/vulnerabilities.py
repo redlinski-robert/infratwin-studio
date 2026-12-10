@@ -17,7 +17,7 @@ from app.core.security import validate_safe_http_url
 from app.domain.schemas import Model, VulnerabilityCreate, VulnerabilitySyncRequest
 from app.domain.validation import validate_model
 from app.persistence.models import Vulnerability, VulnerabilitySyncRun
-from app.domain.hierarchy import compute_parent_rollups, is_internal_node
+from app.domain.hierarchy import compute_parent_rollups, is_internal_node, resolve_stack_reference_node
 from app.domain.misconfigurations import get_misconfigs_by_codes_db
 from app.domain.semantics.catalog_contract import SimulationSupportStatus
 from app.domain.sim_engine.misconfigurations import get_misconfiguration_definition
@@ -404,6 +404,20 @@ PRODUCT_CATALOG: dict[str, dict[str, Any]] = {
         "kev_terms": ["powershell"],
         "vendor": "Microsoft",
         "product_name": "PowerShell",
+    },
+    "openssh": {
+        "nvd_keyword": "openssh",
+        "osv": {"ecosystem": "Debian", "name": "openssh"},
+        "kev_terms": ["openssh"],
+        "vendor": "OpenBSD",
+        "product_name": "OpenSSH",
+    },
+    "almalinux": {
+        "nvd_keyword": "almalinux",
+        "osv": {"ecosystem": "AlmaLinux", "name": "kernel"},
+        "kev_terms": ["almalinux", "red hat enterprise linux"],
+        "vendor": "AlmaLinux OS Foundation",
+        "product_name": "AlmaLinux",
     },
     "erlang_otp": {
         "nvd_keyword": "erlang otp",
@@ -3074,6 +3088,7 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
         return float(score) if score is not None else -1.0
 
     nodes_by_id = {n.id: n for n in model.components}
+    nodes_by_uid = {n.component_uid: n for n in model.components if n.component_uid}
     for node in model.components:
         pkeys = _component_product_keys(node)
         comp_ver = str(node.properties.get("version") or "").strip() or None
@@ -3147,7 +3162,7 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                     continue
                 if sub.get("representation") == "reference":
                     ref_id = sub.get("component_ref")
-                    ref_node = nodes_by_id.get(ref_id) if isinstance(ref_id, str) else None
+                    ref_node = resolve_stack_reference_node(ref_id, nodes_by_id, nodes_by_uid)
                     if ref_node is not None:
                         referenced_stack_dependencies.append(
                             {

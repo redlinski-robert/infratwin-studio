@@ -55,8 +55,12 @@ const TemplatesModal = lazy(() =>
 
 function mergeImportedInfraModel(cur: InfraModel, imported: InfraModel): InfraModel {
   const usedIds = new Set(cur.components.map((c) => c.id));
+  const usedUids = new Set(
+    cur.components.map((c) => c.component_uid).filter((u): u is string => typeof u === 'string' && u.length > 0)
+  );
   const usedRootNames = new Set(cur.components.filter((c) => !c.parent_id).map((c) => c.name));
   const idMap = new Map<string, string>();
+  const uidMap = new Map<string, string>();
   const maxX = cur.components.filter((c) => !c.parent_id).reduce((acc, c) => Math.max(acc, c.layout.x), 0);
   const offsetX = cur.components.length > 0 ? maxX + 320 : 0;
 
@@ -65,10 +69,17 @@ function mergeImportedInfraModel(cur: InfraModel, imported: InfraModel): InfraMo
     while (usedIds.has(nid)) nid = `${c.id}-${generateUuid().slice(0, 6)}`;
     usedIds.add(nid);
     idMap.set(c.id, nid);
+    if (c.component_uid) {
+      let nuid = c.component_uid;
+      while (usedUids.has(nuid)) nuid = generateUuid();
+      usedUids.add(nuid);
+      uidMap.set(c.component_uid, nuid);
+    }
   }
 
   const addedNodes = imported.components.map((c) => {
     const nid = idMap.get(c.id)!;
+    const nuid = c.component_uid ? uidMap.get(c.component_uid) ?? c.component_uid : undefined;
     const mappedParent = c.parent_id ? idMap.get(c.parent_id) ?? c.parent_id : null;
     const source = c.properties.discovery_source;
     const mappedScope =
@@ -86,15 +97,48 @@ function mergeImportedInfraModel(cur: InfraModel, imported: InfraModel): InfraMo
       }
       usedRootNames.add(nm);
     }
+    const rawStack = c.properties.runtime_stack;
+    const remappedStack = Array.isArray(rawStack)
+      ? (rawStack as RuntimeStackItem[]).map((item) => {
+          if (
+            item &&
+            typeof item === 'object' &&
+            item.representation === 'reference' &&
+            typeof item.component_ref === 'string'
+          ) {
+            const mappedRef = idMap.get(item.component_ref) ?? uidMap.get(item.component_ref);
+            const mappedRefUid =
+              typeof item.component_ref_uid === 'string'
+                ? uidMap.get(item.component_ref_uid) ?? item.component_ref_uid
+                : item.component_ref_uid;
+            if (
+              (mappedRef && mappedRef !== item.component_ref) ||
+              mappedRefUid !== item.component_ref_uid
+            ) {
+              return {
+                ...item,
+                component_ref: mappedRef ?? item.component_ref,
+                component_ref_uid: mappedRefUid ?? null,
+              };
+            }
+          }
+          return item;
+        })
+      : undefined;
+    const nextProps = {
+      ...c.properties,
+      ...(mappedScope && typeof source === 'object'
+        ? { discovery_source: { ...source, scope_id: mappedScope } }
+        : {}),
+      ...(remappedStack ? { runtime_stack: remappedStack } : {}),
+    };
     return {
       ...c,
       id: nid,
+      ...(nuid !== undefined ? { component_uid: nuid } : {}),
       name: nm,
       parent_id: mappedParent,
-      properties:
-        mappedScope && typeof source === 'object'
-          ? { ...c.properties, discovery_source: { ...source, scope_id: mappedScope } }
-          : c.properties,
+      properties: nextProps,
       layout: mappedParent ? c.layout : { x: c.layout.x + offsetX, y: c.layout.y },
     };
   });

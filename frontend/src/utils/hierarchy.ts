@@ -152,9 +152,16 @@ export function getAllowedChildTypes(
   const matching = new Map<string, ComponentTypeDef>();
   for (const t of allTypes) {
     if (t.key === parentType.key) continue;
-    const reqRoles = t.hierarchy_rules?.required_parent_roles ?? [];
-    if (reqRoles.length > 0 && !reqRoles.some((rk) => activeRoleSet.has(rk))) {
-      continue;
+    const rawReqRoles = t.hierarchy_rules?.required_parent_roles;
+    if (Array.isArray(rawReqRoles)) {
+      if (rawReqRoles.length > 0 && !rawReqRoles.some((rk) => activeRoleSet.has(rk))) {
+        continue;
+      }
+    } else if (rawReqRoles && typeof rawReqRoles === 'object') {
+      const reqRole = rawReqRoles[parentType.key];
+      if (reqRole && !activeRoleSet.has(reqRole)) {
+        continue;
+      }
     }
     const allowedParents = t.hierarchy_rules?.allowed_parent_types ?? [];
     if (

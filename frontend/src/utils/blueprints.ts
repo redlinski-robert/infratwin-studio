@@ -123,6 +123,33 @@ export function satisfiesVersionConstraint(
   return true;
 }
 
+export function findStackRefTarget(
+  ref: string | null | undefined,
+  components: ComponentNode[]
+): ComponentNode | undefined {
+  if (!ref || !ref.trim()) return undefined;
+  const clean = ref.trim();
+  return components.find((c) => c.id === clean || (Boolean(c.component_uid) && c.component_uid === clean));
+}
+
+export function getConditionalStackNotes(
+  nodeType: ComponentTypeDef | undefined,
+  productVersion?: string
+): string[] {
+  const profile = nodeType?.technology_profile;
+  if (!profile || profile.profile_status !== 'complete') return [];
+  const notes: string[] = [];
+  for (const spec of [...(profile.default_stack ?? []), ...(profile.optional_stack ?? [])]) {
+    if (!spec.when_product_version) continue;
+    if (satisfiesVersionConstraint(productVersion, spec.when_product_version) === null) {
+      notes.push(
+        `${spec.name} zależy od wersji produktu (${spec.when_product_version}) — podaj wersję „${profile.product_key}”, aby rozstrzygnąć wybór automatycznie.`
+      );
+    }
+  }
+  return notes;
+}
+
 function specMatchesProductVersion(spec: TechnologyStackSpec, productVersion?: string): boolean {
   if (spec.when_product_version) {
     return satisfiesVersionConstraint(productVersion, spec.when_product_version) === true;
@@ -1075,12 +1102,22 @@ export function compileComponentBlueprint(
 ): { status: 'ok' | 'warning' | 'error'; diagnostics: CompileDiagnostic[] } {
   const diagnostics: CompileDiagnostic[] = [];
   const replicas = typeof node.properties.replica_count === 'number' ? node.properties.replica_count : 1;
-  const componentIds = model ? new Set(model.components.map((c) => c.id)) : null;
+  const modelComponents = model?.components ?? null;
 
   for (const item of stack) {
     if (!item.enabled) continue;
     const itemKey = item.product_key || item.key;
     const isRef = item.representation === 'reference';
+
+    if (item.role === 'protocol' && item.relation_kind === 'installed') {
+      diagnostics.push({
+        severity: 'error',
+        code: 'STACK_PROTOCOL_INSTALLED',
+        message: `Element „${item.name}” o roli protokołu nie może mieć relacji 'installed' (użyj 'uses' lub 'bundled').`,
+        targetTab: 'stack',
+        targetId: item.id,
+      });
+    }
 
     if (isRef) {
       if (!item.component_ref) {
@@ -1091,22 +1128,29 @@ export function compileComponentBlueprint(
           targetTab: 'stack',
           targetId: item.id,
         });
-      } else if (item.component_ref === node.id) {
-        diagnostics.push({
-          severity: 'error',
-          code: 'STACK_REF_SELF',
-          message: `Referencja „${item.name}” nie może wskazywać na ten sam komponent.`,
-          targetTab: 'stack',
-          targetId: item.id,
-        });
-      } else if (componentIds && !componentIds.has(item.component_ref)) {
-        diagnostics.push({
-          severity: 'error',
-          code: 'STACK_REF_BROKEN',
-          message: `Referencja „${item.name}” wskazuje na nieistniejący lub usunięty komponent (${item.component_ref}).`,
-          targetTab: 'stack',
-          targetId: item.id,
-        });
+      } else {
+        const refTarget = modelComponents ? findStackRefTarget(item.component_ref, modelComponents) : undefined;
+        if (
+          item.component_ref === node.id ||
+          (node.component_uid && item.component_ref === node.component_uid) ||
+          refTarget?.id === node.id
+        ) {
+          diagnostics.push({
+            severity: 'error',
+            code: 'STACK_REF_SELF',
+            message: `Referencja „${item.name}” nie może wskazywać na ten sam komponent.`,
+            targetTab: 'stack',
+            targetId: item.id,
+          });
+        } else if (modelComponents && !refTarget) {
+          diagnostics.push({
+            severity: 'error',
+            code: 'STACK_REF_BROKEN',
+            message: `Referencja „${item.name}” wskazuje na nieistniejący lub usunięty komponent (${item.component_ref}).`,
+            targetTab: 'stack',
+            targetId: item.id,
+          });
+        }
       }
       continue;
     }

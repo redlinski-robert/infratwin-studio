@@ -659,7 +659,7 @@ export type PresentationScope = 'main_graph' | 'blueprint_only' | 'both';
 export interface HierarchyRules {
   allowed_parent_types?: string[];
   allowed_child_types?: string[];
-  required_parent_roles?: string[];
+  required_parent_roles?: Record<string, string> | string[];
   role_extensions?: Record<
     string,
     {

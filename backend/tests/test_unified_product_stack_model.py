@@ -1033,3 +1033,189 @@ def test_scenario_12_legacy_project_snapshot_compatibility_and_registry_endpoint
     assert snap_get.status_code == 200
     snap_stack = snap_get.json()["components"][0]["properties"]["runtime_stack"]
     assert snap_stack == legacy_stack
+
+
+# =============================================================================
+# CODE REVIEW REGRESSION TESTS (H1, H3, M1, M5, M6, L1)
+# =============================================================================
+
+
+@pytest.mark.regression
+@pytest.mark.security
+def test_review_h1_m6_child_before_malformed_parent_roles_and_undeclared_roles(isolated_db):
+    """H1 & M6: Child placed before parent with malformed enabled_roles raises InvalidModel (never 500 TypeError);
+    undeclared enabled_roles on a component type are rejected."""
+    db, _ = isolated_db
+
+    # H1: child appears BEFORE parent whose enabled_roles contains an unhashable nested list
+    m_bad_order = Model(
+        components=[
+            _node("hvsw-1", "vSwitch", "hyperv_vswitch", parent_id="ws-1"),
+            _node("ws-1", "WinSrv", "windows_server", enabled_roles=[["unhashable"]]),
+        ]
+    )
+    with pytest.raises(InvalidModel, match="enabled_roles"):
+        validate_model(db, m_bad_order)
+
+    # M6: undeclared role on redis must be rejected
+    m_bad_role = Model(components=[_node("r-1", "Redis", "redis", enabled_roles=["hyper_v"])])
+    with pytest.raises(InvalidModel, match="undeclared role"):
+        validate_model(db, m_bad_role)
+
+
+@pytest.mark.regression
+def test_review_h3_m5_component_uid_stack_ref_consistency_and_spof_detection(isolated_db):
+    """H3 & M5: component_ref resolved by component_uid works uniformly across validation, vulnerabilities,
+    analysis (SPOF_CANDIDATE), and failure_sim; parent_id failure also disables single-host multi-replica HA."""
+    db, _ = isolated_db
+
+    ws = Node(
+        id="ws-1",
+        component_uid="uid-ws-shared-001",
+        name="Shared-WinSrv",
+        type_key="windows_server",
+        type_version=1,
+        properties={"version": "2022"},
+    )
+    app1 = Node(
+        id="app-1",
+        name="App-1",
+        type_key="dotnet_api",
+        type_version=1,
+        properties={
+            "runtime_stack": [
+                {
+                    "id": "ref-os",
+                    "key": "windows_server",
+                    "product_key": "windows_server",
+                    "name": "Shared-WinSrv",
+                    "role": "operating_system",
+                    "representation": "reference",
+                    "component_ref": "uid-ws-shared-001",
+                    "relation_kind": "runs_on",
+                    "origin": "manual",
+                    "required": True,
+                    "enabled": True,
+                    "patch_level": "unknown",
+                }
+            ]
+        },
+    )
+    app2 = Node(
+        id="app-2",
+        name="App-2",
+        type_key="dotnet_api",
+        type_version=1,
+        properties={"runtime_stack": app1.properties["runtime_stack"]},
+    )
+    m = Model(components=[ws, app1, app2])
+    validate_model(db, m)
+
+    # Vulnerabilities resolve component_uid reference cleanly without duplicating CVEs
+    vscan = match_model_vulnerabilities(db, m)
+    by_cid = {c["component_id"]: c for c in vscan["components"]}
+    assert by_cid["app-1"]["vulnerability_count"] == 0
+    assert by_cid["app-1"]["referenced_stack_dependencies"][0]["component_ref"] == "ws-1"
+
+    # Analysis detects Shared-WinSrv as SPOF_CANDIDATE with 2 dependents
+    rep = analyze(db, m)
+    spof_ids = {s["id"]: s["dependent_count"] for s in rep["spof_candidates"]}
+    assert spof_ids.get("ws-1") == 2
+
+    # Failure sim cascades through component_uid reference to both apps
+    fsim = simulate_failure(
+        db,
+        FailureSimulationRequest(model=m, failed_component_ids=["ws-1"], failure_mode="crash_outage"),
+    )
+    st = {c["component_id"]: c["status"] for c in fsim["affected_components"]}
+    assert st["app-1"] == "failed_cascade"
+    assert st["app-2"] == "failed_cascade"
+
+
+@pytest.mark.regression
+def test_review_m1_l1_discovery_merge_product_version_and_cve_catalog_parity():
+    """M1 & L1: _merge_properties updates product_version alongside version, deduplicates kvm_hypervisor/kvm
+    by product_key, and 100% of technology_catalog cve_product keys exist in PRODUCT_CATALOG."""
+    from app.domain.discovery_inventory import _merge_properties
+    from app.domain.vulnerabilities import PRODUCT_CATALOG
+
+    # M1a: Ansible re-discovery updates both version and product_version
+    current = {
+        "runtime_stack": [
+            {
+                "id": "rt-py-ansible",
+                "key": "python_runtime",
+                "product_key": "python_runtime",
+                "name": "Python Runtime (CPython)",
+                "role": "runtime",
+                "version": "3.12.1",
+                "product_version": "3.12.1",
+                "patch_level": "unknown",
+                "enabled": False,
+            }
+        ]
+    }
+    observed = {
+        "runtime_stack": [
+            {
+                "id": "rt-py-ansible",
+                "key": "python_runtime",
+                "product_key": "python_runtime",
+                "name": "Python Runtime (CPython)",
+                "role": "runtime",
+                "version": "3.12.2",
+                "product_version": "3.12.2",
+                "patch_level": "unknown",
+                "enabled": True,
+            }
+        ]
+    }
+    merged = _merge_properties(current, observed)
+    assert len(merged["runtime_stack"]) == 1
+    assert merged["runtime_stack"][0]["version"] == "3.12.2"
+    assert merged["runtime_stack"][0]["product_version"] == "3.12.2"
+    assert merged["runtime_stack"][0]["enabled"] is False  # preserves user toggle
+
+    # M1b: Proxmox template key='kvm' + discovery key='kvm_hypervisor', product_key='kvm' do NOT duplicate
+    pve_cur = {
+        "runtime_stack": [
+            {
+                "id": "stack-kvm",
+                "key": "kvm",
+                "product_key": "kvm",
+                "name": "KVM",
+                "role": "hypervisor",
+                "version": None,
+                "patch_level": "unknown",
+                "enabled": True,
+            }
+        ]
+    }
+    pve_obs = {
+        "runtime_stack": [
+            {
+                "id": "rt-kvm-pve",
+                "key": "kvm_hypervisor",
+                "product_key": "kvm",
+                "name": "KVM / QEMU Hypervisor (PVE)",
+                "role": "hypervisor",
+                "version": "8.2.4",
+                "product_version": "8.2.4",
+                "patch_level": "unknown",
+                "enabled": True,
+            }
+        ]
+    }
+    pve_merged = _merge_properties(pve_cur, pve_obs)
+    assert len(pve_merged["runtime_stack"]) == 1
+    assert pve_merged["runtime_stack"][0]["version"] == "8.2.4"
+    assert pve_merged["runtime_stack"][0]["product_version"] == "8.2.4"
+
+    # L1: 100% cve_product parity between technology_catalog.yaml and vulnerabilities.PRODUCT_CATALOG
+    cat = get_technology_catalog()
+    missing = [
+        (t["product_key"], t["cve_product"])
+        for t in cat["technologies"]
+        if t.get("cve_product") and t["cve_product"] not in PRODUCT_CATALOG
+    ]
+    assert missing == [], f"Missing cve_product entries in PRODUCT_CATALOG: {missing}"

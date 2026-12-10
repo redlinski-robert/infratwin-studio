@@ -5,6 +5,7 @@ import type {
   ComponentTypeDef,
   InfraModel,
   ModelVulnerabilityMatchResponse,
+  RuntimeStackItem,
   Selection,
 } from '../types/infratwin';
 import { getDescendants } from '../utils/hierarchy';
@@ -29,8 +30,16 @@ export function getDeleteSelectionLockError(
   if (!selection) return null;
   if (selection.kind === 'node') {
     const descendants = getDescendants(selection.id, model.components);
+    const candidateNodes = [
+      ...model.components.filter((c) => c.id === selection.id),
+      ...descendants,
+    ];
     const candidateIds = [selection.id, ...descendants.map((node) => node.id)];
     const candidateSet = new Set(candidateIds);
+    const candidateRefs = new Set<string>(candidateIds);
+    for (const c of candidateNodes) {
+      if (c.component_uid) candidateRefs.add(c.component_uid);
+    }
     for (const cid of candidateIds) {
       const lock = getComponentEditLock(cid);
       if (lock.locked) return lock.reason;
@@ -45,6 +54,27 @@ export function getDeleteSelectionLockError(
         return (
           neighborLock.reason ||
           'Nie mozna usunac komponentu polaczonego relacja z zablokowanym sasiadem (Lock Edit / Solo Read-Only).'
+        );
+      }
+    }
+    for (const comp of model.components) {
+      if (candidateSet.has(comp.id)) continue;
+      const rawStack = comp.properties.runtime_stack;
+      if (!Array.isArray(rawStack)) continue;
+      const referencesCandidate = (rawStack as RuntimeStackItem[]).some(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          item.representation === 'reference' &&
+          typeof item.component_ref === 'string' &&
+          candidateRefs.has(item.component_ref)
+      );
+      if (!referencesCandidate) continue;
+      const refLock = getComponentEditLock(comp.id);
+      if (refLock.locked) {
+        return (
+          refLock.reason ||
+          'Nie mozna usunac komponentu referencjonowanego w stosie technologicznym zablokowanego komponentu (Lock Edit / Solo Read-Only).'
         );
       }
     }

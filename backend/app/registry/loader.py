@@ -707,8 +707,6 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                     "os_volume_mount",
                     "os_scheduled_task",
                     "windows_server_role",
-                    "active_directory",
-                    "bind_dns",
                     "vmware_workstation",
                     "docker",
                 ],

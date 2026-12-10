@@ -408,6 +408,14 @@ export function App() {
       selection.kind === 'node'
         ? new Set([selection.id, ...descendants.map((node) => node.id)])
         : new Set<string>();
+    const candidateRemoveRefs = new Set<string>(candidateRemoveIds);
+    if (selection.kind === 'node') {
+      for (const comp of model.components) {
+        if (candidateRemoveIds.has(comp.id) && comp.component_uid) {
+          candidateRemoveRefs.add(comp.component_uid);
+        }
+      }
+    }
     const referencingComponents =
       selection.kind === 'node'
         ? model.components.filter((node) => {
@@ -421,7 +429,7 @@ export function App() {
                 typeof item === 'object' &&
                 item.representation === 'reference' &&
                 typeof item.component_ref === 'string' &&
-                candidateRemoveIds.has(item.component_ref)
+                candidateRemoveRefs.has(item.component_ref)
             );
           })
         : [];
@@ -431,6 +439,12 @@ export function App() {
           return { ...m, relationships: m.relationships.filter((edge) => edge.id !== selection.id) };
         }
         const removeIds = new Set([selection.id, ...getDescendants(selection.id, m.components).map((node) => node.id)]);
+        const removeRefs = new Set<string>(removeIds);
+        for (const comp of m.components) {
+          if (removeIds.has(comp.id) && comp.component_uid) {
+            removeRefs.add(comp.component_uid);
+          }
+        }
         return {
           ...m,
           components: m.components
@@ -446,7 +460,7 @@ export function App() {
                     typeof item === 'object' &&
                     item.representation === 'reference' &&
                     typeof item.component_ref === 'string' &&
-                    removeIds.has(item.component_ref)
+                    removeRefs.has(item.component_ref)
                   )
               );
               if (cleaned.length === rstack.length) return node;

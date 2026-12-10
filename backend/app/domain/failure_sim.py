@@ -6,7 +6,12 @@ from collections import defaultdict, deque
 from sqlalchemy.orm import Session
 
 from app.domain.cost_models import cost_model_summary, get_cost_model
-from app.domain.hierarchy import compute_parent_rollups, get_hierarchy_rules, is_internal_node
+from app.domain.hierarchy import (
+    compute_parent_rollups,
+    get_hierarchy_rules,
+    is_internal_node,
+    resolve_stack_reference_node,
+)
 from app.domain.risk_calc import (
     estimate_component_data_exposure,
     estimate_legal_penalties,
@@ -155,6 +160,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
     # Synthesize virtual in-memory dependencies from enabled, required Technology Stack references
     # (representation == "reference") so failure of a shared component (e.g. Windows Server) cascades
     # to referencing apps while respecting HA/failover and ignoring disabled or optional plugin items.
+    nodes_by_uid = {n.component_uid: n for n in req.model.components if n.component_uid}
     for n in sorted(req.model.components, key=lambda x: x.id):
         rstack = n.properties.get("runtime_stack")
         if not isinstance(rstack, list):
@@ -164,9 +170,10 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                 continue
             if item.get("representation") != "reference":
                 continue
-            ref_id = item.get("component_ref")
-            if not isinstance(ref_id, str) or ref_id not in nodes or ref_id == n.id:
+            target_node = resolve_stack_reference_node(item.get("component_ref"), nodes, nodes_by_uid)
+            if target_node is None or target_node.id == n.id:
                 continue
+            ref_id = target_node.id
             rel_kind = str(item.get("relation_kind") or "uses")
             role = str(item.get("role") or "")
             is_required = item.get("required")
@@ -319,7 +326,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
         # 1) Active-Active HA (multi-replica cluster on a healthy host)
         if ha_works:
             replicas = nodes[cid].properties.get("replica_count", 1)
-            parent = host_of.get(cid)
+            parent = host_of.get(cid) or nodes[cid].parent_id
             host_failed = parent is not None and state.get(parent) in ("failed_direct", "failed_cascade")
             if (
                 isinstance(replicas, (int, float))

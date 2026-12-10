@@ -6,6 +6,7 @@ from app.domain.hierarchy import (
     compute_virtual_main_edges,
     get_blueprint_domain,
     is_internal_node,
+    resolve_stack_reference_node,
 )
 from app.domain.schemas import Model
 from app.domain.sim_engine.propagation import AVAILABILITY_PROPAGATION_REL_KINDS
@@ -360,6 +361,31 @@ def analyze(db: Session, model: Model) -> dict:
             for fd_item in raw_fds:
                 if isinstance(fd_item, str) and fd_item.strip():
                     node_failure_domains[node.id].add(f"fd.{fd_item.strip()}")
+        eff_host = effective_host_map.get(node.id)
+        if eff_host:
+            node_failure_domains[node.id].add(f"fd.host.{eff_host}")
+            node_failure_domains[eff_host].add(f"fd.host.{eff_host}")
+
+    nodes_by_uid = {n.component_uid: n for n in nodes.values() if n.component_uid}
+    for node in nodes.values():
+        rstack = node.properties.get("runtime_stack")
+        if not isinstance(rstack, list):
+            continue
+        for item in rstack:
+            if not isinstance(item, dict) or item.get("enabled") is False:
+                continue
+            if item.get("representation") != "reference":
+                continue
+            if item.get("required") is False:
+                continue
+            if item.get("role") == "plugin" and item.get("required") is not True:
+                continue
+            rel_kind = str(item.get("relation_kind") or "uses")
+            if rel_kind not in ("runs_on", "requires", "based_on"):
+                continue
+            ref_node = resolve_stack_reference_node(item.get("component_ref"), nodes, nodes_by_uid)
+            if ref_node is not None and ref_node.id != node.id:
+                incoming_critical[ref_node.id].add(node.id)
 
     for edge in model.relationships:
         if edge.type_key == "HOSTED_ON":
@@ -412,11 +438,11 @@ def analyze(db: Session, model: Model) -> dict:
                     break
                 shared_domain = sorted(overlap)[0]
         elif has_multi_replica:
-            # Multi-replica on a single HOSTED_ON host is still a host-level common-cause risk
-            if nid not in host_map:
+            # Multi-replica on a single host (HOSTED_ON or hierarchical provider parent) is still a host-level common-cause risk
+            if nid not in effective_host_map:
                 is_effectively_redundant = True
             else:
-                shared_domain = f"fd.host.{host_map[nid]}"
+                shared_domain = f"fd.host.{effective_host_map[nid]}"
 
         if not is_effectively_redundant:
             spof_kind = (
@@ -451,7 +477,7 @@ def analyze(db: Session, model: Model) -> dict:
     host_ports: dict[tuple[str, int], set[str]] = defaultdict(set)
     for edge in model.relationships:
         port = edge.properties.get("port")
-        target_host = host_map.get(edge.target)
+        target_host = effective_host_map.get(edge.target)
         if isinstance(port, int) and target_host:
             host_ports[(target_host, port)].add(edge.target)
     for (hid, port), target_ids in host_ports.items():

@@ -109,29 +109,47 @@ def _merge_properties(current: dict, observed: dict) -> dict:
     if "runtime_stack" in observed:
         preserved_refs: list[dict] = []
         stack: dict[str, dict] = {}
+        key_aliases: dict[str, str] = {}
         for item in current.get("runtime_stack") or []:
             if not isinstance(item, dict):
                 continue
             if item.get("representation") == "reference":
                 preserved_refs.append(item)
                 continue
-            skey = str(item.get("key") or item.get("product_key") or item.get("id") or "")
+            skey = str(item.get("product_key") or item.get("key") or item.get("id") or "")
             if skey:
                 stack[skey] = item
+                raw_k = str(item.get("key") or "")
+                if raw_k:
+                    key_aliases[raw_k] = skey
         for item in observed["runtime_stack"]:
             if not isinstance(item, dict):
                 continue
-            skey = str(item.get("key") or item.get("product_key") or item.get("id") or "")
-            previous = stack.get(skey)
+            obs_pkey = str(item.get("product_key") or "")
+            obs_key = str(item.get("key") or "")
+            skey = obs_pkey or obs_key or str(item.get("id") or "")
+            if not skey:
+                continue
+            lookup_key = skey if skey in stack else key_aliases.get(obs_key, skey)
+            previous = stack.get(lookup_key)
             if previous:
-                updated = {**previous, "version": item.get("version"), "patch_level": item.get("patch_level")}
-                if item.get("product_key") and not updated.get("product_key"):
-                    updated["product_key"] = item["product_key"]
+                obs_ver = item.get("version")
+                updated = {
+                    **previous,
+                    "version": obs_ver,
+                    "patch_level": item.get("patch_level"),
+                }
+                if "product_version" in item or "product_version" in previous:
+                    updated["product_version"] = item.get("product_version", obs_ver)
+                if obs_pkey and not updated.get("product_key"):
+                    updated["product_key"] = obs_pkey
                 if item.get("origin") and not updated.get("origin"):
                     updated["origin"] = item["origin"]
-                stack[skey] = updated
-            elif skey:
+                stack[lookup_key] = updated
+            else:
                 stack[skey] = item
+                if obs_key:
+                    key_aliases[obs_key] = skey
         merged["runtime_stack"] = [*stack.values(), *preserved_refs]
     return merged
 
