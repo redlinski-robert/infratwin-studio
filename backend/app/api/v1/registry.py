@@ -7,11 +7,15 @@ from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin
 from app.domain.manuals_db import get_component_manual_overrides
 from app.domain.misconfigurations import get_misconfigs_for_component_db
-from app.domain.schemas import TypeInput
+from app.domain.schemas import ResolveTechnologyStackRequest, TypeInput
 from app.domain.validation import validate_custom_type
 from app.persistence.db import get_db
 from app.persistence.models import ComponentType, RelationshipType
 from app.registry.misconfigs import PRODUCT_MISCONFIGS
+from app.registry.technology_stacks import (
+    get_technology_catalog,
+    resolve_default_technology_stack,
+)
 from app.registry.versions import VERSION_CATALOG, get_versions_for_type
 
 router = APIRouter(prefix="/api/v1/registry", tags=["registry"])
@@ -25,6 +29,24 @@ def list_all_versions(_actor: Actor = Depends(get_current_actor)):
 @router.get("/versions/{type_key}")
 def list_type_versions(type_key: str, _actor: Actor = Depends(get_current_actor)):
     return get_versions_for_type(type_key)
+
+
+@router.get("/technology-catalog")
+def list_technology_catalog(_actor: Actor = Depends(get_current_actor)):
+    return get_technology_catalog()
+
+
+@router.post("/technology-stack/resolve")
+def resolve_technology_stack(
+    body: ResolveTechnologyStackRequest,
+    _actor: Actor = Depends(get_current_actor),
+):
+    return resolve_default_technology_stack(
+        body.type_key,
+        product_version=body.product_version,
+        enabled_roles=body.enabled_roles,
+        include_optional=body.include_optional,
+    )
 
 
 @router.get("/misconfigs")

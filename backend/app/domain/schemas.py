@@ -149,6 +149,15 @@ class TypeInput(Strict):
     schema_: dict = Field(alias="schema")
 
 
+class ResolveTechnologyStackRequest(Strict):
+    type_key: TypeKey
+    product_version: SafeOptionalLine120 | None = None
+    enabled_roles: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")]] = Field(
+        default_factory=list, max_length=30
+    )
+    include_optional: bool = True
+
+
 class Position(Strict):
     x: float = 0
     y: float = 0

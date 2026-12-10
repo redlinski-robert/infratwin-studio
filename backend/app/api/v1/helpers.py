@@ -19,6 +19,7 @@ from app.domain.validation import InvalidModel
 from app.persistence.db import get_db
 from app.persistence.models import ComponentType, Environment, Project, Twin
 from app.registry.manuals import get_component_manual_url
+from app.registry.technology_stacks import get_technology_profile_for_type
 from app.registry.versions import get_versions_for_type
 
 _DEFAULT_CONFLICT_DETAIL = "Name or identifier already exists, or constraint violated"
@@ -147,6 +148,7 @@ def type_view(ctype: ComponentType, manual_override: str | None = None) -> dict:
         "versions": get_versions_for_type(ctype.key),
         "doc_url": manual_override or get_component_manual_url(ctype.key, ctype.category),
         "iac_profile": get_type_iac_profile(ctype),
+        "technology_profile": get_technology_profile_for_type(ctype),
     }
 
 
