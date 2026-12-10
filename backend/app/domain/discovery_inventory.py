@@ -107,14 +107,32 @@ def _available_name(name: str, occupied: set[str]) -> str:
 def _merge_properties(current: dict, observed: dict) -> dict:
     merged = {**current, **observed}
     if "runtime_stack" in observed:
-        stack = {item["key"]: item for item in current.get("runtime_stack") or []}
+        preserved_refs: list[dict] = []
+        stack: dict[str, dict] = {}
+        for item in current.get("runtime_stack") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("representation") == "reference":
+                preserved_refs.append(item)
+                continue
+            skey = str(item.get("key") or item.get("product_key") or item.get("id") or "")
+            if skey:
+                stack[skey] = item
         for item in observed["runtime_stack"]:
-            previous = stack.get(item["key"])
-            stack[item["key"]] = (
-                {**previous, "version": item["version"], "patch_level": item["patch_level"]}
-                if previous else item
-            )
-        merged["runtime_stack"] = list(stack.values())
+            if not isinstance(item, dict):
+                continue
+            skey = str(item.get("key") or item.get("product_key") or item.get("id") or "")
+            previous = stack.get(skey)
+            if previous:
+                updated = {**previous, "version": item.get("version"), "patch_level": item.get("patch_level")}
+                if item.get("product_key") and not updated.get("product_key"):
+                    updated["product_key"] = item["product_key"]
+                if item.get("origin") and not updated.get("origin"):
+                    updated["origin"] = item["origin"]
+                stack[skey] = updated
+            elif skey:
+                stack[skey] = item
+        merged["runtime_stack"] = [*stack.values(), *preserved_refs]
     return merged
 
 
@@ -123,9 +141,13 @@ def _display_properties(properties: dict, keys: list[str], fields: dict) -> str:
     for key in keys:
         value = properties.get(key)
         if key == "runtime_stack" and value is not None:
-            value = ", ".join(f"{item['name']} {item.get('version', '')}".strip() for item in value)
+            value = ", ".join(
+                f"{item.get('name') or item.get('product_key') or item.get('key', '')} {item.get('version') or ''}".strip()
+                for item in value
+                if isinstance(item, dict)
+            )
         spec = fields.get(key, {})
-        label = "Stos wykonawczy" if key == "runtime_stack" else spec.get("title", key)
+        label = "Stos technologiczny" if key == "runtime_stack" else spec.get("title", key)
         unit = spec.get("x-unit")
         display = str(value) if value is not None else "-"
         if unit and value is not None:

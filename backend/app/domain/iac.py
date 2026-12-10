@@ -229,7 +229,7 @@ def _filter_props_for_type(ctype: ComponentType, raw_props: dict[str, Any]) -> d
     for k, v in raw_props.items():
         if v is None:
             continue
-        if k in ("runtime_stack", "logical_blueprint", "deployment_spec") or k in allowed:
+        if k in ("runtime_stack", "logical_blueprint", "deployment_spec", "enabled_roles") or k in allowed:
             clean[k] = v
     return clean
 
@@ -610,53 +610,24 @@ def _parse_docker_compose(
             "deployment_spec": dep_spec,
         }
 
-        # Populate tailored runtime_stack & logical_blueprint from Docker Compose details
+        # Populate declarative Technology Stack from backend registry (no fabricated versions)
         if tkey == "rabbitmq":
+            from app.registry.technology_stacks import resolve_default_technology_stack
+
             mgmt_on = "management" in img_flags or any("15672" in str(p) for p in ports_raw)
-            is_v4 = bool(ver and ver.startswith("4."))
-            raw_props["runtime_stack"] = [
-                {
-                    "id": "rt-erlang",
-                    "key": "erlang_otp",
-                    "name": "Erlang/OTP Runtime",
-                    "role": "runtime",
-                    "version": "27.3.3" if is_v4 else "26.2.5",
-                    "enabled": True,
-                    "patch_level": "up_to_date" if is_v4 else "minor_lag",
-                    "cve_product": "erlang_otp",
-                    "port": 4369,
-                },
-                {
-                    "id": "rt-meta",
-                    "key": "khepri" if is_v4 else "mnesia",
-                    "name": "Khepri (Raft Metadata Store)" if is_v4 else "Mnesia (Metadata DB)",
-                    "role": "metadata_db",
-                    "version": "0.16" if is_v4 else "4.23",
-                    "enabled": True,
-                    "patch_level": "up_to_date",
-                },
-                {
-                    "id": "rt-openssl",
-                    "key": "openssl",
-                    "name": "OpenSSL (TLS / Crypto)",
-                    "role": "crypto",
-                    "version": "3.0.15",
-                    "enabled": True,
-                    "patch_level": "up_to_date",
-                    "cve_product": "openssl",
-                },
-                {
-                    "id": "rt-mgmt",
-                    "key": "rabbitmq_management",
-                    "name": "Management UI & HTTP API Plugin",
-                    "role": "plugin",
-                    "version": ver or "3.13.7",
-                    "enabled": mgmt_on,
-                    "patch_level": "up_to_date",
-                    "cve_product": "rabbitmq_management",
-                    "port": 15672,
-                },
-            ]
+            resolved_stack = resolve_default_technology_stack("rabbitmq", version=ver, include_optional=True)
+            imported_stack: list[dict] = []
+            for sitem in resolved_stack:
+                pk = sitem.get("product_key") or sitem.get("key")
+                if pk == "rabbitmq_management":
+                    sitem = {**sitem, "enabled": mgmt_on, "origin": "imported"}
+                    if ver:
+                        sitem["version"] = ver
+                        sitem["product_version"] = ver
+                    imported_stack.append(sitem)
+                elif sitem.get("enabled", True):
+                    imported_stack.append({**sitem, "origin": "imported"})
+            raw_props["runtime_stack"] = imported_stack
             vhost = env.get("RABBITMQ_DEFAULT_VHOST") or "/prod"
             guest_on = env.get("RABBITMQ_DEFAULT_USER", "").lower() == "guest"
             raw_props["logical_blueprint"] = {

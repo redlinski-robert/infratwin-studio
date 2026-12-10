@@ -205,7 +205,7 @@ def _filter_props(ctype: ComponentType, raw: dict[str, Any]) -> dict[str, Any]:
     for k, v in raw.items():
         if v is None:
             continue
-        if k in ("runtime_stack", "logical_blueprint", "active_misconfigs") or k in allowed:
+        if k in ("runtime_stack", "logical_blueprint", "active_misconfigs", "enabled_roles") or k in allowed:
             out[k] = v
     return out
 

@@ -12,7 +12,7 @@ from app.domain.risk_calc import (
     estimate_legal_penalties,
     get_num,
 )
-from app.domain.schemas import FailureSimulationRequest
+from app.domain.schemas import Edge, FailureSimulationRequest
 from app.domain.semantics.relationship_contracts import (
     EventClass,
     PropagationOutcome,
@@ -151,6 +151,50 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             incoming_deps[e.target].append(e)
             if e.type_key == "ROUTES_TO":
                 outgoing_routes[e.source].append(e)
+
+    # Synthesize virtual in-memory dependencies from enabled, required Technology Stack references
+    # (representation == "reference") so failure of a shared component (e.g. Windows Server) cascades
+    # to referencing apps while respecting HA/failover and ignoring disabled or optional plugin items.
+    for n in sorted(req.model.components, key=lambda x: x.id):
+        rstack = n.properties.get("runtime_stack")
+        if not isinstance(rstack, list):
+            continue
+        for idx, item in enumerate(rstack):
+            if not isinstance(item, dict) or item.get("enabled") is False:
+                continue
+            if item.get("representation") != "reference":
+                continue
+            ref_id = item.get("component_ref")
+            if not isinstance(ref_id, str) or ref_id not in nodes or ref_id == n.id:
+                continue
+            rel_kind = str(item.get("relation_kind") or "uses")
+            role = str(item.get("role") or "")
+            is_required = item.get("required")
+            if is_required is False:
+                continue
+            if role == "plugin" and is_required is not True:
+                continue
+            if rel_kind in ("runs_on", "requires", "based_on"):
+                dep_mode = "hard"
+            elif rel_kind == "uses" and is_required is True:
+                dep_mode = "soft"
+            else:
+                continue
+            item_id = str(item.get("id") or f"idx-{idx}")
+            incoming_deps[ref_id].append(
+                Edge(
+                    id=f"stack-ref:{n.id}:{item_id}",
+                    type_key="REQUIRES",
+                    source=n.id,
+                    target=ref_id,
+                    properties={
+                        "dependency_mode": dep_mode,
+                        "_from_stack_ref": True,
+                        "_stack_relation_kind": rel_kind,
+                        "_stack_item_name": str(item.get("name") or item.get("product_key") or item.get("key") or "stack"),
+                    },
+                )
+            )
 
     # State per node: failed_direct | failed_cascade | degraded | protected_failover | healthy
     state: dict[str, str] = {cid: "healthy" for cid in nodes}
@@ -566,9 +610,15 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                             resilience_fn_names.append(str(fn.get("name") or fn.get("key")))
 
                 # Determine new state for dependent src_id
+                is_stack_ref = bool(e.properties.get("_from_stack_ref"))
+                stack_rel_label = str(e.properties.get("_stack_relation_kind") or "requires")
                 if ha_ok and tgt_state != "degraded":
                     new_st = "protected_failover"
-                    new_reason = f"{ha_note} (zależność {e.type_key} → {nodes[tgt_id].name})"
+                    new_reason = (
+                        f"{ha_note} (referencja stosu {stack_rel_label} → {nodes[tgt_id].name})"
+                        if is_stack_ref
+                        else f"{ha_note} (zależność {e.type_key} → {nodes[tgt_id].name})"
+                    )
                 elif (
                     e.type_key in SOFT_DEP_EDGES
                     or impact_prop == "degraded"
@@ -580,10 +630,18 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     guard_note = f" (ochrona: {', '.join(resilience_fn_names)})" if resilience_fn_names else (
                         f" (tryb zależności: {dep_mode})" if dep_mode in ("soft", "async_buffered") else ""
                     )
-                    new_reason = f"Degradacja wskutek {e.type_key} → {nodes[tgt_id].name}{guard_note}"
+                    new_reason = (
+                        f"Degradacja referencji stosu ({stack_rel_label}) → {nodes[tgt_id].name}{guard_note}"
+                        if is_stack_ref
+                        else f"Degradacja wskutek {e.type_key} → {nodes[tgt_id].name}{guard_note}"
+                    )
                 else:
                     new_st = "failed_cascade"
-                    new_reason = f"Kaskadowa awaria zależności {e.type_key} → {nodes[tgt_id].name}"
+                    new_reason = (
+                        f"Kaskadowa awaria referencji stosu ({stack_rel_label}) → {nodes[tgt_id].name}"
+                        if is_stack_ref
+                        else f"Kaskadowa awaria zależności {e.type_key} → {nodes[tgt_id].name}"
+                    )
 
                 if rank[new_st] > rank[state[src_id]]:
                     state[src_id] = new_st
@@ -592,7 +650,8 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                         protection_kind[src_id] = mech_kind
                     else:
                         protection_kind.pop(src_id, None)
-                    cascade_edges.add(e.id)
+                    if not is_stack_ref:
+                        cascade_edges.add(e.id)
                     _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
 
         dirty_upward = next_upward

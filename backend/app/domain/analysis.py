@@ -10,6 +10,10 @@ from app.domain.hierarchy import (
 from app.domain.schemas import Model
 from app.domain.sim_engine.propagation import AVAILABILITY_PROPAGATION_REL_KINDS
 from app.domain.validation import validate_model
+from app.registry.technology_stacks import (
+    evaluate_stack_compatibility,
+    get_technology_profile_for_type,
+)
 from app.registry.versions import find_version_spec
 
 RESOURCE_METRICS = ("cpu_cores", "memory_gb", "storage_gb")
@@ -29,8 +33,13 @@ def _sum_metric(group, metric: str) -> dict:
 def _host_depth(node_id: str, host_map: dict[str, str]) -> int:
     depth = 0
     cur = node_id
+    seen: set[str] = {cur}
     while cur in host_map:
-        cur = host_map[cur]
+        nxt = host_map[cur]
+        if nxt in seen:
+            break
+        seen.add(nxt)
+        cur = nxt
         depth += 1
     return depth
 
@@ -39,16 +48,22 @@ def analyze(db: Session, model: Model) -> dict:
     types = validate_model(db, model)
     nodes = {n.id: n for n in model.components}
     host_map = {e.source: e.target for e in model.relationships if e.type_key == "HOSTED_ON"}
+    effective_host_map = dict(host_map)
+    for n in nodes.values():
+        if n.id not in effective_host_map and n.parent_id and n.parent_id in nodes:
+            parent_ct = types[(nodes[n.parent_id].type_key, nodes[n.parent_id].type_version)]
+            if parent_ct.resource_role == "provider":
+                effective_host_map[n.id] = n.parent_id
 
     providers = [
         n for n in nodes.values() if types[(n.type_key, n.type_version)].resource_role == "provider"
     ]
-    roots = [n for n in providers if n.id not in host_map]
+    roots = [n for n in providers if n.id not in effective_host_map]
     consumers = [
         n for n in nodes.values() if types[(n.type_key, n.type_version)].resource_role == "consumer"
     ]
     unhosted_consumers = [
-        n for n in consumers if n.id not in host_map and not n.parent_id
+        n for n in consumers if n.id not in effective_host_map and not n.parent_id
     ]
 
     warnings: list[str] = []
@@ -173,7 +188,7 @@ def analyze(db: Session, model: Model) -> dict:
         children = [
             n
             for n in nodes.values()
-            if host_map.get(n.id) == prov.id
+            if effective_host_map.get(n.id) == prov.id
             and types[(n.type_key, n.type_version)].resource_role != "logical"
         ]
         allocation = {m: _sum_metric(children, m) for m in RESOURCE_METRICS}
@@ -490,7 +505,7 @@ def analyze(db: Session, model: Model) -> dict:
             }
         )
 
-    # 6c. Runtime stack & Logical Blueprint diagnostics
+    # 6c. Technology stack & Logical Blueprint diagnostics
     for node in nodes.values():
         rstack = node.properties.get("runtime_stack")
         if isinstance(rstack, list):
@@ -498,20 +513,65 @@ def analyze(db: Session, model: Model) -> dict:
             for item in rstack:
                 if not isinstance(item, dict) or item.get("enabled") is False:
                     continue
+                # Skip referenced components (already validated on target component)
+                if item.get("representation") == "reference":
+                    continue
+                item_key = str(item.get("product_key") or item.get("key") or "")
+                item_ver = item.get("product_version") or item.get("version") or "nieznana wersja"
                 if item.get("patch_level") == "eol":
                     add_issue(
                         "warning",
                         "RUNTIME_SUBCOMPONENT_EOL",
-                        f"{node.name}: podkomponent stosu {item.get('name')} ({item.get('version')}) jest w statusie EOL",
+                        f"{node.name}: podkomponent stosu {item.get('name') or item_key} ({item_ver}) jest w statusie EOL",
                         node.id,
                     )
-                if item.get("key") == "mnesia" and isinstance(replicas, (int, float)) and replicas >= 2:
+                if item_key == "mnesia" and isinstance(replicas, (int, float)) and replicas >= 2:
                     add_issue(
                         "info",
                         "MNESIA_SPLIT_BRAIN_RISK",
                         f"{node.name}: klaster używa Mnesia ({int(replicas)} węzły) - podatność na split-brain przy partycji sieci; rozważ migrację na Khepri (Raft)",
                         node.id,
                     )
+            for compat_issue in evaluate_stack_compatibility(
+                node.type_key,
+                str(node.properties.get("version") or "") or None,
+                rstack,
+            ):
+                add_issue(
+                    str(compat_issue.get("severity") or "warning"),
+                    str(compat_issue.get("code") or "STACK_VERSION_INCOMPATIBLE"),
+                    f"{node.name}: {compat_issue.get('message', '')}",
+                    node.id,
+                )
+        # Host-OS requirement advisory (e.g. Type-2 hypervisors like VMware Workstation)
+        tprofile = get_technology_profile_for_type(types[(node.type_key, node.type_version)])
+        if tprofile.get("requires_host_os"):
+            has_host_os = False
+            host_candidate_id = effective_host_map.get(node.id) or node.parent_id
+            if host_candidate_id and host_candidate_id in nodes:
+                host_ct = types[(nodes[host_candidate_id].type_key, nodes[host_candidate_id].type_version)]
+                if host_ct.category == "Operating system" or nodes[host_candidate_id].type_key in (
+                    "windows_server",
+                    "ubuntu",
+                    "debian",
+                    "almalinux",
+                    "workstation_fleet",
+                ):
+                    has_host_os = True
+            if not has_host_os and isinstance(rstack, list):
+                has_host_os = any(
+                    isinstance(i, dict)
+                    and i.get("enabled") is not False
+                    and (i.get("role") == "operating_system" or i.get("relation_kind") == "runs_on")
+                    for i in rstack
+                )
+            if not has_host_os:
+                add_issue(
+                    "info",
+                    "HOST_OS_UNSPECIFIED",
+                    f"{node.name}: platforma wymaga systemu operacyjnego hosta (dodaj relację HOSTED_ON, rodzica OS lub referencję w stosie technologicznym)",
+                    node.id,
+                )
         bp = node.properties.get("logical_blueprint")
         if isinstance(bp, dict):
             bp_nodes = bp.get("nodes") if isinstance(bp.get("nodes"), list) else []
@@ -752,7 +812,7 @@ def analyze(db: Session, model: Model) -> dict:
     setup_cost = _sum_metric(list(nodes.values()), "setup_cost_pln")
     annual_tco_pln = round(monthly_cost["known_sum"] * 12 + setup_cost["known_sum"], 2)
 
-    max_depth = max((_host_depth(nid, host_map) for nid in nodes), default=0)
+    max_depth = max((_host_depth(nid, effective_host_map) for nid in nodes), default=0)
 
     return {
         "root_provider_capacity": {m: _sum_metric(roots, m) for m in RESOURCE_METRICS},
