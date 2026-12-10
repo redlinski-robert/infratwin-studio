@@ -11,7 +11,7 @@ RUN apt-get update \
         openssl-provider-legacy \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements-lock.txt .
-RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements-lock.txt \
+RUN pip install --no-cache-dir --default-timeout=60 --retries=5 --require-hashes --no-deps -r requirements-lock.txt \
     && useradd -m appuser
 COPY alembic.ini ./
 COPY app ./app
