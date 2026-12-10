@@ -25,8 +25,12 @@ import type {
   Selection,
 } from '../types/infratwin';
 import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
-import { BUILTIN_LAYERS_FALLBACK, resolveComponentBuiltinLayers } from '../utils/builtinLayers';
-import { CATEGORY_COLORS } from '../utils/format';
+import {
+  BUILTIN_LAYERS_FALLBACK,
+  getCategoryLayerColor,
+  getComponentLayerColor,
+  resolveComponentBuiltinLayers,
+} from '../utils/builtinLayers';
 import { useI18n } from '../i18n';
 import { CategoryIcon } from './CategoryIcon';
 import { LayerIcon } from './LayerIcon';
@@ -178,7 +182,7 @@ export function ProjectExplorer({
         const cat = tp?.category || 'Custom';
         pushTo(`cat:${cat}`, cat, c, {
           category: cat,
-          color: CATEGORY_COLORS[cat],
+          color: getCategoryLayerColor(cat, layersRegistry),
         });
       } else {
         const assigned = resolveComponentBuiltinLayers(c.type_key, tp?.category, c.properties, layersRegistry);
@@ -249,7 +253,7 @@ export function ProjectExplorer({
           >
             <span
               className="explorer-node-icon"
-              style={tp?.category && CATEGORY_COLORS[tp.category] ? { color: CATEGORY_COLORS[tp.category] } : undefined}
+              style={{ color: getComponentLayerColor(node.type_key, tp?.category, layersRegistry) }}
               aria-hidden="true"
             >
               <CategoryIcon category={tp?.category ?? 'Custom'} size={12} />

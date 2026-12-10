@@ -1,7 +1,7 @@
 import { memo, useEffect } from 'react';
 import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { AlertTriangle, Cpu, GitBranch, Lock } from 'lucide-react';
-import { CATEGORY_COLORS } from '../utils/format';
+import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
 import { CategoryIcon } from './CategoryIcon';
 import { NodeOverlayBadge, NodeSecurityBadge, type InfraNodeData } from './InfraNode';
@@ -10,7 +10,7 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
   const d = data as InfraNodeData & { hostedCount?: number };
   const securityFindingCount = d.securityFindingCount ?? 0;
   const updateNodeInternals = useUpdateNodeInternals();
-  const accent = CATEGORY_COLORS[d.category] ?? '#a78bfa';
+  const accent = d.layerColor ?? getComponentLayerColor(d.typeKey, d.category);
   const impactClass = d.impactState ? ` impact-${d.impactState}` : '';
   const ports = getComponentPorts(d.role, d.category, d.typeKey, d.customPorts);
   const portsSig = ports.map((p) => `${p.id}:${p.type}:${p.position}`).join('|');

@@ -11,6 +11,8 @@ import type {
 } from '../types/infratwin';
 
 export const DEFAULT_FALLBACK_LAYER = 'applications_services';
+export const DEFAULT_LAYER_COLOR = '#60a5fa';
+export const NEUTRAL_CATEGORY_COLOR = '#64748b';
 
 export const BUILTIN_LAYERS_FALLBACK: BuiltinLayerDef[] = [
   {
@@ -424,19 +426,20 @@ export function getOrBuildLookupIndex(registry?: BuiltinLayersRegistryResponse |
   return cached;
 }
 
-export function resolveComponentBuiltinLayers(
-  typeKey: string,
+interface PrimaryLayerMatch {
+  def?: BuiltinLayerDef;
+  matchSource: 'explicit_type_key' | 'category_fallback' | 'default_fallback';
+}
+
+function resolvePrimaryLayerMatch(
+  typeKey?: string | null,
   category?: string | null,
-  properties?: Record<string, unknown> | null,
   registry?: BuiltinLayersRegistryResponse | null
-): BuiltinLayerAssignment[] {
+): PrimaryLayerMatch {
   const index = getOrBuildLookupIndex(registry);
   const fallbackKey = registry?.default_fallback_layer ?? DEFAULT_FALLBACK_LAYER;
-  const results: BuiltinLayerAssignment[] = [];
-  const seen = new Set<string>();
-
-  let primaryKey = index.primaryTypeMap.get(typeKey);
-  let matchSource = 'explicit_type_key';
+  let primaryKey = typeKey ? index.primaryTypeMap.get(typeKey) : undefined;
+  let matchSource: PrimaryLayerMatch['matchSource'] = 'explicit_type_key';
   if (!primaryKey && category) {
     primaryKey = index.categoryMap.get(category);
     matchSource = 'category_fallback';
@@ -445,8 +448,67 @@ export function resolveComponentBuiltinLayers(
     primaryKey = fallbackKey;
     matchSource = 'default_fallback';
   }
+  const def = index.byKey.get(primaryKey) ?? index.byKey.get(DEFAULT_FALLBACK_LAYER);
+  return { def, matchSource };
+}
 
-  const primaryDef = index.byKey.get(primaryKey);
+/**
+ * Resolves the primary built-in layer definition for a component or component type,
+ * sharing the exact deterministic precedence with resolveComponentBuiltinLayers:
+ * explicit primary_type_keys -> fallback_categories -> default_fallback_layer.
+ */
+export function resolvePrimaryBuiltinLayer(
+  typeKey?: string | null,
+  category?: string | null,
+  registry?: BuiltinLayersRegistryResponse | null
+): BuiltinLayerDef | undefined {
+  return resolvePrimaryLayerMatch(typeKey, category, registry).def;
+}
+
+/**
+ * Single source of truth for component accent colors across the graph, minimap,
+ * explorer, catalog, inspector, and simulation previews: returns the primary
+ * built-in layer's color.
+ */
+export function getComponentLayerColor(
+  typeKey?: string | null,
+  category?: string | null,
+  registry?: BuiltinLayersRegistryResponse | null
+): string {
+  return resolvePrimaryBuiltinLayer(typeKey, category, registry)?.color ?? DEFAULT_LAYER_COLOR;
+}
+
+/**
+ * Resolves the representative built-in layer color for a component category header
+ * (e.g. Catalog group dot or Explorer "Types" perspective header).
+ * Uses neutral slate for mixed starter categories ("Basic") that span multiple layers.
+ */
+export function getCategoryLayerColor(
+  category?: string | null,
+  registry?: BuiltinLayersRegistryResponse | null
+): string {
+  if (!category) return DEFAULT_LAYER_COLOR;
+  if (category === 'Basic') return NEUTRAL_CATEGORY_COLOR;
+  const index = getOrBuildLookupIndex(registry);
+  const mappedKey = index.categoryMap.get(category);
+  if (mappedKey) {
+    return index.byKey.get(mappedKey)?.color ?? DEFAULT_LAYER_COLOR;
+  }
+  const fallbackKey = registry?.default_fallback_layer ?? DEFAULT_FALLBACK_LAYER;
+  return index.byKey.get(fallbackKey)?.color ?? DEFAULT_LAYER_COLOR;
+}
+
+export function resolveComponentBuiltinLayers(
+  typeKey: string,
+  category?: string | null,
+  properties?: Record<string, unknown> | null,
+  registry?: BuiltinLayersRegistryResponse | null
+): BuiltinLayerAssignment[] {
+  const index = getOrBuildLookupIndex(registry);
+  const results: BuiltinLayerAssignment[] = [];
+  const seen = new Set<string>();
+
+  const { def: primaryDef, matchSource } = resolvePrimaryLayerMatch(typeKey, category, registry);
   if (primaryDef) {
     seen.add(primaryDef.key);
     results.push({

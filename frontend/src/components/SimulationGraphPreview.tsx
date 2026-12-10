@@ -18,7 +18,8 @@ import {
 } from '@xyflow/react';
 import { Globe } from 'lucide-react';
 import type { ComponentTypeDef, InfraModel } from '../types/infratwin';
-import { CATEGORY_COLORS } from '../utils/format';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getDescendants, getMainGraphComponents, getMainGraphRepresentativeId } from '../utils/hierarchy';
 import { autoLayoutModel } from '../utils/layout';
 import { CategoryIcon } from './CategoryIcon';
@@ -52,14 +53,16 @@ export interface AnimatedAttackFlowEdgeSpec {
 interface SimNodeData {
   [key: string]: unknown;
   name: string;
+  typeKey?: string;
   typeLabel: string;
   category: string;
+  layerColor?: string;
   overlay?: SimNodeOverlay;
 }
 
 function SimNode({ data }: NodeProps) {
   const d = data as SimNodeData;
-  const accent = CATEGORY_COLORS[d.category] ?? '#60a5fa';
+  const accent = d.layerColor ?? getComponentLayerColor(d.typeKey, d.category);
   const toneClass = d.overlay ? ` sim-tone-${d.overlay.tone}` : '';
   const pulseClass = d.overlay?.activePulse ? ` sim-pulse-${d.overlay.activePulse}` : '';
 
@@ -237,6 +240,7 @@ function SimulationGraphInner({
   onNodeClick,
 }: SimulationGraphPreviewProps) {
   const flow = useReactFlow();
+  const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
   const [useSavedLayout, setUseSavedLayout] = useState(false);
   const [focusOnly, setFocusOnly] = useState(false);
   const typeMap = useMemo(
@@ -302,8 +306,10 @@ function SimulationGraphInner({
       const t = typeMap.get(`${c.type_key}@${c.type_version}`);
       const data: SimNodeData = {
         name: c.name,
+        typeKey: c.type_key,
         typeLabel: t?.label ?? c.type_key,
         category: t?.category ?? 'Custom',
+        layerColor: getComponentLayerColor(c.type_key, t?.category, layersRegistry),
         overlay: effectiveOverlays[c.id],
       };
       return {
@@ -335,7 +341,7 @@ function SimulationGraphInner({
     }
 
     return baseNodes;
-  }, [displayComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel]);
+  }, [displayComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel, layersRegistry]);
 
   const flowEdges = useMemo(() => {
     const toRoot = (id: string) => getMainGraphRepresentativeId(id, nodesById, typeMap);

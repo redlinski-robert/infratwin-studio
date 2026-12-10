@@ -1,23 +1,30 @@
+import { getCategoryLayerColor } from './builtinLayers';
+
+/**
+ * @deprecated Static snapshot derived from `BUILTIN_LAYERS_FALLBACK` at module load time.
+ * Use `getComponentLayerColor(typeKey, category, registry)` or `getCategoryLayerColor(category, registry)`
+ * from `utils/builtinLayers.ts` so runtime registry overrides and explicit `primary_type_keys` are respected.
+ */
 export const CATEGORY_COLORS: Record<string, string> = {
-  Basic: '#64748b',
-  Compute: '#a78bfa',
-  'Operating system': '#94a3b8',
-  Database: '#38bdf8',
-  Cache: '#fb7185',
-  Application: '#34d399',
-  Network: '#fbbf24',
-  Platform: '#818cf8',
-  Storage: '#2dd4bf',
-  Messaging: '#f472b6',
-  Security: '#f87171',
-  'Identity & IAM': '#fb923c',
-  'DevOps & CI/CD': '#22d3ee',
-  'AI & Analytics': '#e879f9',
-  'Enterprise Apps': '#f59e0b',
-  'Endpoints & OT': '#94a3b8',
-  Observability: '#c084fc',
-  Business: '#facc15',
-  Custom: '#60a5fa',
+  Basic: getCategoryLayerColor('Basic'),
+  Compute: getCategoryLayerColor('Compute'),
+  'Operating system': getCategoryLayerColor('Operating system'),
+  Database: getCategoryLayerColor('Database'),
+  Cache: getCategoryLayerColor('Cache'),
+  Application: getCategoryLayerColor('Application'),
+  Network: getCategoryLayerColor('Network'),
+  Platform: getCategoryLayerColor('Platform'),
+  Storage: getCategoryLayerColor('Storage'),
+  Messaging: getCategoryLayerColor('Messaging'),
+  Security: getCategoryLayerColor('Security'),
+  'Identity & IAM': getCategoryLayerColor('Identity & IAM'),
+  'DevOps & CI/CD': getCategoryLayerColor('DevOps & CI/CD'),
+  'AI & Analytics': getCategoryLayerColor('AI & Analytics'),
+  'Enterprise Apps': getCategoryLayerColor('Enterprise Apps'),
+  'Endpoints & OT': getCategoryLayerColor('Endpoints & OT'),
+  Observability: getCategoryLayerColor('Observability'),
+  Business: getCategoryLayerColor('Business'),
+  Custom: getCategoryLayerColor('Custom'),
 };
 
 export const EDGE_STYLES: Record<string, { color: string; dashed?: boolean; category: string }> = {

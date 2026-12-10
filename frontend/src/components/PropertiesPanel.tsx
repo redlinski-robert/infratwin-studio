@@ -48,7 +48,6 @@ import type {
   SnapshotSummary,
 } from '../types/infratwin';
 import {
-  CATEGORY_COLORS,
   EDGE_STYLES,
   ENUM_LABELS,
   PROFILE_META,
@@ -56,6 +55,8 @@ import {
   formatCvss,
   formatPln,
 } from '../utils/format';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { resolvePrimaryBuiltinLayer } from '../utils/builtinLayers';
 import {
   extractCustomPorts,
   getComponentPorts,
@@ -391,7 +392,8 @@ export function PropertiesPanel({
   groupByHost = false,
   context,
 }: PropertiesPanelProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
   const [autoApplyVersionReqs, setAutoApplyVersionReqs] = useState(true);
   const componentsById = useMemo(
     () => new Map(model.components.map((component) => [component.id, component])),
@@ -422,6 +424,9 @@ export function PropertiesPanel({
     ? types.find(
         (t) => t.key === selectedNode.type_key && t.version === selectedNode.type_version
       )
+    : undefined;
+  const selectedPrimaryLayer = selectedNode
+    ? resolvePrimaryBuiltinLayer(selectedNode.type_key, selectedType?.category, layersRegistry)
     : undefined;
   const selectedRtype = selectedEdge
     ? rtypes.find((r) => r.key === selectedEdge.type_key)
@@ -560,12 +565,29 @@ export function PropertiesPanel({
           <Fragment key={`node:${selectedNode.id}`}>
             <div
               className="selected-banner"
-              style={{ borderLeftColor: CATEGORY_COLORS[selectedType?.category ?? ''] ?? 'var(--accent)' }}
+              style={{ borderLeftColor: selectedPrimaryLayer?.color ?? 'var(--accent)' }}
             >
               <strong>{selectedType?.label ?? selectedNode.type_key}</strong>
               <small>
-                {selectedType ? `${selectedType.category} · ${ROLE_LABELS[selectedType.resource_role ?? 'consumer']} · ` : ''}
-                v{selectedNode.type_version}
+                {(() => {
+                  const parts: string[] = [];
+                  if (selectedPrimaryLayer) {
+                    parts.push(locale === 'pl' ? selectedPrimaryLayer.name_pl : selectedPrimaryLayer.name);
+                  }
+                  if (selectedType) {
+                    const catLower = selectedType.category.toLowerCase();
+                    const isRedundantCategory =
+                      selectedPrimaryLayer !== undefined &&
+                      (catLower === selectedPrimaryLayer.name.toLowerCase() ||
+                        catLower === selectedPrimaryLayer.name_pl.toLowerCase());
+                    if (!isRedundantCategory) {
+                      parts.push(selectedType.category);
+                    }
+                    parts.push(ROLE_LABELS[selectedType.resource_role ?? 'consumer']);
+                  }
+                  parts.push(`v${selectedNode.type_version}`);
+                  return parts.join(' · ');
+                })()}
               </small>
             </div>
 
