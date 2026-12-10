@@ -91,31 +91,30 @@ export interface TechnologyStackSpec {
   role: RuntimeSubRole;
   relation_kind: StackRelationKind;
   required: boolean;
-  enabled_by_default: boolean;
+  enabled: boolean;
   representation: StackRepresentation;
+  when_product_version?: string | null;
   version_constraint?: string | null;
-  when_version_prefix?: string | null;
-  when_version_lt?: string | null;
   capabilities?: string[];
   cve_product?: string | null;
-  default_port?: number | null;
+  port?: number | null;
   failure_note?: string | null;
   notes?: string | null;
 }
 
 export interface ComponentRoleExtension {
   key: string;
-  label: string;
-  description?: string;
-  adds_capabilities: string[];
-  adds_child_types: string[];
-  adds_stack_items: TechnologyStackSpec[];
+  label_pl: string;
+  label_en: string;
+  capabilities: string[];
+  additional_child_types: string[];
+  additional_stack_items: TechnologyStackSpec[];
 }
 
 export interface VersionCompatibilityRule {
-  when_product_version: string;
-  target_product_key: string;
-  requires_version: string;
+  product_version: string;
+  stack_product_key: string;
+  required_stack_version: string;
   severity: 'error' | 'warning' | 'info';
   message: string;
 }

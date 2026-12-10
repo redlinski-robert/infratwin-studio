@@ -615,7 +615,9 @@ def _parse_docker_compose(
             from app.registry.technology_stacks import resolve_default_technology_stack
 
             mgmt_on = "management" in img_flags or any("15672" in str(p) for p in ports_raw)
-            resolved_stack = resolve_default_technology_stack("rabbitmq", version=ver, include_optional=True)
+            resolved_stack = resolve_default_technology_stack(
+                "rabbitmq", product_version=ver, include_optional=True
+            )["items"]
             imported_stack: list[dict] = []
             for sitem in resolved_stack:
                 pk = sitem.get("product_key") or sitem.get("key")

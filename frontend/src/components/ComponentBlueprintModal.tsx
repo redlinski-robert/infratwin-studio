@@ -890,11 +890,11 @@ export function ComponentBlueprintModal({
     const isActive = enabledRoles.includes(roleKey);
     const nextRoles = isActive ? enabledRoles.filter((r) => r !== roleKey) : [...enabledRoles, roleKey];
     setEnabledRoles(nextRoles);
-    if (roleDef && roleDef.adds_stack_items.length > 0) {
+    if (roleDef && roleDef.additional_stack_items.length > 0) {
       const catVer = nodeType?.technology_profile?.catalog_version ?? 1;
       setStack((prev) => {
         if (isActive) {
-          const rolePkeys = new Set(roleDef.adds_stack_items.map((s) => s.product_key));
+          const rolePkeys = new Set(roleDef.additional_stack_items.map((s) => s.product_key));
           return prev.map((item) =>
             rolePkeys.has(item.product_key || item.key) && item.representation !== 'reference'
               ? { ...item, enabled: false }
@@ -902,7 +902,7 @@ export function ComponentBlueprintModal({
           );
         }
         const next = [...prev];
-        for (const spec of roleDef.adds_stack_items) {
+        for (const spec of roleDef.additional_stack_items) {
           const idx = next.findIndex((x) => (x.product_key || x.key) === spec.product_key);
           if (idx >= 0) {
             next[idx] = { ...next[idx], enabled: true };
@@ -1295,16 +1295,17 @@ export function ComponentBlueprintModal({
                   <div className="bp-group-tabs" style={{ flexWrap: 'wrap', gap: 4 }}>
                     {nodeType!.technology_profile!.optional_roles.map((rdef) => {
                       const active = enabledRoles.includes(rdef.key);
+                      const roleLabel = rdef.label_pl || rdef.label_en || rdef.key;
                       return (
                         <button
                           key={rdef.key}
                           type="button"
                           className={`bp-group-chip${active ? ' is-active' : ''}`}
-                          title={rdef.description || rdef.label}
+                          title={roleLabel}
                           onClick={() => toggleProductRole(rdef.key)}
                         >
                           {active ? '✓ ' : '+ '}
-                          {rdef.label}
+                          {roleLabel}
                         </button>
                       );
                     })}

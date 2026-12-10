@@ -271,7 +271,7 @@ export const BUILTIN_LAYERS_FALLBACK: BuiltinLayerDef[] = [
       'esxi_datastore',
       'hyperv_vhd',
     ],
-    secondary_type_keys: ['backup_storage', 'veeam_backup'],
+    secondary_type_keys: ['backup_storage', 'veeam_backup', 'proxmox_backup'],
     fallback_categories: ['Database', 'Cache', 'Storage'],
     property_triggers: [],
   },

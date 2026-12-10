@@ -124,15 +124,8 @@ export function satisfiesVersionConstraint(
 }
 
 function specMatchesProductVersion(spec: TechnologyStackSpec, productVersion?: string): boolean {
-  if (spec.when_version_prefix) {
-    if (!productVersion || !productVersion.startsWith(spec.when_version_prefix)) return false;
-  }
-  if (spec.when_version_lt) {
-    if (productVersion) {
-      const pv = parseVersionTuple(productVersion);
-      const tv = parseVersionTuple(spec.when_version_lt);
-      if (pv && tv && compareVersionTuples(pv, tv) >= 0) return false;
-    }
+  if (spec.when_product_version) {
+    return satisfiesVersionConstraint(productVersion, spec.when_product_version) === true;
   }
   return true;
 }
@@ -157,12 +150,12 @@ export function stackSpecToItem(
     relation_kind: spec.relation_kind ?? 'bundled',
     origin,
     required: spec.required,
-    enabled: spec.enabled_by_default,
+    enabled: spec.enabled,
     patch_level: 'unknown',
     version_constraint: spec.version_constraint ?? null,
     capabilities: spec.capabilities ? [...spec.capabilities] : undefined,
     cve_product: spec.cve_product ?? undefined,
-    port: spec.default_port ?? undefined,
+    port: spec.port ?? undefined,
     failure_note: spec.failure_note ?? undefined,
     notes: spec.notes ?? undefined,
   };
@@ -757,7 +750,7 @@ export function buildDefaultRuntimeStackFromProfile(
   if (activeRoleSet.size > 0) {
     for (const roleDef of profile.optional_roles ?? []) {
       if (!activeRoleSet.has(roleDef.key)) continue;
-      for (const spec of roleDef.adds_stack_items ?? []) {
+      for (const spec of roleDef.additional_stack_items ?? []) {
         if (seenKeys.has(spec.product_key)) continue;
         seenKeys.add(spec.product_key);
         items.push({ ...stackSpecToItem(spec, catVer, 'template'), enabled: true });
@@ -1172,13 +1165,13 @@ export function compileComponentBlueprint(
   const compatRules = nodeType?.technology_profile?.version_compatibility_rules ?? [];
   if (compatRules.length > 0 && productVer) {
     for (const rule of compatRules) {
-      if (satisfiesVersionConstraint(productVer, rule.when_product_version) !== true) continue;
+      if (satisfiesVersionConstraint(productVer, rule.product_version) !== true) continue;
       for (const item of stack) {
         if (!item.enabled) continue;
         const pkey = item.product_key || item.key;
-        if (pkey !== rule.target_product_key) continue;
+        if (pkey !== rule.stack_product_key) continue;
         const itemVer = item.product_version ?? item.version;
-        if (itemVer && satisfiesVersionConstraint(itemVer, rule.requires_version) === false) {
+        if (itemVer && satisfiesVersionConstraint(itemVer, rule.required_stack_version) === false) {
           diagnostics.push({
             severity: rule.severity,
             code: 'STACK_VERSION_INCOMPATIBLE',

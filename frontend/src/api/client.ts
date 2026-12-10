@@ -262,16 +262,20 @@ export const api = {
     request<TechnologyCatalogResponse>('/registry/technology-catalog'),
   resolveTechnologyStack: (payload: {
     type_key: string;
-    version?: string | null;
+    product_version?: string | null;
     enabled_roles?: string[];
     include_optional?: boolean;
   }) =>
     request<{
-      type_key: string;
+      product_key: string;
+      product_version?: string | null;
       profile_status: 'complete' | 'incomplete';
       incomplete_reason?: string | null;
       catalog_version: number;
-      stack: import('../types/infratwin').RuntimeStackItem[];
+      items: import('../types/infratwin').RuntimeStackItem[];
+      conditional_notes: string[];
+      capabilities: string[];
+      additional_child_types: string[];
     }>('/registry/technology-stack/resolve', 'POST', payload),
 
   // Model & Serialization

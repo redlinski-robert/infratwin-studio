@@ -140,7 +140,7 @@ export function getAllowedChildTypes(
   }
   for (const optRole of parentType.technology_profile?.optional_roles ?? []) {
     if (activeRoleSet.has(optRole.key)) {
-      for (const ck of optRole.adds_child_types ?? []) {
+      for (const ck of optRole.additional_child_types ?? []) {
         explicit.add(ck);
       }
     }
