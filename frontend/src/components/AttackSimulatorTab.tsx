@@ -394,12 +394,12 @@ export function AttackSimulatorTab({
   const fin = result?.financial_impact;
   const costBreakdown = fin
     ? [
-        { label: 'Wyciek danych', val: fin.data_breach_cost_pln, color: '#f43f5e' },
-        { label: 'Kary prawne (szac.)', val: fin.legal_penalty_expected_pln, color: '#a855f7' },
-        { label: 'Przestój i SLA', val: fin.downtime_loss_pln + fin.sla_penalty_pln, color: '#f59e0b' },
-        { label: 'DFIR i reakcja', val: fin.incident_response_cost_pln, color: '#38bdf8' },
-        { label: 'Odtworzenie / Okup', val: fin.replacement_cost_pln + fin.ransom_risk_pln, color: '#fb7185' },
-        { label: 'Wizerunek', val: fin.reputational_loss_pln, color: '#94a3b8' },
+        { label: 'Wyciek danych', val: fin.data_breach_cost_pln, color: 'var(--crit-strong)' },
+        { label: 'Kary prawne (szac.)', val: fin.legal_penalty_expected_pln, color: 'var(--purple)' },
+        { label: 'Przestój i SLA', val: fin.downtime_loss_pln + fin.sla_penalty_pln, color: 'var(--warn-strong)' },
+        { label: 'DFIR i reakcja', val: fin.incident_response_cost_pln, color: 'var(--accent)' },
+        { label: 'Odtworzenie / Okup', val: fin.replacement_cost_pln + fin.ransom_risk_pln, color: 'var(--crit)' },
+        { label: 'Wizerunek', val: fin.reputational_loss_pln, color: 'var(--text-subtle)' },
       ].filter((x) => x.val > 0)
     : [];
   const breakdownSum = costBreakdown.reduce((a, b) => a + b.val, 0) || 1;

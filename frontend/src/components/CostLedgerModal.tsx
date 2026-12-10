@@ -19,15 +19,15 @@ interface CostLedgerModalProps {
 }
 
 const CAT_COLORS: Record<string, string> = {
-  data_breach: '#f43f5e',
-  data_loss: '#f43f5e',
-  legal: '#a855f7',
-  downtime: '#f59e0b',
-  sla: '#fb923c',
-  incident_response: '#38bdf8',
-  replacement: '#fb7185',
-  ransom: '#e11d48',
-  reputation: '#94a3b8',
+  data_breach: 'var(--crit-strong)',
+  data_loss: 'var(--crit-strong)',
+  legal: 'var(--purple)',
+  downtime: 'var(--warn-strong)',
+  sla: 'var(--orange)',
+  incident_response: 'var(--accent)',
+  replacement: 'var(--crit)',
+  ransom: 'var(--crit-strong)',
+  reputation: 'var(--text-subtle)',
 };
 
 const SOURCE_LABELS: Record<string, { label: string; cls: string }> = {
@@ -196,7 +196,7 @@ export function CostLedgerModal({
                 <span style={{ textAlign: 'right' }}>Saldo narastająco</span>
               </div>
               {filteredWithRunning.map((item) => {
-                const dotColor = CAT_COLORS[item.category] ?? '#60a5fa';
+                const dotColor = CAT_COLORS[item.category] ?? 'var(--accent)';
                 const srcBadge = SOURCE_LABELS[item.source] ?? SOURCE_LABELS.calculated;
                 return (
                   <div key={item.id} className="ledger-row">

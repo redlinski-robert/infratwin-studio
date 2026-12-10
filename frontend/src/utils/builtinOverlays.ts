@@ -384,8 +384,8 @@ export const BUILTIN_OVERLAYS_FALLBACK: BuiltinOverlayDef[] = [
   {
     key: 'perf_utilization',
     name: 'Resource Utilization (CPU / RAM / Storage)',
-    name_pl: 'Utylizacja zasobow (CPU / RAM / Storage)',
-    description: 'Obciazenie CPU, pamieci RAM oraz pojemnosci dyskowej (w tym prognoza 12M) na podstawie analizy zasobow.',
+    name_pl: 'Utylizacja zasobów (CPU / RAM / Storage)',
+    description: 'Obciążenie CPU, pamięci RAM oraz pojemności dyskowej (w tym prognoza 12M) na podstawie analizy zasobów.',
     category: 'performance',
     source_kind: 'analysis_metric',
     icon: 'gauge',
@@ -406,10 +406,10 @@ export const BUILTIN_OVERLAYS_FALLBACK: BuiltinOverlayDef[] = [
       description: 'Komponent nie jest providerem z zadeklarowana pojemnoscia ani obciazeniem dyskowym.',
     },
     legend: [
-      { key: 'crit', label: 'Przeciazony (>= 100%)', color: '#ef4444', icon_tag: '>100%' },
-      { key: 'warn', label: 'Wysokie obciazenie (80-99%)', color: '#f59e0b', icon_tag: 'HIGH' },
+      { key: 'crit', label: 'Przeciążony (≥ 100%)', color: '#ef4444', icon_tag: '>100%' },
+      { key: 'warn', label: 'Wysokie obciążenie (80-99%)', color: '#f59e0b', icon_tag: 'HIGH' },
       { key: 'ok', label: 'Bezpieczny zapas (< 80%)', color: '#22c55e', icon_tag: 'OK' },
-      { key: 'unknown', label: 'Brak metryk pojemnosci (Unknown)', color: '#64748b', icon_tag: 'UNK' },
+      { key: 'unknown', label: 'Brak metryk pojemności', color: '#64748b', icon_tag: 'UNK' },
     ],
   },
   {

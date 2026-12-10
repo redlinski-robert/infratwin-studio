@@ -1419,13 +1419,15 @@ textarea:focus {
 
 /* React Flow Overrides */
 .react-flow__edge-textbg {
-  fill: var(--text-on-warn);
+  fill: var(--bg-panel);
+  stroke: var(--border);
+  stroke-width: 1px;
 }
 
 .react-flow__edge-text {
-  fill: var(--accent-text);
+  fill: var(--text-strong);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .react-flow__controls-button {
@@ -4764,15 +4766,16 @@ textarea:focus {
 .bp-flow-node {
   min-width: 175px;
   max-width: 230px;
-  background: var(--bg-elevated);
+  background: var(--bg-node);
   border: 1.5px solid var(--border-strong);
   border-radius: 8px;
   box-shadow: var(--shadow-sm);
   overflow: visible;
+  color: var(--text);
 }
 
 .bp-flow-node.bp-node-selected {
-  border-color: var(--border-hover);
+  border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--glow-accent);
 }
 
@@ -4785,8 +4788,8 @@ textarea:focus {
   align-items: center;
   justify-content: space-between;
   padding: 4px 9px;
-  background: color-mix(in srgb, var(--bp-accent) 26%, var(--bg-panel-alt));
-  border-bottom: 1px solid color-mix(in srgb, var(--bp-accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--bp-accent) 20%, var(--bg-panel-alt));
+  border-bottom: 1px solid color-mix(in srgb, var(--bp-accent) 42%, var(--border));
   border-radius: 6px 6px 0 0;
 }
 
@@ -4794,7 +4797,7 @@ textarea:focus {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;
-  color: var(--accent-text);
+  color: var(--text-strong);
 }
 
 .bp-flow-body {
@@ -4804,7 +4807,7 @@ textarea:focus {
 .bp-flow-title {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--accent-text);
+  color: var(--text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4813,7 +4816,7 @@ textarea:focus {
 .bp-flow-sub {
   margin-top: 3px;
   font-size: 10px;
-  color: var(--accent-text);
+  color: var(--text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -4837,9 +4840,9 @@ textarea:focus {
   min-width: 155px;
   padding: 7px 10px;
   border-radius: 8px;
-  background: var(--bg-elevated);
+  background: var(--ok-bg);
   border: 1.5px dashed var(--ok);
-  color: var(--accent-text);
+  color: var(--text);
 }
 
 .bp-tunnel-out {
@@ -4854,18 +4857,23 @@ textarea:focus {
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  color: var(--accent-text);
+  color: var(--ok-text);
+}
+
+.bp-tunnel-out .bp-tunnel-tag {
+  color: var(--warn-text);
 }
 
 .bp-tunnel-name {
   margin-top: 3px;
   font-size: 12px;
   font-weight: 700;
+  color: var(--text-strong);
 }
 
 .bp-tunnel-rel {
   font-size: 10px;
-  color: var(--accent-text);
+  color: var(--text-muted);
 }
 
 .bp-compile-drawer {
@@ -6736,7 +6744,7 @@ textarea:focus {
 
 .sec-badge-muted, .sec-chip-muted {
   background: var(--bg-subtle);
-  color: var(--accent-text);
+  color: var(--text-muted);
   border-color: var(--border-muted);
 }
 
@@ -6812,7 +6820,7 @@ textarea:focus {
 
 .sec-rationale {
   margin: 0;
-  color: var(--accent-text);
+  color: var(--text-secondary);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -7181,7 +7189,7 @@ textarea:focus {
   height: 580px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--text-strong);
+  background: var(--bg-panel);
 }
 
 /* 5-View Numbered Threat Diagram Canvas */
@@ -7328,6 +7336,8 @@ textarea:focus {
   border: 2px solid var(--accent);
   border-radius: 8px;
   padding: 8px 10px;
+  background: var(--bg-node);
+  color: var(--text);
   box-shadow: var(--shadow-sm);
   transition: opacity 0.18s, transform 0.18s;
 }
@@ -7406,6 +7416,7 @@ textarea:focus {
 .sec-node-name {
   font-weight: 700;
   font-size: 12px;
+  color: var(--text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -9268,18 +9279,17 @@ textarea:focus {
 
 .canvas-overlay-legend-bar {
   position: absolute;
-  left: 12px;
-  bottom: 42px;
-  max-width: min(640px, calc(100% - 160px));
+  left: 56px;
+  bottom: 12px;
+  max-width: min(300px, calc(100% - 140px));
   z-index: 22;
-  padding: 7px 10px;
-  border-radius: 8px;
+  padding: 0;
+  border-radius: 7px;
   background: var(--bg-glass);
-  border: 1px solid var(--accent-border);
-  box-shadow: var(--shadow-md);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 5px;
   font-size: 11px;
 }
 

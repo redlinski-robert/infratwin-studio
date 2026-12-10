@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Background,
@@ -16,6 +16,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle,
+  Box,
   Check,
   ChevronDown,
   Layers,
@@ -28,17 +29,22 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { api } from '../api/client';
+import { DATA_GROWTH_OVERLAY_KEY, type CustomLayerMeta3D } from '../features/layer3d/types3d';
+import { LazyErrorBoundary } from './LazyErrorBoundary';
 import type {
   AnalysisReport,
   BlueprintEditorTab,
   BuiltinPresetDef,
   ComponentTypeDef,
+  CustomLayerMembershipInput,
   ImpactResult,
   InfraModel,
   LayerVisMode,
   LayoutAlgorithm,
   LogicalBlueprint,
   ModelVulnerabilityMatchResponse,
+  OverlayEvaluationResult,
   RelationshipFunctionItem,
   RelationshipTypeDef,
   RuntimeStackItem,
@@ -53,7 +59,7 @@ import {
   useWorkspaceStore,
   workspaceStore,
 } from '../state/workspaceStore';
-import { computeLayerCounts, getComponentLayerColor } from '../utils/builtinLayers';
+import { BUILTIN_LAYERS_FALLBACK, computeLayerCounts, DEFAULT_LAYER_COLOR, getComponentLayerColor } from '../utils/builtinLayers';
 import { computeNeighborhoodHighlight, resolveCrossLayerEdges } from '../utils/crossLayerEdges';
 import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
 import {
@@ -86,14 +92,14 @@ import {
   pickSemanticHandles,
   type ConnectionDiagnosis,
 } from '../utils/ports';
-import { resolveGraphVisibility } from '../utils/visibilityEngine';
+import { lookupLayerSetting, matchesLayerSet, resolveGraphVisibility } from '../utils/visibilityEngine';
 import { mapOverlayEvaluationForPalette } from '../utils/themeTokens';
 import { GRAPH_FIT_MAX_ZOOM } from '../utils/semanticZoom';
 import { GraphContextMenu, type GraphContextMenuState } from './GraphContextMenu';
 import { useGraphDetail } from './GraphDetailSelect';
 import { useI18n } from '../i18n';
 import { HostGroupNode } from './HostGroupNode';
-import { InfraNode, type InfraNodeData } from './InfraNode';
+import { InfraNode, type InfraNodeData, type NodeLayerIndicator } from './InfraNode';
 import { LayerPanel } from './LayerPanel';
 import { OverlayPanel } from './OverlayPanel';
 import { StudioEdge, type StudioEdgeData } from './StudioEdge';
@@ -109,6 +115,7 @@ const EDGE_TYPES = {
 
 const EMPTY_STRING_SET = new Set<string>();
 const GRAPH_FIT_OPTIONS = { maxZoom: GRAPH_FIT_MAX_ZOOM };
+const createLazyLayer3DViewport = () => lazy(() => import('../features/layer3d/Layer3DViewport'));
 
 interface GraphCanvasProps {
   tid: string;
@@ -163,6 +170,7 @@ interface GraphCanvasProps {
   onShowDependencies?: (nodeId: string) => void;
   onShowDependents?: (nodeId: string) => void;
   onRevealInExplorer?: (nodeId: string) => void;
+  fitViewRequestNonce?: number;
 }
 
 export function GraphCanvas({
@@ -218,11 +226,19 @@ export function GraphCanvas({
   onShowDependencies,
   onShowDependents,
   onRevealInExplorer,
+  fitViewRequestNonce = 0,
 }: GraphCanvasProps) {
   const flow = useReactFlow();
   const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
-  const graphDetail = useGraphDetail('auto', !!tid);
+  const is3DEnabled = viewState.layer3d.enabled;
+  const is3DMode = is3DEnabled && viewState.layer3d.renderMode === '3d';
+  const [lazy3DAttempt, setLazy3DAttempt] = useState(0);
+  const LazyLayer3DViewport = useMemo(() => createLazyLayer3DViewport(), [lazy3DAttempt]);
+  const [customLayers, setCustomLayers] = useState<CustomLayerMeta3D[]>([]);
+  const [fitLayer3DNonce, setFitLayer3DNonce] = useState(0);
+  const [overlayEval3D, setOverlayEval3D] = useState<OverlayEvaluationResult | null>(null);
+  const graphDetail = useGraphDetail(viewState.semanticZoomMode, !!tid);
   const docked = dockHost !== undefined;
   const [legendExpanded, setLegendExpanded] = useState(false);
   useEffect(() => setLegendExpanded(false), [viewState.activeOverlayKey]);
@@ -235,6 +251,80 @@ export function GraphCanvas({
   const [liveA11yAnnouncement, setLiveA11yAnnouncement] = useState('');
   const layoutMenuRef = useRef<HTMLDivElement | null>(null);
   const layoutMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  // Fetch custom project layers AND their component memberships ONLY when 3D mode is active
+  useEffect(() => {
+    let cancelled = false;
+    setCustomLayers([]);
+    if (!is3DMode || !projectId || typeof api.listLayers !== 'function') {
+      return;
+    }
+    api
+      .listLayers(projectId)
+      .then(async (list) => {
+        if (cancelled) return;
+        if (!Array.isArray(list)) {
+          setCustomLayers([]);
+          return;
+        }
+        const customOnly = list
+          .filter((item) => !item.is_builtin && item.layer_kind !== 'group')
+          .map((item, idx) => ({
+            id: item.id,
+            key: item.key,
+            name: item.name,
+            description: item.description,
+            order: 200 + idx * 10,
+          }));
+        setCustomLayers(customOnly);
+
+        if (customOnly.length > 0 && typeof api.listLayerMemberships === 'function') {
+          const membershipLists = await Promise.all(
+            customOnly.map((cl) =>
+              api
+                .listLayerMemberships(projectId, cl.id)
+                .then((rows) => ({ layer: cl, rows: Array.isArray(rows) ? rows : [] }))
+                .catch(() => ({ layer: cl, rows: [] }))
+            )
+          );
+          if (cancelled) return;
+          const byUid: Record<string, CustomLayerMembershipInput[]> = {};
+          for (const { layer, rows } of membershipLists) {
+            for (const row of rows) {
+              if (!row.component_uid) continue;
+              const listForUid = byUid[row.component_uid] ?? (byUid[row.component_uid] = []);
+              listForUid.push({
+                layer_id: layer.id,
+                layer_key: layer.key,
+                layer_name: layer.name,
+                mode: row.mode,
+              });
+            }
+          }
+          if (Object.keys(byUid).length > 0) {
+            workspaceStore.setCustomMembershipsByUid(byUid);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCustomLayers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, is3DMode]);
+
+  // Clear transient 2D overlays when entering 3D mode; clear 3D-only overlay eval when leaving 3D
+  useEffect(() => {
+    if (is3DMode) {
+      setContextMenu(null);
+      setActiveVirtualEdge(null);
+      setLiveDragBanner(null);
+      setConnectFeedback(null);
+    } else {
+      setOverlayEval3D(null);
+    }
+  }, [is3DMode]);
 
   useEffect(() => {
     if (!layoutMenuOpen) return;
@@ -726,14 +816,15 @@ export function GraphCanvas({
     const suppressed: typeof domainModel.relationships = [];
     for (const e of domainModel.relationships) {
       if (!mainComponentIds.has(e.source) || !mainComponentIds.has(e.target)) continue;
-      if (groupByHost && e.type_key === 'HOSTED_ON') {
+      // 3D mode renders explicit vertical HOSTED_ON edges instead of 2D host-group boxes
+      if (groupByHost && !is3DMode && e.type_key === 'HOSTED_ON') {
         suppressed.push(e);
         continue;
       }
       active.push(e);
     }
     return { mainRelationships: active, suppressedHostRelationships: suppressed };
-  }, [domainModel.relationships, mainComponentIds, groupByHost]);
+  }, [domainModel.relationships, mainComponentIds, groupByHost, is3DMode]);
 
   const crossLayerEdgesResult = useMemo(
     () =>
@@ -862,11 +953,57 @@ export function GraphCanvas({
 
   const nodeDataById = useMemo(() => {
     const map = new Map<string, InfraNodeData>();
+    if (is3DMode) return map;
+    const builtinList = viewState.builtinLayersRegistry?.layers ?? BUILTIN_LAYERS_FALLBACK;
+    const builtinMetaByKey = new Map(builtinList.map((layer) => [layer.key, layer]));
+    const customMetaById = new Map(customLayers.map((layer) => [layer.id, layer]));
+    const soloSet = new Set(viewState.soloLayerKeys);
+    const hasSolo = soloSet.size > 0;
+
     for (const n of visibleOrderedMain.ordered) {
       const t = typeMap.get(`${n.type_key}@${n.type_version}`);
       const util = providerUtil.get(n.id);
       const rollup = parentRollups.get(n.id);
       const vis = visibilityByNode.get(n.id);
+
+      const layerIndicators: NodeLayerIndicator[] = (vis?.member_layers ?? [])
+        .map((m) => {
+          const builtinMeta = m.layer_id ? undefined : builtinMetaByKey.get(m.layer_key);
+          const customMeta = m.layer_id ? customMetaById.get(m.layer_id) : undefined;
+          const order = builtinMeta?.order ?? customMeta?.order ?? 220;
+          let indMode: LayerVisMode = m.configured_mode;
+          if (hasSolo) {
+            if (matchesLayerSet(soloSet, m.layer_id, m.layer_key)) {
+              indMode = 'visible';
+            } else {
+              indMode = viewState.soloOthersMode === 'hidden' ? 'hidden' : 'ghost';
+            }
+          }
+          const opacity = lookupLayerSetting<number>(
+            viewState.layerOpacity,
+            m.layer_id,
+            m.layer_key,
+            1
+          );
+          const label =
+            locale === 'pl'
+              ? (builtinMeta?.name_pl ?? m.layer_name_pl ?? customMeta?.name ?? m.layer_name ?? m.layer_key)
+              : (builtinMeta?.name ?? m.layer_name ?? customMeta?.name ?? m.layer_key);
+          return {
+            order,
+            indicator: {
+              key: m.layer_ref ?? (m.layer_id ? `custom:${m.layer_id}` : `builtin:${m.layer_key}`),
+              layerKey: m.layer_id || m.layer_key,
+              label,
+              icon: builtinMeta?.icon ?? 'layers',
+              color: builtinMeta?.color ?? customMeta?.color ?? DEFAULT_LAYER_COLOR,
+              mode: indMode,
+              opacity,
+            } satisfies NodeLayerIndicator,
+          };
+        })
+        .sort((a, b) => a.order - b.order || a.indicator.key.localeCompare(b.indicator.key))
+        .map((entry) => entry.indicator);
 
       let impactState: InfraNodeData['impactState'] = null;
       if (impactLookup) {
@@ -941,6 +1078,7 @@ export function GraphCanvas({
         hiddenDepInCount: 0,
         hiddenDepOutCount: 0,
         overlay: activeOverlayEval?.nodes.get(n.id) ?? null,
+        layerIndicators,
       });
     }
     return map;
@@ -959,12 +1097,22 @@ export function GraphCanvas({
     onOpenBlueprint,
     activeOverlayEval,
     viewState.builtinLayersRegistry,
+    viewState.layerOpacity,
+    viewState.soloLayerKeys,
+    viewState.soloOthersMode,
+    customLayers,
+    locale,
+    is3DMode,
   ]);
 
   // Preserve exact FlowNode object identity for unchanged nodes so React.memo skips re-rendering them
   const prevFlowNodesByIdRef = useRef<Map<string, FlowNode>>(new Map());
 
   const flowNodes: FlowNode[] = useMemo(() => {
+    if (is3DMode) {
+      prevFlowNodesByIdRef.current.clear();
+      return [];
+    }
     const prevMap = prevFlowNodesByIdRef.current;
     const nextMap = new Map<string, FlowNode>();
     const { ordered, renderedIds } = visibleOrderedMain;
@@ -1037,10 +1185,12 @@ export function GraphCanvas({
     busy,
     selection,
     measuredSizes,
+    is3DMode,
   ]);
 
   const portsByNode = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getComponentPorts>>();
+    if (is3DMode) return map;
     for (const n of mainComponents) {
       const t = typeMap.get(`${n.type_key}@${n.type_version}`);
       map.set(
@@ -1054,9 +1204,10 @@ export function GraphCanvas({
       );
     }
     return map;
-  }, [mainComponents, typeMap]);
+  }, [mainComponents, typeMap, is3DMode]);
 
   const flowEdges: FlowEdge[] = useMemo(() => {
+    if (is3DMode) return [];
     const causalRevealActive = Boolean(viewState.causalReveal?.active);
     const causalEdgeIds = new Set(viewState.causalReveal?.revealedEdgeIds ?? []);
     const causalDimOthers = Boolean(
@@ -1233,6 +1384,7 @@ export function GraphCanvas({
     viewState.causalReveal,
     domainModel.relationships,
     mainComponentIds,
+    is3DMode,
   ]);
 
   const handleNodesChange = (changes: NodeChange[]) => {
@@ -1457,6 +1609,36 @@ export function GraphCanvas({
               onDeleteSavedView={onDeleteSavedView}
             />
 
+            {tid && is3DEnabled && (
+              <div
+                className="renderer-mode-switch"
+                role="group"
+                aria-label={t('layer3d.switchAria')}
+                data-testid="renderer-mode-switch"
+              >
+                <button
+                  type="button"
+                  className={`renderer-mode-btn${!is3DMode ? ' is-active' : ''}`}
+                  data-testid="renderer-mode-2d"
+                  aria-pressed={!is3DMode}
+                  title={t('layer3d.mode2dTooltip')}
+                  onClick={() => workspaceStore.setRenderMode('2d')}
+                >
+                  {t('layer3d.mode2d')}
+                </button>
+                <button
+                  type="button"
+                  className={`renderer-mode-btn${is3DMode ? ' is-active' : ''}`}
+                  data-testid="renderer-mode-3d"
+                  aria-pressed={is3DMode}
+                  title={t('layer3d.mode3dTooltip')}
+                  onClick={() => workspaceStore.setRenderMode('3d')}
+                >
+                  <Box size={11} aria-hidden="true" /> {t('layer3d.mode3d')}
+                </button>
+              </div>
+            )}
+
             {tid && (
               <button
                 type="button"
@@ -1560,7 +1742,7 @@ export function GraphCanvas({
               </div>
             )}
 
-            {tid && (
+            {tid && !is3DMode && (
               <button
                 type="button"
                 className={`btn-xs${groupByHost ? ' btn-active' : ''}`}
@@ -1573,7 +1755,7 @@ export function GraphCanvas({
               </button>
             )}
 
-            {tid && virtualMainEdges.length > 0 && (
+            {tid && !is3DMode && virtualMainEdges.length > 0 && (
               <button
                 type="button"
                 className={`btn-xs${showVirtualEdges ? ' btn-active' : ''}`}
@@ -1627,7 +1809,7 @@ export function GraphCanvas({
 
         {canvasLocked && <span className="canvas-hint"><Lock size={12} /> {t('docks.canvasLocked')}</span>}
 
-        {tid && !graphFocus && (
+        {tid && !graphFocus && !is3DMode && (
           <div className="canvas-toolbar-relation-group">
             <label
               className={`rel-picker${!tid ? ' is-disabled' : ''}`}
@@ -1732,11 +1914,14 @@ export function GraphCanvas({
         <div
           className={`flow-container studio-canvas${canvasLocked ? ' is-canvas-locked' : ''}`}
           data-graph-detail={graphDetail}
+          data-render-mode={is3DMode ? '3d' : '2d'}
           onDragOver={(e) => {
+            if (is3DMode) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = canvasLocked ? 'none' : 'copy';
           }}
           onDrop={(e) => {
+            if (is3DMode) return;
             e.preventDefault();
             if (canvasLocked) {
               setConnectFeedback({
@@ -1759,6 +1944,62 @@ export function GraphCanvas({
             }
           }}
         >
+          {is3DMode ? (
+            <LazyErrorBoundary
+              resetKey={`${tid}:${viewState.layer3d.renderMode}:${lazy3DAttempt}`}
+              onReset={() => {
+                setLazy3DAttempt((n) => n + 1);
+                workspaceStore.setRenderMode('2d');
+              }}
+            >
+              <Suspense
+                fallback={
+                  <div className="tab-loading-fallback" role="status" data-testid="layer3d-loading">
+                    {t('layer3d.loadingModule')}
+                  </div>
+                }
+              >
+                <LazyLayer3DViewport
+                  contextKey={`${projectId ?? ''}:${tid}:${viewState.activeWorkspaceKey}`}
+                  components={mainComponents}
+                  allComponents={domainModel.components}
+                  relationships={mainRelationships}
+                  resolvedEdges={crossLayerEdgesResult.edges}
+                  typeMap={typeMap}
+                  rtypes={rtypes}
+                  visibilityByNode={visibilityByNode}
+                  liveLayoutById={liveLayoutById}
+                  customLayers={customLayers}
+                  selection={selection}
+                  onSelect={onSelect}
+                  highlightedNodeIds={effectiveHighlight?.nodeIds ?? null}
+                  highlightedEdgeIds={effectiveHighlight?.edgeIds ?? null}
+                  isolatedAllowedIds={isolatedAllowedIds}
+                  activeOverlayEval={activeOverlayEval}
+                  analysisReport={liveAnalysis ?? simCacheBucket?.analysisReport ?? null}
+                  vulnMatch={vulnMatch ?? simCacheBucket?.vulnMatch ?? null}
+                  securityAssessment={simCacheBucket?.securityAssessment ?? null}
+                  attackResult={simCacheBucket?.attackResult ?? null}
+                  failureResult={simCacheBucket?.failureResult ?? null}
+                  activeImpact={activeImpact ?? simCacheBucket?.activeImpact ?? null}
+                  hasLatestSim={Boolean(activeSimOutput)}
+                  providerUtil={providerUtil}
+                  graphDetail={graphDetail}
+                  hasSimContextBar={Boolean(activeSimOutput)}
+                  fitLayerRequestNonce={fitLayer3DNonce}
+                  fitSceneRequestNonce={fitViewRequestNonce}
+                  onEffectiveOverlayEval={(ev) => {
+                    setOverlayEval3D(
+                      ev && ev.overlay.key === DATA_GROWTH_OVERLAY_KEY ? ev : null
+                    );
+                  }}
+                  onWebGLFallback={(reason) => {
+                    workspaceStore.setWebGLFallbackReason(reason);
+                  }}
+                />
+              </Suspense>
+            </LazyErrorBoundary>
+          ) : (
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
@@ -1870,7 +2111,8 @@ export function GraphCanvas({
             elementsSelectable={!canvasLocked}
             onlyRenderVisibleElements={flowNodes.length > 80}
             deleteKeyCode={null}
-            fitView
+            defaultViewport={viewState.hasSavedCamera ? viewState.camera : undefined}
+            fitView={!viewState.hasSavedCamera}
             fitViewOptions={GRAPH_FIT_OPTIONS}
             minZoom={0.2}
             maxZoom={2}
@@ -1915,6 +2157,24 @@ export function GraphCanvas({
               />
             )}
           </ReactFlow>
+          )}
+          {!is3DMode && !connectFeedback && viewState.layer3d.webglFallbackReason && (
+            <div className="connect-feedback-banner" role="alert" data-testid="webgl-fallback-notice">
+              <AlertTriangle size={15} className="connect-feedback-icon" />
+              <div className="connect-feedback-body">
+                <strong>{t('layer3d.webglFallbackTitle')}</strong>
+                <p>{viewState.layer3d.webglFallbackReason}</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => workspaceStore.setWebGLFallbackReason(null)}
+                aria-label={t('common.close')}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
           <GraphContextMenu
             menu={contextMenu}
             onClose={() => setContextMenu(null)}
@@ -2083,6 +2343,12 @@ export function GraphCanvas({
               key={projectId ?? ''}
               layerCounts={layerCounts}
               rtypes={rtypes}
+              is3DMode={is3DMode}
+              customLayers={customLayers}
+              onFitLayer3D={(layerKey) => {
+                workspaceStore.setSelectedLayer3DKey(layerKey);
+                setFitLayer3DNonce((n) => n + 1);
+              }}
               onClose={() => workspaceStore.setLayerPanelOpen(false)}
             />, dockHost
           )}
@@ -2095,51 +2361,81 @@ export function GraphCanvas({
             />, dockHost
           )}
 
-          {activeOverlayEval && (!viewState.overlayPanelOpen || graphFocus) && (
-            <div className="canvas-overlay-legend-bar" data-testid="canvas-overlay-legend-bar">
+          {(activeOverlayEval ?? (is3DMode ? overlayEval3D : null)) && (!viewState.overlayPanelOpen || graphFocus) && (() => {
+            const legendEval = (activeOverlayEval ?? overlayEval3D)!;
+            const overlayTitle = locale === 'pl' ? legendEval.overlay.name_pl : legendEval.overlay.name;
+            return (
+            <div
+              className={`canvas-overlay-legend-bar${legendExpanded ? ' is-expanded' : ''}${is3DMode ? ' is-3d' : ''}`}
+              data-testid="canvas-overlay-legend-bar"
+            >
+              {legendExpanded && (
+                <div className="canvas-overlay-legend-popover">
+                  {legendEval.summaryMetrics.length > 0 && (
+                    <div className="canvas-overlay-legend-metrics">
+                      {legendEval.summaryMetrics.slice(0, 3).map((m) => (
+                        <span key={m.label} className={`canvas-overlay-metric tone-${m.tone ?? 'muted'}`}>
+                          <span>{m.label}</span>
+                          <strong>{m.value}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <ul className="canvas-overlay-legend-list">
+                    {legendEval.overlay.legend.map((item) => (
+                      <li key={item.key} className="canvas-overlay-legend-item">
+                        <span
+                          className="canvas-overlay-legend-badge"
+                          style={{ borderColor: item.color, color: item.color }}
+                        >
+                          {item.icon_tag}
+                        </span>
+                        <span className="canvas-overlay-legend-desc">{item.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="canvas-overlay-legend-head">
-                <span className="overlay-dot" style={{ background: activeOverlayEval.overlay.color }} />
-                <strong>{locale === 'pl' ? activeOverlayEval.overlay.name_pl : activeOverlayEval.overlay.name}</strong>
-                <button type="button" className="btn-xs" aria-expanded={legendExpanded} onClick={() => setLegendExpanded((open) => !open)}>
-                  {t('docks.legend')} <ChevronDown size={11} />
+                <button
+                  type="button"
+                  className="canvas-overlay-legend-trigger"
+                  aria-expanded={legendExpanded}
+                  onClick={() => setLegendExpanded((open) => !open)}
+                  title={overlayTitle}
+                >
+                  <span className="overlay-dot" style={{ background: legendEval.overlay.color }} />
+                  <span className="canvas-overlay-legend-name">{overlayTitle}</span>
+                  <span className="canvas-overlay-legend-toggle-hint">
+                    {t('docks.legend')}
+                    <ChevronDown size={11} className={legendExpanded ? 'is-rotated' : undefined} />
+                  </span>
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="canvas-overlay-legend-close"
                   onClick={() => workspaceStore.setActiveOverlayKey(null)}
                   aria-label={t('docks.disableOverlay')}
                   title={t('docks.disableOverlay')}
                 >
-                  <X size={12} />
+                  <X size={11} />
                 </button>
               </div>
-              {legendExpanded && <div className="canvas-overlay-legend-tags">
-                {activeOverlayEval.summaryMetrics.slice(0, 3).map((m) => (
-                  <span key={m.label} className={`overlay-metric-chip tone-${m.tone ?? 'muted'}`}>
-                    {m.label}: <strong>{m.value}</strong>
-                  </span>
-                ))}
-                {activeOverlayEval.overlay.legend.map((item) => (
-                  <span key={item.key} className="overlay-legend-mini">
-                    <span className="overlay-legend-tag" style={{ borderColor: item.color, color: item.color }}>
-                      {item.icon_tag}
-                    </span>
-                    {item.label}
-                  </span>
-                ))}
-              </div>}
             </div>
-          )}
+            );
+          })()}
 
-          <button
-            type="button"
-            className="minimap-corner-toggle"
-            aria-pressed={viewState.showMiniMap}
-            onClick={() => workspaceStore.setShowMiniMap(!viewState.showMiniMap)}
-            title={viewState.showMiniMap ? 'Ukryj minimapę' : 'Pokaż minimapę'}
-          >
-            <MapIcon size={12} /> {viewState.showMiniMap ? 'Ukryj minimapę' : 'Minimapa'}
-          </button>
+          {!is3DMode && (
+            <button
+              type="button"
+              className="minimap-corner-toggle"
+              aria-pressed={viewState.showMiniMap}
+              onClick={() => workspaceStore.setShowMiniMap(!viewState.showMiniMap)}
+              title={viewState.showMiniMap ? 'Ukryj minimapę' : 'Pokaż minimapę'}
+            >
+              <MapIcon size={12} /> {viewState.showMiniMap ? 'Ukryj minimapę' : 'Minimapa'}
+            </button>
+          )}
         </div>
       )}
 

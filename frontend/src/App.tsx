@@ -129,6 +129,7 @@ export function App() {
   const [attackPreset, setAttackPreset] = useState<{ cveId?: string; entryId?: string } | null>(null);
   const [blueprintModal, setBlueprintModal] = useState<BlueprintModalRequest | null>(null);
   const [observationVersion, setObservationVersion] = useState(0);
+  const [fitViewRequestNonce, setFitViewRequestNonce] = useState(0);
   const [customModules, setCustomModules] = useState<InfraModuleDef[]>(() => loadCustomModules());
 
   const { t } = useI18n();
@@ -350,6 +351,7 @@ export function App() {
     setGroupByHost(false);
     setLastMenuHighlight(null);
     setActiveImpact(null);
+    setFitViewRequestNonce((n) => n + 1);
     setTimeout(() => {
       try {
         void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
@@ -755,20 +757,42 @@ export function App() {
               navCtrl.handleFocusNodeScope(nid, 'component');
             }}
             trailing={(
-              <button
-                type="button"
-                className="btn-xs workspace-focus-toggle"
-                data-testid="workspace-focus-toggle"
-                aria-pressed={graphFocus}
-                aria-keyshortcuts="Alt+Shift+F"
-                title={`${t(graphFocus ? 'docks.exitFocus' : 'docks.focus')} (Alt+Shift+F)`}
-                onClick={() => setGraphFocus((value) => !value)}
-              >
-                {graphFocus ? <Minimize size={13} /> : <Maximize size={13} />}
-                {t(graphFocus ? 'docks.exitFocus' : 'docks.focus')}
-              </button>
+              <div className="wcb-trailing-actions">
+                <button
+                  type="button"
+                  className="btn-xs workspace-focus-toggle workspace-layers-toggle"
+                  data-testid="workspace-layers-toggle"
+                  disabled={!tid}
+                  aria-pressed={layerPanelOpen && !graphFocus}
+                  title={t('layers.title')}
+                  onClick={() => {
+                    if (graphFocus) {
+                      setGraphFocus(false);
+                      workspaceStore.setLayerPanelOpen(true);
+                    } else {
+                      workspaceStore.toggleLayerPanel();
+                    }
+                  }}
+                >
+                  <Layers size={13} />
+                  {t('docks.layersShort')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-xs workspace-focus-toggle"
+                  data-testid="workspace-focus-toggle"
+                  aria-pressed={graphFocus}
+                  aria-keyshortcuts="Alt+Shift+F"
+                  title={`${t(graphFocus ? 'docks.exitFocus' : 'docks.focus')} (Alt+Shift+F)`}
+                  onClick={() => setGraphFocus((value) => !value)}
+                >
+                  {graphFocus ? <Minimize size={13} /> : <Maximize size={13} />}
+                  {t(graphFocus ? 'docks.exitFocus' : 'docks.focus')}
+                </button>
+              </div>
             )}
             onFitView={() => {
+              setFitViewRequestNonce((n) => n + 1);
               try {
                 void flow.fitView({ padding: 0.16, maxZoom: GRAPH_FIT_MAX_ZOOM });
               } catch {
@@ -912,6 +936,7 @@ export function App() {
               onShowDependencies={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependencies')}
               onShowDependents={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependents')}
               onRevealInExplorer={navCtrl.handleRevealInExplorer}
+              fitViewRequestNonce={fitViewRequestNonce}
             />
 
             {inspectorOpen && (

@@ -1,0 +1,84 @@
+{
+  "timestamp": "2026-12-09T09:28:32.010Z",
+  "browser": "Chromium 158.0.8127.108",
+  "executablePath": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "webgl": {
+    "supported": true,
+    "vendor": "Google Inc. (Intel)",
+    "renderer": "ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "lazyChunkCheck": {
+    "requestsIn2D": 0,
+    "requestsAfter3D": 2,
+    "passed": true
+  },
+  "pageErrors": [],
+  "results": [
+    {
+      "components": 100,
+      "render2DMs": 605.96,
+      "render3DMs": 562.86,
+      "orbitFps": 59.9,
+      "orbitFrameMedianMs": 16.7,
+      "orbitFrameP95Ms": 18,
+      "explodeSliderMedianMs": 18.02,
+      "drawCalls": 4,
+      "renderedInstances": 141,
+      "renderedEdges": 200,
+      "jsHeapMB": 21.7
+    },
+    {
+      "components": 500,
+      "render2DMs": 8886.17,
+      "render3DMs": 1920.99,
+      "orbitFps": 60.2,
+      "orbitFrameMedianMs": 16.6,
+      "orbitFrameP95Ms": 19.6,
+      "explodeSliderMedianMs": 32.9,
+      "drawCalls": 4,
+      "renderedInstances": 694,
+      "renderedEdges": 1000,
+      "jsHeapMB": 20.3
+    },
+    {
+      "components": 1000,
+      "render2DMs": 39374.31,
+      "render3DMs": 3593.17,
+      "orbitFps": 60.6,
+      "orbitFrameMedianMs": 16.5,
+      "orbitFrameP95Ms": 17.5,
+      "explodeSliderMedianMs": 22.35,
+      "drawCalls": 4,
+      "renderedInstances": 1354,
+      "renderedEdges": 2000,
+      "jsHeapMB": 142.3
+    },
+    {
+      "components": 5000,
+      "render2DMs": null,
+      "render3DMs": 420.83,
+      "orbitFps": 41,
+      "orbitFrameMedianMs": 24.4,
+      "orbitFrameP95Ms": 89.6,
+      "explodeSliderMedianMs": 28.59,
+      "drawCalls": 4,
+      "renderedInstances": 6867,
+      "renderedEdges": 10000,
+      "jsHeapMB": 156.9
+    },
+    {
+      "components": 10000,
+      "render2DMs": null,
+      "render3DMs": 554.73,
+      "orbitFps": 59.5,
+      "orbitFrameMedianMs": 16.8,
+      "orbitFrameP95Ms": 167.7,
+      "explodeSliderMedianMs": 40.12,
+      "drawCalls": 4,
+      "renderedInstances": 13844,
+      "renderedEdges": 20000,
+      "jsHeapMB": 215.9
+    }
+  ]
+}

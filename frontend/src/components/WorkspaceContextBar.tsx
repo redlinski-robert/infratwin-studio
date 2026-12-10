@@ -15,6 +15,7 @@ import type { InfraModel } from '../types/infratwin';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { BUILTIN_PRESETS_FALLBACK } from '../utils/builtinPresets';
 import { getEffectiveBuiltinOverlays } from '../utils/builtinOverlays';
+import { DATA_GROWTH_OVERLAY_KEY } from '../features/layer3d/types3d';
 import { useI18n } from '../i18n';
 
 export interface WorkspaceContextBarProps {
@@ -68,11 +69,14 @@ export function WorkspaceContextBar({
 
   const activeOverlayLabel = useMemo(() => {
     if (!activeOverlayKey) return null;
+    if (activeOverlayKey === DATA_GROWTH_OVERLAY_KEY) {
+      return t('layer3d.overlayDataGrowthLabel');
+    }
     const list = getEffectiveBuiltinOverlays(builtinOverlaysRegistry);
     const found = list.find((ov) => ov.key === activeOverlayKey);
     if (!found) return activeOverlayKey;
     return locale === 'pl' ? found.name_pl : found.name;
-  }, [activeOverlayKey, builtinOverlaysRegistry, locale]);
+  }, [activeOverlayKey, builtinOverlaysRegistry, locale, t]);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();

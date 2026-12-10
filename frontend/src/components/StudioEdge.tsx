@@ -51,10 +51,10 @@ export const StudioEdge = memo(function StudioEdge({
     : d.labelOpacity ?? baseOpacity;
 
   const stroke = d.highlighted
-    ? '#38bdf8'
+    ? 'var(--accent)'
     : selected
-    ? '#7dd3fc'
-    : d.strokeColor ?? (typeof style?.stroke === 'string' ? style.stroke : '#60a5fa');
+    ? 'var(--accent-strong)'
+    : d.strokeColor ?? (typeof style?.stroke === 'string' ? style.stroke : 'var(--accent)');
   const strokeWidth = d.highlighted
     ? 2.8
     : selected

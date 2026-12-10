@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 340" width="760" height="340" style="font-family:Inter,system-ui,sans-serif;background:#0b1017;color:#e2eaf4">
+  <rect width="100%" height="100%" fill="#0b1017" rx="8"/>
+  <text x="70" y="26" fill="#f8fafc" font-size="14" font-weight="700">Live Chrome Hardware WebGL2 vs 2D ReactFlow First Render (ms, log scale)</text>
+  <line x1="70" y1="48" x2="70" y2="278" stroke="#394d66"/>
+  <line x1="70" y1="278" x2="730" y2="278" stroke="#394d66"/>
+  <polyline fill="none" stroke="#38bdf8" stroke-width="2.6" points="70.0,168.4 235.0,96.7 400.0,57.0"/>
+  <polyline fill="none" stroke="#a855f7" stroke-width="2.6" points="70.0,170.4 235.0,137.6 400.0,120.9 565.0,178.2 730.0,170.8"/>
+  <circle cx="70.0" cy="168.4" r="4.2" fill="#38bdf8"/>
+  <text x="70.0" y="160.4" text-anchor="middle" fill="#7dd3fc" font-size="10">606ms</text>
+  <circle cx="70.0" cy="170.4" r="4.2" fill="#a855f7"/>
+  <text x="70.0" y="185.4" text-anchor="middle" fill="#d8b4fe" font-size="10">563ms (59.9 FPS)</text>
+  <text x="70.0" y="296" text-anchor="middle" fill="#cbd5e1" font-size="11">100</text>
+  <circle cx="235.0" cy="96.7" r="4.2" fill="#38bdf8"/>
+  <text x="235.0" y="88.7" text-anchor="middle" fill="#7dd3fc" font-size="10">8886ms</text>
+  <circle cx="235.0" cy="137.6" r="4.2" fill="#a855f7"/>
+  <text x="235.0" y="152.6" text-anchor="middle" fill="#d8b4fe" font-size="10">1921ms (60.2 FPS)</text>
+  <text x="235.0" y="296" text-anchor="middle" fill="#cbd5e1" font-size="11">500</text>
+  <circle cx="400.0" cy="57.0" r="4.2" fill="#38bdf8"/>
+  <text x="400.0" y="49.0" text-anchor="middle" fill="#7dd3fc" font-size="10">39374ms</text>
+  <circle cx="400.0" cy="120.9" r="4.2" fill="#a855f7"/>
+  <text x="400.0" y="135.9" text-anchor="middle" fill="#d8b4fe" font-size="10">3593ms (60.6 FPS)</text>
+  <text x="400.0" y="296" text-anchor="middle" fill="#cbd5e1" font-size="11">1,000</text>
+  <text x="565.0" y="62.0" text-anchor="middle" fill="#64748b" font-size="9.5">2D &gt;45s</text>
+  <circle cx="565.0" cy="178.2" r="4.2" fill="#a855f7"/>
+  <text x="565.0" y="193.2" text-anchor="middle" fill="#d8b4fe" font-size="10">421ms (41 FPS)</text>
+  <text x="565.0" y="296" text-anchor="middle" fill="#cbd5e1" font-size="11">5,000</text>
+  <text x="730.0" y="62.0" text-anchor="middle" fill="#64748b" font-size="9.5">2D &gt;45s</text>
+  <circle cx="730.0" cy="170.8" r="4.2" fill="#a855f7"/>
+  <text x="730.0" y="185.8" text-anchor="middle" fill="#d8b4fe" font-size="10">555ms (59.5 FPS)</text>
+  <text x="730.0" y="296" text-anchor="middle" fill="#cbd5e1" font-size="11">10,000</text>
+  <g transform="translate(70, 318)">
+    <rect x="0" y="-8" width="12" height="3" fill="#38bdf8"/><text x="18" y="-3" fill="#e2eaf4" font-size="11">2D ReactFlow Render</text>
+    <rect x="175" y="-8" width="12" height="3" fill="#a855f7"/><text x="193" y="-3" fill="#e2eaf4" font-size="11">3D WebGL2 Render + Orbit FPS</text>
+  </g>
+</svg>

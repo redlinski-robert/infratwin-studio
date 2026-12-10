@@ -4,7 +4,7 @@ import { AlertTriangle, Cpu, GitBranch, Lock } from 'lucide-react';
 import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
 import { CategoryIcon } from './CategoryIcon';
-import { NodeOverlayBadge, NodeSecurityBadge, type InfraNodeData } from './InfraNode';
+import { NodeLayerStrip, NodeOverlayBadge, NodeSecurityBadge, type InfraNodeData } from './InfraNode';
 
 export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }: NodeProps) {
   const d = data as InfraNodeData & { hostedCount?: number };
@@ -48,6 +48,9 @@ export const HostGroupNode = memo(function HostGroupNode({ id, data, selected }:
           {d.typeLabel}
           {d.version && <span className="node-detail-only"> · {d.version}</span>}
         </span>
+        {d.layerIndicators && d.layerIndicators.length > 0 && (
+          <NodeLayerStrip indicators={d.layerIndicators} nodeId={d.nodeId ?? id} />
+        )}
         <div className="host-group-pills">
           {d.cpu !== undefined && (
             <span className={`chip node-detail-only${(d.cpuUtilPct ?? 0) > 100 ? ' chip-crit' : ''}`}>

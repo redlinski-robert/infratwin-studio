@@ -2,10 +2,21 @@ import { memo, useEffect } from 'react';
 import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { AlertTriangle, Cpu, Eye, GitBranch, Link2, Lock, ShieldAlert } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { BlueprintEditorTab, CustomPortConfig, NodeOverlayEvaluation } from '../types/infratwin';
+import type { BlueprintEditorTab, CustomPortConfig, LayerVisMode, NodeOverlayEvaluation } from '../types/infratwin';
 import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getComponentPorts, getPortHandlePositionStyle } from '../utils/ports';
 import { CategoryIcon } from './CategoryIcon';
+import { LayerIcon } from './LayerIcon';
+
+export interface NodeLayerIndicator {
+  key: string;
+  layerKey: string;
+  label: string;
+  icon: string;
+  color: string;
+  mode: LayerVisMode;
+  opacity: number;
+}
 
 export interface InfraNodeData {
   [key: string]: unknown;
@@ -52,6 +63,66 @@ export interface InfraNodeData {
   onOpenHiddenDeps?: (componentId: string) => void;
   // VIEW-MS-C1 analytical overlay channel payload (strictly visualization-only)
   overlay?: NodeOverlayEvaluation | null;
+  // Always-visible understated fixed-slot layer membership icons (never shift layout on hide)
+  layerIndicators?: NodeLayerIndicator[];
+}
+
+export function NodeLayerStrip({
+  indicators,
+  nodeId,
+}: {
+  indicators?: NodeLayerIndicator[];
+  nodeId: string;
+}) {
+  const { t } = useI18n();
+  if (!indicators || indicators.length === 0) return null;
+
+  return (
+    <div
+      className="node-layer-strip"
+      data-testid={`node-layer-strip-${nodeId}`}
+      aria-label={t('layers.title')}
+    >
+      {indicators.map((ind) => {
+        const clampedOp = Math.max(0.05, Math.min(1, Number.isFinite(ind.opacity) ? ind.opacity : 1));
+        const modeLabel =
+          ind.mode === 'hidden'
+            ? t('layers.nodeIndicatorHidden')
+            : ind.mode === 'ghost'
+              ? t('layers.nodeIndicatorGhost')
+              : t('layers.nodeIndicatorVisible');
+        const effectiveSlotOpacity =
+          ind.mode === 'hidden'
+            ? 0
+            : ind.mode === 'ghost'
+              ? Math.max(0.12, Math.min(0.4, clampedOp * 0.3))
+              : Math.max(0.14, Math.min(0.68, clampedOp * 0.56));
+        const tooltip =
+          ind.mode === 'hidden'
+            ? undefined
+            : `${ind.label} (${modeLabel}${clampedOp < 0.99 ? ` · ${Math.round(clampedOp * 100)}%` : ''})`;
+
+        return (
+          <span
+            key={ind.key}
+            className={`node-layer-slot is-${ind.mode}`}
+            data-testid={`node-layer-slot-${nodeId}-${ind.layerKey}`}
+            data-layer-key={ind.layerKey}
+            data-layer-mode={ind.mode}
+            data-layer-opacity={clampedOp.toFixed(2)}
+            aria-hidden={ind.mode === 'hidden'}
+            title={tooltip}
+            style={{
+              color: ind.color,
+              opacity: effectiveSlotOpacity,
+            }}
+          >
+            <LayerIcon name={ind.icon} size={10} />
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 export function NodeSecurityBadge({ count, critical }: { count: number; critical?: boolean }) {
@@ -69,6 +140,8 @@ export function NodeSecurityBadge({ count, critical }: { count: number; critical
 }
 
 export function NodeOverlayBadge({ overlay, nodeId }: { overlay: NodeOverlayEvaluation; nodeId: string }) {
+  const tagTextColor =
+    overlay.severity === 'warn' ? 'var(--text-on-warn)' : 'var(--text-on-accent)';
   return (
     <div
       className={`node-overlay-pill severity-${overlay.severity}`}
@@ -76,7 +149,10 @@ export function NodeOverlayBadge({ overlay, nodeId }: { overlay: NodeOverlayEval
       style={{ borderColor: overlay.borderColor }}
       title={overlay.tooltip}
     >
-      <span className="node-overlay-tag" style={{ background: overlay.borderColor }}>
+      <span
+        className="node-overlay-tag"
+        style={{ background: overlay.borderColor, color: tagTextColor }}
+      >
         {overlay.badgeIconTag}
       </span>
       <span className="node-overlay-text">{overlay.badgeText}</span>
@@ -207,6 +283,10 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
           <NodeSecurityBadge count={securityFindingCount} critical={d.criticalSecurity} />
         )}
       </div>
+
+      {d.layerIndicators && d.layerIndicators.length > 0 && (
+        <NodeLayerStrip indicators={d.layerIndicators} nodeId={d.nodeId ?? id} />
+      )}
 
       {(d.cpu !== undefined ||
         d.ram !== undefined ||

@@ -122,6 +122,8 @@ export function useWorkspaceNavigation({
             workspaceStore.setDensity(item.effective_value as UiDensity);
           } else if (item.key === 'visualization.show_minimap' && typeof item.effective_value === 'boolean') {
             workspaceStore.hydrateShowMiniMap(item.effective_value, item.effective_scope !== 'default');
+          } else if (item.key === 'visualization.experimental_3d_layer_view' && typeof item.effective_value === 'boolean') {
+            workspaceStore.setLayer3DEnabled(item.effective_value);
           } else if (item.key === 'compute.resource_profile' && (item.effective_value === 'eco' || item.effective_value === 'balanced' || item.effective_value === 'performance' || item.effective_value === 'custom')) {
             workspaceStore.setResourceProfile(item.effective_value);
           } else if (item.key === 'compute.performance_profiler_enabled' && typeof item.effective_value === 'boolean') {

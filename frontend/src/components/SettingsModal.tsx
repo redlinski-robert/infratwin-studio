@@ -115,6 +115,9 @@ function applySettingLocally(key: string, value: unknown, explicit = true): void
     case 'visualization.show_minimap':
       if (typeof value === 'boolean') workspaceStore.hydrateShowMiniMap(value, explicit);
       break;
+    case 'visualization.experimental_3d_layer_view':
+      if (typeof value === 'boolean') workspaceStore.setLayer3DEnabled(value);
+      break;
     case 'compute.resource_profile':
       if (value === 'eco' || value === 'balanced' || value === 'performance' || value === 'custom') {
         workspaceStore.setResourceProfile(value);
@@ -320,6 +323,28 @@ function buildFallbackItems(): EffectiveSettingItem[] {
       effective_scope: 'user',
       effective_scope_id: 'local',
       editable_scopes: ['user', 'workspace', 'project'],
+      locked_system: false,
+      requires_restart: false,
+      requires_internet: false,
+      advanced_only: false,
+      overrides: {},
+    },
+    {
+      key: 'visualization.experimental_3d_layer_view',
+      section: 'visualization',
+      label: 'Experimental 3D Layer View (WebGL)',
+      label_pl: 'Eksperymentalny widok warstw 3D (WebGL)',
+      description: 'Enable the 2D | 3D switcher in the graph editor. Disabling returns immediately to 2D view.',
+      description_pl: 'Włącza przełącznik 2D | 3D w edytorze grafu. Wyłączenie natychmiast przywraca widok 2D.',
+      value_type: 'bool',
+      allowed_values: [],
+      min_value: null,
+      max_value: null,
+      default_value: true,
+      effective_value: v.layer3d.enabled,
+      effective_scope: 'user',
+      effective_scope_id: 'local',
+      editable_scopes: ['installation', 'user', 'workspace', 'project'],
       locked_system: false,
       requires_restart: false,
       requires_internet: false,

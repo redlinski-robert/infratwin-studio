@@ -243,6 +243,17 @@ def _build_registry() -> dict[str, SettingDefinition]:
             default_value=True,
             editable_scopes=("user", "workspace", "project"),
         ),
+        SettingDefinition(
+            key="visualization.experimental_3d_layer_view",
+            section="visualization",
+            label="Experimental 3D Layer View (WebGL)",
+            label_pl="Eksperymentalny widok warstw 3D (WebGL)",
+            description="Enable the 2D | 3D switcher in the graph editor. Disabling returns immediately to 2D view.",
+            description_pl="Włącza przełącznik 2D | 3D w edytorze grafu. Wyłączenie natychmiast przywraca widok 2D.",
+            value_type="bool",
+            default_value=True,
+            editable_scopes=("installation", "user", "workspace", "project"),
+        ),
         # Economics & Currency
         SettingDefinition(
             key="economics.base_currency",

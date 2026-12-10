@@ -1,0 +1,656 @@
+{
+  "environment": {
+    "timestamp": "2026-12-09T09:31:44.535Z",
+    "nodeVersion": "v26.14.0",
+    "platform": "win32 10.0.26300 (x64)",
+    "cpuModel": "Intel(R) Core(TM) Ultra 5 135H",
+    "cpuCores": 18,
+    "totalMemoryGB": 15.435
+  },
+  "bundleSizes": {
+    "layer3dJs": {
+      "file": "Layer3DViewport-DEtAgRQ7.js",
+      "bytes": 78722,
+      "kb": 76.877
+    },
+    "layer3dCss": {
+      "file": "Layer3DViewport-hHc4fExS.css",
+      "bytes": 6449,
+      "kb": 6.298
+    },
+    "layer3dTotalKB": 83.175,
+    "entryIndexJs": {
+      "file": "index-E3CcwGqu.js",
+      "bytes": 411590,
+      "kb": 401.943
+    },
+    "vendorXyflowJs": {
+      "file": "vendor-xyflow-CIeyB6l5.js",
+      "bytes": 188487,
+      "kb": 184.069
+    },
+    "loadedIn2DBytes": 0
+  },
+  "multiLayerOverhead": {
+    "baselineInstances": 5500,
+    "baselineProjectionMs": 11.053,
+    "at25PctInstanceRatio": 1.468,
+    "at25PctTimeOverheadPct": 36.144,
+    "at50PctInstanceRatio": 1.952,
+    "at50PctTimeOverheadPct": 48.991
+  },
+  "results": [
+    {
+      "id": "scale-100",
+      "group": "scale",
+      "components": 100,
+      "relationships": 200,
+      "layers": 11,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 14,
+      "renderedInstances3D": 130,
+      "renderedEdges3D": 200,
+      "renderedTethers3D": 30,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 0.65,
+        "p95Ms": 1.35,
+        "meanMs": 0.773,
+        "minMs": 0.327,
+        "maxMs": 1.35
+      },
+      "projection3D": {
+        "medianMs": 0.285,
+        "p95Ms": 0.616,
+        "meanMs": 0.341,
+        "minMs": 0.26,
+        "maxMs": 0.616
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0.001,
+        "p95Ms": 0.003,
+        "meanMs": 0.001,
+        "minMs": 0.001,
+        "maxMs": 0.003
+      },
+      "visibilityToggle3D": {
+        "medianMs": 0.552,
+        "p95Ms": 1.05,
+        "meanMs": 0.646,
+        "minMs": 0.476,
+        "maxMs": 1.05
+      },
+      "selectionPick3D": {
+        "medianMs": 0.056,
+        "p95Ms": 0.122,
+        "meanMs": 0.061,
+        "minMs": 0.016,
+        "maxMs": 0.401
+      },
+      "heapDeltaMB": 0
+    },
+    {
+      "id": "scale-500",
+      "group": "scale",
+      "components": 500,
+      "relationships": 1000,
+      "layers": 11,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 102,
+      "renderedInstances3D": 740,
+      "renderedEdges3D": 1000,
+      "renderedTethers3D": 240,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 1.425,
+        "p95Ms": 2.488,
+        "meanMs": 1.609,
+        "minMs": 1.138,
+        "maxMs": 2.488
+      },
+      "projection3D": {
+        "medianMs": 0.754,
+        "p95Ms": 1.744,
+        "meanMs": 1.042,
+        "minMs": 0.592,
+        "maxMs": 1.744
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0.001,
+        "p95Ms": 0.002,
+        "meanMs": 0.001,
+        "minMs": 0.001,
+        "maxMs": 0.002
+      },
+      "visibilityToggle3D": {
+        "medianMs": 2.05,
+        "p95Ms": 2.738,
+        "meanMs": 2.109,
+        "minMs": 1.594,
+        "maxMs": 2.738
+      },
+      "selectionPick3D": {
+        "medianMs": 0.061,
+        "p95Ms": 0.212,
+        "meanMs": 0.09,
+        "minMs": 0.055,
+        "maxMs": 0.397
+      },
+      "heapDeltaMB": 0
+    },
+    {
+      "id": "scale-1000",
+      "group": "scale",
+      "components": 1000,
+      "relationships": 2000,
+      "layers": 12,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 209,
+      "renderedInstances3D": 1539,
+      "renderedEdges3D": 2000,
+      "renderedTethers3D": 539,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 4.026,
+        "p95Ms": 6.066,
+        "meanMs": 3.937,
+        "minMs": 2.57,
+        "maxMs": 6.066
+      },
+      "projection3D": {
+        "medianMs": 1.299,
+        "p95Ms": 2.265,
+        "meanMs": 1.505,
+        "minMs": 1.198,
+        "maxMs": 2.265
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0.001,
+        "p95Ms": 0.002,
+        "meanMs": 0.002,
+        "minMs": 0.001,
+        "maxMs": 0.012
+      },
+      "visibilityToggle3D": {
+        "medianMs": 3.688,
+        "p95Ms": 5.101,
+        "meanMs": 4.076,
+        "minMs": 3.572,
+        "maxMs": 5.101
+      },
+      "selectionPick3D": {
+        "medianMs": 0.016,
+        "p95Ms": 0.026,
+        "meanMs": 0.027,
+        "minMs": 0.016,
+        "maxMs": 0.258
+      },
+      "heapDeltaMB": 6.66
+    },
+    {
+      "id": "scale-5000",
+      "group": "scale",
+      "components": 5000,
+      "relationships": 10000,
+      "layers": 12,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 1044,
+      "renderedInstances3D": 7632,
+      "renderedEdges3D": 10000,
+      "renderedTethers3D": 2632,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 27.238,
+        "p95Ms": 29.829,
+        "meanMs": 26.205,
+        "minMs": 22.294,
+        "maxMs": 29.829
+      },
+      "projection3D": {
+        "medianMs": 15.588,
+        "p95Ms": 16.914,
+        "meanMs": 14.892,
+        "minMs": 11.522,
+        "maxMs": 16.914
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0.001,
+        "p95Ms": 0.001,
+        "meanMs": 0.001,
+        "minMs": 0.001,
+        "maxMs": 0.002
+      },
+      "visibilityToggle3D": {
+        "medianMs": 27.682,
+        "p95Ms": 37.5,
+        "meanMs": 30.267,
+        "minMs": 25.317,
+        "maxMs": 37.5
+      },
+      "selectionPick3D": {
+        "medianMs": 0.009,
+        "p95Ms": 0.01,
+        "meanMs": 0.009,
+        "minMs": 0.009,
+        "maxMs": 0.01
+      },
+      "heapDeltaMB": 35.334
+    },
+    {
+      "id": "scale-10000",
+      "group": "scale",
+      "components": 10000,
+      "relationships": 20000,
+      "layers": 12,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 1957,
+      "renderedInstances3D": 15112,
+      "renderedEdges3D": 20000,
+      "renderedTethers3D": 5112,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 58.395,
+        "p95Ms": 72.959,
+        "meanMs": 59.379,
+        "minMs": 51.556,
+        "maxMs": 72.959
+      },
+      "projection3D": {
+        "medianMs": 36.198,
+        "p95Ms": 56.682,
+        "meanMs": 39.356,
+        "minMs": 32.085,
+        "maxMs": 56.682
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0,
+        "p95Ms": 0.001,
+        "meanMs": 0,
+        "minMs": 0,
+        "maxMs": 0.001
+      },
+      "visibilityToggle3D": {
+        "medianMs": 62.67,
+        "p95Ms": 69.1,
+        "meanMs": 63.581,
+        "minMs": 58.435,
+        "maxMs": 69.1
+      },
+      "selectionPick3D": {
+        "medianMs": 0.034,
+        "p95Ms": 0.037,
+        "meanMs": 0.034,
+        "minMs": 0.033,
+        "maxMs": 0.038
+      },
+      "heapDeltaMB": 0
+    },
+    {
+      "id": "scale-50000",
+      "group": "scale",
+      "components": 50000,
+      "relationships": 75000,
+      "layers": 12,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.15,
+      "multiLayerComponents": 7481,
+      "renderedInstances3D": 70774,
+      "renderedEdges3D": 75000,
+      "renderedTethers3D": 20774,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 371.015,
+        "p95Ms": 378.411,
+        "meanMs": 357.128,
+        "minMs": 321.959,
+        "maxMs": 378.411
+      },
+      "projection3D": {
+        "medianMs": 217.722,
+        "p95Ms": 276.98,
+        "meanMs": 231.382,
+        "minMs": 199.442,
+        "maxMs": 276.98
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0,
+        "p95Ms": 0.001,
+        "meanMs": 0,
+        "minMs": 0,
+        "maxMs": 0.002
+      },
+      "visibilityToggle3D": {
+        "medianMs": 319.231,
+        "p95Ms": 401.974,
+        "meanMs": 339.516,
+        "minMs": 297.343,
+        "maxMs": 401.974
+      },
+      "selectionPick3D": {
+        "medianMs": 0.013,
+        "p95Ms": 0.014,
+        "meanMs": 0.013,
+        "minMs": 0.012,
+        "maxMs": 0.014
+      },
+      "heapDeltaMB": 124.51
+    },
+    {
+      "id": "dense-1000-4x",
+      "group": "density",
+      "components": 1000,
+      "relationships": 4000,
+      "layers": 12,
+      "interLayerRatio": 0.7,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 201,
+      "renderedInstances3D": 1500,
+      "renderedEdges3D": 4000,
+      "renderedTethers3D": 500,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 2.869,
+        "p95Ms": 5.082,
+        "meanMs": 3.439,
+        "minMs": 2.577,
+        "maxMs": 5.082
+      },
+      "projection3D": {
+        "medianMs": 1.614,
+        "p95Ms": 2.791,
+        "meanMs": 1.773,
+        "minMs": 1.475,
+        "maxMs": 2.791
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0,
+        "p95Ms": 0.001,
+        "meanMs": 0,
+        "minMs": 0,
+        "maxMs": 0.002
+      },
+      "visibilityToggle3D": {
+        "medianMs": 3.943,
+        "p95Ms": 4.802,
+        "meanMs": 4.176,
+        "minMs": 3.657,
+        "maxMs": 4.802
+      },
+      "selectionPick3D": {
+        "medianMs": 0.115,
+        "p95Ms": 0.14,
+        "meanMs": 0.118,
+        "minMs": 0.108,
+        "maxMs": 0.169
+      },
+      "heapDeltaMB": 0
+    },
+    {
+      "id": "compact-1000-4L",
+      "group": "density",
+      "components": 1000,
+      "relationships": 2000,
+      "layers": 8,
+      "interLayerRatio": 0.25,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 201,
+      "renderedInstances3D": 1445,
+      "renderedEdges3D": 2000,
+      "renderedTethers3D": 445,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 2.098,
+        "p95Ms": 3.423,
+        "meanMs": 2.406,
+        "minMs": 2.015,
+        "maxMs": 3.423
+      },
+      "projection3D": {
+        "medianMs": 0.997,
+        "p95Ms": 1.952,
+        "meanMs": 1.197,
+        "minMs": 0.948,
+        "maxMs": 1.952
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0,
+        "p95Ms": 0.001,
+        "meanMs": 0,
+        "minMs": 0,
+        "maxMs": 0.001
+      },
+      "visibilityToggle3D": {
+        "medianMs": 2.663,
+        "p95Ms": 3.179,
+        "meanMs": 2.716,
+        "minMs": 2.34,
+        "maxMs": 3.179
+      },
+      "selectionPick3D": {
+        "medianMs": 0.049,
+        "p95Ms": 0.094,
+        "meanMs": 0.079,
+        "minMs": 0.045,
+        "maxMs": 0.751
+      },
+      "heapDeltaMB": 0
+    },
+    {
+      "id": "dense-5000-4x",
+      "group": "density",
+      "components": 5000,
+      "relationships": 20000,
+      "layers": 12,
+      "interLayerRatio": 0.7,
+      "multiLayerRatio": 0.2,
+      "multiLayerComponents": 1061,
+      "renderedInstances3D": 7762,
+      "renderedEdges3D": 20000,
+      "renderedTethers3D": 2762,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 25.143,
+        "p95Ms": 31.288,
+        "meanMs": 26.468,
+        "minMs": 23.914,
+        "maxMs": 31.288
+      },
+      "projection3D": {
+        "medianMs": 17.533,
+        "p95Ms": 21.506,
+        "meanMs": 17.873,
+        "minMs": 14.203,
+        "maxMs": 21.506
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0.001,
+        "p95Ms": 0.002,
+        "meanMs": 0.001,
+        "minMs": 0.001,
+        "maxMs": 0.002
+      },
+      "visibilityToggle3D": {
+        "medianMs": 40.129,
+        "p95Ms": 44.838,
+        "meanMs": 38.636,
+        "minMs": 30.669,
+        "maxMs": 44.838
+      },
+      "selectionPick3D": {
+        "medianMs": 0.008,
+        "p95Ms": 0.009,
+        "meanMs": 0.008,
+        "minMs": 0.007,
+        "maxMs": 0.01
+      },
+      "heapDeltaMB": 52.698
+    },
+    {
+      "id": "ml-5000-0pct",
+      "group": "multilayer",
+      "components": 5000,
+      "relationships": 10000,
+      "layers": 10,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0,
+      "multiLayerComponents": 0,
+      "renderedInstances3D": 5500,
+      "renderedEdges3D": 10000,
+      "renderedTethers3D": 500,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 25.164,
+        "p95Ms": 29.239,
+        "meanMs": 25.466,
+        "minMs": 21.709,
+        "maxMs": 29.239
+      },
+      "projection3D": {
+        "medianMs": 11.053,
+        "p95Ms": 13.795,
+        "meanMs": 10.727,
+        "minMs": 7.223,
+        "maxMs": 13.795
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0,
+        "p95Ms": 0.001,
+        "meanMs": 0,
+        "minMs": 0,
+        "maxMs": 0.001
+      },
+      "visibilityToggle3D": {
+        "medianMs": 24.324,
+        "p95Ms": 27.292,
+        "meanMs": 24.536,
+        "minMs": 21.058,
+        "maxMs": 27.292
+      },
+      "selectionPick3D": {
+        "medianMs": 0.01,
+        "p95Ms": 0.016,
+        "meanMs": 0.012,
+        "minMs": 0.008,
+        "maxMs": 0.043
+      },
+      "heapDeltaMB": 0
+    },
+    {
+      "id": "ml-5000-25pct",
+      "group": "multilayer",
+      "components": 5000,
+      "relationships": 10000,
+      "layers": 12,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.25,
+      "multiLayerComponents": 1240,
+      "renderedInstances3D": 8075,
+      "renderedEdges3D": 10000,
+      "renderedTethers3D": 3075,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 27.629,
+        "p95Ms": 28.793,
+        "meanMs": 26.96,
+        "minMs": 24.72,
+        "maxMs": 28.793
+      },
+      "projection3D": {
+        "medianMs": 15.048,
+        "p95Ms": 17.232,
+        "meanMs": 14.151,
+        "minMs": 10.194,
+        "maxMs": 17.232
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0,
+        "p95Ms": 0.001,
+        "meanMs": 0,
+        "minMs": 0,
+        "maxMs": 0.001
+      },
+      "visibilityToggle3D": {
+        "medianMs": 29.279,
+        "p95Ms": 31.341,
+        "meanMs": 27.616,
+        "minMs": 23.311,
+        "maxMs": 31.341
+      },
+      "selectionPick3D": {
+        "medianMs": 0.019,
+        "p95Ms": 0.021,
+        "meanMs": 0.019,
+        "minMs": 0.018,
+        "maxMs": 0.023
+      },
+      "heapDeltaMB": 5.815
+    },
+    {
+      "id": "ml-5000-50pct",
+      "group": "multilayer",
+      "components": 5000,
+      "relationships": 10000,
+      "layers": 12,
+      "interLayerRatio": 0.45,
+      "multiLayerRatio": 0.5,
+      "multiLayerComponents": 2517,
+      "renderedInstances3D": 10736,
+      "renderedEdges3D": 10000,
+      "renderedTethers3D": 5736,
+      "truncatedNodes": 0,
+      "truncatedEdges": 0,
+      "prep2D": {
+        "medianMs": 30.705,
+        "p95Ms": 40.687,
+        "meanMs": 32.047,
+        "minMs": 26.732,
+        "maxMs": 40.687
+      },
+      "projection3D": {
+        "medianMs": 16.468,
+        "p95Ms": 18.637,
+        "meanMs": 16.671,
+        "minMs": 14.672,
+        "maxMs": 18.637
+      },
+      "explodeUpdate3D": {
+        "medianMs": 0.001,
+        "p95Ms": 0.001,
+        "meanMs": 0.001,
+        "minMs": 0,
+        "maxMs": 0.002
+      },
+      "visibilityToggle3D": {
+        "medianMs": 40.182,
+        "p95Ms": 47.609,
+        "meanMs": 38.899,
+        "minMs": 32.078,
+        "maxMs": 47.609
+      },
+      "selectionPick3D": {
+        "medianMs": 0.013,
+        "p95Ms": 0.014,
+        "meanMs": 0.013,
+        "minMs": 0.012,
+        "maxMs": 0.014
+      },
+      "heapDeltaMB": 45.679
+    }
+  ]
+}

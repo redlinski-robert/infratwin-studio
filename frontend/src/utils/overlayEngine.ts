@@ -814,9 +814,9 @@ export function evaluateBuiltinOverlay(
       status: 'active',
       statusMessage: 'Utylizacja CPU / RAM / Storage providerow (obliczona bez modyfikacji modelu).',
       summaryMetrics: [
-        { label: 'Przeciazone', value: String(overloaded), tone: overloaded > 0 ? 'crit' : 'ok' },
-        { label: 'Wysokie (>=80%)', value: String(highLoad), tone: highLoad > 0 ? 'warn' : 'ok' },
-        { label: 'Unknown', value: String(unknownCount), tone: 'muted' },
+        { label: 'Przeciążone', value: String(overloaded), tone: overloaded > 0 ? 'crit' : 'ok' },
+        { label: 'Wysokie (≥80%)', value: String(highLoad), tone: highLoad > 0 ? 'warn' : 'ok' },
+        { label: 'Brak danych', value: String(unknownCount), tone: 'muted' },
       ],
       nodes,
       edges,

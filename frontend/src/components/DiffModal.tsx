@@ -677,10 +677,10 @@ export function DiffModal({
                               style={{
                                 color:
                                   pv.diff.deltas.monthly_cost_pln > 0
-                                    ? '#fbbf24'
+                                    ? 'var(--warn-text)'
                                     : pv.diff.deltas.monthly_cost_pln < 0
-                                    ? '#4ade80'
-                                    : '#94a3b8',
+                                    ? 'var(--ok-text)'
+                                    : 'var(--text-muted)',
                               }}
                             >
                               {pv.diff.deltas.monthly_cost_pln > 0 ? '+' : ''}
