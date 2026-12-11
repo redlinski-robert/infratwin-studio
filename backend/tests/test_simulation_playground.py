@@ -517,9 +517,11 @@ def test_cohort_simulation_scaling_100_to_100k_actors(population: int) -> None:
         seed=42,
         granularity=SimulationGranularity.COHORT,
     )
+    # Measure wall time cleanly without tracemalloc allocation hook distortion, then measure peak memory
+    res = run_retry_storm_experiment(params)
     tracemalloc.start()
     try:
-        res = run_retry_storm_experiment(params)
+        run_retry_storm_experiment(params)
         _, peak_bytes = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()

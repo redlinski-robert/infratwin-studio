@@ -21,6 +21,7 @@ from pydantic import Field, model_validator
 from app.domain.base_schemas import FrozenStrictModel
 from app.domain.sim_engine.ast_dsl import AstValidationError
 from app.domain.sim_engine.playground.functions import (
+    CompiledFunctionPlan,
     CurveKeyframe,
     CurveSpec,
     CustomExpressionSpec,
@@ -315,6 +316,30 @@ class TimelineSpec(FrozenStrictModel):
         return self
 
 
+def get_active_clips_at_tick(timeline: TimelineSpec, time_sec: float) -> list[TimelineClip]:
+    """Return all currently active Timeline clips honoring clip/track enabled, mute, and solo flags."""
+    track_by_id = {tr.id: tr for tr in timeline.tracks}
+    any_track_solo = any(tr.solo for tr in timeline.tracks)
+    any_clip_solo = any(c.solo and c.enabled for c in timeline.clips)
+
+    active: list[TimelineClip] = []
+    for clip in timeline.clips:
+        if not clip.enabled or clip.muted:
+            continue
+        tr = track_by_id.get(clip.track_id)
+        if tr is not None:
+            if tr.muted:
+                continue
+            if any_track_solo and not tr.solo:
+                continue
+        if any_clip_solo and not clip.solo:
+            continue
+        if clip.start_sec <= time_sec < clip.end_sec:
+            active.append(clip)
+    active.sort(key=lambda c: (c.priority, c.start_sec, c.id))
+    return active
+
+
 def evaluate_clip_value_at_tick(
     clip: TimelineClip,
     time_sec: float,
@@ -322,6 +347,7 @@ def evaluate_clip_value_at_tick(
     noise_library: dict[str, NamedNoiseSource] | None = None,
     curve_library: dict[str, CurveSpec] | None = None,
     custom_functions: dict[str, CustomExpressionSpec] | None = None,
+    compiled_functions: dict[str, CompiledFunctionPlan] | None = None,
     seed: int = 42,
 ) -> float:
     """Evaluate a clip's effective magnitude at `time_sec`, honoring keyframes, curves, functions & noise."""
@@ -331,19 +357,22 @@ def evaluate_clip_value_at_tick(
         val = evaluate_curve(tmp_curve, time_sec)
     elif clip.curve_id and curve_library and clip.curve_id in curve_library:
         val = evaluate_curve(curve_library[clip.curve_id], time_sec - clip.start_sec)
-    elif clip.function_id and custom_functions and clip.function_id in custom_functions:
-        fspec = custom_functions[clip.function_id]
-        plan = compile_function_definition(
-            FunctionDefinition(id=fspec.id, name=fspec.name, version=fspec.version, kind="expression", expression_spec=fspec)
-        )
-        val = evaluate_compiled_expression(
-            plan,
-            {"t": time_sec, "x": time_sec - clip.start_sec},
-            noise_library=noise_library,
-            curve_library=curve_library,
-            consumer_id=f"clip:{clip.id}",
-            seed=seed,
-        )
+    elif clip.function_id:
+        plan = (compiled_functions or {}).get(clip.function_id)
+        if plan is None and custom_functions and clip.function_id in custom_functions:
+            fspec = custom_functions[clip.function_id]
+            plan = compile_function_definition(
+                FunctionDefinition(id=fspec.id, name=fspec.name, version=fspec.version, kind="expression", expression_spec=fspec)
+            )
+        if plan is not None:
+            val = evaluate_compiled_expression(
+                plan,
+                {"t": time_sec, "x": time_sec - clip.start_sec},
+                noise_library=noise_library,
+                curve_library=curve_library,
+                consumer_id=f"clip:{clip.id}",
+                seed=seed,
+            )
 
     if clip.noise_id and noise_library and clip.noise_id in noise_library:
         n_val = sample_named_noise(noise_library[clip.noise_id], time_sec=time_sec, consumer_id=f"clip:{clip.id}")
@@ -361,6 +390,8 @@ def resolve_property_at_tick(
     noise_library: dict[str, NamedNoiseSource] | None = None,
     curve_library: dict[str, CurveSpec] | None = None,
     custom_functions: dict[str, CustomExpressionSpec] | None = None,
+    compiled_functions: dict[str, CompiledFunctionPlan] | None = None,
+    precomputed_active_clips: list[TimelineClip] | None = None,
     seed: int = 42,
 ) -> tuple[float, list[str]]:
     """Deterministically compose active Timeline clips & Local Modifiers from immutable base value.
@@ -370,30 +401,12 @@ def resolve_property_at_tick(
       so when a temporary clip expires, remaining active modifiers remain cleanly intact!
     - Resolves conflicts in deterministic `(priority, start_sec, id)` order.
     """
-    track_by_id = {tr.id: tr for tr in timeline.tracks}
-    any_track_solo = any(tr.solo for tr in timeline.tracks)
-    any_clip_solo = any(c.solo and c.enabled for c in timeline.clips)
-
-    active_clips: list[TimelineClip] = []
-    for clip in timeline.clips:
-        if not clip.enabled or clip.muted:
-            continue
-        tr = track_by_id.get(clip.track_id)
-        if tr is not None:
-            if tr.muted:
-                continue
-            if any_track_solo and not tr.solo:
-                continue
-        if any_clip_solo and not clip.solo:
-            continue
-        if clip.target_property != property_name:
-            continue
-        if clip.target_ids and target_id not in clip.target_ids:
-            continue
-        if clip.start_sec <= time_sec < clip.end_sec:
-            active_clips.append(clip)
-
-    active_clips.sort(key=lambda c: (c.priority, c.start_sec, c.id))
+    candidates = precomputed_active_clips if precomputed_active_clips is not None else get_active_clips_at_tick(timeline, time_sec)
+    active_clips = [
+        clip
+        for clip in candidates
+        if clip.target_property == property_name and (not clip.target_ids or target_id in clip.target_ids)
+    ]
 
     val = float(base_value)
     applied_ids: list[str] = []
@@ -406,6 +419,7 @@ def resolve_property_at_tick(
             noise_library=noise_library,
             curve_library=curve_library,
             custom_functions=custom_functions,
+            compiled_functions=compiled_functions,
             seed=seed,
         )
         op = clip.composition_op

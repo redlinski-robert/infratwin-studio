@@ -10,6 +10,7 @@
  * backend Simulation Engine) with deterministic local fallback if offline.
  */
 import type { InfraModel } from '../../types/infratwin';
+import { computeDomainSignature } from '../../state/workspaceStore';
 import { buildRetryStormModelLocal, DEFAULT_RETRY_STORM_PARAMS, sampleNoiseSeriesLocal } from './playgroundEngine';
 import type {
   ActorPopulationV2,
@@ -632,12 +633,34 @@ export function evaluateBlueprintPreviewLocal(
         }
         break;
       }
-      case 'get_error_rate': out.error_pct = frame?.components[String(p.component_id ?? 'lb_1')]?.error_rate_pct ?? 28; break;
-      case 'get_latency': out.latency_ms = frame?.components[String(p.component_id ?? 'lb_1')]?.latency_ms ?? 320; break;
-      case 'get_resource_utilization': out.util_pct = frame?.components[String(p.component_id ?? 'app_1')]?.cpu_utilization_pct ?? 84; break;
-      case 'get_queue_length': out.queue = frame?.components[String(p.component_id ?? 'app_1')]?.queue_length ?? 42; break;
+      case 'get_error_rate': {
+        const cid = String(p.component_id ?? '');
+        const snap = (cid ? frame?.components[cid] : undefined) ?? Object.values(frame?.components ?? {})[0];
+        out.error_pct = snap?.error_rate_pct ?? 28;
+        break;
+      }
+      case 'get_latency': {
+        const cid = String(p.component_id ?? '');
+        const snap = (cid ? frame?.components[cid] : undefined) ?? Object.values(frame?.components ?? {})[0];
+        out.latency_ms = snap?.latency_ms ?? 320;
+        break;
+      }
+      case 'get_resource_utilization': {
+        const cid = String(p.component_id ?? '');
+        const snap = (cid ? frame?.components[cid] : undefined) ?? Object.values(frame?.components ?? {})[0];
+        out.util_pct = snap?.cpu_utilization_pct ?? 84;
+        break;
+      }
+      case 'get_queue_length': {
+        const cid = String(p.component_id ?? '');
+        const snap = (cid ? frame?.components[cid] : undefined) ?? Object.values(frame?.components ?? {})[0];
+        out.queue = snap?.queue_length ?? 42;
+        break;
+      }
       case 'get_availability': {
-        const st = frame?.components[String(p.component_id ?? 'app_2')]?.availability ?? 'operational';
+        const cid = String(p.component_id ?? '');
+        const snap = (cid ? frame?.components[cid] : undefined) ?? Object.values(frame?.components ?? {})[0];
+        const st = snap?.availability ?? 'operational';
         out.ratio = st === 'operational' ? 1 : st === 'recovering' ? 0.75 : st === 'degraded' ? 0.5 : 0;
         break;
       }
@@ -807,22 +830,83 @@ export function pushScenarioHistory(
 // ---------------------------------------------------------------------------
 
 function makeDefaultDims(ov: Record<string, Partial<BehaviorDimensionSpec> & { constVal?: number }>): BehaviorDimensionSpec[] {
+  const mk = (
+    id: string,
+    name: string,
+    name_pl: string,
+    group: BehaviorDimensionSpec['group'],
+    value_type: BehaviorDimensionSpec['value_type'],
+    unit: string,
+    min_value: number,
+    max_value: number,
+    default_value: number,
+    runtime_usage: string,
+    opts?: {
+      cadence?: BehaviorDimensionSpec['value_source']['cadence'];
+      radar_invert?: boolean;
+      radar_label?: string;
+      implemented?: boolean;
+      active_on_radar?: boolean;
+    }
+  ): BehaviorDimensionSpec => ({
+    id,
+    name,
+    name_pl,
+    description: runtime_usage,
+    group,
+    value_type,
+    unit,
+    min_value,
+    max_value,
+    default_value,
+    radar_invert: opts?.radar_invert ?? false,
+    radar_label: opts?.radar_label,
+    value_source: {
+      source_kind: 'constant',
+      cadence: opts?.cadence ?? 'time_varying',
+      constant_value: default_value,
+      dist_kind: 'normal',
+      dist_param_a: default_value,
+      dist_param_b: Math.max(0.01, Math.round((max_value - min_value) * 0.1 * 1000) / 1000),
+      scale: 1,
+      offset: 0,
+      seed_offset: 0,
+    },
+    runtime_usage,
+    implemented: opts?.implemented ?? true,
+    active_on_radar: opts?.active_on_radar ?? true,
+  });
+
+  // Canonical 24-dimension catalog synced 1:1 with backend `behavior.py` (20 active, 4 P4 unimplemented)
   const base: BehaviorDimensionSpec[] = [
-    { id: 'activity', name: 'Activity', name_pl: 'Aktywność', description: 'Active population demand fraction.', group: 'activity', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.65, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'time_varying', constant_value: 0.65, dist_kind: 'normal', dist_param_a: 0.65, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Modulates request arrival rate.', implemented: true, active_on_radar: true },
-    { id: 'frequency', name: 'Frequency', name_pl: 'Częstotliwość', description: 'Base ops/s per active actor.', group: 'activity', value_type: 'rate', unit: 'ops/s', min_value: 0, max_value: 5, default_value: 0.15, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'time_varying', constant_value: 0.15, dist_kind: 'normal', dist_param_a: 0.15, dist_param_b: 0.05, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Base request generation cadence.', implemented: true, active_on_radar: true },
-    { id: 'burstiness', name: 'Burstiness', name_pl: 'Impulsowość', description: 'Clustered arrival spikes.', group: 'activity', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.25, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'time_varying', constant_value: 0.25, dist_kind: 'normal', dist_param_a: 0.25, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Amplifies traffic spikes.', implemented: true, active_on_radar: true },
-    { id: 'predictability', name: 'Predictability', name_pl: 'Przewidywalność', description: 'Inverse traffic/jitter variance.', group: 'predictability', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.65, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'time_varying', constant_value: 0.65, dist_kind: 'normal', dist_param_a: 0.65, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Controls arrival & jitter variance.', implemented: true, active_on_radar: true },
-    { id: 'persistence', name: 'Persistence', name_pl: 'Wytrwałość', description: 'Continuation willingness after failure.', group: 'problem_reaction', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.6, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'time_varying', constant_value: 0.6, dist_kind: 'normal', dist_param_a: 0.6, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Scales effective retry depth & continuation.', implemented: true, active_on_radar: true },
-    { id: 'patience', name: 'Patience', name_pl: 'Cierpliwość', description: 'Tolerable wait duration before frustration.', group: 'problem_reaction', value_type: 'duration', unit: 's', min_value: 1, max_value: 120, default_value: 18, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'cohort_distribution', constant_value: 18, dist_kind: 'normal', dist_param_a: 18, dist_param_b: 4, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Controls frustration rise on high latency.', implemented: true, active_on_radar: true },
-    { id: 'reaction_time', name: 'Reaction Time', name_pl: 'Czas reakcji', description: 'Evaluation delay before retry/switch.', group: 'problem_reaction', value_type: 'duration', unit: 's', min_value: 0.1, max_value: 15, default_value: 1.5, radar_invert: true, radar_label: 'Reaction Speed', value_source: { source_kind: 'constant', cadence: 'cohort_distribution', constant_value: 1.5, dist_kind: 'normal', dist_param_a: 1.5, dist_param_b: 0.3, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Adds reaction delay before retry.', implemented: true, active_on_radar: true },
-    { id: 'retry_tendency', name: 'Retry Tendency', name_pl: 'Skłonność do Retry', description: 'Base probability of retrying.', group: 'problem_reaction', value_type: 'probability', unit: 'prob', min_value: 0, max_value: 1, default_value: 0.6, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'env_reactive', constant_value: 0.6, dist_kind: 'normal', dist_param_a: 0.6, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Drives Retrying vs Abandonment transition.', implemented: true, active_on_radar: true },
-    { id: 'abandonment_tendency', name: 'Abandonment', name_pl: 'Rezygnacja', description: 'Base abandonment probability.', group: 'problem_reaction', value_type: 'probability', unit: 'prob', min_value: 0, max_value: 1, default_value: 0.15, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'env_reactive', constant_value: 0.15, dist_kind: 'normal', dist_param_a: 0.15, dist_param_b: 0.05, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Drives transition to Abandoned.', implemented: true, active_on_radar: false },
-    { id: 'adaptability', name: 'Adaptability', name_pl: 'Adaptacyjność', description: 'Target failover & backoff adaptability.', group: 'problem_reaction', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.35, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'env_reactive', constant_value: 0.35, dist_kind: 'normal', dist_param_a: 0.35, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Drives Switching Target if permitted by Capabilities.', implemented: true, active_on_radar: true },
-    { id: 'frustration_accumulation', name: 'Frustration Rate', name_pl: 'Narastanie frustracji', description: 'Frustration gain per error/timeout.', group: 'problem_reaction', value_type: 'rate', unit: '1/err', min_value: 0, max_value: 1, default_value: 0.25, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'time_varying', constant_value: 0.25, dist_kind: 'normal', dist_param_a: 0.25, dist_param_b: 0.05, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Elevates Frustrated state under sustained faults.', implemented: true, active_on_radar: false },
-    { id: 'technical_skill', name: 'Technical Skill', name_pl: 'Kompetencje tech.', description: 'Target selection & client precision.', group: 'competence', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.5, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'cohort_distribution', constant_value: 0.5, dist_kind: 'normal', dist_param_a: 0.5, dist_param_b: 0.12, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Reduces client error rate & improves failover.', implemented: true, active_on_radar: true },
-    { id: 'error_probability', name: 'Client Error Prob', name_pl: 'Prawd. błędu klienta', description: 'Baseline malformed request rate.', group: 'competence', value_type: 'probability', unit: 'prob', min_value: 0, max_value: 0.5, default_value: 0.02, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'on_event', constant_value: 0.02, dist_kind: 'normal', dist_param_a: 0.02, dist_param_b: 0.01, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Controls client-side error fraction.', implemented: true, active_on_radar: false },
-    { id: 'behavioral_variability', name: 'Population Spread', name_pl: 'Zmienność populacji', description: 'Cohort dispersion driving P10-P90 band.', group: 'predictability', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.2, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'cohort_distribution', constant_value: 0.2, dist_kind: 'normal', dist_param_a: 0.2, dist_param_b: 0.05, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Sets cohort heterogeneity spread.', implemented: true, active_on_radar: false },
-    { id: 'security_awareness', name: 'Security Awareness', name_pl: 'Świadomość bezp. (P4)', description: 'Planned P4 security-event reaction.', group: 'competence', value_type: 'ratio', unit: 'ratio', min_value: 0, max_value: 1, default_value: 0.6, radar_invert: false, value_source: { source_kind: 'constant', cadence: 'init_actor', constant_value: 0.6, dist_kind: 'normal', dist_param_a: 0.6, dist_param_b: 0.1, scale: 1, offset: 0, seed_offset: 0 }, runtime_usage: 'Not active in P0-P3 runtime (P4).', implemented: false, active_on_radar: false },
+    // Activity
+    mk('activity', 'Activity', 'Aktywność', 'activity', 'ratio', 'ratio', 0, 1, 0.65, 'Modulates fraction of active population generating demand each tick.'),
+    mk('frequency', 'Frequency', 'Częstotliwość', 'activity', 'rate', 'ops/s', 0.01, 5, 0.15, 'Scales per-actor operation demand rate relative to baseline frequency.'),
+    mk('session_duration', 'Session Duration', 'Czas sesji', 'activity', 'duration', 's', 5, 600, 90, 'Planned P4 session-level duration parameter (not active in cohort tick runtime).', { implemented: false, active_on_radar: false }),
+    mk('concurrency', 'Concurrency', 'Współbieżność', 'activity', 'integer', 'req', 1, 16, 2, 'Planned P4 per-actor concurrency cap (not active in cohort tick runtime).', { implemented: false, active_on_radar: false }),
+    mk('burstiness', 'Burstiness', 'Impulsowość', 'activity', 'ratio', 'ratio', 0, 1, 0.25, 'Amplifies clustered arrival spikes on top of base frequency.'),
+    mk('idle_time', 'Idle Time', 'Czas bezczynności', 'activity', 'duration', 's', 0, 120, 10, 'Planned P4 inter-session pause parameter (not active in cohort tick runtime).', { implemented: false, active_on_radar: false }),
+    // Predictability
+    mk('predictability', 'Predictability', 'Przewidywalność', 'predictability', 'ratio', 'ratio', 0, 1, 0.65, 'Controls inverse dispersion of arrival rates and retry jitter.'),
+    mk('consistency', 'Consistency', 'Spójność', 'predictability', 'ratio', 'ratio', 0, 1, 0.7, 'Dampens stochastic burst variance across consecutive ticks.', { active_on_radar: false }),
+    mk('noise_level', 'Noise Sensitivity', 'Podatność na szum', 'predictability', 'ratio', 'ratio', 0, 1, 0.2, 'Coupling amplitude of procedural noise/stochastic disturbances into actor demand.'),
+    mk('temporal_correlation', 'Temporal Correlation', 'Korelacja czasowa', 'predictability', 'ratio', 'ratio', 0, 1, 0.45, 'AR(1) temporal carry-over of effective actor activity from the previous tick.', { active_on_radar: false }),
+    mk('behavioral_variability', 'Behavioral Variability', 'Zmienność populacji', 'predictability', 'ratio', 'ratio', 0, 1, 0.2, 'Drives P10-P90 population spread on Radar Chart and cohort demand dispersion.', { cadence: 'cohort_distribution', active_on_radar: false }),
+    // Problem Reaction
+    mk('persistence', 'Persistence', 'Wytrwałość', 'problem_reaction', 'ratio', 'ratio', 0, 1, 0.6, 'Scales effective retry ceiling and willingness to continue after errors.'),
+    mk('patience', 'Patience', 'Cierpliwość', 'problem_reaction', 'duration', 's', 1, 120, 18, 'Tolerable latency/wait duration before frustration spikes and abandonment triggers.', { cadence: 'cohort_distribution' }),
+    mk('reaction_time', 'Reaction Time', 'Czas reakcji', 'problem_reaction', 'duration', 's', 0.1, 15, 1.5, 'Delay before evaluating failure and issuing retry or target switch.', { cadence: 'cohort_distribution', radar_invert: true, radar_label: 'Reaction Speed (1/s)' }),
+    mk('retry_tendency', 'Retry Tendency', 'Skłonność do Retry', 'problem_reaction', 'probability', 'prob', 0, 1, 0.6, 'Base probability of entering Retrying/Backoff on failed attempt.', { cadence: 'env_reactive' }),
+    mk('abandonment_tendency', 'Abandonment Tendency', 'Skłonność do rezygnacji', 'problem_reaction', 'probability', 'prob', 0, 1, 0.15, 'Base probability of abandoning workflow upon error or high frustration.', { cadence: 'env_reactive', active_on_radar: false }),
+    mk('adaptability', 'Adaptability', 'Adaptacyjność', 'problem_reaction', 'ratio', 'ratio', 0, 1, 0.35, 'Probability of Switching Target / applying backoff adaptation under outage.', { cadence: 'env_reactive' }),
+    mk('frustration_accumulation', 'Frustration Accumulation', 'Narastanie frustracji', 'problem_reaction', 'rate', '1/err', 0, 1, 0.25, 'Rate at which consecutive errors/timeouts elevate actor frustration state.', { active_on_radar: false }),
+    // Competence & Decisions
+    mk('technical_skill', 'Technical Skill', 'Kompetencje techniczne', 'competence', 'ratio', 'ratio', 0, 1, 0.5, 'Improves target failover selection quality and reduces invalid requests.', { cadence: 'cohort_distribution' }),
+    mk('error_probability', 'Client Error Probability', 'Prawd. błędu aktora', 'competence', 'probability', 'prob', 0, 0.5, 0.02, 'Baseline probability of malformed/erroneous client request.', { cadence: 'on_event', active_on_radar: false }),
+    mk('risk_tolerance', 'Risk Tolerance', 'Tolerancja ryzyka', 'competence', 'ratio', 'ratio', 0, 1, 0.4, 'Willingness to keep sending traffic into degraded components (independent of skill!).', { active_on_radar: false }),
+    mk('security_awareness', 'Security Awareness', 'Świadomość bezp.', 'competence', 'ratio', 'ratio', 0, 1, 0.6, 'Planned P4 security-incident reaction modifier (explicitly non-active in P0-P3).', { cadence: 'init_actor', implemented: false, active_on_radar: false }),
+    mk('decision_accuracy', 'Decision Accuracy', 'Trafność decyzji', 'competence', 'ratio', 'ratio', 0, 1, 0.75, 'Accuracy of selecting healthy fallback targets during target switch.', { active_on_radar: false }),
+    mk('learning_rate', 'Learning Rate', 'Tempo uczenia', 'competence', 'ratio', 'ratio', 0, 1, 0.15, 'Rate at which actors adapt away from degraded components over ticks.', { active_on_radar: false }),
   ];
   return base.map((d) => {
     const patch = ov[d.id];
@@ -836,6 +920,64 @@ function makeDefaultDims(ov: Record<string, Partial<BehaviorDimensionSpec> & { c
       value_source: { ...d.value_source, ...(cleanPatch.value_source ?? {}), constant_value: val },
     };
   });
+}
+
+/** Remap a base Playground scenario cleanly onto an arbitrary Studio Infrastructure Model without stale preset IDs. */
+export function remapScenarioForModel(base: PlaygroundScenarioV2, model: InfraModel): PlaygroundScenarioV2 {
+  const compIds = model.components.map((c) => c.id);
+  if (compIds.length === 0) return { ...base, id: 'studio_active_model', name: 'Studio Active Infrastructure', model };
+
+  const incomingSet = new Set(model.relationships.map((r) => r.target));
+  const entryCompId =
+    model.components.find((c) => c.type_key.includes('load_balancer') || c.type_key.includes('gateway'))?.id ??
+    compIds.find((id) => !incomingSet.has(id)) ??
+    compIds[0];
+  const secondaryCompId = compIds.find((id) => id !== entryCompId) ?? entryCompId;
+
+  const remappedBlueprints = base.blueprints.map((bp) => ({
+    ...bp,
+    nodes: bp.nodes.map((n) => {
+      if (typeof n.params.component_id === 'string' && !compIds.includes(n.params.component_id)) {
+        const replacement = n.params.component_id === 'lb_1' ? entryCompId : secondaryCompId;
+        return { ...n, params: { ...n.params, component_id: replacement } };
+      }
+      return n;
+    }),
+  }));
+
+  const remappedPopulations = base.populations.map((pop) => {
+    const hasSecondary = secondaryCompId !== entryCompId;
+    return {
+      ...pop,
+      preferences: {
+        ...pop.preferences,
+        target_weights: hasSecondary && pop.capabilities.can_switch_target
+          ? { [entryCompId]: 0.8, [secondaryCompId]: 0.2 }
+          : { [entryCompId]: 1.0 },
+      },
+      fallback_target_ids: hasSecondary && pop.capabilities.can_switch_target ? [secondaryCompId] : [],
+    };
+  });
+
+  // Start Studio Model with clean traffic clip (population-scoped) and zero hardcoded app_1/app_2 faults
+  const popIds = new Set(remappedPopulations.map((p) => p.id));
+  const cleanClips = base.timeline.clips.filter((c) => c.target_ids.every((id) => popIds.has(id) || compIds.includes(id)));
+  const cleanMarkers = base.timeline.markers.filter((m) => m.target_ids.every((id) => popIds.has(id) || compIds.includes(id)));
+
+  return {
+    ...base,
+    id: 'studio_active_model',
+    name: 'Studio Active Infrastructure',
+    model,
+    blueprints: remappedBlueprints,
+    populations: remappedPopulations,
+    timeline: {
+      ...base.timeline,
+      clips: cleanClips,
+      markers: cleanMarkers,
+      local_modifiers: [],
+    },
+  };
 }
 
 export function buildDefaultScenarioV2Local(experiment: 'exp_a' | 'exp_b' = 'exp_a'): PlaygroundScenarioV2 {
@@ -1121,8 +1263,73 @@ export function buildDefaultScenarioV2Local(experiment: 'exp_a' | 'exp_b' = 'exp
 /** Deterministic offline fallback simulation so unit tests & offline UI remain 100% functional. */
 export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): PlaygroundV2Result {
   const t0 = performance.now();
-  const n = Math.max(5, Math.min(360, scenario.duration_sec));
+  const baseSig = computeDomainSignature(scenario.model);
+  const dt = Math.max(0.1, Number(scenario.dt_sec) || 1);
+  const n = Math.max(1, Math.min(360, Math.round(scenario.duration_sec / dt)));
+  const cpStep = Math.max(1, Math.round((scenario.checkpoint_interval_sec || 15) / dt));
+
+  const compList = scenario.model.components;
+  const relList = scenario.model.relationships;
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
+  for (const c of compList) {
+    outgoing.set(c.id, []);
+    incoming.set(c.id, []);
+  }
+  for (const r of relList) {
+    outgoing.get(r.source)?.push(r.target);
+    incoming.get(r.target)?.push(r.source);
+  }
+
+  // Structural metrics derived from model dependency topology (never geometry or hardcoded IDs)
+  const totalComps = Math.max(1, compList.length);
+  const structuralBlast = new Map<string, number>();
+  const structuralSpof = new Map<string, number>();
+  for (const c of compList) {
+    const visited = new Set<string>([c.id]);
+    const queue = [...(outgoing.get(c.id) ?? []), ...(incoming.get(c.id) ?? [])];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      for (const nxt of outgoing.get(cur) ?? []) {
+        if (!visited.has(nxt)) queue.push(nxt);
+      }
+    }
+    const reachPct = Math.round((visited.size / totalComps) * 100);
+    const inDeg = incoming.get(c.id)?.length ?? 0;
+    const outDeg = outgoing.get(c.id)?.length ?? 0;
+    const isSingleTier = (inDeg === 0 && outDeg > 0) || (outDeg === 0 && inDeg > 1);
+    structuralBlast.set(c.id, reachPct);
+    structuralSpof.set(c.id, isSingleTier ? 95 : Math.min(80, 20 + (inDeg + outDeg) * 12));
+  }
+
+  // Identify primary entry router and worker pool dynamically from topology
+  const routerIds = new Set(
+    compList
+      .filter((c) => c.type_key.includes('load_balancer') || c.type_key.includes('gateway') || ((incoming.get(c.id)?.length ?? 0) === 0 && (outgoing.get(c.id)?.length ?? 0) > 0))
+      .map((c) => c.id)
+  );
+  const primaryRouterId = compList.find((c) => routerIds.has(c.id))?.id ?? compList[0]?.id ?? '';
+  const routedTargets = new Set(relList.filter((r) => routerIds.has(r.source)).map((r) => r.target));
+  const workerIds =
+    routedTargets.size > 0
+      ? [...routedTargets]
+      : compList.filter((c) => !routerIds.has(c.id)).map((c) => c.id);
+  const effectiveWorkerIds = workerIds.length > 0 ? workerIds : compList.map((c) => c.id);
+
+  // Track mute/solo lookup matching backend `get_active_clips_at_tick`
+  const trackMap = new Map(scenario.timeline.tracks.map((tr) => [tr.id, tr]));
+  const anyTrackSolo = scenario.timeline.tracks.some((tr) => tr.solo);
+  const anyClipSolo = scenario.timeline.clips.some((cl) => cl.enabled && cl.solo);
+
+  const compileMs = performance.now() - t0;
+  let actorMs = 0;
+  let queueMs = 0;
+  let metricsMs = 0;
+
   const frames: SimulationTickFrameV2[] = [];
+  const checkpoints: PlaygroundV2Result['checkpoints'] = [];
   let cumOrig = 0;
   let cumRetry = 0;
   let cumComp = 0;
@@ -1130,29 +1337,50 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
   let cumAband = 0;
   let cumSwitch = 0;
   let peakQ = 0;
+  let peakUtil = 0;
 
   for (let tick = 0; tick < n; tick++) {
+    const tSec = Math.round(tick * dt * 1000) / 1000;
     const failedIds = new Set<string>();
+    const cutRelIds = new Set<string>();
     for (const mk of scenario.timeline.markers) {
       if (!mk.enabled) continue;
-      if (mk.marker_type === 'component_failure' && tick >= mk.time_sec) mk.target_ids.forEach((id) => failedIds.add(id));
-      if (mk.marker_type === 'component_recovery' && tick >= mk.time_sec) mk.target_ids.forEach((id) => failedIds.delete(id));
-    }
-    const activeClips = scenario.timeline.clips.filter((c) => c.enabled && !c.muted && tick >= c.start_sec && tick < c.start_sec + c.duration_sec);
-    for (const c of activeClips) {
-      if (c.clip_type === 'component_failure' || c.clip_type === 'topology_cut') c.target_ids.forEach((id) => failedIds.add(id));
+      if (mk.marker_type === 'component_failure' && tSec >= mk.time_sec) mk.target_ids.forEach((id) => failedIds.add(id));
+      if (mk.marker_type === 'component_recovery' && tSec >= mk.time_sec) mk.target_ids.forEach((id) => failedIds.delete(id));
+      if (mk.marker_type === 'relation_disconnect' && tSec >= mk.time_sec) mk.target_relationship_ids.forEach((rid) => cutRelIds.add(rid));
     }
 
+    const activeClips = scenario.timeline.clips
+      .filter((c) => {
+        if (!c.enabled || c.muted) return false;
+        const tr = trackMap.get(c.track_id);
+        if (tr?.muted) return false;
+        if (anyTrackSolo && !(tr?.solo)) return false;
+        if (anyClipSolo && !c.solo) return false;
+        return tSec >= c.start_sec && tSec < c.start_sec + c.duration_sec;
+      })
+      .sort((a, b) => a.priority - b.priority || a.start_sec - b.start_sec || a.id.localeCompare(b.id));
+
+    for (const c of activeClips) {
+      if (c.clip_type === 'component_failure') c.target_ids.forEach((id) => failedIds.add(id));
+      if (c.clip_type === 'topology_cut') {
+        c.target_relationship_ids.forEach((rid) => cutRelIds.add(rid));
+        if (c.target_relationship_ids.length === 0) c.target_ids.forEach((id) => failedIds.add(id));
+      }
+    }
+
+    const tActor0 = performance.now();
     const popSnaps: SimulationTickFrameV2['populations'] = {};
     let origTick = 0;
     let retryTick = 0;
     let switchTick = 0;
+    const inOutage = failedIds.size > 0 || cutRelIds.size > 0;
     for (const pop of scenario.populations.filter((p) => p.enabled)) {
       const act = pop.dimensions.find((d) => d.id === 'activity')?.value_source.constant_value ?? 0.65;
+      const freq = pop.dimensions.find((d) => d.id === 'frequency')?.value_source.constant_value ?? 0.15;
       const pers = pop.dimensions.find((d) => d.id === 'persistence')?.value_source.constant_value ?? 0.6;
       const adapt = pop.dimensions.find((d) => d.id === 'adaptability')?.value_source.constant_value ?? 0.3;
-      const orig = Math.max(1, Math.round(pop.base_request_rate_rps * (0.5 + 0.8 * act)));
-      const inOutage = failedIds.size > 0;
+      const orig = Math.max(1, Math.round(pop.base_request_rate_rps * (0.5 + 0.8 * act) * Math.max(0.2, freq / 0.15) * dt));
       const ret = inOutage ? Math.round(orig * 0.25 * pers) : 0;
       const sw = inOutage && pop.capabilities.can_switch_target ? Math.round(orig * 0.35 * adapt) : 0;
       origTick += orig;
@@ -1186,9 +1414,45 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
         },
       };
     }
+    actorMs += performance.now() - tActor0;
 
-    const totalAvailApps = scenario.model.components.filter((c) => c.id.startsWith('app_') && !failedIds.has(c.id)).length;
-    const capTotal = Math.max(1, totalAvailApps * 75);
+    const tQ0 = performance.now();
+    // Apply active capacity_rps clips to worker pool dynamically
+    let capTotal = 0;
+    let availWorkers = 0;
+    const compCapMap = new Map<string, number>();
+    const compLatBoostMap = new Map<string, number>();
+    for (const c of compList) {
+      let cap = Number(c.properties?.max_rps ?? 75);
+      let latAdd = 0;
+      for (const cl of activeClips) {
+        if (!cl.target_ids.includes(c.id)) continue;
+        if (cl.target_property === 'capacity_rps') {
+          if (cl.composition_op === 'multiply') cap *= cl.magnitude;
+          else if (cl.composition_op === 'add') cap += cl.magnitude;
+          else if (cl.composition_op === 'override') cap = cl.magnitude;
+          else if (cl.composition_op === 'min') cap = Math.min(cap, cl.magnitude);
+          else if (cl.composition_op === 'max') cap = Math.max(cap, cl.magnitude);
+        } else if (cl.target_property === 'latency_ms') {
+          if (cl.composition_op === 'add') latAdd += cl.magnitude;
+          else if (cl.composition_op === 'override') latAdd = cl.magnitude;
+        }
+      }
+      cap = Math.max(0, Math.round(cap * 100) / 100);
+      compCapMap.set(c.id, cap);
+      compLatBoostMap.set(c.id, latAdd);
+      if (effectiveWorkerIds.includes(c.id) && !failedIds.has(c.id)) {
+        const hasActiveIncoming =
+          routerIds.size === 0 ||
+          relList.some((r) => r.target === c.id && !cutRelIds.has(r.id) && !failedIds.has(r.source));
+        if (hasActiveIncoming) {
+          capTotal += cap * dt;
+          availWorkers += 1;
+        }
+      }
+    }
+    capTotal = Math.max(0, Math.round(capTotal));
+
     const totalAttempts = origTick + retryTick;
     const compTick = Math.min(origTick, capTotal);
     const abandTick = Math.max(0, origTick - compTick);
@@ -1202,16 +1466,22 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
     cumFail += failTick;
     cumAband += abandTick;
     cumSwitch += switchTick;
+    queueMs += performance.now() - tQ0;
 
+    const tM0 = performance.now();
     const compSnaps: SimulationTickFrameV2['components'] = {};
-    for (const c of scenario.model.components) {
+    for (const c of compList) {
       const down = failedIds.has(c.id);
       const deg = activeClips.some((cl) => cl.target_ids.includes(c.id) && cl.clip_type !== 'traffic_modifier');
       const avail = down ? 'unavailable' : deg ? 'degraded' : 'operational';
-      const cap = down ? 0 : deg ? 55 : Number(c.properties?.max_rps ?? 75);
-      const util = down ? 0 : Math.min(100, Math.round((compTick / Math.max(1, cap * Math.max(1, totalAvailApps))) * 100));
+      const cap = down ? 0 : (compCapMap.get(c.id) ?? 75);
+      const latBoost = compLatBoostMap.get(c.id) ?? 0;
+      const util = down ? 0 : Math.min(100, Math.round((compTick / Math.max(1, cap * Math.max(1, availWorkers) * dt)) * 100));
+      peakUtil = Math.max(peakUtil, util);
       const err = down ? 100 : Math.round((failTick / Math.max(1, totalAttempts)) * 100);
-      const lat = down ? 2000 : Math.round(30 + util * 3.5 + (deg ? 35 : 0));
+      const lat = down ? 2000 : Math.round(30 + util * 3.5 + latBoost);
+      const blastVal = structuralBlast.get(c.id) ?? 50;
+      const spofVal = structuralSpof.get(c.id) ?? 25;
       compSnaps[c.id] = {
         component_id: c.id,
         availability: avail,
@@ -1235,20 +1505,21 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
           request_density: { presence: 'value', value: totalAttempts, unit: 'rps' },
           latency_ms: down ? { presence: 'not_applicable', value: null, unit: 'ms' } : { presence: 'value', value: lat, unit: 'ms' },
           error_rate: { presence: err === 0 ? 'zero' : 'value', value: err, unit: '%' },
-          queue_saturation: { presence: qLen === 0 ? 'zero' : 'value', value: Math.round((qLen / scenario.queue_limit) * 100), unit: '%' },
+          queue_saturation: { presence: qLen === 0 ? 'zero' : 'value', value: Math.round((qLen / Math.max(1, scenario.queue_limit)) * 100), unit: '%' },
           availability: { presence: down ? 'zero' : 'value', value: down ? 0 : deg ? 55 : 100, unit: '%' },
           failure_impact: { presence: down || err > 0 ? 'value' : 'zero', value: down ? 100 : err, unit: '%' },
-          blast_radius: { presence: 'value', value: c.id === 'lb_1' || c.id === 'db_1' ? 100 : 50, unit: '%' },
-          spof: { presence: 'value', value: c.id === 'lb_1' || c.id === 'db_1' ? 95 : 25, unit: 'score' },
+          blast_radius: { presence: 'value', value: blastVal, unit: '%' },
+          spof: { presence: 'value', value: spofVal, unit: 'score' },
           risk: { presence: 'value', value: Math.min(100, Math.round(util * 0.4 + err * 0.6)), unit: '%' },
           recovery_status: { presence: 'value', value: down ? 0 : deg ? 45 : 100, unit: 'score' },
         },
       };
     }
 
+    const primarySnap = (primaryRouterId ? compSnaps[primaryRouterId] : undefined) ?? Object.values(compSnaps)[0];
     frames.push({
       tick,
-      time_sec: tick,
+      time_sec: tSec,
       original_requests: origTick,
       retry_requests: retryTick,
       completed_requests: compTick,
@@ -1257,26 +1528,48 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
       target_switches: switchTick,
       pending_requests: 0,
       queue_length: qLen,
-      throughput_rps: compTick,
-      latency_ms: compSnaps.lb_1?.latency_ms ?? 40,
-      p95_latency_ms: compSnaps.lb_1?.p95_latency_ms ?? 55,
+      throughput_rps: Math.round((compTick / dt) * 100) / 100,
+      latency_ms: primarySnap?.latency_ms ?? 40,
+      p95_latency_ms: primarySnap?.p95_latency_ms ?? 55,
       error_rate_pct: Math.round((failTick / Math.max(1, totalAttempts)) * 100),
       active_clip_ids: activeClips.map((c) => c.id),
-      triggered_marker_ids: scenario.timeline.markers.filter((m) => m.enabled && Math.round(m.time_sec) === tick).map((m) => m.id),
+      triggered_marker_ids: scenario.timeline.markers.filter((m) => m.enabled && Math.abs(m.time_sec - tSec) < dt * 0.5).map((m) => m.id),
       populations: popSnaps,
       components: compSnaps,
-      emitters: scenario.model.relationships.map((r) => ({
-        emitter_kind: 'relation' as const,
-        source_id: r.source,
-        target_id: r.target,
-        relationship_id: r.id,
-        flow_kind: failedIds.has(r.target) ? 'retry' : 'http_request',
-        rate_rps: compTick,
-        latency_ms: compSnaps[r.target]?.latency_ms ?? 40,
-        active: !failedIds.has(r.target),
-      })),
+      emitters: relList.map((r) => {
+        const linkDown = cutRelIds.has(r.id) || failedIds.has(r.target) || failedIds.has(r.source);
+        return {
+          emitter_kind: 'relation' as const,
+          source_id: r.source,
+          target_id: r.target,
+          relationship_id: r.id,
+          flow_kind: linkDown ? 'retry' : 'http_request',
+          rate_rps: linkDown ? 0 : compTick,
+          latency_ms: compSnaps[r.target]?.latency_ms ?? 40,
+          active: !linkDown,
+        };
+      }),
     });
+
+    if (tick % cpStep === 0 || tick === n - 1) {
+      checkpoints.push({
+        tick,
+        time_sec: tSec,
+        cum_original: cumOrig,
+        cum_retry: cumRetry,
+        cum_completed: cumComp,
+        cum_failed: cumFail,
+        cum_abandoned: cumAband,
+        pop_frustration: Object.fromEntries(Object.entries(popSnaps).map(([pid, ps]) => [pid, ps.frustration])),
+        pop_retry_queues: Object.fromEntries(Object.keys(popSnaps).map((pid) => [pid, []])),
+        comp_queues: Object.fromEntries(Object.entries(compSnaps).map(([cid, cs]) => [cid, cs.queue_length])),
+      });
+    }
+    metricsMs += performance.now() - tM0;
   }
+
+  const postSig = computeDomainSignature(scenario.model);
+  const totalWallMs = Math.round((performance.now() - t0) * 100) / 100;
 
   return {
     scenario_id: scenario.id,
@@ -1292,20 +1585,20 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
       total_abandoned_requests: cumAband,
       total_target_switches: cumSwitch,
       final_pending_requests: 0,
-      final_queue_length: 0,
+      final_queue_length: frames[frames.length - 1]?.queue_length ?? 0,
       peak_queue_length: peakQ,
       peak_retry_rps: Math.max(0, ...frames.map((f) => f.retry_requests)),
       peak_error_rate_pct: Math.max(0, ...frames.map((f) => f.error_rate_pct)),
-      avg_throughput_rps: Math.round((cumComp / n) * 100) / 100,
+      avg_throughput_rps: Math.round((cumComp / Math.max(1, scenario.duration_sec)) * 100) / 100,
       avg_latency_ms: Math.round((frames.reduce((a, f) => a + f.latency_ms, 0) / n) * 100) / 100,
       p95_latency_ms: Math.max(0, ...frames.map((f) => f.p95_latency_ms)),
-      peak_utilization_pct: 100,
+      peak_utilization_pct: peakUtil,
       recovery_time_sec: 2,
       request_conservation_ok: cumOrig === cumComp + cumAband,
       attempt_conservation_ok: cumOrig + cumRetry === cumComp + cumFail,
-      base_domain_signature: 'local_fallback',
-      post_domain_signature: 'local_fallback',
-      base_snapshot_immutable: true,
+      base_domain_signature: baseSig,
+      post_domain_signature: postSig,
+      base_snapshot_immutable: baseSig === postSig,
       population_totals: Object.fromEntries(
         scenario.populations.map((pop) => [
           pop.id,
@@ -1321,17 +1614,17 @@ export function runPlaygroundV2FallbackLocal(scenario: PlaygroundScenarioV2): Pl
       ),
     },
     performance: {
-      compile_ms: 0.4,
-      blueprint_eval_ms: 0.8,
-      actor_model_ms: 1.2,
-      topology_queue_ms: 1.5,
-      heatmap_metrics_ms: 0.6,
-      total_wall_ms: Math.round((performance.now() - t0) * 100) / 100,
-      events_processed: scenario.timeline.markers.length,
-      checkpoints_captured: Math.ceil(n / 15),
+      compile_ms: Math.round(compileMs * 100) / 100,
+      blueprint_eval_ms: 0,
+      actor_model_ms: Math.round(actorMs * 100) / 100,
+      topology_queue_ms: Math.round(queueMs * 100) / 100,
+      heatmap_metrics_ms: Math.round(metricsMs * 100) / 100,
+      total_wall_ms: totalWallMs,
+      events_processed: scenario.timeline.markers.length + scenario.timeline.clips.length,
+      checkpoints_captured: checkpoints.length,
     },
     radar_spectra: Object.fromEntries(scenario.populations.map((p) => [p.id, computeRadarSpectrumLocal(p)])),
     frames,
-    checkpoints: [],
+    checkpoints,
   };
 }

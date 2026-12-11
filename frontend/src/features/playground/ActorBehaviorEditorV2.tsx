@@ -111,7 +111,11 @@ export function ActorBehaviorEditorV2({
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<BehaviorGroup | 'all'>('all');
   const [showP10P90, setShowP10P90] = useState(true);
-  const [dragAxisId, setDragAxisId] = useState<string | null>(null);
+  const [dragPreview, setDragPreview] = useState<{
+    axisId: string;
+    origPhysical: number;
+    curPhysical: number;
+  } | null>(null);
   const radarRef = useRef<SVGSVGElement | null>(null);
 
   const activePop = useMemo(
@@ -137,10 +141,26 @@ export function ActorBehaviorEditorV2({
 
   const popTickSnap = activePop ? currentFrame?.populations[activePop.id] : undefined;
 
-  const spectrum = useMemo(
-    () => (activePop ? computeRadarSpectrumLocal(activePop, popTickSnap?.effective_dimensions) : null),
-    [activePop, popTickSnap]
-  );
+  const displayPop = useMemo(() => {
+    if (!activePop || !dragPreview) return activePop;
+    return {
+      ...activePop,
+      dimensions: activePop.dimensions.map((d) =>
+        d.id === dragPreview.axisId
+          ? { ...d, value_source: { ...d.value_source, constant_value: dragPreview.curPhysical } }
+          : d
+      ),
+    };
+  }, [activePop, dragPreview]);
+
+  const spectrum = useMemo(() => {
+    if (!displayPop) return null;
+    const effective =
+      dragPreview && popTickSnap?.effective_dimensions
+        ? { ...popTickSnap.effective_dimensions, [dragPreview.axisId]: dragPreview.curPhysical }
+        : popTickSnap?.effective_dimensions;
+    return computeRadarSpectrumLocal(displayPop, effective);
+  }, [displayPop, popTickSnap, dragPreview]);
 
   const compareSpectra = useMemo(
     () =>
@@ -172,24 +192,39 @@ export function ActorBehaviorEditorV2({
     vals.map((v, i) => polarPoint(i, vals.length, v).map((n) => n.toFixed(1)).join(',')).join(' ');
 
   const handleRadarPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragAxisId || !activePop || !radarRef.current) return;
-    const idx = radarAxes.findIndex((a) => a.id === dragAxisId);
+    if (!dragPreview || !activePop || !radarRef.current || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    const idx = radarAxes.findIndex((a) => a.id === dragPreview.axisId);
     if (idx < 0) return;
-    const dim = activePop.dimensions.find((d) => d.id === dragAxisId);
+    const dim = activePop.dimensions.find((d) => d.id === dragPreview.axisId);
     if (!dim) return;
     const rect = radarRef.current.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * 390;
-    const sy = ((e.clientY - rect.top) / rect.height) * 370;
+    const sx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 390;
+    const sy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 370;
     const angle = -Math.PI / 2 + (2 * Math.PI * idx) / radarAxes.length;
     const dx = sx - cx;
     const dy = sy - cy;
     const proj = (dx * Math.cos(angle) + dy * Math.sin(angle)) / R;
     const norm = Math.max(0, Math.min(1, proj));
     const physical = denormalizeDimLocal(dim, norm);
+    if (Math.abs(physical - dragPreview.curPhysical) > 1e-6) {
+      setDragPreview((prev) => (prev ? { ...prev, curPhysical: physical } : null));
+    }
+  };
+
+  const commitRadarDrag = () => {
+    if (!dragPreview || !activePop) {
+      setDragPreview(null);
+      return;
+    }
+    const finished = dragPreview;
+    setDragPreview(null);
+    if (Math.abs(finished.curPhysical - finished.origPhysical) <= 1e-6) return;
+    const dim = activePop.dimensions.find((d) => d.id === finished.axisId);
+    if (!dim) return;
     patchDim(
       dim.id,
-      (d) => ({ ...d, value_source: { ...d.value_source, constant_value: physical } }),
-      `Adjusted ${activePop.name}.${dim.name} -> ${physical} ${dim.unit}`
+      (d) => ({ ...d, value_source: { ...d.value_source, constant_value: finished.curPhysical } }),
+      `Adjusted ${activePop.name}.${dim.name} -> ${finished.curPhysical} ${dim.unit}`
     );
   };
 
@@ -447,8 +482,8 @@ export function ActorBehaviorEditorV2({
               className="pg2-radar-svg"
               data-testid="pg2-radar-svg"
               onPointerMove={handleRadarPointerMove}
-              onPointerUp={() => setDragAxisId(null)}
-              onPointerLeave={() => setDragAxisId(null)}
+              onPointerUp={commitRadarDrag}
+              onPointerLeave={commitRadarDrag}
             >
               {/* Concentric radar rings */}
               {[0.25, 0.5, 0.75, 1.0].map((r) => (
@@ -544,7 +579,7 @@ export function ActorBehaviorEditorV2({
                     key={axis.id}
                     cx={vx}
                     cy={vy}
-                    r={dragAxisId === axis.id || selectedDim?.id === axis.id ? 6.5 : 5}
+                    r={dragPreview?.axisId === axis.id || selectedDim?.id === axis.id ? 6.5 : 5}
                     fill={axis.source_kind === 'constant' ? activePop.color : '#f59e0b'}
                     stroke="#0b1017"
                     strokeWidth="1.8"
@@ -552,7 +587,11 @@ export function ActorBehaviorEditorV2({
                     data-testid={`radar-vertex-${axis.id}`}
                     onPointerDown={() => {
                       setSelectedDimId(axis.id);
-                      setDragAxisId(axis.id);
+                      setDragPreview({
+                        axisId: axis.id,
+                        origPhysical: axis.base_physical,
+                        curPhysical: axis.base_physical,
+                      });
                     }}
                   >
                     <title>
@@ -654,6 +693,11 @@ export function ActorBehaviorEditorV2({
                 {selectedDim.implemented ? `Unit: ${selectedDim.unit}` : 'P4 Not Active'}
               </span>
             </div>
+            {!selectedDim.implemented && (
+              <div className="pg2-inline-alert" data-testid="pg2-dim-unimplemented-notice">
+                <AlertTriangle size={12} /> Planned P4 dimension — stored for schema compatibility, not yet active in tick runtime.
+              </div>
+            )}
             <p className="pg2-hint">{selectedDim.runtime_usage}</p>
 
             <label className="pg2-field">

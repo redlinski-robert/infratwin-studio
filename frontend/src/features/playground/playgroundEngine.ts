@@ -1,10 +1,6 @@
 /**
- * Deterministic Playground client-side simulation mirror, validators, catalogs, and Undo/Redo history.
- *
- * Used for:
- * - Instant interactive UI feedback (noise sparklines, operator graph validation)
- * - Seamless offline / jsdom test execution when backend API is unavailable
- * - When backend API is reachable, PlaygroundWorkspace calls `/api/v1/playground/*` as primary engine.
+ * Shared Playground client-side PRNG, 10-type procedural Noise sampler,
+ * default Retry Storm infrastructure model builder, and offline V1 Retry Storm A/B/C mirror.
  */
 import type { InfraModel } from '../../types/infratwin';
 import { computeDomainSignature } from '../../state/workspaceStore';
@@ -16,10 +12,6 @@ import type {
   ModifierStackItem,
   NoiseGeneratorSpec,
   NoiseKind,
-  OperatorDefinition,
-  OperatorGraph,
-  OperatorValidationIssue,
-  OperatorValidationResult,
   PlaygroundSimulationRequest,
   PlaygroundSimulationResult,
   RetryPolicySpec,
@@ -27,8 +19,6 @@ import type {
   RetryStormParams,
   SimulationTickFrame,
 } from './types';
-
-export const PLAYGROUND_BANNER = 'EXPERIMENTAL – SIMULATION PLAYGROUND – DO NOT MERGE';
 
 export const DEFAULT_RETRY_STORM_PARAMS: RetryStormParams = {
   population_size: 1000,
@@ -67,55 +57,6 @@ export const NOISE_KINDS_META: Array<{ kind: NoiseKind; label: string; priority:
   { kind: 'perlin', label: 'Perlin Noise', priority: 'P1' },
   { kind: 'simplex', label: 'Simplex Noise', priority: 'P1' },
 ];
-
-export const OPERATOR_CATALOG_LOCAL: OperatorDefinition[] = [
-  { op_type: 'constant', category: 'arithmetic', label: 'Constant', label_pl: 'Stała', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { value: 100 }, rule_ir_compatible: true, description: 'Stała numeryczna' },
-  { op_type: 'add', category: 'arithmetic', label: 'Add', label_pl: 'Dodawanie', implemented: true, inputs: [{ name: 'a', port_type: 'number', required: true }, { name: 'b', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: {}, rule_ir_compatible: true, description: 'a + b' },
-  { op_type: 'subtract', category: 'arithmetic', label: 'Subtract', label_pl: 'Odejmowanie', implemented: true, inputs: [{ name: 'a', port_type: 'number', required: true }, { name: 'b', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: {}, rule_ir_compatible: true, description: 'a - b' },
-  { op_type: 'multiply', category: 'arithmetic', label: 'Multiply', label_pl: 'Mnożenie', implemented: true, inputs: [{ name: 'a', port_type: 'number', required: true }, { name: 'b', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: {}, rule_ir_compatible: true, description: 'a * b' },
-  { op_type: 'divide', category: 'arithmetic', label: 'Divide', label_pl: 'Dzielenie', implemented: true, inputs: [{ name: 'a', port_type: 'number', required: true }, { name: 'b', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: {}, rule_ir_compatible: true, description: 'a / b (bez dzielenia przez 0)' },
-  { op_type: 'clamp', category: 'arithmetic', label: 'Clamp', label_pl: 'Clamp', implemented: true, inputs: [{ name: 'value', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { min: 0, max: 200 }, rule_ir_compatible: true, description: 'Ograniczenie zakresu' },
-  { op_type: 'normalize', category: 'arithmetic', label: 'Normalize', label_pl: 'Normalizacja', implemented: true, inputs: [{ name: 'value', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { in_min: 0, in_max: 100 }, rule_ir_compatible: false, description: 'Skalowanie do [0..1]' },
-  { op_type: 'linear', category: 'mathematical', label: 'Linear', label_pl: 'Liniowa', implemented: true, inputs: [{ name: 'x', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { slope: 1, intercept: 0 }, rule_ir_compatible: true, description: 'ax + b' },
-  { op_type: 'sine', category: 'mathematical', label: 'Sine', label_pl: 'Sinus', implemented: true, inputs: [{ name: 'x', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { amplitude: 15, frequency: 0.05, phase: 0 }, rule_ir_compatible: false, description: 'Fala sinusoidalna' },
-  { op_type: 'smoothstep', category: 'mathematical', label: 'Smoothstep', label_pl: 'Smoothstep', implemented: true, inputs: [{ name: 'x', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { edge0: 15, edge1: 45 }, rule_ir_compatible: false, description: 'Gładkie przejście' },
-  { op_type: 'curve', category: 'mathematical', label: 'Curve', label_pl: 'Krzywa', implemented: true, inputs: [{ name: 'x', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { points: [[0, 1], [15, 1.2], [30, 1.35], [75, 1.0], [120, 1.0]] }, rule_ir_compatible: false, description: 'Krzywa punktów kontrolnych' },
-  { op_type: 'threshold', category: 'logical', label: 'Threshold', label_pl: 'Próg', implemented: true, inputs: [{ name: 'value', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'boolean', required: true }], default_params: { threshold: 80, inclusive: true }, rule_ir_compatible: true, description: 'value >= threshold' },
-  { op_type: 'compare', category: 'logical', label: 'Compare', label_pl: 'Porównanie', implemented: true, inputs: [{ name: 'a', port_type: 'number', required: true }, { name: 'b', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'boolean', required: true }], default_params: { op: 'gt' }, rule_ir_compatible: true, description: 'Porównanie wartości' },
-  { op_type: 'and', category: 'logical', label: 'AND', label_pl: 'AND', implemented: true, inputs: [{ name: 'a', port_type: 'boolean', required: true }, { name: 'b', port_type: 'boolean', required: true }], outputs: [{ name: 'out', port_type: 'boolean', required: true }], default_params: {}, rule_ir_compatible: true, description: 'Koniunkcja logiczna' },
-  { op_type: 'or', category: 'logical', label: 'OR', label_pl: 'OR', implemented: true, inputs: [{ name: 'a', port_type: 'boolean', required: true }, { name: 'b', port_type: 'boolean', required: true }], outputs: [{ name: 'out', port_type: 'boolean', required: true }], default_params: {}, rule_ir_compatible: true, description: 'Alternatywa logiczna' },
-  { op_type: 'not', category: 'logical', label: 'NOT', label_pl: 'NOT', implemented: true, inputs: [{ name: 'a', port_type: 'boolean', required: true }], outputs: [{ name: 'out', port_type: 'boolean', required: true }], default_params: {}, rule_ir_compatible: true, description: 'Negacja logiczna' },
-  { op_type: 'conditional', category: 'logical', label: 'Conditional', label_pl: 'Warunek (If)', implemented: true, inputs: [{ name: 'cond', port_type: 'boolean', required: true }, { name: 'if_true', port_type: 'number', required: true }, { name: 'if_false', port_type: 'number', required: true }], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: {}, rule_ir_compatible: false, description: 'If/Else na liczbach' },
-  { op_type: 'simulation_time', category: 'temporal', label: 'Simulation Time', label_pl: 'Czas T (s)', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true, unit: 's' }], default_params: {}, rule_ir_compatible: true, description: 'Aktualny czas symulacji T' },
-  { op_type: 'time_window', category: 'temporal', label: 'Time Window', label_pl: 'Okno czasowe', implemented: true, inputs: [], outputs: [{ name: 'active', port_type: 'boolean', required: true }, { name: 'value', port_type: 'number', required: true }], default_params: { start_sec: 15, end_sec: 75, inside_value: 1, outside_value: 0 }, rule_ir_compatible: false, description: 'Aktywne w przedziale [start, end]' },
-  { op_type: 'periodic_signal', category: 'temporal', label: 'Periodic Signal', label_pl: 'Sygnał okresowy', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { period_sec: 30, amplitude: 10, bias: 0 }, rule_ir_compatible: false, description: 'Okresowy przebieg czasowy' },
-  { op_type: 'noise_source', category: 'noise', label: 'Noise Source', label_pl: 'Generator szumu', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { kind: 'gaussian', amplitude: 12, frequency: 0.2, seed: 42, bias: 0 }, rule_ir_compatible: false, description: 'Proceduralny szum' },
-  { op_type: 'normal_distribution', category: 'statistical', label: 'Normal Dist', label_pl: 'Rozkład normalny', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { mean: 100, std: 10, seed: 42 }, rule_ir_compatible: false, description: 'N(mean, std)' },
-  { op_type: 'poisson_distribution', category: 'statistical', label: 'Poisson Dist', label_pl: 'Rozkład Poissona', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { lambda: 100, seed: 42 }, rule_ir_compatible: false, description: 'Poisson(lambda)' },
-  { op_type: 'request_rate', category: 'domain', label: 'Request Rate', label_pl: 'Natężenie RPS', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { component_id: 'lb_1' }, rule_ir_compatible: false, description: 'Bieżące RPS komponentu' },
-  { op_type: 'resource_utilization', category: 'domain', label: 'Resource Util', label_pl: 'Utylizacja %', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true, unit: '%' }], default_params: { component_id: 'app_1', resource: 'cpu' }, rule_ir_compatible: false, description: 'Wykorzystanie zasobów komponentu' },
-  { op_type: 'error_rate', category: 'domain', label: 'Error Rate', label_pl: 'Wskaźnik błędów', implemented: true, inputs: [], outputs: [{ name: 'out', port_type: 'number', required: true }], default_params: { component_id: 'app_1' }, rule_ir_compatible: false, description: 'Procent błędów komponentu' },
-];
-
-export function buildDefaultOperatorGraph(): OperatorGraph {
-  return {
-    id: 'op_retry_traffic_wave',
-    name: 'Traffic Wave + Disturbance',
-    nodes: [
-      { id: 'n_base', op_type: 'constant', label: 'Base RPS (100)', params: { value: 100 }, x: 30, y: 30 },
-      { id: 'n_noise', op_type: 'noise_source', label: 'Burst Noise', params: { kind: 'burst', amplitude: 18, frequency: 0.18, seed: 42, bias: 0 }, x: 30, y: 120 },
-      { id: 'n_add', op_type: 'add', label: 'Effective Demand', params: {}, x: 240, y: 70 },
-      { id: 'n_clamp', op_type: 'clamp', label: 'Clamp [0..500]', params: { min: 0, max: 500 }, x: 430, y: 70 },
-    ],
-    edges: [
-      { id: 'oe1', source_node: 'n_base', source_port: 'out', target_node: 'n_add', target_port: 'a' },
-      { id: 'oe2', source_node: 'n_noise', source_port: 'out', target_node: 'n_add', target_port: 'b' },
-      { id: 'oe3', source_node: 'n_add', source_port: 'out', target_node: 'n_clamp', target_port: 'value' },
-    ],
-    output_node_id: 'n_clamp',
-    output_port: 'out',
-  };
-}
 
 /** Deterministic Mulberry32 PRNG for client-side sparklines and offline fallback. */
 export class DeterministicPrngTs {
@@ -242,252 +183,6 @@ export function sampleNoiseSeriesLocal(spec: NoiseGeneratorSpec, steps: number, 
     out.push(Math.round(v * 1000) / 1000);
   }
   return out;
-}
-
-export function validateOperatorGraphLocal(graph: OperatorGraph): OperatorValidationResult {
-  const issues: OperatorValidationIssue[] = [];
-  const defByType = new Map(OPERATOR_CATALOG_LOCAL.map((d) => [d.op_type, d]));
-  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
-  const inDeg = new Map<string, number>();
-  const adj = new Map<string, string[]>();
-  const inEdgeCount = new Map<string, number>();
-
-  for (const n of graph.nodes) {
-    inDeg.set(n.id, 0);
-    adj.set(n.id, []);
-    const def = defByType.get(n.op_type);
-    if (!def) {
-      issues.push({ severity: 'error', code: 'UNKNOWN_OPERATOR', message: `Nieznany operator: ${n.op_type}`, node_id: n.id });
-    }
-    for (const [k, v] of Object.entries(n.params || {})) {
-      if (typeof v === 'number' && !Number.isFinite(v)) {
-        issues.push({ severity: 'error', code: 'NON_FINITE_VALUE', message: `Nieskończona wartość ${k} na ${n.id}`, node_id: n.id });
-      }
-    }
-  }
-
-  for (const e of graph.edges) {
-    const sn = nodeById.get(e.source_node);
-    const tn = nodeById.get(e.target_node);
-    if (!sn || !tn) {
-      issues.push({ severity: 'error', code: 'MISSING_NODE', message: `Krawędź ${e.id} wskazuje nieistniejący węzeł.`, edge_id: e.id });
-      continue;
-    }
-    const sd = defByType.get(sn.op_type);
-    const td = defByType.get(tn.op_type);
-    const sp = sd?.outputs.find((p) => p.name === e.source_port);
-    const tp = td?.inputs.find((p) => p.name === e.target_port);
-    if (!sp || !tp) {
-      issues.push({ severity: 'error', code: 'UNKNOWN_PORT', message: `Nieprawidłowy port na krawędzi ${e.id}.`, edge_id: e.id });
-    } else if (sp.port_type !== tp.port_type) {
-      issues.push({
-        severity: 'error',
-        code: 'PORT_TYPE_MISMATCH',
-        message: `Niezgodne typy portów: ${sp.port_type} -> ${tp.port_type}`,
-        edge_id: e.id,
-      });
-    }
-    if (tn.op_type === 'divide' && e.target_port === 'b' && sn.op_type === 'constant' && Number(sn.params?.value) === 0) {
-      issues.push({ severity: 'error', code: 'DIVISION_BY_ZERO', message: `Dzielenie przez stałą 0 w węźle ${tn.id}`, node_id: tn.id });
-    }
-    const pk = `${e.target_node}:${e.target_port}`;
-    inEdgeCount.set(pk, (inEdgeCount.get(pk) ?? 0) + 1);
-    if ((inEdgeCount.get(pk) ?? 0) > 1) {
-      issues.push({ severity: 'error', code: 'MULTIPLE_INPUT_CONNECTIONS', message: `Port ${pk} ma wiele połączeń.`, node_id: tn.id });
-    }
-    adj.get(e.source_node)?.push(e.target_node);
-    inDeg.set(e.target_node, (inDeg.get(e.target_node) ?? 0) + 1);
-  }
-
-  const queue = Array.from(inDeg.entries()).filter(([, d]) => d === 0).map(([id]) => id).sort();
-  const topo: string[] = [];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    topo.push(cur);
-    for (const nxt of (adj.get(cur) ?? []).slice().sort()) {
-      const nd = (inDeg.get(nxt) ?? 0) - 1;
-      inDeg.set(nxt, nd);
-      if (nd === 0) queue.push(nxt);
-    }
-  }
-
-  const topoSet = new Set(topo);
-  const cycleNodes = graph.nodes.map((n) => n.id).filter((id) => !topoSet.has(id)).sort();
-  if (cycleNodes.length > 0) {
-    issues.push({ severity: 'error', code: 'DEPENDENCY_CYCLE', message: `Wykryto cykl zależności: ${cycleNodes.join(', ')}` });
-  }
-
-  const valid = !issues.some((i) => i.severity === 'error');
-  const ruleIrCompat = valid && graph.nodes.length > 0 && graph.nodes.every((n) => defByType.get(n.op_type)?.rule_ir_compatible);
-  return { valid, topological_order: topo, cycle_nodes: cycleNodes, issues, rule_ir_compatible: ruleIrCompat };
-}
-
-export function evaluateOperatorGraphLocal(
-  graph: OperatorGraph,
-  simTimeSec: number,
-  seed = 42,
-  componentMetrics: Record<string, ComponentTickSnapshot> = {}
-): { outputValue: number | boolean | null; validation: OperatorValidationResult } {
-  const validation = validateOperatorGraphLocal(graph);
-  if (!validation.valid) return { outputValue: null, validation };
-
-  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
-  const inEdge = new Map(graph.edges.map((e) => [`${e.target_node}:${e.target_port}`, e]));
-  const out = new Map<string, Record<string, number | boolean>>();
-
-  const getIn = (nid: string, port: string, fallback: number | boolean = 0): number | boolean => {
-    const e = inEdge.get(`${nid}:${port}`);
-    if (e) return out.get(e.source_node)?.[e.source_port] ?? fallback;
-    const node = nodeById.get(nid);
-    if (node && port in node.params) return node.params[port] as number | boolean;
-    return fallback;
-  };
-
-  for (const nid of validation.topological_order) {
-    const n = nodeById.get(nid)!;
-    const p = n.params || {};
-    switch (n.op_type) {
-      case 'constant':
-        out.set(nid, { out: Number(p.value ?? 0) });
-        break;
-      case 'add':
-        out.set(nid, { out: Number(getIn(nid, 'a', 0)) + Number(getIn(nid, 'b', 0)) });
-        break;
-      case 'subtract':
-        out.set(nid, { out: Number(getIn(nid, 'a', 0)) - Number(getIn(nid, 'b', 0)) });
-        break;
-      case 'multiply':
-        out.set(nid, { out: Number(getIn(nid, 'a', 1)) * Number(getIn(nid, 'b', 1)) });
-        break;
-      case 'divide': {
-        const b = Number(getIn(nid, 'b', 1));
-        out.set(nid, { out: Math.abs(b) < 1e-12 ? 0 : Number(getIn(nid, 'a', 0)) / b });
-        break;
-      }
-      case 'clamp': {
-        const v = Number(getIn(nid, 'value', 0));
-        out.set(nid, { out: Math.max(Number(p.min ?? 0), Math.min(Number(p.max ?? 1), v)) });
-        break;
-      }
-      case 'normalize': {
-        const v = Number(getIn(nid, 'value', 0));
-        const lo = Number(p.in_min ?? 0);
-        const hi = Number(p.in_max ?? 100);
-        out.set(nid, { out: hi === lo ? 0 : Math.max(0, Math.min(1, (v - lo) / (hi - lo))) });
-        break;
-      }
-      case 'linear':
-        out.set(nid, { out: Number(p.slope ?? 1) * Number(getIn(nid, 'x', 0)) + Number(p.intercept ?? 0) });
-        break;
-      case 'sine':
-        out.set(nid, { out: Number(p.amplitude ?? 1) * Math.sin(2 * Math.PI * Number(p.frequency ?? 0.1) * Number(getIn(nid, 'x', 0)) + Number(p.phase ?? 0)) });
-        break;
-      case 'smoothstep': {
-        const x = Number(getIn(nid, 'x', 0));
-        const e0 = Number(p.edge0 ?? 0);
-        const e1 = Number(p.edge1 ?? 1);
-        const t = e1 === e0 ? 0 : Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-        out.set(nid, { out: t * t * (3 - 2 * t) });
-        break;
-      }
-      case 'curve': {
-        const x = Number(getIn(nid, 'x', 0));
-        const pts = (Array.isArray(p.points) ? p.points : [[0, 1], [120, 1]]) as [number, number][];
-        const sorted = pts.slice().sort((a, b) => a[0] - b[0]);
-        let y = sorted[0]?.[1] ?? 1;
-        if (x >= (sorted[sorted.length - 1]?.[0] ?? 0)) y = sorted[sorted.length - 1]?.[1] ?? 1;
-        else {
-          for (let i = 0; i < sorted.length - 1; i += 1) {
-            if (x >= sorted[i][0] && x <= sorted[i + 1][0]) {
-              const span = sorted[i + 1][0] - sorted[i][0];
-              y = span === 0 ? sorted[i + 1][1] : sorted[i][1] + ((x - sorted[i][0]) / span) * (sorted[i + 1][1] - sorted[i][1]);
-              break;
-            }
-          }
-        }
-        out.set(nid, { out: y });
-        break;
-      }
-      case 'threshold':
-        out.set(nid, { out: Number(getIn(nid, 'value', 0)) >= Number(p.threshold ?? 0.8) });
-        break;
-      case 'compare': {
-        const a = Number(getIn(nid, 'a', 0));
-        const b = Number(getIn(nid, 'b', 0));
-        const op = String(p.op ?? 'gt');
-        out.set(nid, { out: op === 'lt' ? a < b : op === 'lte' ? a <= b : op === 'gte' ? a >= b : op === 'eq' ? Math.abs(a - b) < 1e-9 : a > b });
-        break;
-      }
-      case 'and':
-        out.set(nid, { out: Boolean(getIn(nid, 'a', false)) && Boolean(getIn(nid, 'b', false)) });
-        break;
-      case 'or':
-        out.set(nid, { out: Boolean(getIn(nid, 'a', false)) || Boolean(getIn(nid, 'b', false)) });
-        break;
-      case 'not':
-        out.set(nid, { out: !Boolean(getIn(nid, 'a', false)) });
-        break;
-      case 'conditional':
-        out.set(nid, { out: Boolean(getIn(nid, 'cond', false)) ? Number(getIn(nid, 'if_true', 1)) : Number(getIn(nid, 'if_false', 0)) });
-        break;
-      case 'simulation_time':
-        out.set(nid, { out: simTimeSec });
-        break;
-      case 'time_window': {
-        const active = simTimeSec >= Number(p.start_sec ?? 15) && simTimeSec <= Number(p.end_sec ?? 75);
-        out.set(nid, { active, value: active ? Number(p.inside_value ?? 1) : Number(p.outside_value ?? 0) });
-        break;
-      }
-      case 'periodic_signal':
-        out.set(nid, { out: Number(p.bias ?? 0) + Number(p.amplitude ?? 1) * Math.sin((2 * Math.PI * simTimeSec) / Math.max(1, Number(p.period_sec ?? 30))) });
-        break;
-      case 'noise_source': {
-        const s = sampleNoiseSeriesLocal(
-          {
-            kind: (p.kind as NoiseKind) || 'gaussian',
-            mode: 'temporal',
-            amplitude: Number(p.amplitude ?? 10),
-            frequency: Number(p.frequency ?? 0.2),
-            seed: Number(p.seed ?? seed),
-            bias: Number(p.bias ?? 0),
-            scale: 1,
-            persistence: 0.6,
-            correlation: 0,
-          },
-          Math.max(1, Math.round(simTimeSec) + 1),
-          nid
-        );
-        out.set(nid, { out: s[s.length - 1] ?? 0 });
-        break;
-      }
-      case 'normal_distribution': {
-        const rng = new DeterministicPrngTs(hashSeed(seed, `${nid}_${Math.round(simTimeSec)}`));
-        out.set(nid, { out: rng.normal(Number(p.mean ?? 0), Number(p.std ?? 1)) });
-        break;
-      }
-      case 'poisson_distribution': {
-        const rng = new DeterministicPrngTs(hashSeed(seed, `${nid}_${Math.round(simTimeSec)}`));
-        out.set(nid, { out: rng.poisson(Number(p.lambda ?? 10)) });
-        break;
-      }
-      case 'request_rate':
-        out.set(nid, { out: componentMetrics[String(p.component_id ?? '')]?.incoming_rps ?? 0 });
-        break;
-      case 'resource_utilization':
-        out.set(nid, { out: componentMetrics[String(p.component_id ?? '')]?.cpu_utilization_pct ?? 0 });
-        break;
-      case 'error_rate':
-        out.set(nid, { out: componentMetrics[String(p.component_id ?? '')]?.error_rate_pct ?? 0 });
-        break;
-      default:
-        out.set(nid, { out: 0 });
-    }
-  }
-
-  const outId = graph.output_node_id ?? validation.topological_order[validation.topological_order.length - 1];
-  const nodeOut = outId ? out.get(outId) : undefined;
-  const outputValue = nodeOut ? (nodeOut[graph.output_port] ?? Object.values(nodeOut)[0] ?? null) : null;
-  return { outputValue, validation };
 }
 
 export function buildRetryStormModelLocal(params: RetryStormParams = DEFAULT_RETRY_STORM_PARAMS): InfraModel {
@@ -1220,41 +915,3 @@ export function runRetryStormLocal(params: RetryStormParams = DEFAULT_RETRY_STOR
   };
 }
 
-/** Pure immutable Undo/Redo stack for non-destructive Modifier Stack editing. */
-export interface ModifierHistoryState {
-  past: ModifierStackItem[][];
-  present: ModifierStackItem[];
-  future: ModifierStackItem[][];
-}
-
-export function createModifierHistory(initial: ModifierStackItem[]): ModifierHistoryState {
-  return { past: [], present: initial, future: [] };
-}
-
-export function pushModifierHistory(hist: ModifierHistoryState, next: ModifierStackItem[]): ModifierHistoryState {
-  return {
-    past: [...hist.past.slice(-49), hist.present],
-    present: next,
-    future: [],
-  };
-}
-
-export function undoModifierHistory(hist: ModifierHistoryState): ModifierHistoryState {
-  if (hist.past.length === 0) return hist;
-  const previous = hist.past[hist.past.length - 1];
-  return {
-    past: hist.past.slice(0, -1),
-    present: previous,
-    future: [hist.present, ...hist.future],
-  };
-}
-
-export function redoModifierHistory(hist: ModifierHistoryState): ModifierHistoryState {
-  if (hist.future.length === 0) return hist;
-  const [next, ...rest] = hist.future;
-  return {
-    past: [...hist.past, hist.present],
-    present: next,
-    future: rest,
-  };
-}

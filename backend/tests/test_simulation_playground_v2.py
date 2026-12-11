@@ -464,3 +464,238 @@ def test_playground_v2_rest_endpoints():
         body = r_exp.json()
         assert body["result"]["summary"]["request_conservation_ok"] is True
         assert body["result"]["summary"]["base_snapshot_immutable"] is True
+
+
+# ---------------------------------------------------------------------------
+# 8. P0/P1 Hardening & Fidelity Regression Tests
+# ---------------------------------------------------------------------------
+
+def test_compiled_function_cache_is_thread_safe():
+    """Concurrent compile_function_definition calls under ThreadPoolExecutor must never race."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _compile_worker(idx: int) -> float:
+        spec = CustomExpressionSpec(
+            id=f"conc_fn_{idx % 4}",
+            name=f"Conc {idx}",
+            expression=f"clamp(t * 0.5 + {idx % 4}, 0, 100)",
+            arguments=(FunctionArgumentSpec(name="t", port_type="time", unit="s", default=4.0),),
+        )
+        plan = compile_function_definition(
+            FunctionDefinition(id=spec.id, name=spec.name, kind="expression", expression_spec=spec)
+        )
+        return float(plan.expr_ast is not None)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_compile_worker, range(40)))
+    assert all(r == 1.0 for r in results)
+
+
+def test_blueprint_evaluated_once_per_tick_when_bound_to_both_dimension_and_state_machine():
+    """Binding the same stateful Accumulator Blueprint to a dimension AND state_machine must step ONCE per tick."""
+    base_exp = build_adaptive_actor_experiment(seed=42, duration_sec=8)
+    acc_bp = BlueprintGraphSpec(
+        id="bp_single_step_acc",
+        name="Single Step Accumulator",
+        kind="actor_behavior",
+        nodes=(
+            BlueprintNode(id="c_inc", op_type="constant", params={"value": 0.1}),
+            BlueprintNode(id="acc", op_type="accumulator", params={"initial": 0.0, "decay": 0.0, "min": 0.0, "max": 1.0}),
+        ),
+        edges=(
+            BlueprintEdge(id="e1", source_node="c_inc", source_port="out", target_node="acc", target_port="delta"),
+        ),
+        output_node_id="acc",
+        output_port_name="total",
+    )
+    pop = base_exp.populations[0]
+    patched_dims = tuple(
+        d.model_copy(
+            update={
+                "value_source": ParameterValueSource(
+                    source_kind="blueprint_output",
+                    cadence="time_varying",
+                    blueprint_id="bp_single_step_acc",
+                    constant_value=0.1,
+                )
+            }
+        )
+        if d.id == "retry_tendency"
+        else d
+        for d in pop.dimensions
+    )
+    patched_pop = pop.model_copy(
+        update={
+            "dimensions": patched_dims,
+            "state_machine": pop.state_machine.model_copy(update={"behavior_blueprint_id": "bp_single_step_acc"}),
+        }
+    )
+    sc = base_exp.model_copy(
+        update={
+            "blueprints": (acc_bp,),
+            "populations": (patched_pop,),
+            "timeline": TimelineSpec(duration_sec=8.0, tracks=(), clips=(), markers=()),
+        }
+    )
+    res = run_playground_v2(sc)
+    # Tick 0 -> 0.1, Tick 1 -> 0.2, Tick 2 -> 0.3, Tick 3 -> 0.4 (NOT double-stepped to 0.2, 0.4, 0.6!)
+    vals = [res.frames[t].populations[patched_pop.id].effective_dimensions["retry_tendency"] for t in range(4)]
+    assert vals[0] == pytest.approx(0.1, abs=1e-3)
+    assert vals[1] == pytest.approx(0.2, abs=1e-3)
+    assert vals[2] == pytest.approx(0.3, abs=1e-3)
+    assert vals[3] == pytest.approx(0.4, abs=1e-3)
+    assert res.performance.blueprint_eval_ms >= 0.0
+
+
+def test_timeline_track_mute_and_custom_signal_keyframes():
+    """Track mute must suppress topology_cut/component_failure clips, and custom_signal keyframes feed timeline_signal."""
+    base_exp = build_adaptive_actor_experiment(seed=42, duration_sec=20)
+    muted_outage_tl = TimelineSpec(
+        duration_sec=20.0,
+        tracks=(
+            TimelineTrack(id="tr_fail_muted", name="Muted Fail", kind="failures", muted=True),
+            TimelineTrack(id="tr_sig", name="Custom Signal", kind="custom_signals", muted=False),
+        ),
+        clips=(
+            TimelineClip(
+                id="clip_fail_muted",
+                track_id="tr_fail_muted",
+                name="Muted App2 Outage",
+                clip_type="component_failure",
+                start_sec=0.0,
+                duration_sec=20.0,
+                target_ids=("app_2",),
+                target_property="availability",
+                composition_op="override",
+                magnitude=0.0,
+            ),
+            TimelineClip(
+                id="clip_sig_ramp",
+                track_id="tr_sig",
+                name="Activity Ramp Signal",
+                clip_type="custom_signal",
+                start_sec=0.0,
+                duration_sec=20.0,
+                target_ids=(),
+                target_property="custom_signal",
+                magnitude=0.2,
+                keyframes=(
+                    CurveKeyframe(t=0.0, value=0.2, interpolation="linear"),
+                    CurveKeyframe(t=10.0, value=0.9, interpolation="linear"),
+                ),
+            ),
+        ),
+        markers=(),
+    )
+    pop = base_exp.populations[0]
+    sig_dims = tuple(
+        d.model_copy(
+            update={
+                "value_source": ParameterValueSource(
+                    source_kind="timeline_signal",
+                    cadence="time_varying",
+                    timeline_signal_key="clip_sig_ramp",
+                    constant_value=0.5,
+                )
+            }
+        )
+        if d.id == "activity"
+        else d
+        for d in pop.dimensions
+    )
+    sc = base_exp.model_copy(
+        update={
+            "populations": (pop.model_copy(update={"dimensions": sig_dims}),),
+            "timeline": muted_outage_tl,
+        }
+    )
+    res = run_playground_v2(sc)
+    # Muted track must NOT take app_2 down!
+    assert res.frames[5].components["app_2"].availability == "operational"
+    # Keyframed custom_signal must ramp activity from ~0.2 at T=0 to ~0.9 at T=10!
+    act_t0 = res.frames[0].populations[pop.id].effective_dimensions["activity"]
+    act_t10 = res.frames[10].populations[pop.id].effective_dimensions["activity"]
+    assert act_t0 == pytest.approx(0.2, abs=0.05)
+    assert act_t10 == pytest.approx(0.9, abs=0.05)
+
+
+def test_newly_wired_dimensions_and_honest_unimplemented_flags():
+    """Unmodeled P4 traits must report implemented=False; wired frequency & noise_level must measurably affect runtime."""
+    from app.domain.sim_engine.playground.behavior import default_behavior_dimensions
+
+    dims = {d.id: d for d in default_behavior_dimensions()}
+    expected_unimplemented = {"session_duration", "concurrency", "idle_time", "security_awareness"}
+    actual_unimplemented = {k for k, v in dims.items() if not v.implemented}
+    assert actual_unimplemented == expected_unimplemented
+
+    base_exp = build_adaptive_actor_experiment(seed=42, duration_sec=40)
+
+    def _set_dim(dim_id: str, val: float):
+        pops = []
+        for p in base_exp.populations:
+            nd = tuple(
+                d.model_copy(update={"value_source": ParameterValueSource(source_kind="constant", constant_value=val)})
+                if d.id == dim_id
+                else d
+                for d in p.dimensions
+            )
+            pops.append(p.model_copy(update={"dimensions": nd}))
+        return base_exp.model_copy(update={"populations": tuple(pops)})
+
+    r_freq_lo = run_playground_v2(_set_dim("frequency", 0.05))
+    r_freq_hi = run_playground_v2(_set_dim("frequency", 0.45))
+    assert r_freq_hi.summary.total_original_requests > r_freq_lo.summary.total_original_requests
+    assert r_freq_hi.summary.request_conservation_ok is True
+
+    r_noise_lo = run_playground_v2(_set_dim("noise_level", 0.0))
+    r_noise_hi = run_playground_v2(_set_dim("noise_level", 0.95))
+    assert r_noise_hi.frames != r_noise_lo.frames
+    assert r_noise_hi.summary.request_conservation_ok is True
+
+
+def test_subsecond_dt_sec_and_arbitrary_studio_model_without_lb1():
+    """Engine V2 must support dt_sec < 1 and arbitrary Studio Models without hardcoded lb_1/app_1 IDs."""
+    from app.domain.schemas import Edge, Model, Node
+
+    studio_model = Model(
+        components=[
+            Node(id="edge_gw", name="Edge Gateway", type_key="load_balancer", properties={"max_rps": 300}),
+            Node(id="svc_orders", name="Orders Service", type_key="web_service", properties={"max_rps": 120}),
+            Node(id="pg_main", name="Primary Postgres", type_key="database", properties={"max_rps": 200}),
+        ],
+        relationships=[
+            Edge(id="r_gw_ord", source="edge_gw", target="svc_orders", type_key="ROUTES_TO"),
+            Edge(id="r_ord_db", source="svc_orders", target="pg_main", type_key="DEPENDS_ON"),
+        ],
+    )
+    base_exp = build_adaptive_actor_experiment(seed=7, duration_sec=10)
+    custom_pop = base_exp.populations[0].model_copy(
+        update={
+            "preferences": base_exp.populations[0].preferences.model_copy(
+                update={"target_weights": {"edge_gw": 1.0}}
+            ),
+            "fallback_target_ids": ("svc_orders",),
+        }
+    )
+    sc = base_exp.model_copy(
+        update={
+            "id": "studio_custom_dt",
+            "model": studio_model,
+            "duration_sec": 10,
+            "dt_sec": 0.5,
+            "blueprints": (),
+            "populations": (custom_pop,),
+            "timeline": TimelineSpec(duration_sec=10.0, tracks=(), clips=(), markers=()),
+        }
+    )
+    res = run_playground_v2(sc)
+    assert len(res.frames) == 20
+    assert res.frames[1].time_sec == pytest.approx(0.5)
+    assert res.summary.request_conservation_ok is True
+    assert res.summary.attempt_conservation_ok is True
+    assert res.summary.base_snapshot_immutable is True
+    assert res.summary.total_completed_requests > 0
+    assert "edge_gw" in res.frames[0].components
+    assert "svc_orders" in res.frames[0].components
+    assert "pg_main" in res.frames[0].components
+    assert res.frames[5].components["svc_orders"].completed_rps > 0

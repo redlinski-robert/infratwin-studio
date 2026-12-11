@@ -67,6 +67,8 @@ from app.domain.sim_engine.playground.timeline import (
     TimelineMarker,
     TimelineSpec,
     TimelineTrack,
+    evaluate_clip_value_at_tick,
+    get_active_clips_at_tick,
     resolve_property_at_tick,
 )
 from app.domain.sim_engine.runtime import CancellationToken, world_and_uid_map_from_domain_model
@@ -395,7 +397,10 @@ def run_playground_v2(
     if not active_populations:
         active_populations = list(build_adaptive_actor_presets())
 
+    primary_router_id = next(iter(sorted(base_router_ids)), scenario.model.components[0].id if scenario.model.components else "")
     pop_frustration: dict[str, float] = {p.id: 0.0 for p in active_populations}
+    pop_prev_activity: dict[str, float] = {}
+    pop_learned_adapt: dict[str, float] = {p.id: 0.0 for p in active_populations}
     # Retry schedule per population: tick -> list[(attempt_num, count)]
     pop_retry_buckets: dict[str, dict[int, list[tuple[int, int]]]] = {p.id: defaultdict(list) for p in active_populations}
     pop_totals: dict[str, dict[str, int]] = {
@@ -405,10 +410,12 @@ def run_playground_v2(
     pop_dim_init_cache: dict[str, float] = {}
     pop_behavior_overrides: dict[str, dict[str, float]] = defaultdict(dict)
     bp_memory: dict[str, Any] = {}
+    inline_expr_cache: dict[str, CompiledFunctionPlan] = {}
 
     # Marker-driven persistent state toggles (never mutates base Model!)
     marker_failed_comps: set[str] = set()
     marker_cut_rels: set[str] = set()
+    prev_unavailable_comps: set[str] = set()
     comp_queues: dict[str, deque[tuple[str, int, int]]] = {c.id: deque() for c in scenario.model.components}
     prev_comp_metrics: dict[str, dict[str, Any]] = {
         c.id: {"availability": "operational", "latency_ms": 30.0, "error_rate_pct": 0.0, "cpu_utilization_pct": 15.0, "queue_length": 0}
@@ -426,7 +433,7 @@ def run_playground_v2(
     peak_util_pct = 0.0
     lat_series: list[float] = []
     events_processed = 0
-    bp_eval_ms_acc = 0.0
+    bp_eval_ms_box = [0.0]
     actor_ms_acc = 0.0
     topo_ms_acc = 0.0
     heat_ms_acc = 0.0
@@ -434,7 +441,9 @@ def run_playground_v2(
     recovery_time_sec = 0.0
     recovered_after_failure = False
 
-    n_ticks = int(scenario.duration_sec)
+    dt = float(scenario.dt_sec)
+    n_ticks = max(1, int(round(scenario.duration_sec / dt)))
+    cp_interval_ticks = max(1, int(round(scenario.checkpoint_interval_sec / dt)))
     for tick in range(n_ticks):
         if cancel_token is not None:
             cancel_token.raise_if_cancelled()
@@ -442,8 +451,8 @@ def run_playground_v2(
         if elapsed_ms > scenario.max_wall_time_ms:
             raise AstValidationError(f"Simulation wall-time budget exceeded ({scenario.max_wall_time_ms} ms).")
 
-        t_sec = float(tick)
-        sim_time_ms = Decimal(tick * 1000)
+        t_sec = round(tick * dt, 4)
+        sim_time_ms = Decimal(str(round(t_sec * 1000.0, 3)))
         clock.advance_to(sim_time_ms)
 
         # Process due point markers from DeterministicEventQueue
@@ -482,33 +491,43 @@ def run_playground_v2(
                             if k not in ("marker_id", "target_ids", "target_relationship_ids") and isinstance(v, (int, float)):
                                 pop_behavior_overrides[pid][k] = float(v)
 
-        # Resolve active Timeline clips & property overrides cleanly at `t_sec` (recomputes cleanly on expiration!)
+        # Resolve active Timeline clips honoring track/clip enabled, mute, and solo uniformly!
+        active_clips_now = get_active_clips_at_tick(scenario.timeline, t_sec)
         active_clip_ids: set[str] = set()
         cut_rels_tick = set(marker_cut_rels)
         failed_comps_tick = set(marker_failed_comps)
         timeline_signals: dict[str, float] = {}
 
-        for clip in scenario.timeline.clips:
-            if not clip.enabled or clip.muted:
-                continue
-            if clip.start_sec <= t_sec < clip.end_sec:
-                active_clip_ids.add(clip.id)
-                if clip.clip_type == "topology_cut":
-                    cut_rels_tick.update(clip.target_relationship_ids)
-                    if not clip.target_relationship_ids and clip.target_ids:
-                        for rel in scenario.model.relationships:
-                            if rel.source in clip.target_ids or rel.target in clip.target_ids:
-                                cut_rels_tick.add(rel.id)
-                elif clip.clip_type == "component_failure":
-                    failed_comps_tick.update(clip.target_ids)
-                elif clip.clip_type == "custom_signal":
-                    timeline_signals[clip.target_property] = clip.magnitude
+        for clip in active_clips_now:
+            active_clip_ids.add(clip.id)
+            if clip.clip_type == "topology_cut":
+                cut_rels_tick.update(clip.target_relationship_ids)
+                if not clip.target_relationship_ids and clip.target_ids:
+                    for rel in scenario.model.relationships:
+                        if rel.source in clip.target_ids or rel.target in clip.target_ids:
+                            cut_rels_tick.add(rel.id)
+            elif clip.clip_type == "component_failure":
+                failed_comps_tick.update(clip.target_ids)
+            elif clip.clip_type == "custom_signal":
+                sig_val = evaluate_clip_value_at_tick(
+                    clip,
+                    t_sec,
+                    noise_library=noise_lib,
+                    curve_library=curve_lib,
+                    custom_functions=fn_lib,
+                    compiled_functions=compiled_fns,
+                    seed=scenario.seed,
+                )
+                timeline_signals[clip.id] = sig_val
+                timeline_signals[clip.target_property] = sig_val
+                timeline_signals[clip.name] = sig_val
 
         # Resolve effective capacity & base latency per component using Conflict Resolution
         comp_eff_cap: dict[str, float] = {}
         comp_eff_lat: dict[str, float] = {}
         comp_active_mods: dict[str, list[str]] = defaultdict(list)
         comp_avail_state: dict[str, Literal["operational", "degraded", "unavailable", "recovering"]] = {}
+        cur_unavailable_comps: set[str] = set()
 
         for comp in scenario.model.components:
             cid = comp.id
@@ -518,31 +537,40 @@ def run_playground_v2(
 
             cap_val, cap_mods = resolve_property_at_tick(
                 base_cap, cid, "capacity_rps", t_sec, scenario.timeline,
-                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib, seed=scenario.seed,
+                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib,
+                compiled_functions=compiled_fns, precomputed_active_clips=active_clips_now, seed=scenario.seed,
             )
             lat_val, lat_mods = resolve_property_at_tick(
                 base_lat, cid, "latency_ms", t_sec, scenario.timeline,
-                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib, seed=scenario.seed,
+                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib,
+                compiled_functions=compiled_fns, precomputed_active_clips=active_clips_now, seed=scenario.seed,
             )
             avail_val, av_mods = resolve_property_at_tick(
                 0.0 if cid in failed_comps_tick else 1.0, cid, "availability", t_sec, scenario.timeline,
-                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib, seed=scenario.seed,
+                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib,
+                compiled_functions=compiled_fns, precomputed_active_clips=active_clips_now, seed=scenario.seed,
             )
             comp_active_mods[cid] = list(dict.fromkeys(cap_mods + lat_mods + av_mods))
             is_down = (cid in failed_comps_tick) or (avail_val <= 0.01)
             if is_down:
+                cur_unavailable_comps.add(cid)
                 comp_eff_cap[cid] = 0.0
                 comp_eff_lat[cid] = 2000.0
                 comp_avail_state[cid] = "unavailable"
             else:
+                if cid in prev_unavailable_comps:
+                    comp_recovered_at[cid] = tick
+                    last_failure_end_tick = tick
+                    recovered_after_failure = False
                 comp_eff_cap[cid] = max(1.0, cap_val)
                 comp_eff_lat[cid] = max(1.0, lat_val)
-                if cid in comp_recovered_at and (tick - comp_recovered_at[cid]) <= 5:
+                if cid in comp_recovered_at and (tick - comp_recovered_at[cid]) * dt <= 5.0:
                     comp_avail_state[cid] = "recovering"
                 elif cap_val < base_cap * 0.92 or lat_val > base_lat * 1.4:
                     comp_avail_state[cid] = "degraded"
                 else:
                     comp_avail_state[cid] = "operational"
+        prev_unavailable_comps = cur_unavailable_comps
 
         # -------------------------------------------------------------------
         # Stage A: Evaluate Actor Populations, Dynamic Dimensions & Blueprints
@@ -555,6 +583,8 @@ def run_playground_v2(
         pop_tick_aband: dict[str, int] = defaultdict(int)
         pop_tick_switch: dict[str, int] = defaultdict(int)
         pop_eff_dims: dict[str, dict[str, float]] = {}
+        pop_bp_action_mods: dict[str, dict[str, float]] = {}
+        tick_bp_cache: dict[tuple[str, str], dict[str, Any]] = {}
 
         # Per-component incoming queues of (pop_id, attempt_num, count, is_switch)
         app_incoming_batches: dict[str, list[tuple[str, int, int, bool]]] = defaultdict(list)
@@ -563,16 +593,19 @@ def run_playground_v2(
         lb_incoming_total: dict[str, int] = defaultdict(int)
         emitters_tick: list[ParticleEmitterDescriptorV2] = []
 
-        # Determine currently healthy routing edges & apps
+        # Determine currently healthy routing edges & apps (no hardcoded "lb_1"!)
         active_routing = [r for r in routing_edges if r.id not in cut_rels_tick and comp_avail_state.get(r.source) != "unavailable"]
         healthy_apps_via_lb = [r.target for r in active_routing if comp_avail_state.get(r.target) != "unavailable"]
         healthy_apps_any = [aid for aid in app_ids if comp_avail_state.get(aid) != "unavailable"]
-        lb_err_prev = float(prev_comp_metrics.get("lb_1", {}).get("error_rate_pct", 0.0))
-        lb_lat_prev = float(prev_comp_metrics.get("lb_1", {}).get("latency_ms", 35.0))
+        if not routing_edges:
+            healthy_apps_via_lb = list(healthy_apps_any)
+        lb_err_prev = float(prev_comp_metrics.get(primary_router_id, {}).get("error_rate_pct", 0.0))
+        lb_lat_prev = float(prev_comp_metrics.get(primary_router_id, {}).get("latency_ms", 35.0))
 
         for pop in active_populations:
             rng_pop = DeterministicPRNG(derive_seed(scenario.seed, "pop_tick", pop.id, tick))
             d_vals: dict[str, float] = {}
+            dim_defaults: dict[str, float] = {}
             actor_vars = {
                 "frustration": pop_frustration[pop.id],
                 "population": float(pop.population_size),
@@ -580,10 +613,11 @@ def run_playground_v2(
                 "error_rate": lb_err_prev,
             }
             for dim in pop.dimensions:
+                dim_defaults[dim.id] = float(dim.default_value)
                 val = resolve_dimension_value(
                     dim,
                     time_sec=t_sec,
-                    dt_sec=scenario.dt_sec,
+                    dt_sec=dt,
                     seed=scenario.seed,
                     population_id=pop.id,
                     tick=tick,
@@ -593,14 +627,20 @@ def run_playground_v2(
                     noise_library=noise_lib,
                     curve_library=curve_lib,
                     custom_functions=fn_lib,
+                    compiled_functions=compiled_fns,
                     blueprints=bp_lib,
+                    compiled_blueprints=compiled_bps,
+                    inline_expr_cache=inline_expr_cache,
+                    tick_bp_cache=tick_bp_cache,
+                    bp_eval_ms_box=bp_eval_ms_box,
                     blueprint_memory=bp_memory,
                     init_cache=pop_dim_init_cache,
                 )
                 # Apply Timeline clips & point marker overrides for this population!
                 val, _ = resolve_property_at_tick(
                     val, pop.id, dim.id, t_sec, scenario.timeline,
-                    noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib, seed=scenario.seed,
+                    noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib,
+                    compiled_functions=compiled_fns, precomputed_active_clips=active_clips_now, seed=scenario.seed,
                 )
                 if dim.id in pop_behavior_overrides.get(pop.id, {}):
                     val = max(dim.min_value, min(dim.max_value, pop_behavior_overrides[pop.id][dim.id]))
@@ -608,48 +648,98 @@ def run_playground_v2(
                 actor_vars[dim.id] = val
             pop_eff_dims[pop.id] = d_vals
 
-            # Evaluate Population Blueprint if attached (measuring blueprint time separately!)
+            # Evaluate Population Blueprint AT MOST ONCE per (pop.id, bp_id) per tick!
             bp_retry_mod: float | None = None
             bp_switch_boost = 0.0
-            if pop.state_machine.behavior_blueprint_id and pop.state_machine.behavior_blueprint_id in compiled_bps:
-                t_bp = time.perf_counter()
-                bp_res = evaluate_blueprint_plan(
-                    compiled_bps[pop.state_machine.behavior_blueprint_id],
-                    BlueprintEvalContext(
-                        time_sec=t_sec,
-                        dt_sec=scenario.dt_sec,
-                        seed=derive_seed(scenario.seed, pop.id),
-                        actor_vars=actor_vars,
-                        component_metrics=prev_comp_metrics,
-                        consumer_id=pop.id,
-                    ),
-                    state_memory=bp_memory,
-                    noise_library=noise_lib,
-                    curve_library=curve_lib,
-                    custom_functions=fn_lib,
-                    subgraphs=bp_lib,
-                )
-                bp_eval_ms_acc += (time.perf_counter() - t_bp) * 1000.0
+            bp_retry_boost = 0.0
+            bp_aband_boost = 0.0
+            bp_force_backoff = False
+            bp_id = pop.state_machine.behavior_blueprint_id
+            if bp_id and bp_id in compiled_bps:
+                bp_key = (pop.id, bp_id)
+                bp_res = tick_bp_cache.get(bp_key)
+                if bp_res is None:
+                    t_bp = time.perf_counter()
+                    bp_res = evaluate_blueprint_plan(
+                        compiled_bps[bp_id],
+                        BlueprintEvalContext(
+                            time_sec=t_sec,
+                            dt_sec=dt,
+                            seed=derive_seed(scenario.seed, pop.id),
+                            actor_vars=actor_vars,
+                            component_metrics=prev_comp_metrics,
+                            consumer_id=pop.id,
+                        ),
+                        state_memory=bp_memory,
+                        noise_library=noise_lib,
+                        curve_library=curve_lib,
+                        custom_functions=fn_lib,
+                        subgraphs=bp_lib,
+                    )
+                    bp_eval_ms_box[0] += (time.perf_counter() - t_bp) * 1000.0
+                    tick_bp_cache[bp_key] = bp_res
                 if isinstance(bp_res["output_value"], (int, float)) and not isinstance(bp_res["output_value"], bool):
                     bp_retry_mod = max(0.0, min(1.0, float(bp_res["output_value"])))
                 for act in bp_res.get("emitted_actions", ()):
-                    if act.get("action") == "change_state" and act.get("next_state") == "switching_target":
-                        bp_switch_boost = 0.25
+                    atype = act.get("action")
+                    if atype == "change_state":
+                        ns = act.get("next_state")
+                        if ns == "switching_target":
+                            bp_switch_boost += 0.25
+                        elif ns == "backoff":
+                            bp_force_backoff = True
+                        elif ns == "frustrated":
+                            pop_frustration[pop.id] = min(1.0, pop_frustration[pop.id] + 0.15)
+                        elif ns == "abandoned":
+                            bp_aband_boost += 0.25
+                        elif ns == "retrying":
+                            bp_retry_boost += 0.20
+                    elif atype == "request_retry":
+                        bp_retry_boost += 0.25
+                    elif atype == "abandon_action":
+                        bp_aband_boost += 0.35
+            pop_bp_action_mods[pop.id] = {
+                "retry_boost": bp_retry_boost,
+                "aband_boost": bp_aband_boost,
+                "force_backoff": 1.0 if bp_force_backoff else 0.0,
+            }
 
-            # Original demand rate driven by Activity, Frequency, Burstiness, Predictability & Timeline traffic clips
+            # Original demand rate driven by Activity, Frequency, Burstiness, Predictability,
+            # Consistency, Noise Sensitivity, Temporal Correlation, Behavioral Variability & Timeline traffic clips
             base_rate, _ = resolve_property_at_tick(
                 pop.base_request_rate_rps, pop.id, "request_rate_rps", t_sec, scenario.timeline,
-                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib, seed=scenario.seed,
+                noise_library=noise_lib, curve_library=curve_lib, custom_functions=fn_lib,
+                compiled_functions=compiled_fns, precomputed_active_clips=active_clips_now, seed=scenario.seed,
             )
-            activity = d_vals.get("activity", 0.65)
+            raw_activity = d_vals.get("activity", 0.65)
+            temp_corr = d_vals.get("temporal_correlation", 0.45)
+            prev_act = pop_prev_activity.get(pop.id, raw_activity)
+            activity = max(0.0, min(1.0, temp_corr * prev_act + (1.0 - temp_corr) * raw_activity))
+            pop_prev_activity[pop.id] = activity
+
+            freq_val = d_vals.get("frequency", dim_defaults.get("frequency", 0.15))
+            freq_default = max(0.01, dim_defaults.get("frequency", 0.15))
+            freq_scale = max(0.1, min(8.0, freq_val / freq_default))
+
             burst = d_vals.get("burstiness", 0.2)
             pred = d_vals.get("predictability", 0.65)
+            consistency = d_vals.get("consistency", 0.70)
+            noise_lvl = d_vals.get("noise_level", 0.20)
+            behav_var = d_vals.get("behavioral_variability", 0.20)
             skill = d_vals.get("technical_skill", 0.5)
             client_err_p = d_vals.get("error_probability", 0.01) * max(0.2, 1.2 - skill)
 
-            # Burst modulation scales inversely with predictability
-            burst_spike = 1.0 + (burst * (1.0 - 0.5 * pred) * max(0.0, rng_pop.normal(0.0, 0.45)))
-            expected_lam = max(0.0, min(pop.capabilities.max_requests_per_sec_cap, base_rate * (0.4 + 0.9 * activity) * burst_spike))
+            # Burst & noise modulation dampened by predictability & consistency
+            dispersion = (1.0 - 0.45 * pred) * (1.15 - 0.5 * consistency) * (0.85 + 0.5 * behav_var)
+            burst_spike = 1.0 + (burst * dispersion * max(0.0, rng_pop.normal(0.0, 0.45)))
+            noise_jitter = 1.0 + (noise_lvl * rng_pop.normal(0.0, 0.22))
+            expected_lam = max(
+                0.0,
+                min(
+                    pop.capabilities.max_requests_per_sec_cap * dt,
+                    base_rate * freq_scale * (0.4 + 0.9 * activity) * burst_spike * max(0.3, noise_jitter) * dt,
+                ),
+            )
             orig_n = int(round(expected_lam)) if pop.granularity == SimulationGranularity.AGGREGATE else rng_pop.poisson(expected_lam)
 
             # Due retries scheduled for this tick
@@ -664,7 +754,8 @@ def run_playground_v2(
 
             # Emit Actor Population particle source
             if orig_n > 0:
-                primary_target = next(iter(pop.preferences.target_weights.keys()), "lb_1")
+                valid_pref_target = next((tid for tid in pop.preferences.target_weights.keys() if tid in comps_by_id), None)
+                primary_target = valid_pref_target or primary_router_id
                 emitters_tick.append(
                     ParticleEmitterDescriptorV2(
                         emitter_kind="actor_population",
@@ -672,7 +763,7 @@ def run_playground_v2(
                         target_id=primary_target,
                         population_id=pop.id,
                         flow_kind="actor_activity",
-                        rate_rps=float(orig_n),
+                        rate_rps=round(orig_n / dt, 2),
                         latency_ms=lb_lat_prev,
                     )
                 )
@@ -688,62 +779,76 @@ def run_playground_v2(
                 pop_totals[pop.id]["failed"] += malformed_n
                 pop_totals[pop.id]["abandoned"] += malformed_n
 
-            # Route valid original + due retry requests into targets (with adaptive target switching!)
+            # Route valid original + due retry requests into targets (adaptive switching + risk_tolerance + learning_rate + target_weights!)
             adapt = d_vals.get("adaptability", 0.3)
             decision_acc = d_vals.get("decision_accuracy", 0.75)
+            risk_tol = d_vals.get("risk_tolerance", 0.40)
+            learn_rate = d_vals.get("learning_rate", 0.15)
+            degraded_present = any(comp_avail_state.get(aid) == "degraded" for aid in app_ids)
+            if lb_err_prev > 10.0 or len(healthy_apps_via_lb) < len(app_ids) or degraded_present:
+                pop_learned_adapt[pop.id] = min(0.35, pop_learned_adapt[pop.id] + learn_rate * 0.05)
+            else:
+                pop_learned_adapt[pop.id] = max(0.0, pop_learned_adapt[pop.id] - 0.02)
+
             can_switch = pop.capabilities.can_switch_target and pop.policy.allow_fallback_targets
-            switch_prob = min(0.85, (adapt * decision_acc + bp_switch_boost) * (1.0 if lb_err_prev > 10.0 or len(healthy_apps_via_lb) < len(app_ids) else 0.1)) if can_switch else 0.0
+            under_stress = lb_err_prev > 10.0 or len(healthy_apps_via_lb) < len(app_ids) or (degraded_present and risk_tol < 0.7)
+            risk_dampen = max(0.35, 1.15 - 0.55 * risk_tol)
+            switch_prob = (
+                min(0.85, ((adapt + pop_learned_adapt[pop.id]) * decision_acc * risk_dampen + bp_switch_boost) * (1.0 if under_stress else 0.1))
+                if can_switch
+                else 0.0
+            )
+            pref_weights = pop.preferences.target_weights
 
             def _dispatch_batch(attempt_num: int, count: int) -> None:
                 if count <= 0:
                     return
-                switched_n = int(round(count * switch_prob)) if (switch_prob > 0.05 and healthy_apps_any and pop.fallback_target_ids) else 0
+                fb_candidates = [tid for tid in pop.fallback_target_ids if tid in comps_by_id and comp_avail_state.get(tid) != "unavailable"]
+                if not fb_candidates:
+                    fb_candidates = healthy_apps_any
+                switched_n = int(round(count * switch_prob)) if (switch_prob > 0.05 and fb_candidates) else 0
                 normal_n = count - switched_n
 
                 if switched_n > 0:
-                    fb_targets = [tid for tid in pop.fallback_target_ids if comp_avail_state.get(tid) != "unavailable"]
-                    if not fb_targets:
-                        fb_targets = healthy_apps_any
-                    if fb_targets:
-                        pop_tick_switch[pop.id] += switched_n
-                        cum_switches_local[0] += switched_n
-                        pop_totals[pop.id]["switches"] += switched_n
-                        per_fb = switched_n // len(fb_targets)
-                        rem_fb = switched_n % len(fb_targets)
-                        for idx_t, tid in enumerate(fb_targets):
-                            c_n = per_fb + (1 if idx_t < rem_fb else 0)
-                            if c_n > 0:
-                                app_incoming_batches[tid].append((pop.id, attempt_num, c_n, True))
-                        emitters_tick.append(
-                            ParticleEmitterDescriptorV2(
-                                emitter_kind="actor_population",
-                                source_id=pop.id,
-                                target_id=fb_targets[0],
-                                population_id=pop.id,
-                                flow_kind="target_switch",
-                                rate_rps=float(switched_n),
-                                latency_ms=comp_eff_lat.get(fb_targets[0], 35.0),
-                            )
+                    pop_tick_switch[pop.id] += switched_n
+                    cum_switches_local[0] += switched_n
+                    pop_totals[pop.id]["switches"] += switched_n
+                    per_fb = switched_n // len(fb_candidates)
+                    rem_fb = switched_n % len(fb_candidates)
+                    for idx_t, tid in enumerate(fb_candidates):
+                        c_n = per_fb + (1 if idx_t < rem_fb else 0)
+                        if c_n > 0:
+                            app_incoming_batches[tid].append((pop.id, attempt_num, c_n, True))
+                    emitters_tick.append(
+                        ParticleEmitterDescriptorV2(
+                            emitter_kind="actor_population",
+                            source_id=pop.id,
+                            target_id=fb_candidates[0],
+                            population_id=pop.id,
+                            flow_kind="target_switch",
+                            rate_rps=round(switched_n / dt, 2),
+                            latency_ms=comp_eff_lat.get(fb_candidates[0], 35.0),
                         )
-                    else:
-                        normal_n += switched_n
+                    )
 
                 if normal_n > 0:
-                    lb_id = next(iter(base_router_ids), None)
-                    if lb_id:
-                        lb_incoming_total[lb_id] += normal_n
+                    if primary_router_id and primary_router_id in base_router_ids:
+                        lb_incoming_total[primary_router_id] += normal_n
                     if not healthy_apps_via_lb:
-                        # All LB routes cut or all apps unavailable -> immediate 502/503 failure
                         failed_batches_immediate.append((pop.id, attempt_num, normal_n, "unavailable"))
                     else:
-                        # Weighted / round-robin split across healthy apps behind LB
-                        total_cap = sum(max(1.0, comp_eff_cap.get(aid, 75.0)) for aid in healthy_apps_via_lb)
+                        # Capacity- and preference-weighted split across healthy apps behind LB
+                        app_w = {
+                            aid: max(1.0, comp_eff_cap.get(aid, 75.0)) * max(0.1, float(pref_weights.get(aid, 1.0)))
+                            for aid in healthy_apps_via_lb
+                        }
+                        total_w = sum(app_w.values())
                         assigned = 0
                         for idx_a, aid in enumerate(healthy_apps_via_lb):
                             if idx_a == len(healthy_apps_via_lb) - 1:
                                 share = normal_n - assigned
                             else:
-                                share = int(round(normal_n * (max(1.0, comp_eff_cap.get(aid, 75.0)) / total_cap)))
+                                share = int(round(normal_n * (app_w[aid] / total_w)))
                                 share = min(share, normal_n - assigned)
                             assigned += share
                             if share > 0:
@@ -771,7 +876,7 @@ def run_playground_v2(
         comp_p95_ms: dict[str, float] = {}
 
         # DB effective capacity (downstream bottleneck if DB degraded or failed)
-        db_total_cap = sum(comp_eff_cap.get(did, 260.0) for did in db_ids if comp_avail_state.get(did) != "unavailable") if db_ids else 1e9
+        db_total_cap = sum(comp_eff_cap.get(did, 260.0) * dt for did in db_ids if comp_avail_state.get(did) != "unavailable") if db_ids else 1e9
         db_remaining = int(round(db_total_cap)) if db_ids else 10**9
 
         tick_failed_batches: list[tuple[str, int, int, str]] = list(failed_batches_immediate)
@@ -809,8 +914,8 @@ def run_playground_v2(
                     tick_failed_batches.append((p_id, att, dropped, "queue_overflow"))
                     comp_failed_rps[aid] += dropped
 
-            # Serve up to min(app capacity, remaining DB capacity)
-            cap_int = max(1, int(round(comp_eff_cap[aid])))
+            # Serve up to min(app capacity * dt, remaining DB capacity)
+            cap_int = max(1, int(round(comp_eff_cap[aid] * dt)))
             servable = min(cap_int, db_remaining)
             served = 0
             while q and served < servable:
@@ -901,9 +1006,10 @@ def run_playground_v2(
                 pop_totals[p_id]["abandoned"] += cnt
                 continue
 
-            # Weighted state-machine split between Retry/Backoff vs Abandonment
-            eff_retry_p = max(0.0, min(0.98, retry_tend * (0.55 + 0.65 * persistence) * (1.0 - 0.55 * pop_frustration[p_id])))
-            eff_aband_p = max(0.02, min(1.0, aband_tend + 0.50 * pop_frustration[p_id]))
+            # Weighted state-machine split between Retry/Backoff vs Abandonment (with Blueprint action modifiers!)
+            bp_mods = pop_bp_action_mods.get(p_id, {})
+            eff_retry_p = max(0.0, min(0.98, retry_tend * (0.55 + 0.65 * persistence) * (1.0 - 0.55 * pop_frustration[p_id]) + bp_mods.get("retry_boost", 0.0)))
+            eff_aband_p = max(0.02, min(1.0, aband_tend + 0.50 * pop_frustration[p_id] + bp_mods.get("aband_boost", 0.0)))
             retry_ratio = eff_retry_p / max(1e-6, eff_retry_p + eff_aband_p)
             n_retry = int(round(cnt * retry_ratio))
             n_aband = cnt - n_retry
@@ -926,22 +1032,18 @@ def run_playground_v2(
                         consumer_id=f"retry:{p_id}",
                         seed=scenario.seed,
                     )
-                elif rp.strategy == RetryStrategyKind.EXPONENTIAL_BACKOFF:
+                elif rp.strategy == RetryStrategyKind.EXPONENTIAL_BACKOFF or bp_mods.get("force_backoff", 0.0) > 0.5:
                     delay_sec = min(rp.max_delay_sec, rp.base_delay_sec * (rp.retry_multiplier ** min(att_num, 6)))
                 elif rp.strategy == RetryStrategyKind.LINEAR_BACKOFF:
                     delay_sec = min(rp.max_delay_sec, rp.base_delay_sec * (att_num + 1))
 
-                # Incorporate reaction_time & jitter
+                # Incorporate reaction_time & jitter (scaled to discrete tick steps of `dt`)
                 rng_j = DeterministicPRNG(derive_seed(scenario.seed, "jitter", p_id, tick, att_num))
                 jitter = (1.0 + rng_j.uniform(-rp.jitter_ratio, rp.jitter_ratio)) if rp.jitter_ratio > 0 else 1.0
-                eff_delay = max(1, int(round((delay_sec + 0.25 * reaction_t) * jitter)))
-                due_tick = tick + eff_delay
-                if due_tick < n_ticks:
-                    pop_retry_buckets[p_id][due_tick].append((att_num + 1, n_retry))
-                else:
-                    # Would exceed simulation horizon -> remain pending at end of horizon?
-                    # Store in bucket so final_pending accounts cleanly for exact conservation!
-                    pop_retry_buckets[p_id][due_tick].append((att_num + 1, n_retry))
+                eff_delay_ticks = max(1, int(round(((delay_sec + 0.25 * reaction_t) * jitter) / dt)))
+                due_tick = tick + eff_delay_ticks
+                # Always enqueue in retry bucket (buckets past n_ticks remain counted in final_pending for exact conservation)
+                pop_retry_buckets[p_id][due_tick].append((att_num + 1, n_retry))
 
         # Decay frustration gently when error rate is low
         for pop in active_populations:
@@ -1109,14 +1211,15 @@ def run_playground_v2(
                 },
             )
             if pop_tick_aband[pop.id] > 0:
+                valid_pref_target = next((tid for tid in pop.preferences.target_weights.keys() if tid in comps_by_id), None)
                 emitters_tick.append(
                     ParticleEmitterDescriptorV2(
                         emitter_kind="actor_population",
                         source_id=pop.id,
-                        target_id=next(iter(pop.preferences.target_weights.keys()), "lb_1"),
+                        target_id=valid_pref_target or primary_router_id,
                         population_id=pop.id,
                         flow_kind="abandoned",
-                        rate_rps=float(pop_tick_aband[pop.id]),
+                        rate_rps=round(pop_tick_aband[pop.id] / dt, 2),
                         latency_ms=lb_lat_prev,
                     )
                 )
@@ -1128,17 +1231,17 @@ def run_playground_v2(
         tick_aband = sum(pop_tick_aband.values())
         tick_switch = sum(pop_tick_switch.values())
         tick_err_pct = round(100.0 * tick_fail / max(1, tick_comp + tick_fail), 2)
-        lb_snap = comp_snaps.get(next(iter(base_router_ids), ""), None)
+        lb_snap = comp_snaps.get(primary_router_id) if primary_router_id in base_router_ids else None
         tick_lat = lb_snap.latency_ms if lb_snap else round(sum(c.latency_ms for c in comp_snaps.values()) / max(1, len(comp_snaps)), 2)
         tick_p95 = lb_snap.p95_latency_ms if lb_snap else round(tick_lat * 1.3, 2)
 
-        peak_retry_rps = max(peak_retry_rps, float(tick_retry))
+        peak_retry_rps = max(peak_retry_rps, round(tick_retry / dt, 2))
         peak_err_pct = max(peak_err_pct, tick_err_pct)
         lat_series.append(tick_lat)
 
         if last_failure_end_tick is not None and not recovered_after_failure and tick >= last_failure_end_tick:
             if tick_err_pct < 5.0 and tick_q_len <= 10:
-                recovery_time_sec = float(tick - last_failure_end_tick)
+                recovery_time_sec = round((tick - last_failure_end_tick) * dt, 2)
                 recovered_after_failure = True
 
         frames.append(
@@ -1153,7 +1256,7 @@ def run_playground_v2(
                 target_switches=tick_switch,
                 pending_requests=tick_pending_total,
                 queue_length=tick_q_len,
-                throughput_rps=float(tick_comp),
+                throughput_rps=round(tick_comp / dt, 2),
                 latency_ms=tick_lat,
                 p95_latency_ms=tick_p95,
                 error_rate_pct=tick_err_pct,
@@ -1166,7 +1269,7 @@ def run_playground_v2(
         )
 
         # Deterministic checkpoint capture
-        if tick % scenario.checkpoint_interval_sec == 0 or tick == n_ticks - 1:
+        if tick % cp_interval_ticks == 0 or tick == n_ticks - 1:
             checkpoints.append(
                 SimulationCheckpointV2(
                     tick=tick,
@@ -1229,7 +1332,7 @@ def run_playground_v2(
             peak_queue_length=peak_queue,
             peak_retry_rps=round(peak_retry_rps, 2),
             peak_error_rate_pct=round(peak_err_pct, 2),
-            avg_throughput_rps=round(cum_comp / max(1, n_ticks), 2),
+            avg_throughput_rps=round(cum_comp / max(1.0, float(scenario.duration_sec)), 2),
             avg_latency_ms=avg_lat,
             p95_latency_ms=p95_lat,
             peak_utilization_pct=round(peak_util_pct, 2),
@@ -1243,8 +1346,8 @@ def run_playground_v2(
         ),
         performance=SimulationPerformanceBreakdownV2(
             compile_ms=round(compile_ms, 3),
-            blueprint_eval_ms=round(bp_eval_ms_acc, 3),
-            actor_model_ms=round(actor_ms_acc, 3),
+            blueprint_eval_ms=round(bp_eval_ms_box[0], 3),
+            actor_model_ms=round(max(0.0, actor_ms_acc - bp_eval_ms_box[0]), 3),
             topology_queue_ms=round(topo_ms_acc, 3),
             heatmap_metrics_ms=round(heat_ms_acc, 3),
             total_wall_ms=round(total_wall_ms, 3),

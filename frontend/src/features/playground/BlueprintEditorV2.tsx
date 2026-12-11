@@ -46,6 +46,7 @@ import {
   BLUEPRINT_OPERATORS_LOCAL,
   PORT_TYPE_META,
   evaluateBlueprintPreviewLocal,
+  validateBlueprintLocal,
 } from './playgroundV2Local';
 import type {
   BlueprintEdgeSpec,
@@ -66,13 +67,14 @@ interface BlueprintTileData extends Record<string, unknown> {
   customFunctions: CustomExpressionSpec[];
   curves: CurveSpec[];
   noiseLibrary: NamedNoiseSource[];
+  modelComponents: { id: string; name: string }[];
   onParamChange: (nodeId: string, key: string, value: unknown) => void;
   onSetOutput: (nodeId: string) => void;
   onDelete: (nodeId: string) => void;
 }
 
 function BlueprintTileNode({ id, data, selected }: NodeProps<Node<BlueprintTileData>>) {
-  const { spec, portValues, hasError, errorText, isOutputNode, customFunctions, curves, noiseLibrary, onParamChange, onSetOutput, onDelete } = data;
+  const { spec, portValues, hasError, errorText, isOutputNode, customFunctions, curves, noiseLibrary, modelComponents, onParamChange, onSetOutput, onDelete } = data;
   const op = BLUEPRINT_OP_BY_TYPE.get(spec.op_type);
   const inputs = op?.inputs ?? [];
   const outputs = op?.outputs ?? [];
@@ -209,20 +211,33 @@ function BlueprintTileNode({ id, data, selected }: NodeProps<Node<BlueprintTileD
             </select>
           </label>
         )}
-        {(spec.op_type === 'get_error_rate' || spec.op_type === 'get_latency' || spec.op_type === 'get_resource_utilization' || spec.op_type === 'get_queue_length' || spec.op_type === 'get_availability') && (
-          <label className="pg2-bp-param-row">
-            <span>Comp</span>
-            <select
-              value={String(spec.params.component_id ?? 'lb_1')}
-              onChange={(e) => onParamChange(id, 'component_id', e.target.value)}
-            >
-              <option value="lb_1">lb_1</option>
-              <option value="app_1">app_1</option>
-              <option value="app_2">app_2</option>
-              <option value="db_1">db_1</option>
-            </select>
-          </label>
-        )}
+        {(spec.op_type === 'get_error_rate' || spec.op_type === 'get_latency' || spec.op_type === 'get_resource_utilization' || spec.op_type === 'get_queue_length' || spec.op_type === 'get_availability') && (() => {
+          const curCompId = String(spec.params.component_id ?? modelComponents[0]?.id ?? 'lb_1');
+          const compOptions =
+            modelComponents.length > 0
+              ? modelComponents.some((c) => c.id === curCompId)
+                ? modelComponents
+                : [{ id: curCompId, name: curCompId }, ...modelComponents]
+              : [
+                  { id: 'lb_1', name: 'lb_1' },
+                  { id: 'app_1', name: 'app_1' },
+                  { id: 'app_2', name: 'app_2' },
+                  { id: 'db_1', name: 'db_1' },
+                ];
+          return (
+            <label className="pg2-bp-param-row">
+              <span>Comp</span>
+              <select
+                value={curCompId}
+                onChange={(e) => onParamChange(id, 'component_id', e.target.value)}
+              >
+                {compOptions.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name !== c.id ? `${c.name} (${c.id})` : c.id}</option>
+                ))}
+              </select>
+            </label>
+          );
+        })()}
         {spec.op_type === 'change_actor_state' && (
           <label className="pg2-bp-param-row">
             <span>State</span>
@@ -256,6 +271,7 @@ export interface BlueprintEditorV2Props {
   customFunctions: CustomExpressionSpec[];
   curves: CurveSpec[];
   noiseLibrary: NamedNoiseSource[];
+  modelComponents?: { id: string; name: string }[];
   currentFrame: SimulationTickFrameV2 | null;
   onSelectBlueprint: (id: string) => void;
   onChangeBlueprint: (next: BlueprintGraphSpec, label: string) => void;
@@ -268,6 +284,7 @@ export function BlueprintEditorV2({
   customFunctions,
   curves,
   noiseLibrary,
+  modelComponents = [],
   currentFrame,
   onSelectBlueprint,
   onChangeBlueprint,
@@ -354,12 +371,13 @@ export function BlueprintEditorV2({
         customFunctions,
         curves,
         noiseLibrary,
+        modelComponents,
         onParamChange: handleParamChange,
         onSetOutput: handleSetOutput,
         onDelete: handleDeleteNode,
       },
     }));
-  }, [activeBp, evalResult, selectedNodeIds, customFunctions, curves, noiseLibrary, handleParamChange, handleSetOutput, handleDeleteNode]);
+  }, [activeBp, evalResult, selectedNodeIds, customFunctions, curves, noiseLibrary, modelComponents, handleParamChange, handleSetOutput, handleDeleteNode]);
 
   const rfEdges = useMemo<Edge[]>(() => {
     if (!activeBp) return [];
@@ -458,16 +476,16 @@ export function BlueprintEditorV2({
           newEdge,
         ],
       };
-      const val = evaluateBlueprintPreviewLocal(candidate, currentFrame, customFunctions, curves, noiseLibrary).validation;
+      const val = validateBlueprintLocal(candidate);
       const edgeErr = val.issues.find((i) => i.severity === 'error');
       if (edgeErr) {
-        setConnectError(edgeErr.message);
-      } else {
-        setConnectError(null);
+        setConnectError(`Connection rejected: ${edgeErr.message}`);
+        return;
       }
+      setConnectError(null);
       onChangeBlueprint(candidate, `Connected ${conn.source}.${newEdge.source_port} -> ${conn.target}.${newEdge.target_port}`);
     },
-    [activeBp, currentFrame, customFunctions, curves, noiseLibrary, onChangeBlueprint]
+    [activeBp, onChangeBlueprint]
   );
 
   const addOperatorTile = (opType: string, extraParams?: Record<string, unknown>, customLabel?: string) => {
@@ -503,6 +521,23 @@ export function BlueprintEditorV2({
     const selSet = new Set(selectedNodeIds);
     const subNodes = activeBp.nodes.filter((n) => selSet.has(n.id));
     const subEdges = activeBp.edges.filter((e) => selSet.has(e.source_node) && selSet.has(e.target_node));
+    const incomingExternal = activeBp.edges.filter((e) => !selSet.has(e.source_node) && selSet.has(e.target_node));
+    const seenPorts = new Set<string>();
+    const derivedInputs: BlueprintGraphSpec['exposed_inputs'] = [];
+    for (const extEdge of incomingExternal) {
+      const dstNode = subNodes.find((n) => n.id === extEdge.target_node);
+      const dstOp = dstNode ? BLUEPRINT_OP_BY_TYPE.get(dstNode.op_type) : undefined;
+      const dstPort = dstOp?.inputs.find((p) => p.name === extEdge.target_port);
+      const name = `${extEdge.target_node}_${extEdge.target_port}`;
+      if (seenPorts.has(name)) continue;
+      seenPorts.add(name);
+      derivedInputs.push({
+        name,
+        port_type: dstPort?.port_type ?? 'float',
+        unit: dstPort?.unit ?? null,
+        default: typeof dstPort?.default === 'number' ? dstPort.default : 0,
+      });
+    }
     const subId = `sub_${Date.now().toString(36).slice(-4)}`;
     const subBp: BlueprintGraphSpec = {
       id: subId,
@@ -515,7 +550,7 @@ export function BlueprintEditorV2({
       comments: [],
       output_node_id: subNodes[subNodes.length - 1]?.id ?? null,
       output_port_name: 'out',
-      exposed_inputs: [{ name: 'in_a', port_type: 'float', default: 0 }],
+      exposed_inputs: derivedInputs.length > 0 ? derivedInputs : [{ name: 'in_a', port_type: 'float', default: 0 }],
     };
     onAddBlueprint(subBp);
   };
@@ -737,7 +772,7 @@ export function BlueprintEditorV2({
         </div>
 
         {connectError && (
-          <div className="pg2-inline-alert">
+          <div className="pg2-inline-alert" role="alert" data-testid="pg2-bp-connect-error">
             <AlertTriangle size={13} /> {connectError}
           </div>
         )}

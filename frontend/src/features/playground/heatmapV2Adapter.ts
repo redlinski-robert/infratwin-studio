@@ -201,7 +201,6 @@ export function buildHeatmapV2Output(
     if (belowIsolation) isolatedOutNodeIds.add(comp.id);
 
     if (config.componentHighlight) {
-      const alpha = belowIsolation ? 0.05 : Math.max(0.1, Math.min(0.45, config.opacity * (config.glowMode ? 0.42 : 0.25)));
       const prefix = meta.kind === 'structural' && config.metric === 'spof' ? 'SPOF ' : '';
       nodes.set(comp.id, {
         severity: sev,

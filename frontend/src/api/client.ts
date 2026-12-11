@@ -105,9 +105,6 @@ import type {
   WhatIfSimulationResponse,
 } from '../types/infratwin';
 import type {
-  OperatorGraph,
-  PlaygroundSimulationRequest,
-  PlaygroundSimulationResult,
   RetryStormComparisonResult,
   RetryStormParams,
 } from '../features/playground/types';
@@ -1000,16 +997,9 @@ export const api = {
     );
   },
 
-  // Experimental Simulation Playground (DO NOT MERGE)
-  playgroundCatalog: () => request<Record<string, unknown>>('/playground/catalog'),
-  playgroundValidateOperators: (graph: OperatorGraph) =>
-    request<Record<string, unknown>>('/playground/operators/validate', 'POST', graph),
-  playgroundSimulate: (payload: PlaygroundSimulationRequest) =>
-    request<PlaygroundSimulationResult>('/playground/simulate', 'POST', payload),
+  // Experimental Simulation Playground V2 (DO NOT MERGE)
   playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>
     request<RetryStormComparisonResult>('/playground/experiments/retry-storm', 'POST', params ?? {}),
-
-  // Experimental Simulation Playground V2 (DO NOT MERGE)
   playgroundV2Catalog: () => request<Record<string, unknown>>('/playground/v2/catalog'),
   playgroundV2EvaluateFunction: (payload: {
     spec: CustomExpressionSpec;

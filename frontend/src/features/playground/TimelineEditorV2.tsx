@@ -40,6 +40,7 @@ export interface TimelineEditorV2Props {
   playing: boolean;
   speed: number;
   checkpoints: SimulationCheckpointV2[];
+  modelComponents?: { id: string; name: string }[];
   expanded?: boolean;
   onSeekTick: (tick: number) => void;
   onTogglePlay: () => void;
@@ -58,6 +59,7 @@ export function TimelineEditorV2({
   playing,
   speed,
   checkpoints,
+  modelComponents = [],
   expanded = false,
   onSeekTick,
   onTogglePlay,
@@ -76,8 +78,13 @@ export function TimelineEditorV2({
     startX: number;
     origStart: number;
     origDuration: number;
+    curStart: number;
+    curDuration: number;
   } | null>(null);
   const laneRef = useRef<HTMLDivElement | null>(null);
+
+  const defaultPrimaryTargetId = modelComponents[0]?.id ?? 'app_1';
+  const defaultSecondaryTargetId = modelComponents[1]?.id ?? defaultPrimaryTargetId;
 
   const duration = Math.max(10, timeline.duration_sec || maxTick || 120);
   const snap = (t: number) => {
@@ -96,19 +103,37 @@ export function TimelineEditorV2({
   );
 
   const handleLanePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragState || !laneRef.current) return;
+    if (!dragState || !laneRef.current || !Number.isFinite(e.clientX) || !Number.isFinite(dragState.startX)) return;
     const width = Math.max(120, laneRef.current.getBoundingClientRect().width);
     const dt = ((e.clientX - dragState.startX) / width) * duration;
-    const nextClips = timeline.clips.map((c) => {
-      if (c.id !== dragState.clipId) return c;
-      if (dragState.mode === 'move') {
-        const nextStart = Math.max(0, Math.min(duration - c.duration_sec, snap(dragState.origStart + dt)));
-        return { ...c, start_sec: nextStart };
+    if (dragState.mode === 'move') {
+      const nextStart = Math.max(0, Math.min(duration - dragState.origDuration, snap(dragState.origStart + dt)));
+      if (nextStart !== dragState.curStart) {
+        setDragState((prev) => (prev ? { ...prev, curStart: nextStart } : null));
       }
-      const nextDur = Math.max(2, Math.min(duration - c.start_sec, snap(dragState.origDuration + dt)));
-      return { ...c, duration_sec: nextDur };
-    });
-    onChangeTimeline({ ...timeline, clips: nextClips }, dragState.mode === 'move' ? 'Moved Timeline clip' : 'Resized Timeline clip');
+      return;
+    }
+    const nextDur = Math.max(2, Math.min(duration - dragState.origStart, snap(dragState.origDuration + dt)));
+    if (nextDur !== dragState.curDuration) {
+      setDragState((prev) => (prev ? { ...prev, curDuration: nextDur } : null));
+    }
+  };
+
+  const commitDrag = () => {
+    if (!dragState) return;
+    const changed = dragState.curStart !== dragState.origStart || dragState.curDuration !== dragState.origDuration;
+    const finished = dragState;
+    setDragState(null);
+    if (!changed) return;
+    const nextClips = timeline.clips.map((c) =>
+      c.id === finished.clipId
+        ? { ...c, start_sec: finished.curStart, duration_sec: finished.curDuration }
+        : c
+    );
+    onChangeTimeline(
+      { ...timeline, clips: nextClips },
+      finished.mode === 'move' ? 'Moved Timeline clip' : 'Resized Timeline clip'
+    );
   };
 
   const toggleTrackMute = (trackId: string) => {
@@ -136,7 +161,7 @@ export function TimelineEditorV2({
       clip_type: 'resource_change',
       start_sec: Math.min(duration - 15, currentTick),
       duration_sec: 20,
-      target_ids: ['app_1'],
+      target_ids: [defaultPrimaryTargetId],
       target_relationship_ids: [],
       target_property: 'capacity_rps',
       target_unit: 'rps',
@@ -164,7 +189,7 @@ export function TimelineEditorV2({
       time_sec: currentTick,
       name: `Failure Marker @ T=${currentTick}s`,
       marker_type: 'component_failure',
-      target_ids: ['app_2'],
+      target_ids: [defaultSecondaryTargetId],
       target_relationship_ids: [],
       params: {},
       enabled: true,
@@ -218,7 +243,7 @@ export function TimelineEditorV2({
     const lm: LocalPropertyModifier = {
       id: `lm_${Date.now().toString(36).slice(-4)}`,
       name: `Local Cap Mod #${timeline.local_modifiers.length + 1}`,
-      target_id: 'app_1',
+      target_id: defaultPrimaryTargetId,
       target_property: 'capacity_rps',
       operation: 'multiply',
       value: 0.85,
@@ -322,8 +347,8 @@ export function TimelineEditorV2({
       <div
         className="pg2-tl-tracks-body"
         onPointerMove={handleLanePointerMove}
-        onPointerUp={() => setDragState(null)}
-        onPointerLeave={() => setDragState(null)}
+        onPointerUp={commitDrag}
+        onPointerLeave={commitDrag}
       >
         {timeline.tracks.map((tr, trIdx) => {
           const clips = timeline.clips.filter((c) => c.track_id === tr.id);
@@ -354,8 +379,11 @@ export function TimelineEditorV2({
               <div className="pg2-tl-lane" ref={trIdx === 0 ? laneRef : undefined}>
                 <div className="pg2-tl-playhead" style={{ left: `${playheadPct}%` }} />
                 {clips.map((clip) => {
-                  const left = (clip.start_sec / duration) * 100;
-                  const width = Math.max(2.5, (clip.duration_sec / duration) * 100);
+                  const isDragged = dragState?.clipId === clip.id;
+                  const dispStart = isDragged ? dragState.curStart : clip.start_sec;
+                  const dispDur = isDragged ? dragState.curDuration : clip.duration_sec;
+                  const left = (dispStart / duration) * 100;
+                  const width = Math.max(2.5, (dispDur / duration) * 100);
                   const isSel = selectedClipIds.includes(clip.id);
                   return (
                     <div
@@ -363,7 +391,7 @@ export function TimelineEditorV2({
                       className={`pg2-tl-clip ${isSel ? 'selected' : ''} ${!clip.enabled || clip.muted ? 'muted' : ''}`}
                       style={{ left: `${left}%`, width: `${width}%`, borderColor: tr.color, background: `${tr.color}33` }}
                       data-testid={`pg2-clip-${clip.id}`}
-                      title={`${clip.name} · ${clip.target_property} (${clip.composition_op} ${clip.magnitude} ${clip.target_unit}) · [${clip.start_sec}s..${clip.start_sec + clip.duration_sec}s]`}
+                      title={`${clip.name} · ${clip.target_property} (${clip.composition_op} ${clip.magnitude} ${clip.target_unit}) · [${dispStart}s..${dispStart + dispDur}s]`}
                       onPointerDown={(e) => {
                         e.stopPropagation();
                         setSelectedMarkerId(null);
@@ -376,6 +404,8 @@ export function TimelineEditorV2({
                           startX: e.clientX,
                           origStart: clip.start_sec,
                           origDuration: clip.duration_sec,
+                          curStart: clip.start_sec,
+                          curDuration: clip.duration_sec,
                         });
                       }}
                     >
@@ -384,7 +414,7 @@ export function TimelineEditorV2({
                         <span
                           key={kIdx}
                           className="pg2-tl-kf-diamond"
-                          style={{ left: `${Math.max(4, Math.min(96, ((kf.t - clip.start_sec) / Math.max(1, clip.duration_sec)) * 100))}%` }}
+                          style={{ left: `${Math.max(4, Math.min(96, ((kf.t - dispStart) / Math.max(1, dispDur)) * 100))}%` }}
                           title={`Keyframe @ T=${kf.t}s -> ${kf.value}`}
                         />
                       ))}
@@ -399,6 +429,8 @@ export function TimelineEditorV2({
                             startX: e.clientX,
                             origStart: clip.start_sec,
                             origDuration: clip.duration_sec,
+                            curStart: clip.start_sec,
+                            curDuration: clip.duration_sec,
                           });
                         }}
                       />

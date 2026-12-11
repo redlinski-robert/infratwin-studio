@@ -32,7 +32,7 @@ import {
   Undo2,
   Users,
 } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, ApiRequestError } from '../../api/client';
 import { LazyErrorBoundary } from '../../components/LazyErrorBoundary';
 import type {
   ComponentTypeDef,
@@ -55,6 +55,7 @@ import {
   createScenarioHistory,
   PLAYGROUND_V2_BANNER,
   pushScenarioHistory,
+  remapScenarioForModel,
   runPlaygroundV2FallbackLocal,
 } from './playgroundV2Local';
 import { runRetryStormLocal, DEFAULT_RETRY_STORM_PARAMS } from './playgroundEngine';
@@ -155,10 +156,11 @@ export function SimulationPlaygroundWorkspace({
   const scenario = history.entries[history.cursor].snapshot;
   const [activeBlueprintId, setActiveBlueprintId] = useState<string>(scenario.blueprints[0]?.id ?? '');
 
-  // Simulation runtime output & stale indicator
+  // Simulation runtime output, validation errors & stale indicator
   const [result, setResult] = useState<PlaygroundV2Result>(() => runPlaygroundV2FallbackLocal(scenario));
   const [resultsStale, setResultsStale] = useState(false);
   const [running, setRunning] = useState(false);
+  const [simError, setSimError] = useState<string | null>(null);
   const [engineSource, setEngineSource] = useState<'backend_api' | 'local_fallback'>('local_fallback');
   const [retryStormV1, setRetryStormV1] = useState<RetryStormComparisonResult | null>(null);
 
@@ -196,15 +198,46 @@ export function SimulationPlaygroundWorkspace({
     []
   );
 
-  // Run authoritative backend V2 simulation (falls back deterministically offline)
+  // Run authoritative backend V2 simulation (surfaces HTTP 4xx validation errors; falls back only on network/5xx offline)
   const executeSimulationV2 = useCallback(async (targetScenario: PlaygroundScenarioV2) => {
     setRunning(true);
+    setSimError(null);
     try {
       const res = await api.playgroundV2Simulate(targetScenario);
       setResult(res);
       setEngineSource('backend_api');
       setResultsStale(false);
-    } catch {
+    } catch (err) {
+      const status =
+        err instanceof ApiRequestError
+          ? err.status
+          : typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : null;
+      if (status !== null && status >= 400 && status < 500) {
+        const rawMsg = err instanceof Error && err.message ? err.message : `Scenario rejected by backend validation (HTTP ${status}).`;
+        let cleanMsg = rawMsg;
+        try {
+          const parsed = JSON.parse(rawMsg);
+          if (Array.isArray(parsed)) {
+            cleanMsg = parsed
+              .slice(0, 3)
+              .map((item: { msg?: unknown; loc?: unknown }) => {
+                const loc = Array.isArray(item?.loc) ? item.loc.slice(-2).join('.') : '';
+                const m = typeof item?.msg === 'string' ? item.msg.replace(/^Value error,\s*/i, '') : String(item?.msg ?? '');
+                return loc ? `${loc}: ${m}` : m;
+              })
+              .filter(Boolean)
+              .join(' | ');
+          }
+        } catch {
+          /* plain string detail */
+        }
+        if (cleanMsg.length > 280) cleanMsg = `${cleanMsg.slice(0, 277)}...`;
+        setSimError(`Validation error (HTTP ${status}): ${cleanMsg}`);
+        setResultsStale(true);
+        return;
+      }
       const fallback = runPlaygroundV2FallbackLocal(targetScenario);
       setResult(fallback);
       setEngineSource('local_fallback');
@@ -224,10 +257,11 @@ export function SimulationPlaygroundWorkspace({
 
   const switchPreset = (mode: 'exp_a' | 'exp_b' | 'studio') => {
     setPresetMode(mode);
+    setSimError(null);
     const base = buildDefaultScenarioV2Local(mode === 'exp_b' ? 'exp_b' : 'exp_a');
     const nextScenario: PlaygroundScenarioV2 =
       mode === 'studio' && activeModel.components.length > 0
-        ? { ...base, id: 'studio_active_model', name: 'Studio Active Infrastructure', model: activeModel }
+        ? remapScenarioForModel(base, activeModel)
         : base;
     setHistory(createScenarioHistory(nextScenario, `Switched preset: ${nextScenario.name}`));
     setActiveBlueprintId(nextScenario.blueprints[0]?.id ?? '');
@@ -733,6 +767,17 @@ export function SimulationPlaygroundWorkspace({
         )}
       </nav>
 
+      {/* Authoritative Backend 4xx Validation Error Banner (never silently masked by fallback!) */}
+      {simError && (
+        <div className="pg2-inline-alert pg2-sim-error-banner" role="alert" data-testid="pg2-sim-error-banner">
+          <AlertTriangle size={14} />
+          <span>{simError}</span>
+          <button type="button" className="pg2-btn-sm" onClick={() => setSimError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main Content Area */}
       {activeTab === 'simulation' ? (
         <div className="pg2-sim-shell">
@@ -799,6 +844,7 @@ export function SimulationPlaygroundWorkspace({
                     playing={playing}
                     speed={speed}
                     checkpoints={result.checkpoints}
+                    modelComponents={scenario.model.components}
                     onSeekTick={(t) => { setPlaying(false); setCurrentTick(t); }}
                     onTogglePlay={() => setPlaying((p) => !p)}
                     onStop={() => { setPlaying(false); setCurrentTick(0); }}
@@ -854,6 +900,7 @@ export function SimulationPlaygroundWorkspace({
               customFunctions={scenario.custom_functions}
               curves={scenario.curves}
               noiseLibrary={scenario.noise_library}
+              modelComponents={scenario.model.components}
               currentFrame={currentFrame}
               onSelectBlueprint={setActiveBlueprintId}
               onChangeBlueprint={handleChangeBlueprint}
@@ -881,6 +928,7 @@ export function SimulationPlaygroundWorkspace({
               playing={playing}
               speed={speed}
               checkpoints={result.checkpoints}
+              modelComponents={scenario.model.components}
               expanded
               onSeekTick={(t) => { setPlaying(false); setCurrentTick(t); }}
               onTogglePlay={() => setPlaying((p) => !p)}

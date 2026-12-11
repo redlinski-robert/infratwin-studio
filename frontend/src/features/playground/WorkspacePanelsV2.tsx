@@ -456,6 +456,7 @@ export function ContextInspectorV2({
                 maxOverride: m.defaultMax,
                 warnThreshold: m.defaultWarn,
                 critThreshold: m.defaultCrit,
+                isolationThreshold: m.defaultWarn,
               });
             }}
           >
@@ -563,6 +564,7 @@ export function VisualizationPanelV2({
                 maxOverride: m.defaultMax,
                 warnThreshold: m.defaultWarn,
                 critThreshold: m.defaultCrit,
+                isolationThreshold: m.defaultWarn,
               });
             }}
           >

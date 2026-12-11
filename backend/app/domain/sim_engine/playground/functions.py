@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 import re
+import threading
 from collections import OrderedDict, defaultdict, deque
 from enum import Enum
 from typing import Any, Literal
@@ -1282,10 +1283,12 @@ class CompiledFunctionPlan:
 
 
 _COMPILED_CACHE: OrderedDict[str, CompiledFunctionPlan] = OrderedDict()
+_COMPILED_CACHE_LOCK = threading.Lock()
 
 
 def get_function_cache_stats() -> dict[str, int]:
-    return {"entries": len(_COMPILED_CACHE), "capacity": MAX_COMPILED_CACHE}
+    with _COMPILED_CACHE_LOCK:
+        return {"entries": len(_COMPILED_CACHE), "capacity": MAX_COMPILED_CACHE}
 
 
 def compile_function_definition(
@@ -1294,13 +1297,14 @@ def compile_function_definition(
     custom_functions: dict[str, CustomExpressionSpec] | None = None,
     subgraphs: dict[str, BlueprintGraphSpec] | None = None,
 ) -> CompiledFunctionPlan:
-    """Validate and compile any Expression / Curve / Blueprint into a cached Execution Plan."""
+    """Validate and compile any Expression / Curve / Blueprint into a thread-safe cached Execution Plan."""
     canonical = json.dumps(definition.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
-    cached = _COMPILED_CACHE.get(digest)
-    if cached is not None:
-        _COMPILED_CACHE.move_to_end(digest)
-        return cached
+    with _COMPILED_CACHE_LOCK:
+        cached = _COMPILED_CACHE.get(digest)
+        if cached is not None:
+            _COMPILED_CACHE.move_to_end(digest)
+            return cached
 
     expr_ast: _ExprNode | None = None
     bp_val: BlueprintValidationResult | None = None
@@ -1320,9 +1324,10 @@ def compile_function_definition(
             raise AstValidationError(f"Blueprint '{definition.id}' validation failed: {first}")
 
     plan = CompiledFunctionPlan(digest, definition, expr_ast=expr_ast, blueprint_validation=bp_val)
-    _COMPILED_CACHE[digest] = plan
-    if len(_COMPILED_CACHE) > MAX_COMPILED_CACHE:
-        _COMPILED_CACHE.popitem(last=False)
+    with _COMPILED_CACHE_LOCK:
+        _COMPILED_CACHE[digest] = plan
+        if len(_COMPILED_CACHE) > MAX_COMPILED_CACHE:
+            _COMPILED_CACHE.popitem(last=False)
     return plan
 
 
@@ -1569,10 +1574,18 @@ def evaluate_blueprint_plan(
             key = f"acc::{graph.id}::{nid}"
             prev = float(mem.get(key, float(p.get("initial", 0.0))))
             decay = max(0.0, min(1.0, float(p.get("decay", 0.0))))
-            nxt = prev * (1.0 - decay) + float(_read_in(node, op, "delta", 0.0))
-            nxt = max(float(p.get("min", 0.0)), min(float(p.get("max", 1000.0)), nxt))
-            mem[key] = nxt
-            out["total"] = nxt
+            lo = float(p.get("min", 0.0))
+            hi = float(p.get("max", 1000.0))
+            delta_link = incoming.get(nid, {}).get("delta")
+            if delta_link is not None and delta_link[0] not in port_values:
+                # Source runs later in topo order (or feedback loop): output previous & latch in post-pass
+                out["total"] = prev
+                mem[f"__pending_acc::{nid}"] = (key, decay, lo, hi, prev)
+            else:
+                nxt = prev * (1.0 - decay) + float(_read_in(node, op, "delta", 0.0))
+                nxt = max(lo, min(hi, nxt))
+                mem[key] = nxt
+                out["total"] = nxt
         elif t == "moving_average":
             key = f"ma::{graph.id}::{nid}"
             win = max(1, min(60, int(p.get("window", 5))))
@@ -1748,7 +1761,8 @@ def evaluate_blueprint_plan(
         for pname, pval in out.items():
             mem[f"{graph.id}::{nid}::{pname}"] = pval
 
-    # Post-pass Z^-1 latch update for Delay / Memory feedback registers
+    # Post-pass Z^-1 latch update for Delay / Memory / deferred Accumulator registers
+    outgoing_sources = {e.source_node for e in graph.edges}
     for nid in plan.blueprint_validation.topo_order:
         pending_key = f"__pending_delay::{nid}"
         if pending_key in mem:
@@ -1761,6 +1775,16 @@ def evaluate_blueprint_plan(
             if len(buf) > delay_ticks:
                 buf = buf[-delay_ticks:]
             mem[reg_key] = buf
+        pending_acc_key = f"__pending_acc::{nid}"
+        if pending_acc_key in mem:
+            reg_key, decay, lo, hi, prev = mem.pop(pending_acc_key)
+            node = nodes_by_id[nid]
+            op = BLUEPRINT_OPERATOR_CATALOG[node.op_type]
+            nxt = max(lo, min(hi, prev * (1.0 - decay) + float(_read_in(node, op, "delta", 0.0))))
+            mem[reg_key] = nxt
+            if nid not in outgoing_sources:
+                port_values[nid]["total"] = nxt
+                mem[f"{graph.id}::{nid}::total"] = nxt
 
     out_nid = graph.output_node_id or (plan.blueprint_validation.topo_order[-1] if plan.blueprint_validation.topo_order else None)
     out_val: Any = 0.0

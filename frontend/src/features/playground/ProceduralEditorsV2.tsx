@@ -15,6 +15,7 @@ import {
 import type { NoiseKind, NoiseMode } from './types';
 import type {
   CurveInterpolation,
+  CurveKeyframe,
   CurveRepeatMode,
   CurveSpec,
   CustomExpressionSpec,
@@ -290,11 +291,17 @@ export interface CurveEditorV2Props {
 export function CurveEditorV2({ curves, onChangeCurves }: CurveEditorV2Props) {
   const [selectedId, setSelectedId] = useState(curves[0]?.id ?? '');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dragPreviewPts, setDragPreviewPts] = useState<CurveKeyframe[] | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const activeCurve = useMemo(
     () => curves.find((c) => c.id === selectedId) ?? curves[0],
     [curves, selectedId]
+  );
+
+  const displayCurve = useMemo(
+    () => (activeCurve && dragPreviewPts ? { ...activeCurve, points: dragPreviewPts } : activeCurve),
+    [activeCurve, dragPreviewPts]
   );
 
   const patchCurve = (patch: Partial<CurveSpec>, label: string) => {
@@ -314,24 +321,35 @@ export function CurveEditorV2({ curves, onChangeCurves }: CurveEditorV2Props) {
   const toY = (v: number) => 200 - ((v - vMin) / vSpan) * 170;
 
   const polyline = useMemo(() => {
-    if (!activeCurve) return '';
+    if (!displayCurve) return '';
     const pts: string[] = [];
     for (let i = 0; i <= 120; i++) {
-      const y = evaluateCurveLocal(activeCurve, i);
+      const y = evaluateCurveLocal(displayCurve, i);
       pts.push(`${toX(i).toFixed(1)},${toY(y).toFixed(1)}`);
     }
     return pts.join(' ');
-  }, [activeCurve, vMin, vSpan]);
+  }, [displayCurve, vMin, vSpan]);
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (dragIdx === null || !activeCurve || !svgRef.current) return;
+    if (dragIdx === null || !activeCurve || !svgRef.current || !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const rect = svgRef.current.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * 580;
-    const sy = ((e.clientY - rect.top) / rect.height) * 225;
+    const sx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 580;
+    const sy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 225;
     const nt = Math.max(0, Math.min(tMax, Math.round(((sx - 42) / 520) * tMax)));
     const nv = Math.max(vMin, Math.min(vMax, Math.round((vMin + ((200 - sy) / 170) * vSpan) * 100) / 100));
-    const nextPts = activeCurve.points.map((pt, idx) => (idx === dragIdx ? { ...pt, t: nt, value: nv } : pt));
-    patchCurve({ points: nextPts }, `Dragged curve keyframe #${dragIdx + 1}`);
+    const basePts = dragPreviewPts ?? activeCurve.points;
+    const nextPts = basePts.map((pt, idx) => (idx === dragIdx ? { ...pt, t: nt, value: nv } : pt));
+    setDragPreviewPts(nextPts);
+  };
+
+  const commitCurveDrag = () => {
+    const idx = dragIdx;
+    const preview = dragPreviewPts;
+    setDragIdx(null);
+    setDragPreviewPts(null);
+    if (idx === null || !preview || !activeCurve) return;
+    const sorted = [...preview].sort((a, b) => a.t - b.t);
+    patchCurve({ points: sorted }, `Dragged curve keyframe #${idx + 1}`);
   };
 
   const addCurve = () => {
@@ -461,9 +479,10 @@ export function CurveEditorV2({ curves, onChangeCurves }: CurveEditorV2Props) {
             ref={svgRef}
             viewBox="0 0 580 225"
             className="pg2-svg-plot pg2-curve-canvas"
+            data-testid="pg2-curve-svg"
             onPointerMove={handleSvgPointerMove}
-            onPointerUp={() => setDragIdx(null)}
-            onPointerLeave={() => setDragIdx(null)}
+            onPointerUp={commitCurveDrag}
+            onPointerLeave={commitCurveDrag}
           >
             {[0, 30, 60, 90, 120].map((t) => (
               <g key={t}>
@@ -472,7 +491,7 @@ export function CurveEditorV2({ curves, onChangeCurves }: CurveEditorV2Props) {
               </g>
             ))}
             <polyline fill="none" stroke="#a855f7" strokeWidth="2.6" points={polyline} />
-            {activeCurve.points.map((pt, idx) => (
+            {(displayCurve?.points ?? []).map((pt, idx) => (
               <g key={idx}>
                 <circle
                   cx={toX(pt.t)}
@@ -482,7 +501,11 @@ export function CurveEditorV2({ curves, onChangeCurves }: CurveEditorV2Props) {
                   stroke="#0b1017"
                   strokeWidth="1.8"
                   style={{ cursor: 'grab' }}
-                  onPointerDown={() => setDragIdx(idx)}
+                  data-testid={`pg2-curve-pt-${idx}`}
+                  onPointerDown={() => {
+                    setDragIdx(idx);
+                    setDragPreviewPts(activeCurve.points);
+                  }}
                 />
                 <text x={toX(pt.t)} y={toY(pt.value) - 10} textAnchor="middle" fontSize="9.5" fill="var(--text-strong)">
                   {pt.value.toFixed(2)}

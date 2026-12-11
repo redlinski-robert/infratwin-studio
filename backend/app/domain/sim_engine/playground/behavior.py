@@ -19,6 +19,7 @@ Architectural guarantees:
 from __future__ import annotations
 
 import math
+import time
 from enum import Enum
 from typing import Any, Literal
 
@@ -38,6 +39,7 @@ from app.domain.sim_engine.playground.actors import (
 from app.domain.sim_engine.playground.functions import (
     BlueprintEvalContext,
     BlueprintGraphSpec,
+    CompiledFunctionPlan,
     CurveSpec,
     CustomExpressionSpec,
     FunctionDefinition,
@@ -182,17 +184,17 @@ def default_behavior_dimensions() -> tuple[BehaviorDimensionSpec, ...]:
     return (
         # Activity
         _dim("activity", "Activity", "Aktywność", "activity", "ratio", "ratio", 0.0, 1.0, 0.65, "Modulates fraction of active population generating demand each tick."),
-        _dim("frequency", "Frequency", "Częstotliwość", "activity", "rate", "ops/s", 0.0, 5.0, 0.15, "Base operations per active actor per second."),
-        _dim("session_duration", "Session Duration", "Czas sesji", "activity", "duration", "s", 5.0, 600.0, 90.0, "Average active session window before natural completion.", active_on_radar=False),
-        _dim("concurrency", "Concurrency", "Współbieżność", "activity", "integer", "req", 1.0, 16.0, 2.0, "Max concurrent in-flight actions per active actor.", active_on_radar=False),
+        _dim("frequency", "Frequency", "Częstotliwość", "activity", "rate", "ops/s", 0.01, 5.0, 0.15, "Scales per-actor operation demand rate relative to baseline frequency."),
+        _dim("session_duration", "Session Duration", "Czas sesji", "activity", "duration", "s", 5.0, 600.0, 90.0, "Planned P4 session-level duration parameter (not active in cohort tick runtime).", active_on_radar=False, implemented=False),
+        _dim("concurrency", "Concurrency", "Współbieżność", "activity", "integer", "req", 1.0, 16.0, 2.0, "Planned P4 per-actor concurrency cap (not active in cohort tick runtime).", active_on_radar=False, implemented=False),
         _dim("burstiness", "Burstiness", "Impulsowość", "activity", "ratio", "ratio", 0.0, 1.0, 0.25, "Amplifies clustered arrival spikes on top of base frequency."),
-        _dim("idle_time", "Idle Time", "Czas bezczynności", "activity", "duration", "s", 0.0, 120.0, 10.0, "Average pause between completed sessions.", active_on_radar=False),
+        _dim("idle_time", "Idle Time", "Czas bezczynności", "activity", "duration", "s", 0.0, 120.0, 10.0, "Planned P4 inter-session pause parameter (not active in cohort tick runtime).", active_on_radar=False, implemented=False),
         # Predictability
         _dim("predictability", "Predictability", "Przewidywalność", "predictability", "ratio", "ratio", 0.0, 1.0, 0.65, "Controls inverse dispersion of arrival rates and retry jitter."),
-        _dim("consistency", "Consistency", "Spójność", "predictability", "ratio", "ratio", 0.0, 1.0, 0.70, "Stabilizes per-tick decision weights against random drift.", active_on_radar=False),
-        _dim("noise_level", "Noise Sensitivity", "Podatność na szum", "predictability", "ratio", "ratio", 0.0, 1.0, 0.20, "Coupling amplitude of procedural noise signals into actor demand."),
-        _dim("temporal_correlation", "Temporal Correlation", "Korelacja czasowa", "predictability", "ratio", "ratio", 0.0, 1.0, 0.45, "Auto-regressive carry-over of actor activity from previous tick.", active_on_radar=False),
-        _dim("behavioral_variability", "Behavioral Variability", "Zmienność populacji", "predictability", "ratio", "ratio", 0.0, 1.0, 0.20, "Cohort dispersion width driving P10-P90 population spread.", active_on_radar=False),
+        _dim("consistency", "Consistency", "Spójność", "predictability", "ratio", "ratio", 0.0, 1.0, 0.70, "Dampens stochastic burst variance across consecutive ticks.", active_on_radar=False),
+        _dim("noise_level", "Noise Sensitivity", "Podatność na szum", "predictability", "ratio", "ratio", 0.0, 1.0, 0.20, "Coupling amplitude of procedural noise/stochastic disturbances into actor demand."),
+        _dim("temporal_correlation", "Temporal Correlation", "Korelacja czasowa", "predictability", "ratio", "ratio", 0.0, 1.0, 0.45, "AR(1) temporal carry-over of effective actor activity from the previous tick.", active_on_radar=False),
+        _dim("behavioral_variability", "Behavioral Variability", "Zmienność populacji", "predictability", "ratio", "ratio", 0.0, 1.0, 0.20, "Drives P10-P90 population spread on Radar Chart and cohort demand dispersion.", active_on_radar=False),
         # Problem Reaction
         _dim("persistence", "Persistence", "Wytrwałość", "problem_reaction", "ratio", "ratio", 0.0, 1.0, 0.60, "Scales effective retry ceiling and willingness to continue after errors."),
         _dim("patience", "Patience", "Cierpliwość", "problem_reaction", "duration", "s", 1.0, 120.0, 18.0, "Tolerable latency/wait duration before frustration spikes and abandonment triggers."),
@@ -406,7 +408,12 @@ def resolve_dimension_value(
     noise_library: dict[str, NamedNoiseSource] | None = None,
     curve_library: dict[str, CurveSpec] | None = None,
     custom_functions: dict[str, CustomExpressionSpec] | None = None,
+    compiled_functions: dict[str, CompiledFunctionPlan] | None = None,
     blueprints: dict[str, BlueprintGraphSpec] | None = None,
+    compiled_blueprints: dict[str, CompiledFunctionPlan] | None = None,
+    inline_expr_cache: dict[str, CompiledFunctionPlan] | None = None,
+    tick_bp_cache: dict[tuple[str, str], dict[str, Any]] | None = None,
+    bp_eval_ms_box: list[float] | None = None,
     blueprint_memory: dict[str, Any] | None = None,
     init_cache: dict[str, float] | None = None,
 ) -> float:
@@ -426,28 +433,36 @@ def resolve_dimension_value(
     elif src.source_kind in ("time_function", "custom_expression"):
         expr_text = src.expression
         fspec = (custom_functions or {}).get(src.function_id or "") if src.function_id else None
-        if fspec is not None:
-            plan = compile_function_definition(
-                FunctionDefinition(id=fspec.id, name=fspec.name, version=fspec.version, kind="expression", expression_spec=fspec)
-            )
-            env = {"t": time_sec, "dt": dt_sec, "sim.t": time_sec, "sim.dt": dt_sec, **av}
-            raw = evaluate_compiled_expression(
-                plan,
-                env,
-                noise_library=noise_library,
-                curve_library=curve_library,
-                consumer_id=cache_key,
-                seed=seed,
-            )
+        if src.function_id and (compiled_functions and src.function_id in compiled_functions or fspec is not None):
+            plan = (compiled_functions or {}).get(src.function_id)
+            if plan is None and fspec is not None:
+                plan = compile_function_definition(
+                    FunctionDefinition(id=fspec.id, name=fspec.name, version=fspec.version, kind="expression", expression_spec=fspec)
+                )
+            if plan is not None:
+                env = {"t": time_sec, "dt": dt_sec, "sim.t": time_sec, "sim.dt": dt_sec, **av}
+                raw = evaluate_compiled_expression(
+                    plan,
+                    env,
+                    noise_library=noise_library,
+                    curve_library=curve_library,
+                    consumer_id=cache_key,
+                    seed=seed,
+                )
         elif expr_text:
-            tmp_spec = CustomExpressionSpec(
-                id=f"inline_{dim.id}",
-                name=dim.name,
-                expression=expr_text,
-            )
-            plan = compile_function_definition(
-                FunctionDefinition(id=tmp_spec.id, name=tmp_spec.name, kind="expression", expression_spec=tmp_spec)
-            )
+            inline_key = f"{dim.id}::{expr_text}"
+            plan = (inline_expr_cache or {}).get(inline_key)
+            if plan is None:
+                tmp_spec = CustomExpressionSpec(
+                    id=f"inline_{dim.id}",
+                    name=dim.name,
+                    expression=expr_text,
+                )
+                plan = compile_function_definition(
+                    FunctionDefinition(id=tmp_spec.id, name=tmp_spec.name, kind="expression", expression_spec=tmp_spec)
+                )
+                if inline_expr_cache is not None:
+                    inline_expr_cache[inline_key] = plan
             env = {"t": time_sec, "dt": dt_sec, "sim.t": time_sec, "sim.dt": dt_sec, **av}
             raw = evaluate_compiled_expression(
                 plan,
@@ -481,29 +496,40 @@ def resolve_dimension_value(
         else:
             raw = rng.normal(src.dist_param_a, max(0.0, src.dist_param_b))
     elif src.source_kind == "blueprint_output":
-        bp = (blueprints or {}).get(src.blueprint_id or "")
-        if bp is not None:
+        bp_id = src.blueprint_id or ""
+        bp = (blueprints or {}).get(bp_id)
+        plan = (compiled_blueprints or {}).get(bp_id)
+        if plan is None and bp is not None:
             plan = compile_function_definition(
                 FunctionDefinition(id=bp.id, name=bp.name, version=bp.version, kind="blueprint", blueprint_spec=bp),
                 custom_functions=custom_functions,
                 subgraphs=blueprints,
             )
-            res = evaluate_blueprint_plan(
-                plan,
-                BlueprintEvalContext(
-                    time_sec=time_sec,
-                    dt_sec=dt_sec,
-                    seed=derive_seed(seed, population_id, dim.id),
-                    actor_vars=av,
-                    component_metrics=cm,
-                    consumer_id=cache_key,
-                ),
-                state_memory=blueprint_memory,
-                noise_library=noise_library,
-                curve_library=curve_library,
-                custom_functions=custom_functions,
-                subgraphs=blueprints,
-            )
+        if plan is not None:
+            bp_tick_key = (population_id, bp_id)
+            res = (tick_bp_cache or {}).get(bp_tick_key)
+            if res is None:
+                t_bp = time.perf_counter()
+                res = evaluate_blueprint_plan(
+                    plan,
+                    BlueprintEvalContext(
+                        time_sec=time_sec,
+                        dt_sec=dt_sec,
+                        seed=derive_seed(seed, population_id),
+                        actor_vars=av,
+                        component_metrics=cm,
+                        consumer_id=population_id,
+                    ),
+                    state_memory=blueprint_memory,
+                    noise_library=noise_library,
+                    curve_library=curve_library,
+                    custom_functions=custom_functions,
+                    subgraphs=blueprints,
+                )
+                if bp_eval_ms_box is not None:
+                    bp_eval_ms_box[0] += (time.perf_counter() - t_bp) * 1000.0
+                if tick_bp_cache is not None:
+                    tick_bp_cache[bp_tick_key] = res
             if isinstance(res["output_value"], (int, float)) and not isinstance(res["output_value"], bool):
                 raw = float(res["output_value"]) * src.scale + src.offset
             elif isinstance(res["output_value"], bool):
@@ -512,7 +538,7 @@ def resolve_dimension_value(
         key = src.timeline_signal_key or dim.id
         raw = float(tsig.get(key, src.constant_value)) * src.scale + src.offset
     elif src.source_kind in ("environment_state", "external_metric"):
-        cid = src.metric_component_id or "lb_1"
+        cid = src.metric_component_id or next(iter(cm.keys()), "lb_1")
         mkey = src.metric_key or "error_rate_pct"
         raw = float(cm.get(cid, {}).get(mkey, src.constant_value)) * src.scale + src.offset
     elif src.source_kind == "actor_state":
