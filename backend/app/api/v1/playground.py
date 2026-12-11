@@ -48,6 +48,39 @@ from app.domain.sim_engine.playground.prng import (
     NoiseGeneratorSpec,
     sample_noise_series,
 )
+from app.domain.sim_engine.playground.behavior import (
+    ActorPopulationV2,
+    compute_radar_spectrum,
+    default_behavior_dimensions,
+)
+from app.domain.sim_engine.playground.engine_v2 import (
+    HEATMAP_V2_METRIC_CATALOG,
+    PlaygroundScenarioV2,
+    build_adaptive_actor_experiment,
+    build_interactive_sculpting_experiment,
+    run_playground_v2,
+)
+from app.domain.sim_engine.playground.functions import (
+    BlueprintEvalContext,
+    BlueprintGraphSpec,
+    CurveSpec,
+    CustomExpressionSpec,
+    FunctionDefinition,
+    NamedNoiseSource,
+    compile_function_definition,
+    evaluate_blueprint_plan,
+    evaluate_custom_function_with_tests,
+    get_blueprint_operator_catalog,
+    sample_curve_series,
+    summarize_noise_source,
+    validate_blueprint_graph,
+)
+from app.domain.sim_engine.playground.timeline import (
+    PROPERTY_SEMANTICS,
+    SCULPT_V2_CATALOG,
+    SculptV2Request,
+    preview_sculpt_v2,
+)
 
 router = APIRouter(prefix="/api/v1/playground", tags=["simulation-playground-experimental"])
 
@@ -193,3 +226,208 @@ def validate_scenario_endpoint(
         "actors": len(body.actors),
         "operators": len(body.operators),
     }
+
+
+# ---------------------------------------------------------------------------
+# Simulation Playground V2 REST Endpoints
+# ---------------------------------------------------------------------------
+
+
+class FunctionEvaluateV2Request(FrozenStrictModel):
+    spec: CustomExpressionSpec
+    seed: int = 42
+    sample_arg: str | None = None
+    sample_min: float = 0.0
+    sample_max: float = 120.0
+    sample_steps: int = Field(default=61, ge=2, le=400)
+
+
+class CurveEvaluateV2Request(FrozenStrictModel):
+    curve: CurveSpec
+    t_min: float = 0.0
+    t_max: float = 120.0
+    steps: int = Field(default=121, ge=2, le=500)
+
+
+class BlueprintEvaluateV2Request(FrozenStrictModel):
+    blueprint: BlueprintGraphSpec
+    context: BlueprintEvalContext = Field(default_factory=BlueprintEvalContext)
+    custom_functions: tuple[CustomExpressionSpec, ...] = ()
+    curves: tuple[CurveSpec, ...] = ()
+    noise_library: tuple[NamedNoiseSource, ...] = ()
+
+
+class NoiseSourcePreviewV2Request(FrozenStrictModel):
+    source: NamedNoiseSource
+    steps: int = Field(default=120, ge=2, le=1000)
+    consumer_id: str = Field(default="preview", max_length=64)
+
+
+class SculptPreviewV2ApiRequest(FrozenStrictModel):
+    model: Model
+    request: SculptV2Request
+
+
+class RadarPreviewV2Request(FrozenStrictModel):
+    population: ActorPopulationV2
+    seed: int = 42
+
+
+@router.get("/v2/catalog")
+def get_playground_v2_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[str, Any]:
+    """Return V2 catalogs: Blueprint operators, behavior dimensions, Sculpt V2, Heatmap V2, and Experiments A & B."""
+    exp_a = build_adaptive_actor_experiment()
+    exp_b = build_interactive_sculpting_experiment()
+    return {
+        "banner": "EXPERIMENTAL – SIMULATION PLAYGROUND V2 – DO NOT MERGE",
+        "blueprint_operators": get_blueprint_operator_catalog(),
+        "behavior_dimensions": [d.model_dump(mode="json") for d in default_behavior_dimensions()],
+        "property_semantics": PROPERTY_SEMANTICS,
+        "sculpt_v2_tools": list(SCULPT_V2_CATALOG),
+        "heatmap_v2_metrics": list(HEATMAP_V2_METRIC_CATALOG),
+        "experiment_a": exp_a.model_dump(mode="json"),
+        "experiment_b": exp_b.model_dump(mode="json"),
+    }
+
+
+@router.post("/v2/functions/evaluate")
+def evaluate_custom_function_v2(
+    body: FunctionEvaluateV2Request,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        return evaluate_custom_function_with_tests(
+            body.spec,
+            seed=body.seed,
+            sample_arg=body.sample_arg,
+            sample_min=body.sample_min,
+            sample_max=body.sample_max,
+            sample_steps=body.sample_steps,
+        )
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/curves/evaluate")
+def evaluate_curve_v2(
+    body: CurveEvaluateV2Request,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        return {
+            "curve_id": body.curve.id,
+            "series": sample_curve_series(body.curve, body.t_min, body.t_max, body.steps),
+        }
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/blueprints/validate")
+def validate_blueprint_v2(
+    blueprint: BlueprintGraphSpec,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    return validate_blueprint_graph(blueprint).model_dump(mode="json")
+
+
+@router.post("/v2/blueprints/evaluate")
+def evaluate_blueprint_v2(
+    body: BlueprintEvaluateV2Request,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        fn_map = {f.id: f for f in body.custom_functions}
+        curve_map = {c.id: c for c in body.curves}
+        noise_map = {n.id: n for n in body.noise_library}
+        plan = compile_function_definition(
+            FunctionDefinition(
+                id=body.blueprint.id,
+                name=body.blueprint.name,
+                version=body.blueprint.version,
+                kind="blueprint",
+                blueprint_spec=body.blueprint,
+            ),
+            custom_functions=fn_map,
+        )
+        return evaluate_blueprint_plan(
+            plan,
+            body.context,
+            noise_library=noise_map,
+            curve_library=curve_map,
+            custom_functions=fn_map,
+        )
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/noise/library/preview")
+def preview_noise_source_v2(
+    body: NoiseSourcePreviewV2Request,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        return summarize_noise_source(body.source, steps=body.steps, consumer_id=body.consumer_id)
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/radar/preview")
+def preview_radar_v2(
+    body: RadarPreviewV2Request,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    return compute_radar_spectrum(body.population, seed=body.seed)
+
+
+@router.post("/v2/sculpt/preview")
+def preview_sculpt_v2_endpoint(
+    body: SculptPreviewV2ApiRequest,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        return preview_sculpt_v2(body.model, body.request).model_dump(mode="json")
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/simulate")
+def simulate_playground_v2_endpoint(
+    body: PlaygroundScenarioV2,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        return run_playground_v2(body).model_dump(mode="json")
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/experiments/adaptive-actors")
+def run_adaptive_actors_experiment_endpoint(
+    seed: int = 42,
+    duration_sec: int = 120,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        scenario = build_adaptive_actor_experiment(seed=seed, duration_sec=max(10, min(600, duration_sec)))
+        return {
+            "scenario": scenario.model_dump(mode="json"),
+            "result": run_playground_v2(scenario).model_dump(mode="json"),
+        }
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/v2/experiments/interactive-sculpting")
+def run_interactive_sculpting_experiment_endpoint(
+    seed: int = 42,
+    duration_sec: int = 120,
+    _actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    try:
+        scenario = build_interactive_sculpting_experiment(seed=seed, duration_sec=max(10, min(600, duration_sec)))
+        return {
+            "scenario": scenario.model_dump(mode="json"),
+            "result": run_playground_v2(scenario).model_dump(mode="json"),
+        }
+    except SimEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

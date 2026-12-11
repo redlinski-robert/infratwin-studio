@@ -120,6 +120,7 @@ export interface Layer3DViewportProps {
   onSceneProjected?: (scene: ProjectedScene3D, layerElevations: Float32Array) => void;
   onSculptClick?: (componentId: string | null) => void;
   onSculptHover?: (componentId: string | null) => void;
+  playgroundDefaultCollapsed?: boolean;
 }
 
 interface TooltipState {
@@ -180,6 +181,7 @@ export function Layer3DViewport({
   onSceneProjected,
   onSculptClick,
   onSculptHover,
+  playgroundDefaultCollapsed = false,
 }: Layer3DViewportProps) {
   const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
@@ -1253,6 +1255,7 @@ export function Layer3DViewport({
           onJoystickStep={handleJoystickStep}
           onJoystickEnd={handleJoystickEnd}
           onJoystickZoom={handleJoystickZoom}
+          defaultCollapsed={playgroundDefaultCollapsed}
         />
       )}
 

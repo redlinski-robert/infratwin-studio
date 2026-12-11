@@ -1,36 +1,42 @@
 /**
- * InfraTwin Studio – Experimental Simulation Playground Workspace (DO NOT MERGE).
+ * InfraTwin Studio – Simulation Playground V2: Procedural Behavior & Interactive Simulation
+ * (EXPERIMENTAL – DO NOT MERGE)
  *
- * Unifies:
- * - Experimental 3D WebGL2 layered viewport (reusing Layer3DViewport + GPU particles + heatmaps + sculpt brush)
- * - Synchronized 2D Graph View on the exact same InfraModel (zero domain duplication)
- * - Compact left dock: Retry Storm, Layers, Heatmap/Particles, Actors, Operators, Noise, Modifiers, Sculpt
- * - Right Component Inspector synchronized across 2D & 3D
- * - Deterministic Timeline Player (Play, Pause, Stop, Reset, Step Forward, Speed, Seed, Scrubbing)
- * - Prominent experimental banner: EXPERIMENTAL – SIMULATION PLAYGROUND – DO NOT MERGE
+ * Modular Studio Workspace Architecture (Section 3):
+ * - Top Banner: EXPERIMENTAL – SIMULATION PLAYGROUND V2 – DO NOT MERGE + Preset Switcher (Exp A / Exp B / Studio Model)
+ * - Top Workspace Mode Switcher:
+ *     Simulation | Actor Behavior | Blueprint Editor | Function Editor | Curve Editor | Noise Library | Timeline | History | Results & Metrics
+ * - Default Simulation Layout (all docks resizable, collapsible, persisted via workspaceDocks):
+ *     * Left Dock:   Sculpt Mode V2 & Selection (5 categories, explicit property/unit/op/magnitude)
+ *     * Center:      Synchronized 3D WebGL2 / 2D Infrastructure Viewport + Live Sculpt Hover Tooltip
+ *     * Right Dock:  Context Inspector (Live Brush Delta Preview, Selected Component, Heatmap V2 & Highlighting, Particles V2)
+ *     * Bottom Dock: Multi-Track Timeline Editor (clips, point markers, keyframes, loop, checkpoints)
+ * - Strictly separates History (user edit undo/redo), Timeline (what happens when), and Local Modifier Stack.
+ * - Executes via `/api/v1/playground/v2/simulate` (existing Simulation Engine core) with deterministic local fallback.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Box,
-  Download,
-  Flame,
-  Hammer,
-  Layers,
-  Pause,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  FunctionSquare,
+  GitBranch,
+  History,
+  Maximize2,
+  Minimize2,
   Play,
-  RotateCcw,
+  Redo2,
   Sliders,
-  Sparkles,
-  Square,
-  StepForward,
-  Upload,
+  Spline,
+  Undo2,
   Users,
   Waves,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { LazyErrorBoundary } from '../../components/LazyErrorBoundary';
-import { computeDomainSignature, useWorkspaceStore } from '../../state/workspaceStore';
 import type {
   ComponentTypeDef,
   InfraModel,
@@ -41,55 +47,74 @@ import type {
 } from '../../types/infratwin';
 import type { ResolvedEdgeDisplay } from '../../utils/crossLayerEdges';
 import { resolveComponentBuiltinLayers } from '../../utils/builtinLayers';
+import { clampDockSize, dockLimits } from '../../utils/workspaceDocks';
 import type { ProjectedScene3D, Scene3DTelemetry, SculptBrushPreview3D } from '../layer3d/types3d';
-import { buildPlaygroundHeatmap, DEFAULT_HEATMAP_CONFIG } from './heatmapAdapter';
-import { buildParticleBuffer3D, DEFAULT_PARTICLE_CONFIG } from './particleSystem3d';
+import { ActorBehaviorEditorV2 } from './ActorBehaviorEditorV2';
+import { BlueprintEditorV2 } from './BlueprintEditorV2';
+import { buildHeatmapV2Output, DEFAULT_HEATMAP_V2_CONFIG } from './heatmapV2Adapter';
+import { buildParticleBufferV2, DEFAULT_PARTICLE_V2_CONFIG } from './particleSystemV2';
 import {
-  ActorProfilePanel,
-  HeatmapControlPanel,
-  ModifierStackPanel,
-  NoiseConfigPanel,
-  OperatorEditorPanel,
-  SculptToolbar,
-  SimulationChartsPanel,
-} from './panels';
+  buildDefaultScenarioV2Local,
+  createScenarioHistory,
+  DEFAULT_SCULPT_V2_BRUSH,
+  PLAYGROUND_V2_BANNER,
+  previewSculptV2Local,
+  pushScenarioHistory,
+  runPlaygroundV2FallbackLocal,
+} from './playgroundV2Local';
+import { runRetryStormLocal, DEFAULT_RETRY_STORM_PARAMS } from './playgroundEngine';
+import { CurveEditorV2, CustomFunctionEditorV2, NoiseLibraryEditorV2 } from './ProceduralEditorsV2';
 import {
-  buildDefaultOperatorGraph,
-  buildRetryStormDefaultModifiers,
-  buildRetryStormModelLocal,
-  createModifierHistory,
-  DEFAULT_RETRY_STORM_PARAMS,
-  PLAYGROUND_BANNER,
-  previewSculptLocal,
-  pushModifierHistory,
-  redoModifierHistory,
-  runPlaygroundSimulationLocal,
-  runRetryStormLocal,
-  undoModifierHistory,
-  type ModifierHistoryState,
-} from './playgroundEngine';
+  ContextInspectorV2,
+  HistoryPanelV2,
+  ResultsMetricsV2,
+  SculptDockV2,
+} from './SculptAndInspectorsV2';
+import { TimelineEditorV2 } from './TimelineEditorV2';
+import type { RetryStormComparisonResult } from './types';
 import type {
-  ActorProfile,
-  HeatmapConfig,
-  ModifierStackItem,
-  NoiseGeneratorSpec,
-  OperatorGraph,
-  ParticleVisualConfig,
-  PlaygroundSimulationResult,
-  RetryStormComparisonResult,
-  RetryStormParams,
-  SculptBrushParams,
-  SculptPreviewResult,
-  SculptToolKind,
-} from './types';
+  ActorPopulationV2,
+  BlueprintGraphSpec,
+  CurveSpec,
+  CustomExpressionSpec,
+  HeatmapV2Config,
+  NamedNoiseSource,
+  ParticleV2Config,
+  PlaygroundScenarioV2,
+  PlaygroundV2EditorTab,
+  PlaygroundV2LayoutPrefs,
+  PlaygroundV2Result,
+  ScenarioHistoryStack,
+  SculptV2BrushConfig,
+  TimelineSpec,
+} from './typesV2';
 import '../../styles/playground.css';
 
 const LazyLayer3DViewport = lazy(() =>
   import('../layer3d/Layer3DViewport').then((m) => ({ default: m.Layer3DViewport }))
 );
 
-type DockTab = 'retry_storm' | 'heatmap' | 'actors' | 'operators' | 'noise' | 'modifiers' | 'sculpt' | 'layers';
-type ScenarioKey = 'a' | 'b' | 'c' | 'custom';
+const LAYOUT_STORAGE_KEY = 'infratwin_pg_v2_layout_prefs';
+
+const DEFAULT_LAYOUT: PlaygroundV2LayoutPrefs = {
+  leftWidth: 265,
+  rightWidth: 300,
+  bottomHeight: 205,
+  leftCollapsed: false,
+  rightCollapsed: false,
+  bottomCollapsed: false,
+  maximizedEditor: false,
+};
+
+function loadLayoutPrefs(): PlaygroundV2LayoutPrefs {
+  try {
+    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (!raw) return DEFAULT_LAYOUT;
+    return { ...DEFAULT_LAYOUT, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
 
 export interface SimulationPlaygroundWorkspaceProps {
   activeModel: InfraModel;
@@ -98,267 +123,261 @@ export interface SimulationPlaygroundWorkspaceProps {
   onSwitchToMainEditor?: () => void;
 }
 
+const EDITOR_TABS: { id: PlaygroundV2EditorTab; label: string; Icon: typeof Box }[] = [
+  { id: 'simulation', label: 'Simulation', Icon: Box },
+  { id: 'actors', label: 'Actor Behavior', Icon: Users },
+  { id: 'blueprint', label: 'Blueprint Editor', Icon: GitBranch },
+  { id: 'functions', label: 'Function Editor', Icon: FunctionSquare },
+  { id: 'curves', label: 'Curve Editor', Icon: Spline },
+  { id: 'noise', label: 'Noise Library', Icon: Waves },
+  { id: 'timeline', label: 'Timeline', Icon: Sliders },
+  { id: 'history', label: 'History', Icon: History },
+  { id: 'results', label: 'Results & Metrics', Icon: Activity },
+];
+
 export function SimulationPlaygroundWorkspace({
   activeModel,
   types,
   rtypes,
   onSwitchToMainEditor,
 }: SimulationPlaygroundWorkspaceProps) {
-  const viewState = useWorkspaceStore((s) => s.view);
-  const [useRetryStormModel, setUseRetryStormModel] = useState(true);
+  const [activeTab, setActiveTab] = useState<PlaygroundV2EditorTab>('simulation');
   const [viewDim, setViewDim] = useState<'3d' | '2d'>('3d');
-  const [dockTab, setDockTab] = useState<DockTab>('retry_storm');
-  const [chartsOpen, setChartsOpen] = useState(true);
+  const [presetMode, setPresetMode] = useState<'exp_a' | 'exp_b' | 'studio'>('exp_a');
+  const [layout, setLayout] = useState<PlaygroundV2LayoutPrefs>(loadLayoutPrefs);
 
-  const [params, setParams] = useState<RetryStormParams>(DEFAULT_RETRY_STORM_PARAMS);
-  const [activeScenarioKey, setActiveScenarioKey] = useState<ScenarioKey>('b');
-  const [engineSource, setEngineSource] = useState<'backend_api' | 'local_deterministic'>('local_deterministic');
+  // Authoring Scenario + Dedicated Chronological Edit History (Section 16)
+  const [history, setHistory] = useState<ScenarioHistoryStack>(() =>
+    createScenarioHistory(buildDefaultScenarioV2Local('exp_a'), 'Loaded Experiment A: Adaptive Actor Behavior')
+  );
+  const scenario = history.entries[history.cursor].snapshot;
+  const [activeBlueprintId, setActiveBlueprintId] = useState<string>(scenario.blueprints[0]?.id ?? '');
+
+  // Simulation runtime output & stale indicator (Section 22!)
+  const [result, setResult] = useState<PlaygroundV2Result>(() => runPlaygroundV2FallbackLocal(scenario));
+  const [resultsStale, setResultsStale] = useState(false);
   const [running, setRunning] = useState(false);
+  const [engineSource, setEngineSource] = useState<'backend_api' | 'local_fallback'>('local_fallback');
+  const [retryStormV1, setRetryStormV1] = useState<RetryStormComparisonResult | null>(null);
 
-  // Shared immutable base model (either Retry Storm reference model or active studio model!)
-  const baseModel = useMemo<InfraModel>(
-    () => (useRetryStormModel || activeModel.components.length === 0 ? buildRetryStormModelLocal(params) : activeModel),
-    [useRetryStormModel, activeModel, params]
-  );
-  const baseDomainSig = useMemo(() => computeDomainSignature(baseModel), [baseModel]);
-
-  // Procedural states: Actors, Operators, Noise, Sculpt, Non-Destructive Modifier Stack (Undo/Redo)
-  const [actor, setActor] = useState<ActorProfile>(() => ({
-    id: 'end_users_1000',
-    name: 'End Users (1000)',
-    role: 'end_user',
-    granularity: 'cohort',
-    population_size: DEFAULT_RETRY_STORM_PARAMS.population_size,
-    base_request_rate_rps: DEFAULT_RETRY_STORM_PARAMS.base_rps,
-    activity_distribution: 'poisson',
-    allowed_actions: ['http_get', 'http_post'],
-    target_component_ids: ['lb_1'],
-    constraints: {},
-    patience_sec: 15,
-    retry_probability: DEFAULT_RETRY_STORM_PARAMS.retry_probability,
-    wait_probability: DEFAULT_RETRY_STORM_PARAMS.wait_probability,
-    abandon_probability: DEFAULT_RETRY_STORM_PARAMS.abandon_probability,
-    interaction_mechanism: 'http_retry',
-    retry_policy: {
-      strategy: 'fixed_interval',
-      base_delay_sec: DEFAULT_RETRY_STORM_PARAMS.fixed_retry_delay_sec,
-      max_delay_sec: 16,
-      jitter_ratio: 0,
-      max_retries: DEFAULT_RETRY_STORM_PARAMS.fixed_max_retries,
-      retry_multiplier: 2,
-      timeout_sec: DEFAULT_RETRY_STORM_PARAMS.timeout_sec,
-    },
-    error_reaction: 'retry_policy',
-    enabled: true,
-  }));
-
-  const [operatorGraph, setOperatorGraph] = useState<OperatorGraph>(buildDefaultOperatorGraph);
-  const [noiseSpec, setNoiseSpec] = useState<NoiseGeneratorSpec>({
-    kind: 'burst',
-    mode: 'temporal',
-    amplitude: 18,
-    frequency: 0.18,
-    seed: 42,
-    bias: 0,
-    scale: 1,
-    persistence: 0.65,
-    correlation: 0,
-  });
-
-  const [modHistory, setModHistory] = useState<ModifierHistoryState>(() =>
-    createModifierHistory(buildRetryStormDefaultModifiers(DEFAULT_RETRY_STORM_PARAMS, true))
-  );
-  const modifiers = modHistory.present;
-
-  // Sculpt state
-  const [sculptActive, setSculptActive] = useState(false);
-  const [sculptTool, setSculptTool] = useState<SculptToolKind>('degrade');
-  const [sculptBrush, setSculptBrush] = useState<SculptBrushParams>({
-    radius: 180,
-    strength: 0.7,
-    falloff: 'smooth',
-    probability: 1,
-    seed: 42,
-    start_sec: 0,
-    duration_sec: null,
-    target_component_types: [],
-    target_layers: [],
-    target_state_dimensions: ['availability', 'performance'],
-    selection_mode: 'graph_distance',
-    max_hops: 1,
-  });
-  const [sculptPreview, setSculptPreview] = useState<SculptPreviewResult | null>(null);
-
-  // Heatmap & Particles
-  const [heatmapConfig, setHeatmapConfig] = useState<HeatmapConfig>(DEFAULT_HEATMAP_CONFIG);
-  const [particleConfig, setParticleConfig] = useState<ParticleVisualConfig>(DEFAULT_PARTICLE_CONFIG);
-  const [hiddenLayers, setHiddenLayers] = useState<Record<string, boolean>>({});
-
-  // Simulation Results + Deterministic Timeline Playback
-  const [comparison, setComparison] = useState<RetryStormComparisonResult>(() =>
-    runRetryStormLocal(DEFAULT_RETRY_STORM_PARAMS)
-  );
-  const [customResult, setCustomResult] = useState<PlaygroundSimulationResult | null>(null);
-  const [currentTick, setCurrentTick] = useState(40);
+  // Transport & deterministic scrubbing
+  const [currentTick, setCurrentTick] = useState(35); // Start at T=35s so user immediately sees outage & adaptive actor dynamics!
   const [playing, setPlaying] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-  const [selection, setSelection] = useState<Selection>({ kind: 'node', id: 'app_1' });
+  const [speed, setSpeed] = useState(1);
+  const [animTimeSec, setAnimTimeSec] = useState(0);
+
+  // Selection, Sculpt V2 stroke & live cursor tooltip (Section 14)
+  const [selectedComponentId, setSelectedComponentId] = useState<string | null>('app_2');
+  const [sculptActive, setSculptActive] = useState(false);
+  const [sculptBrush, setSculptBrush] = useState<SculptV2BrushConfig>(DEFAULT_SCULPT_V2_BRUSH);
+  const [hoveredCompId, setHoveredCompId] = useState<string | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [strokeComponentIds, setStrokeComponentIds] = useState<string[]>([]);
+  const [maskedIds, setMaskedIds] = useState<string[]>([]);
+
+  // Heatmap V2 & Particles V2 (Sections 18 & 19)
+  const [heatmapConfig, setHeatmapConfig] = useState<HeatmapV2Config>(DEFAULT_HEATMAP_V2_CONFIG);
+  const [particleConfig, setParticleConfig] = useState<ParticleV2Config>(DEFAULT_PARTICLE_V2_CONFIG);
+  const [projectedScene, setProjectedScene] = useState<ProjectedScene3D | null>(null);
+  const [layerElevations, setLayerElevations] = useState<Float32Array | null>(null);
   const [telemetry3d, setTelemetry3d] = useState<Scene3DTelemetry | null>(null);
-  const [visualPhaseSec, setVisualPhaseSec] = useState(0);
-  const [fpsEstimate, setFpsEstimate] = useState(60);
 
-  const projectedSceneRef = useRef<ProjectedScene3D | null>(null);
-  const layerElevationsRef = useRef<Float32Array | null>(null);
-  const particlePoolRef = useRef<Float32Array>(new Float32Array(10_000 * 8));
-  const [projectedSceneVersion, setProjectedSceneVersion] = useState(0);
-
-  const activeResult: PlaygroundSimulationResult = useMemo(() => {
-    if (activeScenarioKey === 'custom' && customResult) return customResult;
-    if (activeScenarioKey === 'a') return comparison.scenario_a_normal;
-    if (activeScenarioKey === 'c') return comparison.scenario_c_exp_backoff_jitter;
-    return comparison.scenario_b_fixed_retry;
-  }, [activeScenarioKey, customResult, comparison]);
-
-  const maxTick = Math.max(0, activeResult.frames.length - 1);
-  const clampedTick = Math.max(0, Math.min(maxTick, currentTick));
-  const currentFrame = activeResult.frames[clampedTick] ?? null;
-
-  // Execute Retry Storm (backend API primary, deterministic local fallback)
-  const executeRetryStorm = useCallback(async (nextParams: RetryStormParams) => {
-    setRunning(true);
+  // Persist dock layout preferences
+  useEffect(() => {
     try {
-      const apiRes = await api.playgroundRunRetryStorm(nextParams);
-      setComparison(apiRes);
-      setEngineSource('backend_api');
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
     } catch {
-      setComparison(runRetryStormLocal(nextParams));
-      setEngineSource('local_deterministic');
-    } finally {
-      setRunning(false);
+      /* ignore */
     }
-  }, []);
+  }, [layout]);
 
-  // Execute Custom Scenario with current Modifier Stack & Actor Profile
-  const executeCustomScenario = useCallback(
-    async (nextMods: ModifierStackItem[] = modifiers, nextActor: ActorProfile = actor) => {
+  const commitScenarioChange = useCallback(
+    (next: PlaygroundScenarioV2, category: ScenarioHistoryStack['entries'][number]['category'], label: string, detail = '') => {
+      setHistory((prev) => pushScenarioHistory(prev, next, category, label, detail));
+      setResultsStale(true);
+    },
+    []
+  );
+
+  // Run authoritative backend V2 simulation (falls back deterministically offline)
+  const executeSimulationV2 = useCallback(
+    async (targetScenario: PlaygroundScenarioV2) => {
       setRunning(true);
-      const req = {
-        scenario_id: 'playground_custom',
-        scenario_name: 'Custom Playground Scenario',
-        model: baseModel,
-        duration_sec: params.duration_sec,
-        dt_sec: 1,
-        seed: params.seed,
-        actors: [nextActor],
-        modifiers: nextMods,
-        operators: [operatorGraph],
-      };
       try {
-        const apiRes = await api.playgroundSimulate(req);
-        setCustomResult(apiRes);
-        setActiveScenarioKey('custom');
+        const res = await api.playgroundV2Simulate(targetScenario);
+        setResult(res);
         setEngineSource('backend_api');
+        setResultsStale(false);
       } catch {
-        setCustomResult(runPlaygroundSimulationLocal(req));
-        setActiveScenarioKey('custom');
-        setEngineSource('local_deterministic');
+        const fallback = runPlaygroundV2FallbackLocal(targetScenario);
+        setResult(fallback);
+        setEngineSource('local_fallback');
+        setResultsStale(false);
       } finally {
         setRunning(false);
       }
     },
-    [modifiers, actor, baseModel, params.duration_sec, params.seed, operatorGraph]
+    []
   );
 
-  // Initial sync with backend API if running (non-blocking)
+  // Execute initial authoritative backend simulation on mount
+  const didInitialRun = useRef(false);
   useEffect(() => {
-    void executeRetryStorm(DEFAULT_RETRY_STORM_PARAMS);
-  }, [executeRetryStorm]);
+    if (didInitialRun.current) return;
+    didInitialRun.current = true;
+    void executeSimulationV2(scenario);
+  }, [executeSimulationV2, scenario]);
 
-  // Deterministic timeline playback timer (reads recorded frames[tick] — never mutates simulation state!)
+  const switchPreset = (mode: 'exp_a' | 'exp_b' | 'studio') => {
+    setPresetMode(mode);
+    const base = buildDefaultScenarioV2Local(mode === 'exp_b' ? 'exp_b' : 'exp_a');
+    const nextScenario: PlaygroundScenarioV2 =
+      mode === 'studio' && activeModel.components.length > 0
+        ? { ...base, id: 'studio_active_model', name: 'Studio Active Infrastructure', model: activeModel }
+        : base;
+    setHistory(createScenarioHistory(nextScenario, `Switched preset: ${nextScenario.name}`));
+    setActiveBlueprintId(nextScenario.blueprints[0]?.id ?? '');
+    setStrokeComponentIds([]);
+    setSelectedComponentId(nextScenario.model.components[0]?.id ?? null);
+    if (mode === 'exp_b') setSculptActive(true);
+    void executeSimulationV2(nextScenario);
+  };
+
+  // Playback loop (strictly read-only scrubbing over recorded ticks — never mutates simulation!)
+  const maxTick = Math.max(0, result.frames.length - 1);
+  const safeTick = Math.max(0, Math.min(maxTick, currentTick));
+  const currentFrame = result.frames[safeTick] ?? null;
+
   useEffect(() => {
-    if (!playing) return;
-    const ms = Math.max(80, Math.round(600 / playbackSpeed));
+    if (!playing || result.frames.length === 0) return;
+    const ms = Math.max(60, Math.round(500 / Math.max(0.25, speed)));
     const timer = window.setInterval(() => {
-      setCurrentTick((t) => {
-        if (t >= maxTick) {
-          setPlaying(false);
-          return maxTick;
-        }
-        return t + 1;
+      setCurrentTick((prev) => {
+        const loopEnd = scenario.timeline.loop_enabled ? Math.min(maxTick, Math.round(scenario.timeline.loop_end_sec)) : maxTick;
+        const loopStart = scenario.timeline.loop_enabled ? Math.max(0, Math.round(scenario.timeline.loop_start_sec)) : 0;
+        if (prev >= loopEnd) return scenario.timeline.loop_enabled ? loopStart : prev;
+        return prev + 1;
       });
     }, ms);
     return () => window.clearInterval(timer);
-  }, [playing, playbackSpeed, maxTick]);
+  }, [playing, speed, maxTick, result.frames.length, scenario.timeline.loop_enabled, scenario.timeline.loop_start_sec, scenario.timeline.loop_end_sec]);
 
-  // Smooth GPU particle animation clock (strictly presentation-only; independent of simulation!)
+  // Smooth presentation-only animation timer for particles (strictly decoupled from simulation state!)
   useEffect(() => {
-    if (!particleConfig.enabled || viewDim !== '3d' || viewState.overlayReducedMotion) return;
-    let rafId = 0;
-    let lastTs = performance.now();
-    let frameAcc = 0;
-    let secAcc = 0;
-    const tickAnim = (now: number) => {
-      const dt = Math.min(0.1, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-      frameAcc += 1;
-      secAcc += dt;
-      if (secAcc >= 0.5) {
-        setFpsEstimate(Math.round(frameAcc / secAcc));
-        frameAcc = 0;
-        secAcc = 0;
-      }
-      setVisualPhaseSec((p) => (p + dt * (playing ? playbackSpeed : 0.45)) % 1000);
-      rafId = requestAnimationFrame(tickAnim);
+    if (!particleConfig.enabled || activeTab !== 'simulation') return;
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      setAnimTimeSec((t) => t + dt);
+      raf = requestAnimationFrame(step);
     };
-    rafId = requestAnimationFrame(tickAnim);
-    return () => cancelAnimationFrame(rafId);
-  }, [particleConfig.enabled, viewDim, playing, playbackSpeed, viewState.overlayReducedMotion]);
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [particleConfig.enabled, activeTab]);
 
-  // Build shared Layer3D props from the EXACT SAME `baseModel`
+  // Sculpt V2 Live Preview (hover + aggregated stroke anchors)
+  const previewAnchors = useMemo(() => {
+    if (!sculptActive) return [];
+    const merged = [...strokeComponentIds];
+    if (hoveredCompId && !merged.includes(hoveredCompId)) merged.push(hoveredCompId);
+    if (merged.length === 0 && selectedComponentId) merged.push(selectedComponentId);
+    return merged;
+  }, [sculptActive, strokeComponentIds, hoveredCompId, selectedComponentId]);
+
+  const sculptPreview = useMemo(
+    () =>
+      sculptActive && previewAnchors.length > 0
+        ? previewSculptV2Local(scenario.model, previewAnchors, sculptBrush, maskedIds, currentFrame)
+        : null,
+    [sculptActive, previewAnchors, scenario.model, sculptBrush, maskedIds, currentFrame]
+  );
+
+  const commitSculptStroke = useCallback(() => {
+    if (!sculptPreview || sculptPreview.affected_components.length === 0) return;
+    if (sculptBrush.tool === 'mask') {
+      const next = Array.from(new Set([...maskedIds, ...sculptPreview.affected_components.map((a) => a.component_id)]));
+      setMaskedIds(next);
+      setStrokeComponentIds([]);
+      return;
+    }
+    if (sculptBrush.tool === 'unmask') {
+      const rem = new Set(sculptPreview.affected_components.map((a) => a.component_id));
+      setMaskedIds((prev) => prev.filter((id) => !rem.has(id)));
+      setStrokeComponentIds([]);
+      return;
+    }
+    if (sculptPreview.generated_clip) {
+      const nextScenario: PlaygroundScenarioV2 = {
+        ...scenario,
+        timeline: {
+          ...scenario.timeline,
+          clips: [...scenario.timeline.clips, sculptPreview.generated_clip],
+        },
+      };
+      commitScenarioChange(
+        nextScenario,
+        'sculpt',
+        `Sculpt ${sculptPreview.tool} (${sculptPreview.affected_count} comp)`,
+        sculptPreview.affected_components.map((c) => `${c.component_name}: ${c.current_value}->${c.predicted_value}${c.unit}`).join('; ')
+      );
+      setStrokeComponentIds([]);
+    }
+  }, [sculptPreview, sculptBrush.tool, maskedIds, scenario, commitScenarioChange]);
+
+  // Heatmap V2 + Particles V2 outputs
+  const heatmapOutput = useMemo(
+    () => buildHeatmapV2Output(scenario.model, currentFrame, heatmapConfig, projectedScene, selectedComponentId),
+    [scenario.model, currentFrame, heatmapConfig, projectedScene, selectedComponentId]
+  );
+
+  const particleBuffer = useMemo(
+    () => buildParticleBufferV2(currentFrame, projectedScene, layerElevations, particleConfig, animTimeSec),
+    [currentFrame, projectedScene, layerElevations, particleConfig, animTimeSec]
+  );
+
+  // 3D Viewport props adapted from shared InfraModel
+  const liveLayoutById = useMemo<Map<string, Position>>(() => {
+    const out = new Map<string, Position>();
+    for (const c of scenario.model.components) out.set(c.id, c.layout ?? { x: 0, y: 0 });
+    return out;
+  }, [scenario.model.components]);
+
   const typeMap = useMemo(() => {
     const m = new Map<string, ComponentTypeDef>();
     for (const t of types) m.set(`${t.key}@${t.version}`, t);
-    const fallbacks: Array<[string, string, 'provider' | 'consumer' | 'logical']> = [
-      ['load_balancer', 'Network', 'provider'],
-      ['app_service', 'Application', 'consumer'],
-      ['postgresql', 'Database', 'provider'],
-    ];
-    for (const [k, cat, role] of fallbacks) {
-      if (!m.has(`${k}@1`)) {
-        m.set(`${k}@1`, { key: k, version: 1, label: k, category: cat, resource_role: role, schema: { properties: {} } });
-      }
-    }
     return m;
   }, [types]);
 
   const primaryLayerByCompId = useMemo(() => {
     const map = new Map<string, string>();
-    for (const c of baseModel.components) {
+    for (const c of scenario.model.components) {
       const tdef = typeMap.get(`${c.type_key}@${c.type_version}`);
       const layers = resolveComponentBuiltinLayers(c.type_key, tdef?.category, c.properties);
       map.set(c.id, layers[0]?.layer_key ?? 'application');
     }
     return map;
-  }, [baseModel.components, typeMap]);
+  }, [scenario.model.components, typeMap]);
 
-  const visibilityByNode = useMemo(() => {
+  const componentVisibility = useMemo(() => {
     const map = new Map<string, ResolvedComponentVisibility>();
-    for (const c of baseModel.components) {
+    for (const c of scenario.model.components) {
       const tdef = typeMap.get(`${c.type_key}@${c.type_version}`);
       const layers = resolveComponentBuiltinLayers(c.type_key, tdef?.category, c.properties);
       const primary = layers[0]?.layer_key ?? 'application';
-      const isHidden = Boolean(hiddenLayers[primary]);
-      const visMode: 'visible' | 'hidden' = isHidden ? 'hidden' : 'visible';
+      const isolatedOut = heatmapOutput.isolatedOutNodeIds.has(c.id);
+      const visMode: 'visible' | 'ghost' = isolatedOut ? 'ghost' : 'visible';
       map.set(c.id, {
         component_id: c.id,
         component_uid: c.component_uid ?? null,
         effective_visibility: visMode,
-        node_opacity: isHidden ? 0 : 1,
-        label_opacity: isHidden ? 0 : 1,
+        node_opacity: isolatedOut ? 0.22 : 1,
+        label_opacity: isolatedOut ? 0.35 : 1,
         temp_revealed: false,
         solo_readonly: false,
-        winning_rule: 'playground_layer',
-        reason_code: 'playground',
+        winning_rule: isolatedOut ? 'critical_isolation' : 'playground_v2',
+        reason_code: 'playground_v2',
         reason_text: primary,
         member_layers: layers.map((l) => ({
           layer_ref: `builtin:${l.layer_key}`,
@@ -383,773 +402,604 @@ export function SimulationPlaygroundWorkspace({
       });
     }
     return map;
-  }, [baseModel.components, typeMap, hiddenLayers]);
-
-  const liveLayoutById = useMemo(() => {
-    const map = new Map<string, Position>();
-    for (const c of baseModel.components) map.set(c.id, c.layout);
-    return map;
-  }, [baseModel.components]);
-
-  const deactivatedSet = useMemo(
-    () => new Set(activeResult.delta.deactivated_relationship_ids),
-    [activeResult.delta.deactivated_relationship_ids]
-  );
+  }, [scenario.model.components, typeMap, heatmapOutput.isolatedOutNodeIds]);
 
   const resolvedEdges = useMemo<ResolvedEdgeDisplay[]>(
     () =>
-      baseModel.relationships.map((r) => {
-        const srcL = primaryLayerByCompId.get(r.source) ?? 'application';
-        const tgtL = primaryLayerByCompId.get(r.target) ?? 'application';
-        const isCut = deactivatedSet.has(r.id);
+      scenario.model.relationships.map((edge) => {
+        const srcL = primaryLayerByCompId.get(edge.source) ?? 'application';
+        const tgtL = primaryLayerByCompId.get(edge.target) ?? 'application';
         return {
-          edge: r,
-          visible: true,
-          isGhost: isCut,
+          edge,
           isCrossLayer: srcL !== tgtL,
-          opacity: isCut ? 0.2 : 0.9,
-          labelOpacity: isCut ? 0.3 : 0.9,
-          dashed: isCut,
+          isGhost: false,
+          opacity: 0.92,
+          labelOpacity: 0.9,
           sourcePrimaryLayer: srcL,
           targetPrimaryLayer: tgtL,
         };
       }),
-    [baseModel.relationships, deactivatedSet, primaryLayerByCompId]
+    [scenario.model.relationships, primaryLayerByCompId]
   );
 
-  // Unified 2D & 3D Heatmap Output (exact parity!)
-  const heatmapOutput = useMemo(
-    () => buildPlaygroundHeatmap(baseModel, currentFrame, heatmapConfig, projectedSceneRef.current),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [baseModel, currentFrame, heatmapConfig, projectedSceneVersion]
+  const graphDetail = 'standard' as const;
+
+  const selectionObj: Selection = useMemo(
+    () => (selectedComponentId ? { kind: 'node', id: selectedComponentId } : null),
+    [selectedComponentId]
   );
 
-  // GPU Particle Buffer (presentation-only!)
-  const particleBuffer = useMemo(
-    () =>
-      buildParticleBuffer3D(
-        currentFrame?.edge_flows ?? [],
-        projectedSceneRef.current,
-        layerElevationsRef.current,
-        visualPhaseSec,
-        particleConfig,
-        particlePoolRef.current
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentFrame, visualPhaseSec, particleConfig, projectedSceneVersion]
-  );
-
-  // Sculpt Brush 3D Preview Halo
-  const brushPreview3D = useMemo<SculptBrushPreview3D | null>(() => {
-    if (!sculptPreview || !projectedSceneRef.current) return null;
-    const anchorId = sculptPreview.affected_components[0]?.component_id ?? (selection?.kind === 'node' ? selection.id : null);
-    const inst = anchorId
-      ? projectedSceneRef.current.nodes.find((n) => n.componentId === anchorId)
-      : projectedSceneRef.current.nodes[0];
-    if (!inst) return null;
+  const brush3DPreview = useMemo<SculptBrushPreview3D | null>(() => {
+    if (!sculptActive || !sculptPreview || !projectedScene) return null;
+    const anchor = previewAnchors[0];
+    const pNode = projectedScene.nodes.find((n) => n.componentId === anchor);
+    if (!pNode) return null;
     return {
-      anchorX: inst.x,
-      anchorZ: inst.z,
-      layerIndex: inst.layerIndex,
-      radiusWorld: Math.max(1.8, sculptBrush.radius / 40),
-      color: sculptTool === 'heal' ? '#10b981' : sculptTool === 'mask' ? '#38bdf8' : '#f43f5e',
-      toolLabel: sculptPreview.tool,
-      affectedComponentIds: new Set(sculptPreview.affected_components.map((t) => t.component_id)),
-      maskedComponentIds: new Set(sculptPreview.excluded_masked_ids),
+      anchorX: pNode.x,
+      anchorZ: pNode.z,
+      layerIndex: pNode.layerIndex,
+      radiusWorld: Math.max(0.9, sculptBrush.radius / 95),
+      color: sculptBrush.tool === 'failure' || sculptBrush.tool === 'cut' ? '#f43f5e' : '#f59e0b',
+      toolLabel: sculptBrush.tool,
+      affectedComponentIds: new Set(sculptPreview.affected_components.map((a) => a.component_id)),
+      maskedComponentIds: new Set(maskedIds),
     };
-  }, [sculptPreview, selection, sculptBrush.radius, sculptTool, projectedSceneVersion]);
+  }, [sculptActive, sculptPreview, projectedScene, previewAnchors, sculptBrush.radius, sculptBrush.tool, maskedIds]);
 
-  const handleSculptPreview = useCallback(
-    (anchorId: string | null) => {
-      const existingMasked = activeResult.delta.masked_component_ids;
-      const prev = previewSculptLocal(baseModel, {
-        tool: sculptTool,
-        anchor_component_id: anchorId,
-        explicit_component_ids: anchorId ? [anchorId] : [],
-        explicit_relationship_ids: [],
-        brush: sculptBrush,
-        existing_masked_ids: existingMasked,
-        noise_spec: sculptTool === 'noise' ? noiseSpec : null,
-      });
-      setSculptPreview(prev);
-    },
-    [baseModel, sculptTool, sculptBrush, activeResult.delta.masked_component_ids, noiseSpec]
-  );
+  // Dock drag resize helper (using existing workspaceDocks utilities!)
+  const startDockResize = (dock: 'left' | 'right' | 'bottom', startEvent: React.PointerEvent) => {
+    startEvent.preventDefault();
+    const startX = startEvent.clientX;
+    const startY = startEvent.clientY;
+    const initSize = dock === 'left' ? layout.leftWidth : dock === 'right' ? layout.rightWidth : layout.bottomHeight;
+    const bounds = dockLimits(dock, { width: window.innerWidth, height: window.innerHeight });
 
-  const commitSculptPreview = () => {
-    if (!sculptPreview?.modifier_preview) return;
-    const nextMod: ModifierStackItem = {
-      ...sculptPreview.modifier_preview,
-      order: (modifiers[modifiers.length - 1]?.order ?? 0) + 10,
+    const onMove = (e: PointerEvent) => {
+      const delta = dock === 'left' ? e.clientX - startX : dock === 'right' ? startX - e.clientX : startY - e.clientY;
+      const next = clampDockSize(dock, initSize + delta, bounds);
+      setLayout((prev) =>
+        dock === 'left' ? { ...prev, leftWidth: next } : dock === 'right' ? { ...prev, rightWidth: next } : { ...prev, bottomHeight: next }
+      );
     };
-    const nextList = [...modifiers, nextMod];
-    setModHistory((h) => pushModifierHistory(h, nextList));
-    setSculptPreview(null);
-    void executeCustomScenario(nextList, actor);
-  };
-
-  const applyModifierChange = (nextList: ModifierStackItem[]) => {
-    setModHistory((h) => pushModifierHistory(h, nextList));
-    void executeCustomScenario(nextList, actor);
-  };
-
-  // Scenario Export / Import (P1)
-  const exportScenarioJson = () => {
-    const payload = JSON.stringify({ params, actor, modifiers, operatorGraph, noiseSpec }, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `infratwin-playground-${activeScenarioKey}-seed-${params.seed}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const importFileRef = useRef<HTMLInputElement>(null);
-  const handleImportScenario = (file: File | undefined) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        if (parsed.params) setParams(parsed.params);
-        if (parsed.actor) setActor(parsed.actor);
-        if (Array.isArray(parsed.modifiers)) {
-          setModHistory((h) => pushModifierHistory(h, parsed.modifiers));
-          void executeCustomScenario(parsed.modifiers, parsed.actor ?? actor);
-        }
-        if (parsed.operatorGraph) setOperatorGraph(parsed.operatorGraph);
-      } catch {
-        // Ignore malformed scenario file safely
-      }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
     };
-    reader.readAsText(file);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
-  const selectedCompId = selection?.kind === 'node' ? selection.id : null;
-  const selectedComp = baseModel.components.find((c) => c.id === selectedCompId) ?? null;
-  const selectedSnap = selectedCompId && currentFrame ? currentFrame.components[selectedCompId] ?? null : null;
+  // Undo / Redo actions on History Stack
+  const handleUndo = () => {
+    if (history.cursor <= 0) return;
+    setHistory((prev) => ({ ...prev, cursor: Math.max(0, prev.cursor - 1) }));
+    setResultsStale(true);
+  };
+  const handleRedo = () => {
+    if (history.cursor >= history.entries.length - 1) return;
+    setHistory((prev) => ({ ...prev, cursor: Math.min(prev.entries.length - 1, prev.cursor + 1) }));
+    setResultsStale(true);
+  };
 
-  const availableLayers = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const layerKey of primaryLayerByCompId.values()) {
-      counts.set(layerKey, (counts.get(layerKey) ?? 0) + 1);
+  // Editor callbacks
+  const handleChangePopulations = (nextPops: ActorPopulationV2[], label: string) =>
+    commitScenarioChange({ ...scenario, populations: nextPops }, 'actor', label, `${nextPops.length} populations`);
+
+  const handleChangeBlueprint = (nextBp: BlueprintGraphSpec, label: string) =>
+    commitScenarioChange(
+      { ...scenario, blueprints: scenario.blueprints.map((b) => (b.id === nextBp.id ? nextBp : b)) },
+      'blueprint',
+      label,
+      `${nextBp.nodes.length} nodes, ${nextBp.edges.length} edges`
+    );
+
+  const handleAddBlueprint = (bp: BlueprintGraphSpec) => {
+    commitScenarioChange({ ...scenario, blueprints: [...scenario.blueprints, bp] }, 'blueprint', `Added Blueprint '${bp.name}'`);
+    setActiveBlueprintId(bp.id);
+  };
+
+  const handleChangeFunctions = (nextFns: CustomExpressionSpec[], label: string) =>
+    commitScenarioChange({ ...scenario, custom_functions: nextFns }, 'function', label);
+
+  const handleInsertFnAsBlueprintTile = (fn: CustomExpressionSpec) => {
+    const bp = scenario.blueprints.find((b) => b.id === activeBlueprintId) ?? scenario.blueprints[0];
+    if (!bp) return;
+    const tile = {
+      id: `n_fn_${fn.id}_${Date.now().toString(36).slice(-3)}`,
+      op_type: 'custom_function',
+      label: `${fn.name}()`,
+      params: { function_id: fn.id, version: fn.version },
+      x: 240 + (bp.nodes.length % 3) * 180,
+      y: 120 + Math.floor(bp.nodes.length / 3) * 110,
+    };
+    handleChangeBlueprint({ ...bp, nodes: [...bp.nodes, tile] }, `Inserted custom function tile '${fn.name}'`);
+    setActiveTab('blueprint');
+  };
+
+  const handleChangeCurves = (nextCurves: CurveSpec[], label: string) =>
+    commitScenarioChange({ ...scenario, curves: nextCurves }, 'curve', label);
+
+  const handleChangeNoiseLibrary = (nextNoise: NamedNoiseSource[], label: string) =>
+    commitScenarioChange({ ...scenario, noise_library: nextNoise }, 'noise', label);
+
+  const handleChangeTimeline = (nextTl: TimelineSpec, label: string) =>
+    commitScenarioChange({ ...scenario, timeline: nextTl }, 'timeline', label);
+
+  const handleRunRetryStormV1 = async () => {
+    try {
+      const r = await api.playgroundRunRetryStorm(DEFAULT_RETRY_STORM_PARAMS);
+      setRetryStormV1(r);
+    } catch {
+      setRetryStormV1(runRetryStormLocal(DEFAULT_RETRY_STORM_PARAMS));
     }
-    return Array.from(counts.entries());
-  }, [primaryLayerByCompId]);
+  };
 
   return (
-    <div className="pg-workspace" data-testid="simulation-playground-workspace">
-      {/* Mandatory visible experiment warning banner */}
-      <div className="pg-experimental-banner" role="status" data-testid="playground-experimental-banner">
-        <span className="pg-banner-text">{PLAYGROUND_BANNER}</span>
+    <div className="pg2-workspace" data-testid="simulation-playground-workspace">
+      {/* Persistent Experimental Banner + Global Controls */}
+      <div className="pg-experimental-banner" data-testid="playground-experimental-banner">
+        <span className="pg-banner-text">{PLAYGROUND_V2_BANNER}</span>
         <div className="pg-banner-actions">
-          <span className="pg-pill">Engine: {engineSource === 'backend_api' ? 'Backend SimEngine' : 'Deterministic Local'}</span>
-          <span className="pg-pill">FPS: {fpsEstimate}</span>
-          <span className="pg-pill" data-testid="pg-particle-count">Particles: {particleBuffer.count}</span>
-          <div className="pg-seg-row">
-            <button
-              type="button"
-              className={`btn-xs${viewDim === '3d' ? ' btn-primary' : ''}`}
-              data-testid="pg-view-3d-btn"
-              onClick={() => setViewDim('3d')}
-            >
-              <Box size={11} /> 3D View
+          <div className="pg2-segmented">
+            <button type="button" className={presetMode === 'exp_a' ? 'active' : ''} onClick={() => switchPreset('exp_a')}>
+              Exp A: Adaptive Actors
+            </button>
+            <button type="button" className={presetMode === 'exp_b' ? 'active' : ''} onClick={() => switchPreset('exp_b')}>
+              Exp B: Topology Sculpting
             </button>
             <button
               type="button"
-              className={`btn-xs${viewDim === '2d' ? ' btn-primary' : ''}`}
-              data-testid="pg-view-2d-btn"
-              onClick={() => setViewDim('2d')}
+              className={presetMode === 'studio' ? 'active' : ''}
+              disabled={activeModel.components.length === 0}
+              onClick={() => switchPreset('studio')}
             >
-              2D View
+              Studio Model ({activeModel.components.length})
             </button>
-            {onSwitchToMainEditor && (
-              <button type="button" className="btn-xs" onClick={onSwitchToMainEditor}>
-                Edytor główny 2D
-              </button>
-            )}
           </div>
-          <button type="button" className="btn-xs" onClick={exportScenarioJson} title="Eksportuj scenariusz JSON">
-            <Download size={11} />
+
+          <label className="pg2-seed-pill">
+            <span>Seed</span>
+            <input
+              type="number"
+              value={scenario.seed}
+              data-testid="pg2-seed-input"
+              onChange={(e) => commitScenarioChange({ ...scenario, seed: Math.max(0, Number(e.target.value)) }, 'scenario', `Changed seed -> ${e.target.value}`)}
+            />
+          </label>
+
+          <button
+            type="button"
+            className={`pg2-btn-sm ${resultsStale ? 'warn-pulse' : 'primary'}`}
+            disabled={running}
+            data-testid="pg2-run-sim-btn"
+            onClick={() => void executeSimulationV2(scenario)}
+          >
+            <Play size={12} /> {running ? 'Computing...' : resultsStale ? 'Stale · Recompute' : 'Run Simulation'}
           </button>
-          <button type="button" className="btn-xs" onClick={() => importFileRef.current?.click()} title="Importuj scenariusz JSON">
-            <Upload size={11} />
+
+          <button type="button" className="pg2-btn-sm" disabled={history.cursor <= 0} onClick={handleUndo} title="Undo (History)">
+            <Undo2 size={12} />
           </button>
-          <input
-            ref={importFileRef}
-            type="file"
-            accept=".json"
-            hidden
-            onChange={(e) => handleImportScenario(e.target.files?.[0])}
-          />
+          <button type="button" className="pg2-btn-sm" disabled={history.cursor >= history.entries.length - 1} onClick={handleRedo} title="Redo (History)">
+            <Redo2 size={12} />
+          </button>
+
+          <button
+            type="button"
+            className="pg2-btn-sm"
+            title="Maximize active editor"
+            onClick={() => setLayout((l) => ({ ...l, maximizedEditor: !l.maximizedEditor }))}
+          >
+            {layout.maximizedEditor ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+          </button>
+
+          <span className="pg2-engine-pill" title="Active execution backend">
+            <Cpu size={11} /> {engineSource === 'backend_api' ? 'Backend API' : 'Local Deterministic'}
+          </span>
+
+          {onSwitchToMainEditor && (
+            <button type="button" className="pg2-btn-sm" onClick={onSwitchToMainEditor}>
+              Studio 2D Editor
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Main 3-column workspace: Left Dock | Center 3D/2D Viewport | Right Component Inspector */}
-      <div className="pg-main-grid">
-        <aside className="pg-left-dock" aria-label="Narzędzia Simulation Playground">
-          <div className="pg-dock-tabs">
-            {(
-              [
-                ['retry_storm', 'Retry Storm', Activity],
-                ['heatmap', 'Heatmap', Flame],
-                ['sculpt', 'Sculpt', Hammer],
-                ['modifiers', 'Modifiers', Layers],
-                ['actors', 'Actors', Users],
-                ['operators', 'Operators', Sliders],
-                ['noise', 'Noise', Waves],
-                ['layers', 'Layers', Sparkles],
-              ] as const
-            ).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                type="button"
-                data-testid={`pg-dock-tab-${key}`}
-                className={`pg-dock-tab${dockTab === key ? ' is-active' : ''}`}
-                onClick={() => setDockTab(key)}
-              >
-                <Icon size={12} />
-                <span>{label}</span>
-              </button>
-            ))}
+      {/* Top Primary Editor Mode Switcher (Section 3!) */}
+      <nav className="pg2-editor-tabs" aria-label="Simulation Playground V2 Editors">
+        {EDITOR_TABS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`pg2-editor-tab ${activeTab === id ? 'active' : ''}`}
+            data-testid={`pg2-tab-${id}`}
+            onClick={() => setActiveTab(id)}
+          >
+            <Icon size={13} />
+            <span>{label}</span>
+            {id === 'history' && <span className="pg2-tab-count">{history.entries.length}</span>}
+            {id === 'results' && resultsStale && <AlertTriangle size={11} />}
+          </button>
+        ))}
+
+        {activeTab === 'simulation' && (
+          <div className="pg2-viewport-switcher">
+            <button type="button" className={viewDim === '3d' ? 'active' : ''} onClick={() => setViewDim('3d')} data-testid="pg2-view-3d-btn">
+              3D View
+            </button>
+            <button type="button" className={viewDim === '2d' ? 'active' : ''} onClick={() => setViewDim('2d')} data-testid="pg2-view-2d-btn">
+              2D View
+            </button>
           </div>
+        )}
+      </nav>
 
-          <div className="pg-dock-body">
-            {dockTab === 'retry_storm' && (
-              <div className="pg-panel" data-testid="pg-retry-storm-panel">
-                <div className="pg-panel-header">
-                  <strong>Eksperyment: Retry Storm</strong>
-                  <button
-                    type="button"
-                    className="btn-xs btn-primary"
-                    disabled={running}
-                    data-testid="pg-run-retry-storm-btn"
-                    onClick={() => void executeRetryStorm(params)}
-                  >
-                    {running ? 'Liczenie…' : 'Uruchom A/B/C'}
-                  </button>
-                </div>
-
-                <label className="pg-check">
-                  <input
-                    type="checkbox"
-                    checked={useRetryStormModel}
-                    onChange={(e) => setUseRetryStormModel(e.target.checked)}
-                  />
-                  <span>Użyj referencyjnej topologii (1 LB, 2 App, 1 DB)</span>
-                </label>
-
-                <div className="pg-scenario-cards">
-                  {(
-                    [
-                      ['a', 'A. Normal Operation', comparison.scenario_a_normal],
-                      ['b', 'B. Failure + Fixed Retry', comparison.scenario_b_fixed_retry],
-                      ['c', 'C. Exp Backoff + Jitter', comparison.scenario_c_exp_backoff_jitter],
-                    ] as const
-                  ).map(([k, title, res]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      data-testid={`pg-scenario-${k}`}
-                      className={`pg-scenario-card${activeScenarioKey === k ? ' is-active' : ''}`}
-                      onClick={() => setActiveScenarioKey(k)}
-                    >
-                      <strong>{title}</strong>
-                      <small>
-                        Retry: {res.summary.total_retry_requests} · Błędy: {res.summary.total_failed_attempts} · p95: {res.summary.p95_latency_ms} ms
-                      </small>
+      {/* Main Content Area */}
+      {activeTab === 'simulation' ? (
+        <div className="pg2-sim-shell">
+          <div className="pg2-sim-middle">
+            {/* Resizable & Collapsible Left Sculpt Dock */}
+            {!layout.maximizedEditor && !layout.leftCollapsed && (
+              <>
+                <aside className="pg2-dock pg2-dock-left" style={{ width: layout.leftWidth }}>
+                  <div className="pg2-dock-collapse-bar">
+                    <span className="pg2-muted">Sculpt Tools</span>
+                    <button type="button" className="pg2-icon-tiny" onClick={() => setLayout((l) => ({ ...l, leftCollapsed: true }))} title="Collapse left dock">
+                      <ChevronLeft size={13} />
                     </button>
-                  ))}
-                  {customResult && (
-                    <button
-                      type="button"
-                      className={`pg-scenario-card${activeScenarioKey === 'custom' ? ' is-active' : ''}`}
-                      onClick={() => setActiveScenarioKey('custom')}
-                    >
-                      <strong>Custom (Modifier Stack)</strong>
-                      <small>
-                        Retry: {customResult.summary.total_retry_requests} · Błędy: {customResult.summary.total_failed_attempts}
-                      </small>
-                    </button>
-                  )}
-                </div>
-
-                <div className="pg-form-grid">
-                  <label>
-                    <span>Populacja</span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={100000}
-                      value={params.population_size}
-                      onChange={(e) => setParams({ ...params, population_size: Math.max(10, Number(e.target.value) || 1000) })}
-                    />
-                  </label>
-                  <label>
-                    <span>Ruch bazowy (RPS)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={params.base_rps}
-                      onChange={(e) => setParams({ ...params, base_rps: Math.max(1, Number(e.target.value) || 100) })}
-                    />
-                  </label>
-                  <label>
-                    <span>Max RPS / App</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={params.app_capacity_rps}
-                      onChange={(e) => setParams({ ...params, app_capacity_rps: Math.max(1, Number(e.target.value) || 75) })}
-                    />
-                  </label>
-                  <label>
-                    <span>Seed</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={params.seed}
-                      onChange={(e) => setParams({ ...params, seed: Math.max(0, Number(e.target.value) || 42) })}
-                    />
-                  </label>
-                </div>
-
-                <details className="pg-collapsible">
-                  <summary>Parametry awarii i kolejek (Zaawansowane)</summary>
-                  <div className="pg-form-grid">
-                    <label>
-                      <span>T zaburzenia (s)</span>
-                      <input type="number" value={params.disturbance_start_sec} onChange={(e) => setParams({ ...params, disturbance_start_sec: Number(e.target.value) || 15 })} />
-                    </label>
-                    <label>
-                      <span>T awarii (s)</span>
-                      <input type="number" value={params.failure_start_sec} onChange={(e) => setParams({ ...params, failure_start_sec: Number(e.target.value) || 30 })} />
-                    </label>
-                    <label>
-                      <span>T recovery (s)</span>
-                      <input type="number" value={params.recovery_sec} onChange={(e) => setParams({ ...params, recovery_sec: Number(e.target.value) || 75 })} />
-                    </label>
-                    <label>
-                      <span>Limit kolejki</span>
-                      <input type="number" value={params.queue_limit} onChange={(e) => setParams({ ...params, queue_limit: Math.max(5, Number(e.target.value) || 150) })} />
-                    </label>
                   </div>
-                </details>
-              </div>
-            )}
-
-            {dockTab === 'heatmap' && (
-              <HeatmapControlPanel
-                config={heatmapConfig}
-                output={heatmapOutput}
-                particleConfig={particleConfig}
-                onChangeHeatmap={setHeatmapConfig}
-                onChangeParticles={setParticleConfig}
-              />
-            )}
-
-            {dockTab === 'actors' && (
-              <ActorProfilePanel
-                actor={actor}
-                onChange={(next) => {
-                  setActor(next);
-                  void executeCustomScenario(modifiers, next);
-                }}
-              />
-            )}
-
-            {dockTab === 'operators' && (
-              <OperatorEditorPanel
-                graph={operatorGraph}
-                simTimeSec={currentFrame?.time_sec ?? 0}
-                seed={params.seed}
-                componentMetrics={currentFrame?.components ?? {}}
-                onChange={setOperatorGraph}
-              />
-            )}
-
-            {dockTab === 'noise' && (
-              <NoiseConfigPanel
-                spec={noiseSpec}
-                onChange={setNoiseSpec}
-                onAddModifier={(spec) => {
-                  const nextMod: ModifierStackItem = {
-                    id: `mod_noise_${Date.now().toString(36).slice(-4)}`,
-                    order: (modifiers[modifiers.length - 1]?.order ?? 0) + 10,
-                    enabled: true,
-                    name: `Noise: ${spec.kind} (amp=${spec.amplitude})`,
-                    modifier_type: 'noise_injection',
-                    params: { noise: spec },
-                    scope: { component_ids: [], relationship_ids: [], layers: [], component_types: [], selection_mode: 'explicit_selection' },
-                    time_window: { start_sec: currentFrame?.time_sec ?? 0, end_sec: params.duration_sec },
-                    priority: 120,
-                    conflict_policy: 'priority_wins',
-                  };
-                  applyModifierChange([...modifiers, nextMod]);
-                }}
-              />
-            )}
-
-            {dockTab === 'modifiers' && (
-              <ModifierStackPanel
-                modifiers={modifiers}
-                canUndo={modHistory.past.length > 0}
-                canRedo={modHistory.future.length > 0}
-                baseSignature={baseDomainSig}
-                chronologicalEvents={activeResult.delta.chronological_event_order}
-                onToggleEnable={(id) =>
-                  applyModifierChange(modifiers.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)))
-                }
-                onMove={(id, dir) => {
-                  const idx = modifiers.findIndex((m) => m.id === id);
-                  if (idx < 0 || idx + dir < 0 || idx + dir >= modifiers.length) return;
-                  const copy = modifiers.slice();
-                  const [moved] = copy.splice(idx, 1);
-                  copy.splice(idx + dir, 0, moved);
-                  applyModifierChange(copy.map((m, i) => ({ ...m, order: (i + 1) * 10 })));
-                }}
-                onDelete={(id) => applyModifierChange(modifiers.filter((m) => m.id !== id))}
-                onUndo={() => {
-                  const prev = undoModifierHistory(modHistory);
-                  setModHistory(prev);
-                  void executeCustomScenario(prev.present, actor);
-                }}
-                onRedo={() => {
-                  const next = redoModifierHistory(modHistory);
-                  setModHistory(next);
-                  void executeCustomScenario(next.present, actor);
-                }}
-                onReset={() => {
-                  const baseMods = buildRetryStormDefaultModifiers(params, true);
-                  setModHistory(createModifierHistory(baseMods));
-                  void executeCustomScenario(baseMods, actor);
-                }}
-              />
-            )}
-
-            {dockTab === 'sculpt' && (
-              <SculptToolbar
-                activeTool={sculptTool}
-                brush={sculptBrush}
-                sculptActive={sculptActive}
-                preview={sculptPreview}
-                selectedComponentId={selectedCompId}
-                model={baseModel}
-                onToggleActive={setSculptActive}
-                onSelectTool={setSculptTool}
-                onChangeBrush={setSculptBrush}
-                onTriggerPreview={handleSculptPreview}
-                onCommitPreview={commitSculptPreview}
-                onCancelPreview={() => setSculptPreview(null)}
-              />
-            )}
-
-            {dockTab === 'layers' && (
-              <div className="pg-panel" data-testid="pg-layers-panel">
-                <div className="pg-panel-header">
-                  <strong>Warstwy modelu (2D & 3D)</strong>
-                </div>
-                {availableLayers.map(([layerKey, count]) => (
-                  <label key={layerKey} className="pg-layer-row">
-                    <input
-                      type="checkbox"
-                      checked={!hiddenLayers[layerKey]}
-                      onChange={(e) => setHiddenLayers({ ...hiddenLayers, [layerKey]: !e.target.checked })}
-                    />
-                    <span>{layerKey}</span>
-                    <span className="pg-pill">{count}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Center Viewport: 3D WebGL2 OR Synchronized 2D Topology View over the EXACT SAME InfraModel */}
-        <section className="pg-viewport-column">
-          <div className="pg-canvas-stage">
-            {viewDim === '3d' ? (
-              <LazyErrorBoundary resetKey={`pg3d-${baseDomainSig}`}>
-                <Suspense fallback={<div className="tab-loading-fallback">Ładowanie widoku 3D…</div>}>
-                  <LazyLayer3DViewport
-                    contextKey={`playground:${baseDomainSig.slice(0, 12)}`}
-                    components={baseModel.components}
-                    allComponents={baseModel.components}
-                    relationships={baseModel.relationships}
-                    resolvedEdges={resolvedEdges}
-                    typeMap={typeMap}
-                    rtypes={rtypes}
-                    visibilityByNode={visibilityByNode}
-                    liveLayoutById={liveLayoutById}
-                    selection={selection}
-                    onSelect={(sel: Selection) => {
-                      setSelection(sel);
-                      if (sculptActive && sel?.kind === 'node') handleSculptPreview(sel.id);
-                    }}
-                    activeOverlayEval={heatmapOutput.overlayEval}
-                    graphDetail="standard"
-                    playgroundParticles={particleBuffer}
-                    playgroundSpatialHeat={heatmapOutput.spatialSamples}
-                    playgroundBrushPreview={brushPreview3D}
-                    playgroundNoDataNodeIds={heatmapOutput.noDataNodeIds}
-                    onTelemetry={setTelemetry3d}
-                    onSceneProjected={(scene: ProjectedScene3D, elev: Float32Array) => {
-                      projectedSceneRef.current = scene;
-                      layerElevationsRef.current = elev;
-                      setProjectedSceneVersion((v) => v + 1);
-                    }}
-                    onSculptClick={(cid: string | null) => {
-                      if (sculptActive && cid) handleSculptPreview(cid);
-                    }}
+                  <SculptDockV2
+                    brush={sculptBrush}
+                    sculptActive={sculptActive}
+                    strokeComponentIds={strokeComponentIds}
+                    maskedIds={maskedIds}
+                    noiseLibrary={scenario.noise_library}
+                    customFunctions={scenario.custom_functions}
+                    onToggleSculptActive={() => setSculptActive((v) => !v)}
+                    onChangeBrush={setSculptBrush}
+                    onCommitStroke={commitSculptStroke}
+                    onCancelStroke={() => setStrokeComponentIds([])}
+                    onClearMasks={() => setMaskedIds([])}
                   />
-                </Suspense>
-              </LazyErrorBoundary>
-            ) : (
-              <div className="pg-2d-viewport" data-testid="pg-2d-viewport" aria-label="Widok 2D zsynchronizowany z 3D">
-                <svg className="pg-2d-svg" viewBox="0 0 820 380">
-                  {baseModel.relationships.map((rel) => {
-                    const src = baseModel.components.find((c) => c.id === rel.source);
-                    const tgt = baseModel.components.find((c) => c.id === rel.target);
-                    if (!src || !tgt) return null;
-                    const edgeEval = heatmapOutput.overlayEval?.edges.get(rel.id);
-                    const isCut = deactivatedSet.has(rel.id);
-                    return (
-                      <g key={rel.id}>
-                        <line
-                          x1={src.layout.x + 65}
-                          y1={src.layout.y + 26}
-                          x2={tgt.layout.x + 65}
-                          y2={tgt.layout.y + 26}
-                          className={`pg-2d-edge${isCut ? ' is-cut' : ''}`}
-                          style={edgeEval ? { stroke: edgeEval.stroke, strokeWidth: edgeEval.strokeWidth } : undefined}
-                        />
-                        {edgeEval?.label && (
-                          <text
-                            x={(src.layout.x + tgt.layout.x) * 0.5 + 65}
-                            y={(src.layout.y + tgt.layout.y) * 0.5 + 18}
-                            className="pg-2d-edge-label"
-                          >
-                            {edgeEval.label}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-                  {baseModel.components.map((comp) => {
-                    const vis = visibilityByNode.get(comp.id);
-                    if (vis?.effective_visibility === 'hidden') return null;
-                    const nodeEval = heatmapOutput.overlayEval?.nodes.get(comp.id);
-                    const snap = currentFrame?.components[comp.id];
-                    const isSel = selectedCompId === comp.id;
-                    return (
-                      <g
-                        key={comp.id}
-                        transform={`translate(${comp.layout.x}, ${comp.layout.y})`}
-                        className={`pg-2d-node${isSel ? ' is-selected' : ''}`}
-                        data-testid={`pg-2d-node-${comp.id}`}
-                        onClick={() => {
-                          setSelection({ kind: 'node', id: comp.id });
-                          if (sculptActive) handleSculptPreview(comp.id);
-                        }}
-                      >
-                        <rect
-                          width={136}
-                          height={54}
-                          rx={8}
-                          className="pg-2d-node-box"
-                          style={nodeEval ? { stroke: nodeEval.borderColor } : undefined}
-                        />
-                        <text x={10} y={20} className="pg-2d-node-title">{comp.name}</text>
-                        <text x={10} y={38} className="pg-2d-node-sub">
-                          {nodeEval ? nodeEval.badgeText : snap?.availability ?? 'operational'}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
+                </aside>
+                <div className="pg2-resizer-v" onPointerDown={(e) => startDockResize('left', e)} />
+              </>
             )}
 
-            {/* Compact Live Telemetry HUD Strip */}
-            {currentFrame && (
-              <div className="pg-hud-kpi-strip" data-testid="pg-live-kpi-strip">
-                <span>T = <strong>{currentFrame.time_sec}s</strong></span>
-                <span>Orig: <strong>{currentFrame.original_requests}</strong></span>
-                <span>Retry: <strong>{currentFrame.retry_requests}</strong></span>
-                <span>Queue: <strong>{currentFrame.queue_length}</strong></span>
-                <span>Err: <strong>{currentFrame.error_rate_pct}%</strong></span>
-                <span>p95: <strong>{currentFrame.p95_latency_ms} ms</strong></span>
-                {telemetry3d && <span>DC: <strong>{telemetry3d.drawCalls}</strong></span>}
-              </div>
-            )}
-          </div>
-
-          {/* Deterministic Timeline Scrubbing Bar */}
-          <div className="pg-timeline-bar" data-testid="pg-timeline-bar">
-            <div className="pg-btn-group">
-              <button
-                type="button"
-                className={`btn-xs${playing ? ' btn-primary' : ''}`}
-                data-testid="pg-play-pause-btn"
-                onClick={() => {
-                  if (clampedTick >= maxTick) setCurrentTick(0);
-                  setPlaying((p) => !p);
-                }}
-              >
-                {playing ? <Pause size={12} /> : <Play size={12} />}
-                <span>{playing ? 'Pause' : 'Play'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn-xs"
-                data-testid="pg-stop-btn"
-                onClick={() => {
-                  setPlaying(false);
-                  setCurrentTick(0);
-                }}
-                title="Stop"
-              >
-                <Square size={11} />
-              </button>
-              <button
-                type="button"
-                className="btn-xs"
-                data-testid="pg-step-btn"
-                disabled={clampedTick >= maxTick}
-                onClick={() => {
-                  setPlaying(false);
-                  setCurrentTick((t) => Math.min(maxTick, t + 1));
-                }}
-                title="Step Forward (+1s)"
-              >
-                <StepForward size={12} />
-              </button>
-              <button
-                type="button"
-                className="btn-xs"
-                data-testid="pg-reset-btn"
-                onClick={() => {
-                  setPlaying(false);
-                  setCurrentTick(0);
-                  setParams(DEFAULT_RETRY_STORM_PARAMS);
-                  const defMods = buildRetryStormDefaultModifiers(DEFAULT_RETRY_STORM_PARAMS, true);
-                  setModHistory(createModifierHistory(defMods));
-                  void executeRetryStorm(DEFAULT_RETRY_STORM_PARAMS);
-                }}
-                title="Resetuj symulację"
-              >
-                <RotateCcw size={12} />
-              </button>
-            </div>
-
-            <input
-              type="range"
-              className="pg-timeline-slider"
-              data-testid="pg-timeline-scrubber"
-              min={0}
-              max={maxTick}
-              value={clampedTick}
-              aria-label="Oś czasu symulacji (deterministyczny odczyt klatek)"
-              onChange={(e) => {
-                setPlaying(false);
-                setCurrentTick(Number(e.target.value));
+            {/* Central 3D / 2D Infrastructure Viewport */}
+            <main
+              className="pg2-center-viewport"
+              onMouseMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setCursorPos({ x: e.clientX - r.left, y: e.clientY - r.top });
               }}
-            />
-
-            <div className="pg-timeline-meta">
-              <span>{currentFrame?.time_sec ?? 0}s / {activeResult.duration_sec}s</span>
-              <select
-                aria-label="Prędkość odtwarzania"
-                value={playbackSpeed}
-                onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-              >
-                {[0.25, 0.5, 1, 2, 4].map((sp) => (
-                  <option key={sp} value={sp}>{sp}x</option>
-                ))}
-              </select>
-              <button type="button" className="btn-xs" onClick={() => setChartsOpen((v) => !v)}>
-                {chartsOpen ? 'Ukryj wykresy' : 'Pokaż wykresy'}
-              </button>
-            </div>
-          </div>
-
-          {chartsOpen && (
-            <SimulationChartsPanel
-              activeResult={activeResult}
-              comparison={comparison}
-              currentTick={clampedTick}
-            />
-          )}
-        </section>
-
-        {/* Right Component Inspector synchronized across 2D and 3D */}
-        <aside className="pg-right-inspector" data-testid="pg-component-inspector">
-          <div className="pg-panel-header">
-            <strong>Inspektor komponentu</strong>
-          </div>
-          {!selectedComp ? (
-            <div className="pg-hint">Kliknij komponent w widoku 3D lub 2D, aby podejrzeć jego stan i metryki w czasie T.</div>
-          ) : (
-            <div className="pg-inspector-body">
-              <div className="pg-inspector-title">
-                <strong>{selectedComp.name}</strong>
-                <span className="pg-pill">{selectedComp.type_key}</span>
+              onMouseLeave={() => {
+                setHoveredCompId(null);
+                setCursorPos(null);
+              }}
+            >
+              {/* Quick dock restore pills when collapsed */}
+              <div className="pg2-viewport-hud">
+                {layout.leftCollapsed && !layout.maximizedEditor && (
+                  <button type="button" className="pg2-btn-sm" onClick={() => setLayout((l) => ({ ...l, leftCollapsed: false }))}>
+                    <ChevronRight size={12} /> Sculpt
+                  </button>
+                )}
+                <span className="pg2-hud-pill">
+                  T = <strong>{safeTick}s</strong> · Req {currentFrame?.original_requests ?? 0} · Retry {currentFrame?.retry_requests ?? 0} · Err {currentFrame?.error_rate_pct ?? 0}% · Lat {currentFrame?.latency_ms ?? 0}ms
+                </span>
+                {resultsStale && (
+                  <span className="pg2-hud-pill warn" data-testid="pg2-viewport-stale-banner">
+                    <AlertTriangle size={12} /> Scenario modified — click Recompute for updated simulation
+                  </span>
+                )}
+                {telemetry3d && viewDim === '3d' && (
+                  <span className="pg2-hud-pill">
+                    {telemetry3d.lastFrameMs > 0 ? Math.min(120, Math.round(1000 / telemetry3d.lastFrameMs)) : 60} FPS · {particleBuffer.count} particles
+                  </span>
+                )}
+                {layout.rightCollapsed && !layout.maximizedEditor && (
+                  <button type="button" className="pg2-btn-sm" onClick={() => setLayout((l) => ({ ...l, rightCollapsed: false }))}>
+                    <ChevronLeft size={12} /> Inspector
+                  </button>
+                )}
               </div>
-              {selectedSnap ? (
-                <dl className="pg-kv-list">
-                  <div><dt>Dostępność</dt><dd>{selectedSnap.availability}</dd></div>
-                  <div><dt>Przepustowość max</dt><dd>{selectedSnap.capacity_rps} rps</dd></div>
-                  <div><dt>Ruch przychodzący</dt><dd>{selectedSnap.incoming_rps} rps</dd></div>
-                  <div><dt>Ukończone / Błędy</dt><dd>{selectedSnap.completed_rps} / {selectedSnap.failed_rps} rps</dd></div>
-                  <div><dt>Kolejka</dt><dd>{selectedSnap.queue_length}</dd></div>
-                  <div><dt>Latency / p95</dt><dd>{selectedSnap.latency_ms} / {selectedSnap.p95_latency_ms} ms</dd></div>
-                  <div><dt>Error Rate</dt><dd>{selectedSnap.error_rate_pct}%</dd></div>
-                  <div>
-                    <dt>CPU / Mem / Net</dt>
-                    <dd>
-                      {selectedSnap.metrics.cpu_utilization?.presence === 'not_applicable'
-                        ? 'NO DATA'
-                        : `${selectedSnap.cpu_utilization_pct}% / ${selectedSnap.memory_utilization_pct}% / ${selectedSnap.network_utilization_pct}%`}
-                    </dd>
-                  </div>
-                  <div><dt>SPOF / Blast Radius</dt><dd>{selectedSnap.metrics.spof?.value ?? 0} / {selectedSnap.metrics.blast_radius?.value ?? 0}%</dd></div>
-                </dl>
+
+              {viewDim === '3d' ? (
+                <LazyErrorBoundary resetKey={scenario.id}>
+                  <Suspense fallback={<div className="pg2-empty">Loading WebGL2 3D Viewport...</div>}>
+                    <LazyLayer3DViewport
+                      contextKey={`playground_v2_${scenario.id}`}
+                      components={scenario.model.components}
+                      relationships={scenario.model.relationships}
+                      resolvedEdges={resolvedEdges}
+                      typeMap={typeMap}
+                      rtypes={rtypes}
+                      visibilityByNode={componentVisibility}
+                      liveLayoutById={liveLayoutById}
+                      activeOverlayEval={heatmapOutput.overlayEval}
+                      selection={selectionObj}
+                      graphDetail={graphDetail}
+                      onSelect={(sel) => {
+                        if (sel?.kind === 'node') setSelectedComponentId(sel.id);
+                      }}
+                      onWebGLFallback={() => setViewDim('2d')}
+                      onTelemetry={setTelemetry3d}
+                      playgroundParticles={particleBuffer}
+                      playgroundSpatialHeat={heatmapOutput.spatialSamples}
+                      playgroundBrushPreview={brush3DPreview}
+                      playgroundNoDataNodeIds={heatmapOutput.noDataNodeIds}
+                      playgroundDefaultCollapsed
+                      onSceneProjected={(sc, elev) => {
+                        setProjectedScene(sc);
+                        setLayerElevations(elev);
+                      }}
+                      onSculptHover={sculptActive ? setHoveredCompId : undefined}
+                      onSculptClick={
+                        sculptActive
+                          ? (cid) => {
+                              if (!cid) return;
+                              setSelectedComponentId(cid);
+                              setStrokeComponentIds((prev) => (prev.includes(cid) ? prev : [...prev, cid]));
+                            }
+                          : undefined
+                      }
+                    />
+                  </Suspense>
+                </LazyErrorBoundary>
               ) : (
-                <div className="pg-hint">Brak telemetrii dla bieżącej klatki.</div>
+                /* Synchronized 2D Infrastructure Canvas sharing the EXACT SAME InfraModel & Heatmap V2 */
+                <div className="pg2-canvas-2d" data-testid="pg2-canvas-2d">
+                  <svg viewBox="0 0 920 460" className="pg2-svg-2d">
+                    {scenario.model.relationships.map((rel) => {
+                      const s = scenario.model.components.find((c) => c.id === rel.source);
+                      const t = scenario.model.components.find((c) => c.id === rel.target);
+                      if (!s || !t) return null;
+                      const sp = s.layout ?? { x: 40, y: 40 };
+                      const tp = t.layout ?? { x: 240, y: 40 };
+                      const ev = heatmapOutput.overlayEval?.edges.get(rel.id);
+                      return (
+                        <g key={rel.id}>
+                          <line
+                            x1={sp.x + 70}
+                            y1={sp.y + 30}
+                            x2={tp.x + 70}
+                            y2={tp.y + 30}
+                            stroke={ev?.stroke ?? 'var(--border-strong)'}
+                            strokeWidth={ev?.strokeWidth ?? 2}
+                            strokeDasharray={ev?.label === 'DOWN' ? '6 4' : undefined}
+                          />
+                          {ev?.label && (
+                            <text
+                              x={(sp.x + tp.x) / 2 + 70}
+                              y={(sp.y + tp.y) / 2 + 24}
+                              fontSize="10"
+                              fill="var(--text-muted)"
+                              textAnchor="middle"
+                            >
+                              {ev.label}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                    {scenario.model.components.map((c) => {
+                      const pos = c.layout ?? { x: 40, y: 40 };
+                      const ev = heatmapOutput.overlayEval?.nodes.get(c.id);
+                      const snap = currentFrame?.components[c.id];
+                      const isSel = c.id === selectedComponentId;
+                      const inStroke = strokeComponentIds.includes(c.id);
+                      const dimmed = heatmapOutput.isolatedOutNodeIds.has(c.id);
+                      return (
+                        <g
+                          key={c.id}
+                          transform={`translate(${pos.x}, ${pos.y})`}
+                          style={{ cursor: sculptActive ? 'crosshair' : 'pointer', opacity: dimmed ? 0.28 : 1 }}
+                          data-testid={`pg2-2d-node-${c.id}`}
+                          onMouseEnter={() => sculptActive && setHoveredCompId(c.id)}
+                          onClick={() => {
+                            setSelectedComponentId(c.id);
+                            if (sculptActive) {
+                              setStrokeComponentIds((prev) => (prev.includes(c.id) ? prev : [...prev, c.id]));
+                            }
+                          }}
+                        >
+                          <rect
+                            width="148"
+                            height="64"
+                            rx="10"
+                            fill="var(--bg-node)"
+                            stroke={inStroke ? '#f59e0b' : isSel ? '#38bdf8' : ev?.borderColor ?? 'var(--border-node)'}
+                            strokeWidth={inStroke || isSel ? 3 : heatmapConfig.outlineMode ? heatmapConfig.outlineWidth : 1.5}
+                          />
+                          <text x="12" y="22" fontSize="12" fontWeight="700" fill="var(--text-strong)">
+                            {c.name}
+                          </text>
+                          <text x="12" y="38" fontSize="10" fill="var(--text-muted)">
+                            {c.type_key} · {snap?.availability ?? 'operational'}
+                          </text>
+                          <text x="12" y="54" fontSize="10.5" fontWeight="600" fill={ev?.borderColor ?? 'var(--accent)'}>
+                            {ev?.badgeText ?? `${snap?.capacity_rps ?? 75} rps`}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
               )}
 
-              <div className="pg-sub-section">
-                <span className="pg-hint">Szybkie modyfikatory niedestrukcyjne:</span>
-                <div className="pg-form-row">
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => {
-                      setSculptTool('failure_brush');
-                      handleSculptPreview(selectedComp.id);
-                      setDockTab('sculpt');
-                    }}
-                  >
-                    Podgląd awarii
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => {
-                      setSculptTool('mask');
-                      handleSculptPreview(selectedComp.id);
-                      setDockTab('sculpt');
-                    }}
-                  >
-                    Maskuj
-                  </button>
+              {/* Contextual Live Sculpt Cursor Tooltip (Section 14.3) */}
+              {sculptActive && sculptPreview && sculptPreview.affected_components.length > 0 && cursorPos && (
+                <div
+                  className="pg2-cursor-tooltip"
+                  style={{ left: Math.min(cursorPos.x + 16, 480), top: Math.max(44, cursorPos.y - 12) }}
+                  data-testid="pg2-sculpt-cursor-tooltip"
+                >
+                  <strong>{sculptPreview.tool.toUpperCase()} ({sculptPreview.affected_count} affected)</strong>
+                  {sculptPreview.affected_components.slice(0, 3).map((item) => (
+                    <div key={item.component_id} className="pg2-tooltip-row">
+                      <span>{item.component_name}:</span>
+                      <span>
+                        {item.current_value} → <strong>{item.predicted_value} {item.unit}</strong> ({item.delta >= 0 ? '+' : ''}{item.delta})
+                      </span>
+                    </div>
+                  ))}
+                  <div className="pg2-tooltip-note">Direct parameter preview · Click to add to stroke</div>
                 </div>
-              </div>
-            </div>
+              )}
+            </main>
+
+            {/* Resizable & Collapsible Right Context Inspector */}
+            {!layout.maximizedEditor && !layout.rightCollapsed && (
+              <>
+                <div className="pg2-resizer-v" onPointerDown={(e) => startDockResize('right', e)} />
+                <aside className="pg2-dock pg2-dock-right" style={{ width: layout.rightWidth }}>
+                  <div className="pg2-dock-collapse-bar">
+                    <button type="button" className="pg2-icon-tiny" onClick={() => setLayout((l) => ({ ...l, rightCollapsed: true }))} title="Collapse right dock">
+                      <ChevronRight size={13} />
+                    </button>
+                    <span className="pg2-muted">Context Inspector</span>
+                  </div>
+                  <ContextInspectorV2
+                    model={scenario.model}
+                    selectedComponentId={selectedComponentId}
+                    currentFrame={currentFrame}
+                    sculptPreview={sculptPreview}
+                    heatmapConfig={heatmapConfig}
+                    heatmapOutput={heatmapOutput}
+                    particleConfig={particleConfig}
+                    renderedParticles={particleBuffer.count}
+                    onChangeHeatmap={setHeatmapConfig}
+                    onChangeParticles={setParticleConfig}
+                    onCommitStroke={commitSculptStroke}
+                  />
+                </aside>
+              </>
+            )}
+          </div>
+
+          {/* Resizable & Collapsible Bottom Multi-Track Timeline Dock */}
+          {!layout.maximizedEditor && (
+            <>
+              {!layout.bottomCollapsed && <div className="pg2-resizer-h" onPointerDown={(e) => startDockResize('bottom', e)} />}
+              <section
+                className="pg2-dock-bottom"
+                style={{ height: layout.bottomCollapsed ? 34 : layout.bottomHeight }}
+              >
+                <div className="pg2-dock-collapse-bar">
+                  <strong>Multi-Track Timeline ({scenario.timeline.clips.length} clips · {scenario.timeline.markers.length} markers)</strong>
+                  <div className="pg2-btn-row">
+                    <button type="button" className="pg2-btn-sm" onClick={() => setActiveTab('timeline')}>Maximize Timeline</button>
+                    <button type="button" className="pg2-btn-sm" onClick={() => setLayout((l) => ({ ...l, bottomCollapsed: !l.bottomCollapsed }))}>
+                      {layout.bottomCollapsed ? 'Expand' : 'Collapse'}
+                    </button>
+                  </div>
+                </div>
+                {!layout.bottomCollapsed && (
+                  <TimelineEditorV2
+                    timeline={scenario.timeline}
+                    currentTick={safeTick}
+                    maxTick={maxTick}
+                    playing={playing}
+                    speed={speed}
+                    checkpoints={result.checkpoints}
+                    onSeekTick={(t) => { setPlaying(false); setCurrentTick(t); }}
+                    onTogglePlay={() => setPlaying((p) => !p)}
+                    onStop={() => { setPlaying(false); setCurrentTick(0); }}
+                    onReset={() => { setPlaying(false); setCurrentTick(0); }}
+                    onStepBackward={() => { setPlaying(false); setCurrentTick((t) => Math.max(0, t - 1)); }}
+                    onStepForward={() => { setPlaying(false); setCurrentTick((t) => Math.min(maxTick, t + 1)); }}
+                    onSpeedChange={setSpeed}
+                    onChangeTimeline={handleChangeTimeline}
+                  />
+                )}
+              </section>
+            </>
           )}
-        </aside>
-      </div>
+        </div>
+      ) : (
+        /* Full-Area Dedicated Editors (Zero cramped sidebar forms!) */
+        <div className="pg2-editor-stage">
+          {activeTab === 'actors' && (
+            <ActorBehaviorEditorV2
+              populations={scenario.populations}
+              blueprints={scenario.blueprints}
+              customFunctions={scenario.custom_functions}
+              curves={scenario.curves}
+              noiseLibrary={scenario.noise_library}
+              currentFrame={currentFrame}
+              onChangePopulations={handleChangePopulations}
+            />
+          )}
+          {activeTab === 'blueprint' && (
+            <BlueprintEditorV2
+              blueprints={scenario.blueprints}
+              activeBlueprintId={activeBlueprintId}
+              customFunctions={scenario.custom_functions}
+              curves={scenario.curves}
+              noiseLibrary={scenario.noise_library}
+              currentFrame={currentFrame}
+              onSelectBlueprint={setActiveBlueprintId}
+              onChangeBlueprint={handleChangeBlueprint}
+              onAddBlueprint={handleAddBlueprint}
+            />
+          )}
+          {activeTab === 'functions' && (
+            <CustomFunctionEditorV2
+              functions={scenario.custom_functions}
+              noiseLibrary={scenario.noise_library}
+              curves={scenario.curves}
+              onChangeFunctions={handleChangeFunctions}
+              onInsertAsBlueprintTile={handleInsertFnAsBlueprintTile}
+            />
+          )}
+          {activeTab === 'curves' && (
+            <CurveEditorV2 curves={scenario.curves} onChangeCurves={handleChangeCurves} />
+          )}
+          {activeTab === 'noise' && (
+            <NoiseLibraryEditorV2 noiseLibrary={scenario.noise_library} onChangeNoiseLibrary={handleChangeNoiseLibrary} />
+          )}
+          {activeTab === 'timeline' && (
+            <TimelineEditorV2
+              timeline={scenario.timeline}
+              currentTick={safeTick}
+              maxTick={maxTick}
+              playing={playing}
+              speed={speed}
+              checkpoints={result.checkpoints}
+              expanded
+              onSeekTick={(t) => { setPlaying(false); setCurrentTick(t); }}
+              onTogglePlay={() => setPlaying((p) => !p)}
+              onStop={() => { setPlaying(false); setCurrentTick(0); }}
+              onReset={() => { setPlaying(false); setCurrentTick(0); }}
+              onStepBackward={() => { setPlaying(false); setCurrentTick((t) => Math.max(0, t - 1)); }}
+              onStepForward={() => { setPlaying(false); setCurrentTick((t) => Math.min(maxTick, t + 1)); }}
+              onSpeedChange={setSpeed}
+              onChangeTimeline={handleChangeTimeline}
+            />
+          )}
+          {activeTab === 'history' && (
+            <HistoryPanelV2
+              history={history}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onJumpToIndex={(idx) => {
+                setHistory((prev) => ({ ...prev, cursor: idx }));
+                setResultsStale(true);
+              }}
+            />
+          )}
+          {activeTab === 'results' && (
+            <ResultsMetricsV2
+              result={result}
+              stale={resultsStale}
+              retryStormV1={retryStormV1}
+              onRunSimulation={() => void executeSimulationV2(scenario)}
+              onRunRetryStormV1={() => void handleRunRetryStormV1()}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -59,6 +59,7 @@ export interface Layer3DControlPanelProps {
   onJoystickStep?: (nx: number, ny: number, mode: 'orbit' | 'pan', dtSec: number) => void;
   onJoystickEnd?: () => void;
   onJoystickZoom?: (direction: -1 | 1) => void;
+  defaultCollapsed?: boolean;
 }
 
 const VIEW_MODES: { value: ViewMode3D; labelKey: 'layer3d.viewStacked' | 'layer3d.viewExploded' | 'layer3d.viewIsolated' | 'layer3d.viewFlattened' }[] = [
@@ -92,11 +93,12 @@ export function Layer3DControlPanel({
   onJoystickStep,
   onJoystickEnd,
   onJoystickZoom,
+  defaultCollapsed = false,
 }: Layer3DControlPanelProps) {
   const { locale, t } = useI18n();
   const view = useWorkspaceStore((s) => s.view);
   const layer3d = view.layer3d;
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [joystickMode, setJoystickMode] = useState<'orbit' | 'pan'>('orbit');
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [stickDragging, setStickDragging] = useState(false);

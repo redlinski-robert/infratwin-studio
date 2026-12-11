@@ -6,7 +6,20 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { computeDomainSignature } from '../../src/state/workspaceStore';
 import { buildPlaygroundHeatmap, DEFAULT_HEATMAP_CONFIG } from '../../src/features/playground/heatmapAdapter';
+import { buildHeatmapV2Output, DEFAULT_HEATMAP_V2_CONFIG } from '../../src/features/playground/heatmapV2Adapter';
 import { buildParticleBuffer3D, DEFAULT_PARTICLE_CONFIG } from '../../src/features/playground/particleSystem3d';
+import { buildParticleBufferV2, DEFAULT_PARTICLE_V2_CONFIG } from '../../src/features/playground/particleSystemV2';
+import {
+  buildDefaultScenarioV2Local,
+  checkBlueprintPortCompatibility,
+  computeRadarSpectrumLocal,
+  evaluateCurveLocal,
+  evaluateSafeExpressionLocal,
+  PLAYGROUND_V2_BANNER,
+  previewSculptV2Local,
+  runPlaygroundV2FallbackLocal,
+  validateBlueprintLocal,
+} from '../../src/features/playground/playgroundV2Local';
 import {
   buildDefaultOperatorGraph,
   buildRetryStormDefaultModifiers,
@@ -33,6 +46,7 @@ vi.mock('../../src/api/client', () => ({
   api: {
     playgroundRunRetryStorm: vi.fn().mockRejectedValue(new Error('offline_test')),
     playgroundSimulate: vi.fn().mockRejectedValue(new Error('offline_test')),
+    playgroundV2Simulate: vi.fn().mockRejectedValue(new Error('offline_test')),
   },
 }));
 
@@ -248,41 +262,123 @@ describe('Simulation Playground - Core Engine, Parity, Independence & Workspace 
     expect(JSON.stringify(frameT40)).toBe(frameSnapshotBefore);
   });
 
-  it('renders Experimental Workspace banner, synchronizes 2D/3D views, scrubs timeline deterministically, and resets cleanly', () => {
+  it('renders V2 Modular Workspace, Radar Chart, Blueprint/Function/Curve/Noise editors, Sculpt V2 live preview, Timeline, History undo/redo & Stale tracking', () => {
     const model = buildRetryStormModelLocal(DEFAULT_RETRY_STORM_PARAMS);
     render(<SimulationPlaygroundWorkspace activeModel={model} types={[]} rtypes={[]} />);
 
-    // 1. Prominent banner
-    expect(screen.getByTestId('playground-experimental-banner')).toHaveTextContent(PLAYGROUND_BANNER);
+    // 1. Prominent V2 experimental banner
+    expect(screen.getByTestId('playground-experimental-banner')).toHaveTextContent(PLAYGROUND_V2_BANNER);
 
-    // 2. Switch to 2D view and verify shared components & synchronized inspector selection
-    fireEvent.click(screen.getByTestId('pg-view-2d-btn'));
-    expect(screen.getByTestId('pg-2d-viewport')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('pg-2d-node-db_1'));
-    expect(screen.getByTestId('pg-component-inspector')).toHaveTextContent('Primary Database');
+    // 2. Synchronized 2D view + Sculpt V2 live preview & stroke aggregation -> Stale results -> Undo
+    fireEvent.click(screen.getByTestId('pg2-view-2d-btn'));
+    expect(screen.getByTestId('pg2-canvas-2d')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pg2-sculpt-toggle')); // Enable brush
+    expect(screen.getByTestId('pg2-sculpt-tool-degrade')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pg2-2d-node-app_1'));
+    expect(screen.getByTestId('pg2-sculpt-preview-card')).toBeInTheDocument();
+    expect(screen.getByTestId('pg2-stroke-box')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pg2-commit-stroke-btn'));
+    // Committing sculpt stroke must mark results stale (Section 22!)
+    expect(screen.getByTestId('pg2-viewport-stale-banner')).toBeInTheDocument();
 
-    // 3. Deterministic timeline scrubbing (T=40 -> T=10 -> T=40 reproduces identical KPIs!)
-    const scrubber = screen.getByTestId('pg-timeline-scrubber');
-    const kpiAt40Before = screen.getByTestId('pg-live-kpi-strip').textContent;
-    fireEvent.change(scrubber, { target: { value: '10' } });
-    expect(screen.getByTestId('pg-live-kpi-strip')).toHaveTextContent('T = 10s');
-    fireEvent.change(scrubber, { target: { value: '40' } });
-    expect(screen.getByTestId('pg-live-kpi-strip').textContent).toBe(kpiAt40Before);
+    // 3. Multi-track Timeline Step Forward & Step Backward
+    const clockBefore = screen.getByTestId('pg2-timeline-clock').textContent;
+    fireEvent.click(screen.getByTestId('pg2-step-fwd-btn'));
+    expect(screen.getByTestId('pg2-timeline-clock').textContent).not.toBe(clockBefore);
+    fireEvent.click(screen.getByTestId('pg2-step-back-btn'));
+    expect(screen.getByTestId('pg2-timeline-clock').textContent).toBe(clockBefore);
 
-    // 4. Sculpt preview & non-destructive commit + Undo
-    fireEvent.click(screen.getByTestId('pg-dock-tab-sculpt'));
-    expect(screen.getByTestId('sculpt-tool-clone')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('pg-sculpt-preview-btn'));
-    expect(screen.getByTestId('pg-sculpt-preview-box')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('pg-sculpt-commit-btn'));
-    fireEvent.click(screen.getByTestId('pg-dock-tab-modifiers'));
-    expect(screen.getByTestId('pg-base-snapshot-row')).toBeInTheDocument();
-    expect(screen.getByTestId('pg-mod-undo')).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId('pg-mod-undo'));
+    // 4. Switch to Actor Behavior Editor: Radar Chart, add custom population, bind dynamic source
+    fireEvent.click(screen.getByTestId('pg2-tab-actors'));
+    expect(screen.getByTestId('pg2-actor-behavior-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('pg2-radar-svg')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pg2-add-population-btn'));
+    fireEvent.change(screen.getByTestId('pg2-dim-source-kind'), { target: { value: 'blueprint_output' } });
 
-    // 5. Reset restores T=0s cleanly
-    fireEvent.click(screen.getByTestId('pg-reset-btn'));
-    expect(screen.getByTestId('pg-live-kpi-strip')).toHaveTextContent('T = 0s');
+    // 5. Switch to Custom Function Editor & verify unsafe expression rejection
+    fireEvent.click(screen.getByTestId('pg2-tab-functions'));
+    expect(screen.getByTestId('pg2-function-editor')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('pg2-function-expr-input'), { target: { value: "eval('1+1')" } });
+    expect(screen.getByTestId('pg2-function-error')).toBeInTheDocument();
+
+    // 6. Switch to Curve Editor, Noise Library, History (Undo), and Results & Metrics
+    fireEvent.click(screen.getByTestId('pg2-tab-curves'));
+    expect(screen.getByTestId('pg2-curve-editor')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pg2-tab-noise'));
+    expect(screen.getByTestId('pg2-noise-editor')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pg2-tab-history'));
+    expect(screen.getByTestId('pg2-history-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('pg2-undo-btn')).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId('pg2-undo-btn'));
+
+    fireEvent.click(screen.getByTestId('pg2-tab-results'));
+    expect(screen.getByTestId('pg2-results-panel')).toBeInTheDocument();
+  });
+
+  it('verifies V2 Function/Curve/Blueprint unit checks, Radar P10-P90 bands, Sculpt V2 preview & Heatmap/Particle V2 independence', () => {
+    // Safe expressions & rejection
+    expect(evaluateSafeExpressionLocal('min(60, 2 ^ attempt)', { attempt: 3 })).toEqual({ ok: true, value: 8 });
+    expect(evaluateSafeExpressionLocal('__import__("os")', {}).ok).toBe(false);
+    expect(evaluateSafeExpressionLocal('10 / 0', {}).ok).toBe(false);
+
+    // Curve interpolation & repeat
+    const sc = buildDefaultScenarioV2Local('exp_a');
+    expect(evaluateCurveLocal(sc.curves[0], 0)).toBeCloseTo(0.65, 2);
+    expect(evaluateCurveLocal(sc.curves[0], 60)).toBeCloseTo(0.95, 2);
+
+    // Blueprint V2 unit compatibility: forbid duration (s) <-> percentage (%)
+    expect(checkBlueprintPortCompatibility('percentage', 'duration', '%', 's').ok).toBe(false);
+    expect(checkBlueprintPortCompatibility('event', 'float').ok).toBe(false);
+    expect(validateBlueprintLocal(sc.blueprints[0]).valid).toBe(true);
+
+    // Radar P10-P90 & physical units
+    const rad = computeRadarSpectrumLocal(sc.populations[0]);
+    const rx = rad.axes.find((a) => a.id === 'reaction_time')!;
+    expect(rx.unit).toBe('s');
+    expect(rx.p10_norm).toBeLessThanOrEqual(rx.p90_norm);
+
+    // Sculpt V2 live preview & P4 tool disabled
+    const res = runPlaygroundV2FallbackLocal(sc);
+    const prev = previewSculptV2Local(
+      sc.model,
+      ['app_1'],
+      { ...{ tool: 'degrade', radius: 180, strength: 1, falloff: 'smooth', target_property: 'capacity_rps', target_unit: 'rps', operation_mode: 'multiply', magnitude: 0.5, probability: 1, start_sec: 30, duration_sec: 30, temporal_accumulation: false, seed: 42, selection_mode: 'explicit_selection', max_hops: 0, target_component_types: [], target_relation_types: [], target_layers: [], save_as: 'timeline_clip' } },
+      [],
+      res.frames[10]
+    );
+    expect(prev.affected_count).toBe(1);
+    expect(prev.affected_components[0].predicted_value).toBeLessThan(prev.affected_components[0].current_value);
+    expect(prev.requires_simulation_recompute).toBe(true);
+
+    // Heatmap V2: Component & Edge highlights + NO DATA vs 0 + Spatial Heatmap optional (default OFF)
+    const f35 = res.frames[35];
+    const hmV2 = buildHeatmapV2Output(sc.model, f35, DEFAULT_HEATMAP_V2_CONFIG, null, 'app_1');
+    expect(hmV2.spatialSamples).toHaveLength(0); // Spatial heatmap off by default!
+    expect(hmV2.noDataNodeIds.has('app_2')).toBe(true);
+    expect(hmV2.overlayEval?.nodes.get('app_2')?.badgeText).toBe('NO DATA');
+    expect(hmV2.overlayEval?.edges.size).toBe(sc.model.relationships.length);
+
+    // Particle V2: decoupled from simulation frames
+    const snapBefore = JSON.stringify(f35);
+    const scene = projectGraphTo3D({
+      components: sc.model.components,
+      relationships: sc.model.relationships,
+      typeMap: new Map(),
+      visibilityByNode: new Map(),
+      layerVisibility: {},
+      layerOpacity: {},
+      soloLayerKeys: [],
+      showEmptyLayers: false,
+      layer3d: createDefaultLayer3DState(),
+      selectedComponentId: null,
+    });
+    const pLow = buildParticleBufferV2(f35, scene, new Float32Array(32), { ...DEFAULT_PARTICLE_V2_CONFIG, maxGpuParticles: 24 }, 0.5);
+    const pHigh = buildParticleBufferV2(f35, scene, new Float32Array(32), { ...DEFAULT_PARTICLE_V2_CONFIG, maxGpuParticles: 3000 }, 1 / 144);
+    expect(pLow.count).toBeLessThanOrEqual(24);
+    expect(pHigh.count).toBeGreaterThanOrEqual(pLow.count);
+    expect(JSON.stringify(f35)).toBe(snapBefore);
   });
 
   it('CSS tokenization guardrail: playground.css contains zero hardcoded hex/rgb/rgba/hsl color literals', async () => {

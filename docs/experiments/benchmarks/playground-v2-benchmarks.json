@@ -1,0 +1,190 @@
+{
+  "experiment_a": {
+    "summary": {
+      "total_original_requests": 15959,
+      "total_retry_requests": 2498,
+      "total_attempts": 18457,
+      "total_completed_requests": 12189,
+      "total_failed_attempts": 6268,
+      "total_abandoned_requests": 3770,
+      "total_target_switches": 4598,
+      "final_pending_requests": 0,
+      "final_queue_length": 0,
+      "peak_queue_length": 90,
+      "peak_retry_rps": 133.0,
+      "peak_error_rate_pct": 76.71,
+      "avg_throughput_rps": 101.58,
+      "avg_latency_ms": 769.77,
+      "p95_latency_ms": 1864.53,
+      "peak_utilization_pct": 100.0,
+      "recovery_time_sec": 15.0,
+      "request_conservation_ok": true,
+      "attempt_conservation_ok": true,
+      "base_domain_signature": "{\"comps\":[{\"id\":\"app_1\",\"uid\":\"uid-app-1\",\"name\":\"App Instance 1\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-a\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"app_2\",\"uid\":\"uid-app-2\",\"name\":\"App Instance 2\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-b\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"db_1\",\"uid\":\"uid-db-1\",\"name\":\"Primary Database\",\"type_key\":\"postgresql\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"backup_enabled\":true,\"base_latency_ms\":12.0,\"cpu_cores\":8,\"layer\":\"data\",\"max_rps\":260.0,\"memory_gb\":32,\"queue_limit\":300,\"role\":\"database\",\"rto_target_minutes\":15,\"timeout_sec\":2.5}},{\"id\":\"lb_1\",\"uid\":\"uid-lb-1\",\"name\":\"Edge Load Balancer\",\"type_key\":\"load_balancer\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":4.0,\"cpu_cores\":4,\"exposed_public\":true,\"layer\":\"network\",\"max_rps\":500.0,\"memory_gb\":8,\"queue_limit\":300,\"role\":\"ingress\",\"timeout_sec\":2.0}}],\"rels\":[{\"id\":\"rel_app1_db\",\"uid\":\"ruid-3\",\"source\":\"app_1\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app2_db\",\"uid\":\"ruid-4\",\"source\":\"app_2\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app_ha\",\"uid\":\"ruid-5\",\"source\":\"app_1\",\"target\":\"app_2\",\"type_key\":\"FAILOVER_TO\",\"properties\":{}},{\"id\":\"rel_lb_app1\",\"uid\":\"ruid-1\",\"source\":\"lb_1\",\"target\":\"app_1\",\"type_key\":\"ROUTES_TO\",\"properties\":{}},{\"id\":\"rel_lb_app2\",\"uid\":\"ruid-2\",\"source\":\"lb_1\",\"target\":\"app_2\",\"type_key\":\"ROUTES_TO\",\"properties\":{}}]}",
+      "post_domain_signature": "{\"comps\":[{\"id\":\"app_1\",\"uid\":\"uid-app-1\",\"name\":\"App Instance 1\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-a\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"app_2\",\"uid\":\"uid-app-2\",\"name\":\"App Instance 2\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-b\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"db_1\",\"uid\":\"uid-db-1\",\"name\":\"Primary Database\",\"type_key\":\"postgresql\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"backup_enabled\":true,\"base_latency_ms\":12.0,\"cpu_cores\":8,\"layer\":\"data\",\"max_rps\":260.0,\"memory_gb\":32,\"queue_limit\":300,\"role\":\"database\",\"rto_target_minutes\":15,\"timeout_sec\":2.5}},{\"id\":\"lb_1\",\"uid\":\"uid-lb-1\",\"name\":\"Edge Load Balancer\",\"type_key\":\"load_balancer\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":4.0,\"cpu_cores\":4,\"exposed_public\":true,\"layer\":\"network\",\"max_rps\":500.0,\"memory_gb\":8,\"queue_limit\":300,\"role\":\"ingress\",\"timeout_sec\":2.0}}],\"rels\":[{\"id\":\"rel_app1_db\",\"uid\":\"ruid-3\",\"source\":\"app_1\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app2_db\",\"uid\":\"ruid-4\",\"source\":\"app_2\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app_ha\",\"uid\":\"ruid-5\",\"source\":\"app_1\",\"target\":\"app_2\",\"type_key\":\"FAILOVER_TO\",\"properties\":{}},{\"id\":\"rel_lb_app1\",\"uid\":\"ruid-1\",\"source\":\"lb_1\",\"target\":\"app_1\",\"type_key\":\"ROUTES_TO\",\"properties\":{}},{\"id\":\"rel_lb_app2\",\"uid\":\"ruid-2\",\"source\":\"lb_1\",\"target\":\"app_2\",\"type_key\":\"ROUTES_TO\",\"properties\":{}}]}",
+      "base_snapshot_immutable": true,
+      "population_totals": {
+        "pop_standard_users": {
+          "original": 7045,
+          "retry": 76,
+          "completed": 6773,
+          "failed": 348,
+          "abandoned": 272,
+          "switches": 0
+        },
+        "pop_power_users": {
+          "original": 4604,
+          "retry": 851,
+          "completed": 2851,
+          "failed": 2604,
+          "abandoned": 1753,
+          "switches": 2967
+        },
+        "pop_api_clients": {
+          "original": 4310,
+          "retry": 1571,
+          "completed": 2565,
+          "failed": 3316,
+          "abandoned": 1745,
+          "switches": 1631
+        }
+      }
+    },
+    "performance": {
+      "compile_ms": 1.784,
+      "blueprint_eval_ms": 12.097,
+      "actor_model_ms": 119.45,
+      "topology_queue_ms": 13.66,
+      "heatmap_metrics_ms": 44.672,
+      "total_wall_ms": 202.28,
+      "events_processed": 3,
+      "checkpoints_captured": 9
+    }
+  },
+  "experiment_b": {
+    "summary": {
+      "total_original_requests": 14613,
+      "total_retry_requests": 1511,
+      "total_attempts": 16124,
+      "total_completed_requests": 13223,
+      "total_failed_attempts": 2901,
+      "total_abandoned_requests": 1390,
+      "total_target_switches": 2592,
+      "final_pending_requests": 0,
+      "final_queue_length": 0,
+      "peak_queue_length": 96,
+      "peak_retry_rps": 115.0,
+      "peak_error_rate_pct": 66.96,
+      "avg_throughput_rps": 110.19,
+      "avg_latency_ms": 477.74,
+      "p95_latency_ms": 1609.16,
+      "peak_utilization_pct": 100.0,
+      "recovery_time_sec": 0.0,
+      "request_conservation_ok": true,
+      "attempt_conservation_ok": true,
+      "base_domain_signature": "{\"comps\":[{\"id\":\"app_1\",\"uid\":\"uid-app-1\",\"name\":\"App Instance 1\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-a\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"app_2\",\"uid\":\"uid-app-2\",\"name\":\"App Instance 2\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-b\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"db_1\",\"uid\":\"uid-db-1\",\"name\":\"Primary Database\",\"type_key\":\"postgresql\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"backup_enabled\":true,\"base_latency_ms\":12.0,\"cpu_cores\":8,\"layer\":\"data\",\"max_rps\":260.0,\"memory_gb\":32,\"queue_limit\":300,\"role\":\"database\",\"rto_target_minutes\":15,\"timeout_sec\":2.5}},{\"id\":\"lb_1\",\"uid\":\"uid-lb-1\",\"name\":\"Edge Load Balancer\",\"type_key\":\"load_balancer\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":4.0,\"cpu_cores\":4,\"exposed_public\":true,\"layer\":\"network\",\"max_rps\":500.0,\"memory_gb\":8,\"queue_limit\":300,\"role\":\"ingress\",\"timeout_sec\":2.0}}],\"rels\":[{\"id\":\"rel_app1_db\",\"uid\":\"ruid-3\",\"source\":\"app_1\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app2_db\",\"uid\":\"ruid-4\",\"source\":\"app_2\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app_ha\",\"uid\":\"ruid-5\",\"source\":\"app_1\",\"target\":\"app_2\",\"type_key\":\"FAILOVER_TO\",\"properties\":{}},{\"id\":\"rel_lb_app1\",\"uid\":\"ruid-1\",\"source\":\"lb_1\",\"target\":\"app_1\",\"type_key\":\"ROUTES_TO\",\"properties\":{}},{\"id\":\"rel_lb_app2\",\"uid\":\"ruid-2\",\"source\":\"lb_1\",\"target\":\"app_2\",\"type_key\":\"ROUTES_TO\",\"properties\":{}}]}",
+      "post_domain_signature": "{\"comps\":[{\"id\":\"app_1\",\"uid\":\"uid-app-1\",\"name\":\"App Instance 1\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-a\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"app_2\",\"uid\":\"uid-app-2\",\"name\":\"App Instance 2\",\"type_key\":\"app_service\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":22.0,\"cpu_cores\":4,\"failure_domain\":\"az-b\",\"layer\":\"application\",\"max_rps\":75.0,\"memory_gb\":8,\"queue_limit\":150,\"role\":\"app\",\"timeout_sec\":2.0}},{\"id\":\"db_1\",\"uid\":\"uid-db-1\",\"name\":\"Primary Database\",\"type_key\":\"postgresql\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"backup_enabled\":true,\"base_latency_ms\":12.0,\"cpu_cores\":8,\"layer\":\"data\",\"max_rps\":260.0,\"memory_gb\":32,\"queue_limit\":300,\"role\":\"database\",\"rto_target_minutes\":15,\"timeout_sec\":2.5}},{\"id\":\"lb_1\",\"uid\":\"uid-lb-1\",\"name\":\"Edge Load Balancer\",\"type_key\":\"load_balancer\",\"type_version\":1,\"parent_id\":null,\"properties\":{\"base_latency_ms\":4.0,\"cpu_cores\":4,\"exposed_public\":true,\"layer\":\"network\",\"max_rps\":500.0,\"memory_gb\":8,\"queue_limit\":300,\"role\":\"ingress\",\"timeout_sec\":2.0}}],\"rels\":[{\"id\":\"rel_app1_db\",\"uid\":\"ruid-3\",\"source\":\"app_1\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app2_db\",\"uid\":\"ruid-4\",\"source\":\"app_2\",\"target\":\"db_1\",\"type_key\":\"READS_WRITES\",\"properties\":{}},{\"id\":\"rel_app_ha\",\"uid\":\"ruid-5\",\"source\":\"app_1\",\"target\":\"app_2\",\"type_key\":\"FAILOVER_TO\",\"properties\":{}},{\"id\":\"rel_lb_app1\",\"uid\":\"ruid-1\",\"source\":\"lb_1\",\"target\":\"app_1\",\"type_key\":\"ROUTES_TO\",\"properties\":{}},{\"id\":\"rel_lb_app2\",\"uid\":\"ruid-2\",\"source\":\"lb_1\",\"target\":\"app_2\",\"type_key\":\"ROUTES_TO\",\"properties\":{}}]}",
+      "base_snapshot_immutable": true,
+      "population_totals": {
+        "pop_standard_users": {
+          "original": 6185,
+          "retry": 1,
+          "completed": 6066,
+          "failed": 120,
+          "abandoned": 119,
+          "switches": 0
+        },
+        "pop_power_users": {
+          "original": 4118,
+          "retry": 300,
+          "completed": 3832,
+          "failed": 586,
+          "abandoned": 286,
+          "switches": 1487
+        },
+        "pop_api_clients": {
+          "original": 4310,
+          "retry": 1210,
+          "completed": 3325,
+          "failed": 2195,
+          "abandoned": 985,
+          "switches": 1105
+        }
+      }
+    },
+    "performance": {
+      "compile_ms": 1.196,
+      "blueprint_eval_ms": 11.269,
+      "actor_model_ms": 106.408,
+      "topology_queue_ms": 8.411,
+      "heatmap_metrics_ms": 42.94,
+      "total_wall_ms": 175.499,
+      "events_processed": 0,
+      "checkpoints_captured": 9
+    }
+  },
+  "microbenchmarks_ms": {
+    "blueprint_eval_median_ms": 0.0691,
+    "blueprint_eval_p95_ms": 0.0941,
+    "sculpt_preview_median_ms": 0.0618,
+    "sculpt_preview_p95_ms": 0.0687
+  },
+  "multi_population_scaling": [
+    {
+      "total_actors": 100,
+      "median_wall_ms": 197.805,
+      "compile_ms": 1.323,
+      "blueprint_eval_ms": 12.165,
+      "actor_model_ms": 115.667,
+      "topology_queue_ms": 3.634,
+      "heatmap_metrics_ms": 36.783,
+      "peak_memory_mb": 6.24,
+      "total_original": 1597,
+      "total_retries": 0,
+      "total_switches": 262,
+      "conservation_ok": true
+    },
+    {
+      "total_actors": 1000,
+      "median_wall_ms": 225.736,
+      "compile_ms": 1.256,
+      "blueprint_eval_ms": 15.063,
+      "actor_model_ms": 129.353,
+      "topology_queue_ms": 13.936,
+      "heatmap_metrics_ms": 54.242,
+      "peak_memory_mb": 7.277,
+      "total_original": 15959,
+      "total_retries": 2498,
+      "total_switches": 4598,
+      "conservation_ok": true
+    },
+    {
+      "total_actors": 10000,
+      "median_wall_ms": 319.692,
+      "compile_ms": 1.157,
+      "blueprint_eval_ms": 13.796,
+      "actor_model_ms": 160.589,
+      "topology_queue_ms": 68.935,
+      "heatmap_metrics_ms": 50.601,
+      "peak_memory_mb": 10.203,
+      "total_original": 158694,
+      "total_retries": 53199,
+      "total_switches": 79291,
+      "conservation_ok": true
+    },
+    {
+      "total_actors": 100000,
+      "median_wall_ms": 421.188,
+      "compile_ms": 1.129,
+      "blueprint_eval_ms": 12.604,
+      "actor_model_ms": 175.697,
+      "topology_queue_ms": 144.814,
+      "heatmap_metrics_ms": 64.552,
+      "peak_memory_mb": 15.111,
+      "total_original": 1458652,
+      "total_retries": 546548,
+      "total_switches": 801875,
+      "conservation_ok": true
+    }
+  ]
+}

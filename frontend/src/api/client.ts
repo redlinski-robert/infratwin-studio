@@ -113,6 +113,17 @@ import type {
   SculptOperationRequest,
   SculptPreviewResult,
 } from '../features/playground/types';
+import type {
+  ActorPopulationV2,
+  BlueprintGraphSpec,
+  CurveSpec,
+  CustomExpressionSpec,
+  NamedNoiseSource,
+  PlaygroundScenarioV2,
+  PlaygroundV2Result,
+  RadarSpectrum,
+  SculptV2PreviewResult,
+} from '../features/playground/typesV2';
 
 const SESSION_TOKEN_KEY = 'infratwin_session_token';
 
@@ -1002,4 +1013,48 @@ export const api = {
     request<PlaygroundSimulationResult>('/playground/simulate', 'POST', payload),
   playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>
     request<RetryStormComparisonResult>('/playground/experiments/retry-storm', 'POST', params ?? {}),
+
+  // Experimental Simulation Playground V2 (DO NOT MERGE)
+  playgroundV2Catalog: () => request<Record<string, unknown>>('/playground/v2/catalog'),
+  playgroundV2EvaluateFunction: (payload: {
+    spec: CustomExpressionSpec;
+    seed?: number;
+    sample_arg?: string | null;
+    sample_min?: number;
+    sample_max?: number;
+    sample_steps?: number;
+  }) => request<Record<string, unknown>>('/playground/v2/functions/evaluate', 'POST', payload),
+  playgroundV2EvaluateCurve: (payload: { curve: CurveSpec; t_min?: number; t_max?: number; steps?: number }) =>
+    request<{ curve_id: string; series: { t: number; value: number }[] }>('/playground/v2/curves/evaluate', 'POST', payload),
+  playgroundV2ValidateBlueprint: (blueprint: BlueprintGraphSpec) =>
+    request<Record<string, unknown>>('/playground/v2/blueprints/validate', 'POST', blueprint),
+  playgroundV2EvaluateBlueprint: (payload: {
+    blueprint: BlueprintGraphSpec;
+    context?: Record<string, unknown>;
+    custom_functions?: CustomExpressionSpec[];
+    curves?: CurveSpec[];
+    noise_library?: NamedNoiseSource[];
+  }) => request<Record<string, unknown>>('/playground/v2/blueprints/evaluate', 'POST', payload),
+  playgroundV2PreviewNoise: (source: NamedNoiseSource, steps = 120, consumerId = 'preview') =>
+    request<Record<string, unknown>>('/playground/v2/noise/library/preview', 'POST', {
+      source,
+      steps,
+      consumer_id: consumerId,
+    }),
+  playgroundV2PreviewRadar: (population: ActorPopulationV2, seed = 42) =>
+    request<RadarSpectrum>('/playground/v2/radar/preview', 'POST', { population, seed }),
+  playgroundV2SculptPreview: (model: InfraModel, req: Record<string, unknown>) =>
+    request<SculptV2PreviewResult>('/playground/v2/sculpt/preview', 'POST', { model, request: req }),
+  playgroundV2Simulate: (scenario: PlaygroundScenarioV2) =>
+    request<PlaygroundV2Result>('/playground/v2/simulate', 'POST', scenario),
+  playgroundV2RunAdaptiveActors: (seed = 42, durationSec = 120) =>
+    request<{ scenario: PlaygroundScenarioV2; result: PlaygroundV2Result }>(
+      `/playground/v2/experiments/adaptive-actors?seed=${seed}&duration_sec=${durationSec}`,
+      'POST'
+    ),
+  playgroundV2RunInteractiveSculpting: (seed = 42, durationSec = 120) =>
+    request<{ scenario: PlaygroundScenarioV2; result: PlaygroundV2Result }>(
+      `/playground/v2/experiments/interactive-sculpting?seed=${seed}&duration_sec=${durationSec}`,
+      'POST'
+    ),
 };

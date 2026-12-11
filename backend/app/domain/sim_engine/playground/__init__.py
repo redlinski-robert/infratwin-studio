@@ -62,6 +62,41 @@ from app.domain.sim_engine.playground.prng import (
     sample_noise_series,
     sample_noise_value,
 )
+from app.domain.sim_engine.playground.behavior import (
+    ActorPopulationV2,
+    BehaviorDimensionSpec,
+    compute_radar_spectrum,
+    default_behavior_dimensions,
+)
+from app.domain.sim_engine.playground.engine_v2 import (
+    HEATMAP_V2_METRIC_CATALOG,
+    PlaygroundScenarioV2,
+    PlaygroundV2Result,
+    build_adaptive_actor_experiment,
+    build_interactive_sculpting_experiment,
+    run_playground_v2,
+)
+from app.domain.sim_engine.playground.functions import (
+    BLUEPRINT_OPERATOR_CATALOG,
+    BlueprintGraphSpec,
+    CurveSpec,
+    CustomExpressionSpec,
+    FunctionDefinition,
+    NamedNoiseSource,
+    compile_function_definition,
+    evaluate_blueprint_plan,
+    evaluate_curve,
+    sample_named_noise,
+    validate_blueprint_graph,
+)
+from app.domain.sim_engine.playground.timeline import (
+    PROPERTY_SEMANTICS,
+    SCULPT_V2_CATALOG,
+    SculptV2Request,
+    TimelineSpec,
+    preview_sculpt_v2,
+    resolve_property_at_tick,
+)
 
 __all__ = [
     "ActorProfile",
