@@ -49,7 +49,7 @@ services:
 
   frontend:
     environment:
-      INFRATWIN_SITE_ADDRESS: ${INFRATWIN_PLAYGROUND_SITE:-http://infratwin-playground.localhost}
+      INFRATWIN_SITE_ADDRESS: ${INFRATWIN_PLAYGROUND_SITE:-:80}
       VITE_EXPERIMENTAL_PLAYGROUND: '1'
     ports: !override
       - "127.0.0.1:${INFRATWIN_PLAYGROUND_PORT:-18186}:80"

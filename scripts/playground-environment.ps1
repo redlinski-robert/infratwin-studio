@@ -44,7 +44,7 @@ $composeArgs = @(
 )
 
 $env:INFRATWIN_PLAYGROUND_ORIGIN = $origin
-$env:INFRATWIN_PLAYGROUND_SITE = "http://$site"
+$env:INFRATWIN_PLAYGROUND_SITE = ':80'
 $env:INFRATWIN_PLAYGROUND_PORT = "$port"
 $env:INFRATWIN_PLAYGROUND_API_PORT = "$apiPort"
 
@@ -53,7 +53,7 @@ switch ($Action) {
     'start' {
         docker @composeArgs up -d --build --wait --wait-timeout 180
         Write-Host "EXPERIMENTAL - SIMULATION PLAYGROUND - DO NOT MERGE"
-        Write-Host "Frontend: http://127.0.0.1:$port"
+        Write-Host "Frontend: http://127.0.0.1:$port  (or http://${site}:$port)"
         Write-Host "API:      http://127.0.0.1:$apiPort"
     }
     'stop' { docker @composeArgs stop }
