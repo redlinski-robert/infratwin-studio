@@ -10,8 +10,7 @@ Verifies:
    REAL behavioral impact of `persistence` & `adaptability`, capability/permission separation, Agent-Based cap).
 6. Timeline V2, Keyframes, Conflict Composition (`add`/`multiply`/`override`/`min`/`max`/`blend`/`priority`)
    and exact recomputation when temporary clips expire.
-7. Sculpt Mode V2 live before/after/delta preview, stroke aggregation, mask protection, P4 unavailability.
-8. Reference Experiments A (Adaptive Actor Behavior) & B (Interactive Topology Sculpting):
+7. Reference Experiments A (Adaptive Actor Behavior) & B (Fault Injection & Topology Isolation):
    determinism, request/attempt conservation, base snapshot immutability, checkpoints, 13 Heatmap V2 metrics,
    4 Particle V2 emitter types, and REST API `/api/v1/playground/v2/*`.
 """
@@ -34,10 +33,9 @@ from app.domain.sim_engine.playground.behavior import (
     denormalize_dimension_value,
     normalize_dimension_value,
 )
-from app.domain.sim_engine.playground.engine import RetryStormParams, build_retry_storm_model
 from app.domain.sim_engine.playground.engine_v2 import (
     build_adaptive_actor_experiment,
-    build_interactive_sculpting_experiment,
+    build_fault_isolation_experiment,
     run_playground_v2,
 )
 from app.domain.sim_engine.playground.functions import (
@@ -60,16 +58,12 @@ from app.domain.sim_engine.playground.functions import (
     sample_named_noise,
     validate_blueprint_graph,
 )
-from app.domain.sim_engine.playground.modifiers import SculptSelectionMode
 from app.domain.sim_engine.playground.prng import NoiseGeneratorSpec, NoiseKind
 from app.domain.sim_engine.playground.timeline import (
     LocalPropertyModifier,
-    SculptV2BrushConfig,
-    SculptV2Request,
     TimelineClip,
     TimelineSpec,
     TimelineTrack,
-    preview_sculpt_v2,
     resolve_property_at_tick,
 )
 from app.domain.sim_engine.runtime import CancellationToken
@@ -385,45 +379,7 @@ def test_timeline_conflict_resolution_and_expiration_recompute():
 
 
 # ---------------------------------------------------------------------------
-# 7. Sculpt Mode V2 Live Preview & Stroke Aggregation
-# ---------------------------------------------------------------------------
-
-def test_sculpt_v2_live_preview_and_mask_and_p4_unavailable():
-    model = build_retry_storm_model(RetryStormParams())
-    req = SculptV2Request(
-        anchor_component_id="app_1",
-        stroke_component_ids=("app_1", "app_2"),
-        existing_masked_ids=("app_2",),
-        brush=SculptV2BrushConfig(
-            tool="noise",
-            target_property="latency_ms",
-            target_unit="ms",
-            operation_mode="add",
-            magnitude=25.0,
-            strength=1.0,
-            selection_mode=SculptSelectionMode.EXPLICIT_SELECTION,
-            save_as="timeline_clip",
-        ),
-    )
-    prev = preview_sculpt_v2(model, req)
-    assert prev.implemented is True
-    assert prev.affected_count == 1
-    assert "app_2" in prev.excluded_masked_ids
-    item = prev.affected_components[0]
-    assert item.component_id == "app_1"
-    assert item.unit == "ms"
-    assert item.delta == pytest.approx(25.0)
-    assert item.predicted_value == pytest.approx(item.current_value + 25.0)
-    assert prev.generated_clip is not None
-    assert prev.requires_simulation_recompute is True
-
-    # P4 deferred tool cleanly reported as unavailable
-    p4_prev = preview_sculpt_v2(model, SculptV2Request(anchor_component_id="app_1", brush=SculptV2BrushConfig(tool="clone")))
-    assert p4_prev.implemented is False
-
-
-# ---------------------------------------------------------------------------
-# 8. Reference Experiments A & B + Determinism + Conservation + REST API V2
+# 7. Reference Experiments A & B + Determinism + Conservation + REST API V2
 # ---------------------------------------------------------------------------
 
 def test_reference_experiments_a_and_b_determinism_and_conservation():
@@ -451,8 +407,8 @@ def test_reference_experiments_a_and_b_determinism_and_conservation():
     emitter_kinds = {e.emitter_kind for f in r1.frames for e in f.emitters}
     assert {"actor_population", "component", "relation", "event"}.issubset(emitter_kinds)
 
-    # Experiment B also deterministic & conserved
-    exp_b = build_interactive_sculpting_experiment(seed=42, duration_sec=90)
+    # Experiment B (Fault Injection & Topology Isolation) also deterministic & conserved
+    exp_b = build_fault_isolation_experiment(seed=42, duration_sec=90)
     rb = run_playground_v2(exp_b)
     assert rb.summary.request_conservation_ok is True
     assert rb.summary.attempt_conservation_ok is True
@@ -473,7 +429,14 @@ def test_playground_v2_rest_endpoints():
         assert "EXPERIMENTAL" in cat["banner"]
         assert len(cat["blueprint_operators"]) >= 45
         assert len(cat["heatmap_v2_metrics"]) == 13
-        assert len(cat["sculpt_v2_tools"]) >= 25
+        assert "sculpt_v2_tools" not in cat
+
+        # Retired Sculpt V2 endpoint must return 404
+        assert client.post("/api/v1/playground/v2/sculpt/preview", json={}).status_code == 404
+
+        r_exp_b = client.post("/api/v1/playground/v2/experiments/fault-isolation?seed=42&duration_sec=60")
+        assert r_exp_b.status_code == 200
+        assert r_exp_b.json()["result"]["summary"]["request_conservation_ok"] is True
 
         r_fn = client.post(
             "/api/v1/playground/v2/functions/evaluate",

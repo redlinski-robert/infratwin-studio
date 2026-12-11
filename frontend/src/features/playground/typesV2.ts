@@ -5,35 +5,32 @@
 import type { InfraModel } from '../../types/infratwin';
 import type {
   ActorRoleKind,
-  BrushFalloffKind,
   DataPresenceState,
   InteractionMechanism,
   NoiseGeneratorSpec,
   RetryPolicySpec,
-  SculptSelectionMode,
   SimulationGranularity,
 } from './types';
 
 // ---------------------------------------------------------------------------
-// 1. Workspace Navigation & Dock Preferences (Section 3)
+// 1. Workspace Navigation & Dock Preferences
 // ---------------------------------------------------------------------------
 
 export type PlaygroundV2EditorTab =
   | 'simulation'
   | 'actors'
-  | 'blueprint'
-  | 'functions'
-  | 'curves'
-  | 'noise'
+  | 'blueprints'
+  | 'functions_signals'
   | 'timeline'
+  | 'visualization'
   | 'history'
   | 'results';
 
+export type FunctionsSignalsSubTab = 'functions' | 'curves' | 'noise';
+
 export interface PlaygroundV2LayoutPrefs {
-  leftWidth: number;
   rightWidth: number;
   bottomHeight: number;
-  leftCollapsed: boolean;
   rightCollapsed: boolean;
   bottomCollapsed: boolean;
   maximizedEditor: boolean;
@@ -424,12 +421,10 @@ export interface RadarSpectrum {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Multi-Track Timeline, Sculpt V2 & History Separation (Sections 14-17)
+// 6. Multi-Track Timeline & History Separation
 // ---------------------------------------------------------------------------
 
 export type ConflictCompositionOp = 'add' | 'multiply' | 'override' | 'min' | 'max' | 'blend' | 'priority';
-export type SculptOperationMode = 'set' | 'add' | 'subtract' | 'multiply' | 'divide' | 'randomize' | 'clamp' | 'restore';
-export type SculptCategory = 'topology' | 'state' | 'resource' | 'signal' | 'selection';
 
 export type TimelineTrackKind =
   | 'actor_populations'
@@ -536,75 +531,6 @@ export interface TimelineSpec {
   clips: TimelineClip[];
   markers: TimelineMarker[];
   local_modifiers: LocalPropertyModifier[];
-}
-
-export interface SculptV2ToolMeta {
-  tool: string;
-  category: SculptCategory;
-  label: string;
-  label_pl: string;
-  default_property: string;
-  default_op: SculptOperationMode;
-  default_magnitude: number;
-  implemented: boolean;
-}
-
-export interface SculptV2BrushConfig {
-  tool: string;
-  radius: number;
-  strength: number;
-  falloff: BrushFalloffKind;
-  target_property: string;
-  target_unit: string;
-  operation_mode: SculptOperationMode;
-  magnitude: number;
-  min_value?: number | null;
-  max_value?: number | null;
-  probability: number;
-  start_sec: number;
-  duration_sec?: number | null;
-  temporal_accumulation: boolean;
-  seed: number;
-  selection_mode: SculptSelectionMode;
-  max_hops: number;
-  target_component_types: string[];
-  target_relation_types: string[];
-  target_layers: string[];
-  noise_id?: string | null;
-  function_id?: string | null;
-  save_as: 'scenario_change' | 'point_event' | 'timeline_clip' | 'procedural_modifier';
-}
-
-export interface SculptComponentDeltaPreview {
-  component_id: string;
-  component_name: string;
-  distance: number;
-  weight: number;
-  property_name: string;
-  unit: string;
-  current_value: number;
-  predicted_value: number;
-  delta: number;
-  change_classification: 'direct_parameter' | 'topology_change' | 'selection_only';
-  constraint_notes: string[];
-}
-
-export interface SculptV2PreviewResult {
-  tool: string;
-  category: SculptCategory;
-  implemented: boolean;
-  selection_mode: SculptSelectionMode;
-  affected_count: number;
-  affected_components: SculptComponentDeltaPreview[];
-  affected_relationship_ids: string[];
-  excluded_masked_ids: string[];
-  topology_impact: string;
-  analytical_estimate_note: string;
-  requires_simulation_recompute: boolean;
-  generated_clip?: TimelineClip | null;
-  generated_marker?: TimelineMarker | null;
-  generated_local_modifier?: LocalPropertyModifier | null;
-  warnings: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -839,7 +765,7 @@ export interface PlaygroundV2Result {
 export interface ScenarioHistoryEntry {
   id: string;
   timestamp: string;
-  category: 'actor' | 'blueprint' | 'function' | 'curve' | 'noise' | 'timeline' | 'sculpt' | 'scenario';
+  category: 'actor' | 'blueprint' | 'function' | 'curve' | 'noise' | 'timeline' | 'topology' | 'scenario';
   label: string;
   detail: string;
   snapshot: PlaygroundScenarioV2;

@@ -16,7 +16,6 @@ import {
   evaluateCurveLocal,
   evaluateSafeExpressionLocal,
   PLAYGROUND_V2_BANNER,
-  previewSculptV2Local,
   runPlaygroundV2FallbackLocal,
   validateBlueprintLocal,
 } from '../../src/features/playground/playgroundV2Local';
@@ -27,8 +26,6 @@ import {
   createModifierHistory,
   DEFAULT_RETRY_STORM_PARAMS,
   evaluateOperatorGraphLocal,
-  PLAYGROUND_BANNER,
-  previewSculptLocal,
   pushModifierHistory,
   redoModifierHistory,
   runPlaygroundSimulationLocal,
@@ -136,79 +133,55 @@ describe('Simulation Playground - Core Engine, Parity, Independence & Workspace 
     }
   });
 
-  it('preserves base snapshot immutability, request conservation, undo/redo, and spatial vs graph sculpt separation', () => {
+  it('preserves base snapshot immutability, request conservation, undo/redo, and non-destructive relationship deactivation', () => {
     const baseModel = buildRetryStormModelLocal(DEFAULT_RETRY_STORM_PARAMS);
     const sigBefore = computeDomainSignature(baseModel);
     const snapshotJson = JSON.stringify(baseModel);
 
-    // Sculpt spatial_distance vs graph_distance separation
-    const customModel = {
-      ...baseModel,
-      components: [
-        { ...baseModel.components[0], layout: { x: 0, y: 0 } },
-        { ...baseModel.components[1], layout: { x: 2500, y: 2500 } }, // connected to lb_1 but far spatially!
-        { ...baseModel.components[2], layout: { x: 20, y: 10 } },     // near lb_1 spatially
-        { ...baseModel.components[3], layout: { x: 2600, y: 2600 } },
-      ],
+    // Non-destructive relationship deactivation modifier
+    const cutMod = {
+      id: 'mod_cut_lb_app2',
+      order: 100,
+      enabled: true,
+      name: 'Deactivate LB->app_2',
+      modifier_type: 'relationship_deactivation' as const,
+      params: {},
+      scope: {
+        component_ids: ['app_2'],
+        relationship_ids: ['rel_lb_app2'],
+        layers: [],
+        component_types: [],
+        selection_mode: 'explicit_selection' as const,
+      },
+      time_window: null,
+      priority: 150,
+      conflict_policy: 'priority_wins' as const,
     };
-    const spatialPrev = previewSculptLocal(customModel, {
-      tool: 'degrade',
-      anchor_component_id: 'lb_1',
-      explicit_component_ids: [],
-      explicit_relationship_ids: [],
-      brush: {
-        radius: 50,
-        strength: 0.7,
-        falloff: 'smooth',
-        probability: 1,
-        seed: 42,
-        start_sec: 0,
-        duration_sec: null,
-        target_component_types: [],
-        target_layers: [],
-        target_state_dimensions: ['availability'],
-        selection_mode: 'spatial_distance',
-        max_hops: 1,
-      },
-      existing_masked_ids: [],
-    });
-    expect(spatialPrev.affected_components.map((c) => c.component_id)).toEqual(['app_2', 'lb_1']);
 
-    const graphPrev = previewSculptLocal(customModel, {
-      tool: 'degrade',
-      anchor_component_id: 'lb_1',
-      explicit_component_ids: [],
-      explicit_relationship_ids: [],
-      brush: {
-        radius: 50,
-        strength: 0.7,
-        falloff: 'smooth',
-        probability: 1,
-        seed: 42,
-        start_sec: 0,
-        duration_sec: null,
-        target_component_types: [],
-        target_layers: [],
-        target_state_dimensions: ['availability'],
-        selection_mode: 'graph_distance',
-        max_hops: 1,
-      },
-      existing_masked_ids: ['app_2'],
-    });
-    // app_1 IS selected by graph hops despite being 2500px away; app_2 is excluded by Mask!
-    expect(graphPrev.affected_components.map((c) => c.component_id)).toContain('app_1');
-    expect(graphPrev.excluded_masked_ids).toEqual(['app_2']);
-
-    // Undo / Redo Modifier Stack history
+    // Undo / Redo Modifier History
     const initMods = buildRetryStormDefaultModifiers(DEFAULT_RETRY_STORM_PARAMS, true);
     let hist = createModifierHistory(initMods);
     expect(hist.present).toHaveLength(2);
-    hist = pushModifierHistory(hist, [...initMods, graphPrev.modifier_preview!]);
+    hist = pushModifierHistory(hist, [...initMods, cutMod]);
     expect(hist.present).toHaveLength(3);
     hist = undoModifierHistory(hist);
     expect(hist.present).toHaveLength(2);
     hist = redoModifierHistory(hist);
     expect(hist.present).toHaveLength(3);
+
+    // Local simulation with deactivated relationship preserves base snapshot immutability & conservation
+    const simCut = runPlaygroundSimulationLocal({
+      scenario_id: 'cut_check',
+      scenario_name: 'Cut Check',
+      model: baseModel,
+      duration_sec: 15,
+      dt_sec: 1,
+      seed: 42,
+      actors: [],
+      modifiers: [cutMod],
+      operators: [],
+    });
+    expect(simCut.summary.request_conservation_ok).toBe(true);
 
     // Retry Storm conservation & immutability
     const comp = runRetryStormLocal(DEFAULT_RETRY_STORM_PARAMS);
@@ -262,23 +235,35 @@ describe('Simulation Playground - Core Engine, Parity, Independence & Workspace 
     expect(JSON.stringify(frameT40)).toBe(frameSnapshotBefore);
   });
 
-  it('renders V2 Modular Workspace, Radar Chart, Blueprint/Function/Curve/Noise editors, Sculpt V2 live preview, Timeline, History undo/redo & Stale tracking', () => {
+  it('renders simplified 8-area Workspace (zero Sculpt UI), selection + explicit Scenario Actions -> Timeline, Radar/Blueprints/Functions&Signals/Visualization/History/Results', () => {
     const model = buildRetryStormModelLocal(DEFAULT_RETRY_STORM_PARAMS);
+    const sigBefore = computeDomainSignature(model);
     render(<SimulationPlaygroundWorkspace activeModel={model} types={[]} rtypes={[]} />);
 
-    // 1. Prominent V2 experimental banner
+    // 1. Prominent V2 experimental banner & exact 8 top tabs (zero Sculpt controls!)
     expect(screen.getByTestId('playground-experimental-banner')).toHaveTextContent(PLAYGROUND_V2_BANNER);
+    for (const tabId of [
+      'simulation',
+      'actors',
+      'blueprints',
+      'functions_signals',
+      'timeline',
+      'visualization',
+      'history',
+      'results',
+    ]) {
+      expect(screen.getByTestId(`pg2-tab-${tabId}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId('pg2-sculpt-dock')).toBeNull();
+    expect(screen.queryByTestId('pg2-sculpt-toggle')).toBeNull();
+    expect(screen.queryByTestId('pg2-sculpt-preview-card')).toBeNull();
 
-    // 2. Synchronized 2D view + Sculpt V2 live preview & stroke aggregation -> Stale results -> Undo
+    // 2. Synchronized 2D view + normal component selection + explicit Timeline Scenario Action -> Stale -> History Undo
     fireEvent.click(screen.getByTestId('pg2-view-2d-btn'));
     expect(screen.getByTestId('pg2-canvas-2d')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('pg2-sculpt-toggle')); // Enable brush
-    expect(screen.getByTestId('pg2-sculpt-tool-degrade')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('pg2-2d-node-app_1'));
-    expect(screen.getByTestId('pg2-sculpt-preview-card')).toBeInTheDocument();
-    expect(screen.getByTestId('pg2-stroke-box')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('pg2-commit-stroke-btn'));
-    // Committing sculpt stroke must mark results stale (Section 22!)
+    expect(screen.getByTestId('pg2-selected-component-card')).toHaveTextContent('app_1');
+    fireEvent.click(screen.getByTestId('pg2-action-degrade-btn'));
     expect(screen.getByTestId('pg2-viewport-stale-banner')).toBeInTheDocument();
 
     // 3. Multi-track Timeline Step Forward & Step Backward
@@ -288,26 +273,33 @@ describe('Simulation Playground - Core Engine, Parity, Independence & Workspace 
     fireEvent.click(screen.getByTestId('pg2-step-back-btn'));
     expect(screen.getByTestId('pg2-timeline-clock').textContent).toBe(clockBefore);
 
-    // 4. Switch to Actor Behavior Editor: Radar Chart, add custom population, bind dynamic source
+    // 4. Actors: Radar Chart, add population, bind dynamic source
     fireEvent.click(screen.getByTestId('pg2-tab-actors'));
     expect(screen.getByTestId('pg2-actor-behavior-editor')).toBeInTheDocument();
     expect(screen.getByTestId('pg2-radar-svg')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('pg2-add-population-btn'));
     fireEvent.change(screen.getByTestId('pg2-dim-source-kind'), { target: { value: 'blueprint_output' } });
 
-    // 5. Switch to Custom Function Editor & verify unsafe expression rejection
-    fireEvent.click(screen.getByTestId('pg2-tab-functions'));
+    // 5. Unified Functions & Signals hub (Custom Functions + Curves + Shared Noise)
+    fireEvent.click(screen.getByTestId('pg2-tab-functions_signals'));
+    expect(screen.getByTestId('pg2-functions-signals-hub')).toBeInTheDocument();
     expect(screen.getByTestId('pg2-function-editor')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('pg2-function-expr-input'), { target: { value: "eval('1+1')" } });
     expect(screen.getByTestId('pg2-function-error')).toBeInTheDocument();
 
-    // 6. Switch to Curve Editor, Noise Library, History (Undo), and Results & Metrics
-    fireEvent.click(screen.getByTestId('pg2-tab-curves'));
+    fireEvent.click(screen.getByTestId('pg2-subtab-curves'));
     expect(screen.getByTestId('pg2-curve-editor')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('pg2-tab-noise'));
+    fireEvent.click(screen.getByTestId('pg2-subtab-noise'));
     expect(screen.getByTestId('pg2-noise-editor')).toBeInTheDocument();
 
+    // 6. Dedicated Visualization tab (Heatmap V2 + Particle System V2)
+    fireEvent.click(screen.getByTestId('pg2-tab-visualization'));
+    expect(screen.getByTestId('pg2-visualization-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('pg2-heatmap-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('pg2-particle-panel')).toBeInTheDocument();
+
+    // 7. History (Undo) & Results
     fireEvent.click(screen.getByTestId('pg2-tab-history'));
     expect(screen.getByTestId('pg2-history-panel')).toBeInTheDocument();
     expect(screen.getByTestId('pg2-undo-btn')).not.toBeDisabled();
@@ -315,9 +307,10 @@ describe('Simulation Playground - Core Engine, Parity, Independence & Workspace 
 
     fireEvent.click(screen.getByTestId('pg2-tab-results'));
     expect(screen.getByTestId('pg2-results-panel')).toBeInTheDocument();
+    expect(computeDomainSignature(model)).toBe(sigBefore);
   });
 
-  it('verifies V2 Function/Curve/Blueprint unit checks, Radar P10-P90 bands, Sculpt V2 preview & Heatmap/Particle V2 independence', () => {
+  it('verifies V2 Function/Curve/Blueprint unit checks, Radar P10-P90 bands & Heatmap/Particle V2 independence', () => {
     // Safe expressions & rejection
     expect(evaluateSafeExpressionLocal('min(60, 2 ^ attempt)', { attempt: 3 })).toEqual({ ok: true, value: 8 });
     expect(evaluateSafeExpressionLocal('__import__("os")', {}).ok).toBe(false);
@@ -339,20 +332,14 @@ describe('Simulation Playground - Core Engine, Parity, Independence & Workspace 
     expect(rx.unit).toBe('s');
     expect(rx.p10_norm).toBeLessThanOrEqual(rx.p90_norm);
 
-    // Sculpt V2 live preview & P4 tool disabled
-    const res = runPlaygroundV2FallbackLocal(sc);
-    const prev = previewSculptV2Local(
-      sc.model,
-      ['app_1'],
-      { ...{ tool: 'degrade', radius: 180, strength: 1, falloff: 'smooth', target_property: 'capacity_rps', target_unit: 'rps', operation_mode: 'multiply', magnitude: 0.5, probability: 1, start_sec: 30, duration_sec: 30, temporal_accumulation: false, seed: 42, selection_mode: 'explicit_selection', max_hops: 0, target_component_types: [], target_relation_types: [], target_layers: [], save_as: 'timeline_clip' } },
-      [],
-      res.frames[10]
-    );
-    expect(prev.affected_count).toBe(1);
-    expect(prev.affected_components[0].predicted_value).toBeLessThan(prev.affected_components[0].current_value);
-    expect(prev.requires_simulation_recompute).toBe(true);
+    // Experiment B (Fault & Isolation) runs cleanly without Sculpt dependencies
+    const scB = buildDefaultScenarioV2Local('exp_b');
+    expect(scB.id).toBe('exp_b_fault_isolation');
+    const resB = runPlaygroundV2FallbackLocal(scB);
+    expect(resB.summary.request_conservation_ok).toBe(true);
 
     // Heatmap V2: Component & Edge highlights + NO DATA vs 0 + Spatial Heatmap optional (default OFF)
+    const res = runPlaygroundV2FallbackLocal(sc);
     const f35 = res.frames[35];
     const hmV2 = buildHeatmapV2Output(sc.model, f35, DEFAULT_HEATMAP_V2_CONFIG, null, 'app_1');
     expect(hmV2.spatialSamples).toHaveLength(0); // Spatial heatmap off by default!

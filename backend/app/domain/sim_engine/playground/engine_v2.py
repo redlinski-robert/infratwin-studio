@@ -1,8 +1,8 @@
 """Simulation Playground V2 Execution Engine, Compiler, Deterministic Checkpoints,
-and Reference Experiments A (Adaptive Actor Behavior) & B (Interactive Topology Sculpting).
+and Reference Experiments A (Adaptive Actor Behavior) & B (Fault Injection & Topology Isolation).
 
 Execution flow (Section 20):
-    Actor Populations + Blueprints + Custom Functions + Curves + Shared Noise + Timeline + Sculpt
+    Actor Populations + Blueprints + Custom Functions + Curves + Shared Noise + Timeline
     -> PlaygroundScenarioV2 (Validated)
     -> CompiledScenarioPlanV2 (Cached Function Plans + Chronological Events)
     -> Existing InfraTwin Simulation Core (DeterministicEventQueue, SimulationClock,
@@ -1485,23 +1485,23 @@ def build_adaptive_actor_experiment(seed: int = 42, duration_sec: int = 120) -> 
 
 
 # ---------------------------------------------------------------------------
-# 4. Reference Experiment B: Interactive Topology Sculpting (Section 22)
+# 4. Reference Experiment B: Fault Injection & Topology Isolation
 # ---------------------------------------------------------------------------
 
-def build_interactive_sculpting_experiment(seed: int = 42, duration_sec: int = 120) -> PlaygroundScenarioV2:
-    """Reference Experiment B: Ready for interactive Sculpt Mode degradation, link cuts, highlights & undo."""
+def build_fault_isolation_experiment(seed: int = 42, duration_sec: int = 120) -> PlaygroundScenarioV2:
+    """Reference Experiment B: Explicit Timeline-driven degradation, relation cut, highlights & undo."""
     base = build_adaptive_actor_experiment(seed=seed, duration_sec=duration_sec)
-    # Clean baseline timeline with noise-driven degradation clip ready to sculpt further
-    sculpt_timeline = TimelineSpec(
+    # Clean declarative timeline with noise-driven degradation clip & explicit relation deactivation
+    fault_timeline = TimelineSpec(
         duration_sec=float(duration_sec),
         snap_sec=1.0,
         loop_end_sec=float(duration_sec),
         tracks=base.timeline.tracks,
         clips=(
             TimelineClip(
-                id="clip_sculpt_noise_degrade",
+                id="clip_noise_degrade_app2",
                 track_id="tr_resources",
-                name="Sculpt Baseline: App 2 Noise Degradation (T=20..80)",
+                name="App 2 Noise Degradation (T=20..80)",
                 clip_type="resource_change",
                 start_sec=20.0,
                 duration_sec=60.0,
@@ -1514,9 +1514,9 @@ def build_interactive_sculpting_experiment(seed: int = 42, duration_sec: int = 1
                 noise_id="network_jitter",
             ),
             TimelineClip(
-                id="clip_sculpt_link_cut",
+                id="clip_link_cut_lb_app2",
                 track_id="tr_topology",
-                name="Sculpt Cut: LB -> App 2 Disconnect (T=45..70)",
+                name="Topology Cut: LB -> App 2 Deactivate (T=45..70)",
                 clip_type="topology_cut",
                 start_sec=45.0,
                 duration_sec=25.0,
@@ -1533,8 +1533,8 @@ def build_interactive_sculpting_experiment(seed: int = 42, duration_sec: int = 1
     )
     return base.model_copy(
         update={
-            "id": "exp_b_interactive_sculpting",
-            "name": "Experiment B: Interactive Topology Sculpting",
-            "timeline": sculpt_timeline,
+            "id": "exp_b_fault_isolation",
+            "name": "Experiment B: Fault Injection & Topology Isolation",
+            "timeline": fault_timeline,
         }
     )

@@ -14,7 +14,6 @@ from pydantic import Field
 
 from app.core.auth import Actor, get_current_actor
 from app.domain.base_schemas import FrozenStrictModel
-from app.domain.schemas import Model
 from app.domain.sim_engine.ast_dsl import SimEngineError
 from app.domain.sim_engine.playground.actors import (
     MAX_ACTOR_POPULATION,
@@ -28,11 +27,6 @@ from app.domain.sim_engine.playground.engine import (
     build_retry_storm_model,
     run_playground_simulation,
     run_retry_storm_experiment,
-)
-from app.domain.sim_engine.playground.modifiers import (
-    SCULPT_TOOL_CATALOG,
-    SculptOperationRequest,
-    preview_sculpt_brush,
 )
 from app.domain.sim_engine.playground.operators import (
     MAX_OPERATORS,
@@ -57,7 +51,7 @@ from app.domain.sim_engine.playground.engine_v2 import (
     HEATMAP_V2_METRIC_CATALOG,
     PlaygroundScenarioV2,
     build_adaptive_actor_experiment,
-    build_interactive_sculpting_experiment,
+    build_fault_isolation_experiment,
     run_playground_v2,
 )
 from app.domain.sim_engine.playground.functions import (
@@ -77,9 +71,6 @@ from app.domain.sim_engine.playground.functions import (
 )
 from app.domain.sim_engine.playground.timeline import (
     PROPERTY_SEMANTICS,
-    SCULPT_V2_CATALOG,
-    SculptV2Request,
-    preview_sculpt_v2,
 )
 
 router = APIRouter(prefix="/api/v1/playground", tags=["simulation-playground-experimental"])
@@ -97,14 +88,9 @@ class OperatorEvaluateRequest(FrozenStrictModel):
     context: OperatorEvalContext = Field(default_factory=OperatorEvalContext)
 
 
-class SculptPreviewApiRequest(FrozenStrictModel):
-    model: Model
-    operation: SculptOperationRequest
-
-
 @router.get("/catalog")
 def get_playground_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[str, Any]:
-    """Return catalogs for operators, noise generators, actor presets, sculpt tools, heatmaps, and Retry Storm defaults."""
+    """Return catalogs for operators, noise generators, actor presets, heatmaps, and Retry Storm defaults."""
     default_params = RetryStormParams()
     return {
         "banner": "EXPERIMENTAL – SIMULATION PLAYGROUND – DO NOT MERGE",
@@ -116,7 +102,6 @@ def get_playground_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[s
         "operators": get_operator_catalog(),
         "noise_generators": list(NOISE_CATALOG),
         "actor_presets": get_actor_profile_presets(),
-        "sculpt_tools": list(SCULPT_TOOL_CATALOG),
         "heatmap_metrics": list(HEATMAP_METRIC_CATALOG),
         "retry_storm_defaults": default_params.model_dump(mode="json"),
         "retry_storm_model": build_retry_storm_model(default_params).model_dump(mode="json"),
@@ -169,18 +154,6 @@ def evaluate_operators_endpoint(
 ) -> dict[str, Any]:
     try:
         res = evaluate_operator_graph(body.graph, body.context)
-    except SimEngineError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return res.model_dump(mode="json")
-
-
-@router.post("/sculpt/preview")
-def preview_sculpt_endpoint(
-    body: SculptPreviewApiRequest,
-    _actor: Actor = Depends(get_current_actor),
-) -> dict[str, Any]:
-    try:
-        res = preview_sculpt_brush(body.model, body.operation)
     except SimEngineError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return res.model_dump(mode="json")
@@ -263,11 +236,6 @@ class NoiseSourcePreviewV2Request(FrozenStrictModel):
     consumer_id: str = Field(default="preview", max_length=64)
 
 
-class SculptPreviewV2ApiRequest(FrozenStrictModel):
-    model: Model
-    request: SculptV2Request
-
-
 class RadarPreviewV2Request(FrozenStrictModel):
     population: ActorPopulationV2
     seed: int = 42
@@ -275,15 +243,14 @@ class RadarPreviewV2Request(FrozenStrictModel):
 
 @router.get("/v2/catalog")
 def get_playground_v2_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[str, Any]:
-    """Return V2 catalogs: Blueprint operators, behavior dimensions, Sculpt V2, Heatmap V2, and Experiments A & B."""
+    """Return V2 catalogs: Blueprint operators, behavior dimensions, property semantics, Heatmap V2, and Experiments A & B."""
     exp_a = build_adaptive_actor_experiment()
-    exp_b = build_interactive_sculpting_experiment()
+    exp_b = build_fault_isolation_experiment()
     return {
         "banner": "EXPERIMENTAL – SIMULATION PLAYGROUND V2 – DO NOT MERGE",
         "blueprint_operators": get_blueprint_operator_catalog(),
         "behavior_dimensions": [d.model_dump(mode="json") for d in default_behavior_dimensions()],
         "property_semantics": PROPERTY_SEMANTICS,
-        "sculpt_v2_tools": list(SCULPT_V2_CATALOG),
         "heatmap_v2_metrics": list(HEATMAP_V2_METRIC_CATALOG),
         "experiment_a": exp_a.model_dump(mode="json"),
         "experiment_b": exp_b.model_dump(mode="json"),
@@ -379,17 +346,6 @@ def preview_radar_v2(
     return compute_radar_spectrum(body.population, seed=body.seed)
 
 
-@router.post("/v2/sculpt/preview")
-def preview_sculpt_v2_endpoint(
-    body: SculptPreviewV2ApiRequest,
-    _actor: Actor = Depends(get_current_actor),
-) -> dict[str, Any]:
-    try:
-        return preview_sculpt_v2(body.model, body.request).model_dump(mode="json")
-    except SimEngineError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
 @router.post("/v2/simulate")
 def simulate_playground_v2_endpoint(
     body: PlaygroundScenarioV2,
@@ -417,14 +373,14 @@ def run_adaptive_actors_experiment_endpoint(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/v2/experiments/interactive-sculpting")
-def run_interactive_sculpting_experiment_endpoint(
+@router.post("/v2/experiments/fault-isolation")
+def run_fault_isolation_experiment_endpoint(
     seed: int = 42,
     duration_sec: int = 120,
     _actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
     try:
-        scenario = build_interactive_sculpting_experiment(seed=seed, duration_sec=max(10, min(600, duration_sec)))
+        scenario = build_fault_isolation_experiment(seed=seed, duration_sec=max(10, min(600, duration_sec)))
         return {
             "scenario": scenario.model_dump(mode="json"),
             "result": run_playground_v2(scenario).model_dump(mode="json"),

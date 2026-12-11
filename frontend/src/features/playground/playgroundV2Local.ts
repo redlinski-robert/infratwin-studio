@@ -4,8 +4,7 @@
  * - Curve evaluator (`step`, `linear`, `smooth`, `bezier`, `loop`, `pingpong`, `reverse`)
  * - Blueprint V2 catalog, typed port metadata, unit/cycle validator & live port evaluator
  * - Radar Chart normalization & P10-P90 cohort band preview
- * - Sculpt Mode V2 live hover before/after/delta preview (zero latency on mousemove!)
- * - Default Reference Experiments A (Adaptive Actor Behavior) & B (Interactive Topology Sculpting)
+ * - Default Reference Experiments A (Adaptive Actor Behavior) & B (Fault Injection & Topology Isolation)
  *
  * NOTE: Full multi-population simulation executes via `/api/v1/playground/v2/simulate` (authoritative
  * backend Simulation Engine) with deterministic local fallback if offline.
@@ -31,12 +30,7 @@ import type {
   RadarSpectrum,
   ScenarioHistoryEntry,
   ScenarioHistoryStack,
-  SculptComponentDeltaPreview,
-  SculptV2BrushConfig,
-  SculptV2PreviewResult,
-  SculptV2ToolMeta,
   SimulationTickFrameV2,
-  TimelineClip,
 } from './typesV2';
 
 export const PLAYGROUND_V2_BANNER = 'EXPERIMENTAL – SIMULATION PLAYGROUND V2 – DO NOT MERGE';
@@ -744,7 +738,7 @@ export function computeRadarSpectrumLocal(
 }
 
 // ---------------------------------------------------------------------------
-// 7. Noise Stats Helper & Sculpt V2 Live Hover Preview
+// 7. Noise Stats Helper
 // ---------------------------------------------------------------------------
 
 export function computeNoisePreviewLocal(source: NamedNoiseSource, steps = 120): { values: number[]; stats: NoiseStatsSummary } {
@@ -765,273 +759,6 @@ export function computeNoisePreviewLocal(source: NamedNoiseSource, steps = 120):
       p10: Math.round(sorted[Math.floor(0.1 * (sorted.length - 1))] * 1000) / 1000,
       p90: Math.round(sorted[Math.ceil(0.9 * (sorted.length - 1))] * 1000) / 1000,
     },
-  };
-}
-
-export const SCULPT_V2_TOOLS_LOCAL: SculptV2ToolMeta[] = [
-  // Topology
-  { tool: 'cut', category: 'topology', label: 'Cut', label_pl: 'Cut (Przetnij relacje)', default_property: 'availability', default_op: 'set', default_magnitude: 0, implemented: true },
-  { tool: 'connect', category: 'topology', label: 'Connect', label_pl: 'Connect (Połącz)', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-  { tool: 'disconnect', category: 'topology', label: 'Disconnect', label_pl: 'Disconnect (Rozłącz)', default_property: 'availability', default_op: 'set', default_magnitude: 0, implemented: true },
-  { tool: 'collapse', category: 'topology', label: 'Collapse', label_pl: 'Collapse (Redukuj)', default_property: 'capacity_rps', default_op: 'multiply', default_magnitude: 0.5, implemented: true },
-  { tool: 'fracture', category: 'topology', label: 'Fracture', label_pl: 'Fracture (Fragmentuj)', default_property: 'availability', default_op: 'set', default_magnitude: 0, implemented: true },
-  { tool: 'restore', category: 'topology', label: 'Restore', label_pl: 'Restore (Przywróć)', default_property: 'availability', default_op: 'restore', default_magnitude: 1, implemented: true },
-  { tool: 'clone', category: 'topology', label: 'Clone (P4)', label_pl: 'Clone (P4)', default_property: 'capacity_rps', default_op: 'multiply', default_magnitude: 2, implemented: false },
-  { tool: 'subdivide', category: 'topology', label: 'Subdivide (P4)', label_pl: 'Subdivide (P4)', default_property: 'capacity_rps', default_op: 'divide', default_magnitude: 2, implemented: false },
-  // State
-  { tool: 'failure', category: 'state', label: 'Failure', label_pl: 'Failure (Awaria)', default_property: 'availability', default_op: 'set', default_magnitude: 0, implemented: true },
-  { tool: 'heal', category: 'state', label: 'Heal', label_pl: 'Heal (Napraw)', default_property: 'availability', default_op: 'restore', default_magnitude: 1, implemented: true },
-  { tool: 'degrade', category: 'state', label: 'Degrade', label_pl: 'Degrade (Degraduj)', default_property: 'capacity_rps', default_op: 'multiply', default_magnitude: 0.55, implemented: true },
-  { tool: 'recover', category: 'state', label: 'Recover', label_pl: 'Recover (Odzyskaj)', default_property: 'capacity_rps', default_op: 'restore', default_magnitude: 1, implemented: true },
-  { tool: 'disable', category: 'state', label: 'Disable', label_pl: 'Disable (Wyłącz)', default_property: 'availability', default_op: 'set', default_magnitude: 0, implemented: true },
-  { tool: 'enable', category: 'state', label: 'Enable', label_pl: 'Enable (Włącz)', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-  // Resource
-  { tool: 'inflate', category: 'resource', label: 'Inflate', label_pl: 'Inflate (+Zasób)', default_property: 'capacity_rps', default_op: 'multiply', default_magnitude: 1.4, implemented: true },
-  { tool: 'deflate', category: 'resource', label: 'Deflate', label_pl: 'Deflate (−Zasób)', default_property: 'capacity_rps', default_op: 'multiply', default_magnitude: 0.65, implemented: true },
-  { tool: 'set_capacity', category: 'resource', label: 'Set Capacity', label_pl: 'Ustaw Capacity', default_property: 'capacity_rps', default_op: 'set', default_magnitude: 45, implemented: true },
-  { tool: 'change_cpu', category: 'resource', label: 'Change CPU', label_pl: 'Zmień CPU', default_property: 'cpu_limit', default_op: 'add', default_magnitude: -2, implemented: true },
-  { tool: 'change_memory', category: 'resource', label: 'Change Memory', label_pl: 'Zmień RAM', default_property: 'memory_gb', default_op: 'add', default_magnitude: -4, implemented: true },
-  { tool: 'change_bandwidth', category: 'resource', label: 'Change Bandwidth', label_pl: 'Zmień Łącze', default_property: 'bandwidth_mbps', default_op: 'multiply', default_magnitude: 0.5, implemented: true },
-  { tool: 'change_storage', category: 'resource', label: 'Change Storage', label_pl: 'Zmień Dysk', default_property: 'storage_gb', default_op: 'add', default_magnitude: -50, implemented: true },
-  // Signal
-  { tool: 'noise', category: 'signal', label: 'Noise', label_pl: 'Noise (Szum)', default_property: 'latency_ms', default_op: 'add', default_magnitude: 25, implemented: true },
-  { tool: 'smooth', category: 'signal', label: 'Smooth', label_pl: 'Smooth (Wygładź)', default_property: 'capacity_rps', default_op: 'multiply', default_magnitude: 1.05, implemented: true },
-  { tool: 'randomize', category: 'signal', label: 'Randomize', label_pl: 'Randomize', default_property: 'latency_ms', default_op: 'randomize', default_magnitude: 30, implemented: true },
-  { tool: 'amplify', category: 'signal', label: 'Amplify', label_pl: 'Amplify (Wzmocnij)', default_property: 'noise_amplitude', default_op: 'multiply', default_magnitude: 1.5, implemented: true },
-  { tool: 'attenuate', category: 'signal', label: 'Attenuate', label_pl: 'Attenuate (Stłum)', default_property: 'noise_amplitude', default_op: 'multiply', default_magnitude: 0.5, implemented: true },
-  // Selection
-  { tool: 'mask', category: 'selection', label: 'Mask', label_pl: 'Mask (Chroń)', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-  { tool: 'unmask', category: 'selection', label: 'Unmask', label_pl: 'Unmask (Odmaskuj)', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-  { tool: 'select_region', category: 'selection', label: 'Select Region', label_pl: 'Zaznacz region', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-  { tool: 'select_dependency_neighborhood', category: 'selection', label: 'Select Deps', label_pl: 'Sąsiedztwo grafu', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-  { tool: 'select_failure_domain', category: 'selection', label: 'Select Domain', label_pl: 'Domena awarii', default_property: 'availability', default_op: 'set', default_magnitude: 1, implemented: true },
-];
-
-export const DEFAULT_SCULPT_V2_BRUSH: SculptV2BrushConfig = {
-  tool: 'degrade',
-  radius: 180,
-  strength: 1.0,
-  falloff: 'smooth',
-  target_property: 'capacity_rps',
-  target_unit: 'rps',
-  operation_mode: 'multiply',
-  magnitude: 0.55,
-  min_value: null,
-  max_value: null,
-  probability: 1.0,
-  start_sec: 30,
-  duration_sec: 30,
-  temporal_accumulation: false,
-  seed: 42,
-  selection_mode: 'graph_distance',
-  max_hops: 0,
-  target_component_types: [],
-  target_relation_types: [],
-  target_layers: [],
-  noise_id: null,
-  function_id: null,
-  save_as: 'timeline_clip',
-};
-
-export function previewSculptV2Local(
-  model: InfraModel,
-  anchorIds: string[],
-  brush: SculptV2BrushConfig,
-  maskedIds: string[],
-  currentFrame: SimulationTickFrameV2 | null
-): SculptV2PreviewResult {
-  const meta = SCULPT_V2_TOOLS_LOCAL.find((t) => t.tool === brush.tool) ?? SCULPT_V2_TOOLS_LOCAL[10];
-  if (!meta.implemented) {
-    return {
-      tool: brush.tool,
-      category: meta.category,
-      implemented: false,
-      selection_mode: brush.selection_mode,
-      affected_count: 0,
-      affected_components: [],
-      affected_relationship_ids: [],
-      excluded_masked_ids: [],
-      topology_impact: 'Tool deferred to P4.',
-      analytical_estimate_note: 'Unavailable in this PoC.',
-      requires_simulation_recompute: false,
-      warnings: [`${meta.label} is deferred to P4.`],
-    };
-  }
-
-  const byId = new Map(model.components.map((c) => [c.id, c]));
-  const anchors = anchorIds.filter((id) => byId.has(id));
-  if (anchors.length === 0) {
-    return {
-      tool: brush.tool,
-      category: meta.category,
-      implemented: true,
-      selection_mode: brush.selection_mode,
-      affected_count: 0,
-      affected_components: [],
-      affected_relationship_ids: [],
-      excluded_masked_ids: [],
-      topology_impact: 'Hover or click a component to preview sculpt impact.',
-      analytical_estimate_note: 'Direct parameter preview.',
-      requires_simulation_recompute: false,
-      warnings: [],
-    };
-  }
-
-  const adj = new Map<string, string[]>();
-  for (const r of model.relationships) {
-    if (!adj.has(r.source)) adj.set(r.source, []);
-    if (!adj.has(r.target)) adj.set(r.target, []);
-    adj.get(r.source)!.push(r.target);
-    adj.get(r.target)!.push(r.source);
-  }
-
-  const dist = new Map<string, number>();
-  if (brush.selection_mode === 'explicit_selection') {
-    anchors.forEach((a) => dist.set(a, 0));
-  } else if (brush.selection_mode === 'spatial_distance') {
-    const pts = anchors.map((a) => byId.get(a)!.layout ?? { x: 0, y: 0 });
-    for (const c of model.components) {
-      const pos = c.layout ?? { x: 0, y: 0 };
-      const d = Math.min(...pts.map((pt) => Math.hypot(pos.x - pt.x, pos.y - pt.y)));
-      if (d <= brush.radius) dist.set(c.id, d);
-    }
-  } else if (brush.selection_mode === 'graph_distance') {
-    const q: [string, number][] = anchors.map((a) => [a, 0]);
-    anchors.forEach((a) => dist.set(a, 0));
-    while (q.length > 0) {
-      const [cur, d] = q.shift()!;
-      if (d >= brush.max_hops) continue;
-      for (const nxt of adj.get(cur) ?? []) {
-        if (!dist.has(nxt)) {
-          dist.set(nxt, d + 1);
-          q.push([nxt, d + 1]);
-        }
-      }
-    }
-  } else {
-    anchors.forEach((a) => dist.set(a, 0));
-  }
-
-  const maskSet = new Set(maskedIds);
-  const excluded: string[] = [];
-  const affected: SculptComponentDeltaPreview[] = [];
-  const maxD = brush.selection_mode === 'graph_distance' ? Math.max(1, brush.max_hops) : Math.max(1, brush.radius);
-
-  for (const [cid, d] of dist.entries()) {
-    const comp = byId.get(cid)!;
-    if (maskSet.has(cid) && brush.tool !== 'mask' && brush.tool !== 'unmask') {
-      excluded.push(cid);
-      continue;
-    }
-    const u = Math.max(0, Math.min(1, d / maxD));
-    const fw = d === 0 ? 1 : brush.falloff === 'constant' ? 1 : brush.falloff === 'linear' ? 1 - u : 1 - u * u * (3 - 2 * u);
-    const w = Math.round(fw * brush.strength * 1000) / 1000;
-    const snap = currentFrame?.components[cid];
-    const baseCap = Number(comp.properties?.max_rps ?? comp.properties?.capacity_rps ?? 75);
-    const curVal =
-      brush.target_property === 'capacity_rps'
-        ? (snap?.capacity_rps ?? baseCap)
-        : brush.target_property === 'latency_ms'
-          ? (snap?.latency_ms ?? 25)
-          : brush.target_property === 'availability'
-            ? (snap?.availability === 'unavailable' ? 0 : 1)
-            : 10;
-
-    let pred = curVal;
-    if (meta.category === 'selection') pred = curVal;
-    else if (['cut', 'disconnect', 'failure', 'disable'].includes(brush.tool)) pred = 0;
-    else if (['heal', 'recover', 'enable', 'restore'].includes(brush.tool)) pred = brush.target_property === 'capacity_rps' ? baseCap : 1;
-    else if (brush.operation_mode === 'add') pred = curVal + brush.magnitude * w;
-    else if (brush.operation_mode === 'subtract') pred = Math.max(0, curVal - brush.magnitude * w);
-    else if (brush.operation_mode === 'multiply') pred = curVal * (1 + (brush.magnitude - 1) * w);
-    else if (brush.operation_mode === 'divide') pred = curVal / Math.max(0.05, 1 + (brush.magnitude - 1) * w);
-    else if (brush.operation_mode === 'set') pred = curVal + (brush.magnitude - curVal) * w;
-
-    pred = Math.round(Math.max(0, pred) * 100) / 100;
-    affected.push({
-      component_id: cid,
-      component_name: comp.name,
-      distance: Math.round(d * 100) / 100,
-      weight: w,
-      property_name: brush.target_property,
-      unit: brush.target_unit,
-      current_value: Math.round(curVal * 100) / 100,
-      predicted_value: pred,
-      delta: Math.round((pred - curVal) * 100) / 100,
-      change_classification:
-        meta.category === 'selection' ? 'selection_only' : ['cut', 'disconnect', 'fracture'].includes(brush.tool) ? 'topology_change' : 'direct_parameter',
-      constraint_notes: [],
-    });
-  }
-
-  const affIds = new Set(affected.map((a) => a.component_id));
-  const affRels = model.relationships.filter((r) => affIds.has(r.source) || affIds.has(r.target)).map((r) => r.id);
-
-  const generatedClip: TimelineClip | null =
-    affected.length > 0 && meta.category !== 'selection' && (brush.save_as === 'timeline_clip' || brush.save_as === 'scenario_change')
-      ? {
-          id: `clip_sculpt_${brush.tool}_${Date.now().toString(36).slice(-4)}`,
-          track_id: brush.tool === 'failure' ? 'tr_failures' : meta.category === 'topology' ? 'tr_topology' : meta.category === 'signal' ? 'tr_noise' : 'tr_resources',
-          name: `Sculpt ${meta.label} (${affected.map((a) => a.component_name).slice(0, 2).join(', ')})`,
-          clip_type:
-            brush.tool === 'failure'
-              ? 'component_failure'
-              : ['cut', 'disconnect', 'fracture'].includes(brush.tool)
-                ? 'topology_cut'
-                : brush.target_property === 'latency_ms'
-                  ? 'network_degradation'
-                  : 'resource_change',
-          start_sec: brush.save_as === 'scenario_change' ? 0 : brush.start_sec,
-          duration_sec: brush.save_as === 'scenario_change' ? 120 : (brush.duration_sec ?? 30),
-          target_ids: affected.map((a) => a.component_id),
-          target_relationship_ids: ['cut', 'disconnect', 'fracture'].includes(brush.tool) ? affRels : [],
-          target_property: brush.target_property,
-          target_unit: brush.target_unit,
-          composition_op:
-            brush.target_property === 'availability'
-              ? 'override'
-              : brush.operation_mode === 'add' || brush.operation_mode === 'subtract'
-                ? 'add'
-                : brush.operation_mode === 'multiply' || brush.operation_mode === 'divide'
-                  ? 'multiply'
-                  : 'override',
-          magnitude:
-            brush.target_property === 'availability'
-              ? (['failure', 'disable', 'cut', 'disconnect'].includes(brush.tool) ? 0 : 1)
-              : brush.operation_mode === 'subtract'
-                ? -brush.magnitude
-                : brush.operation_mode === 'divide'
-                  ? 1 / Math.max(0.05, brush.magnitude)
-                  : brush.magnitude,
-          blend_alpha: 0.5,
-          priority: 25,
-          enabled: true,
-          muted: false,
-          solo: false,
-          keyframes: [],
-          noise_id: brush.noise_id,
-          function_id: brush.function_id,
-          params: { tool: brush.tool, strength: brush.strength },
-        }
-      : null;
-
-  return {
-    tool: brush.tool,
-    category: meta.category,
-    implemented: true,
-    selection_mode: brush.selection_mode,
-    affected_count: affected.length,
-    affected_components: affected,
-    affected_relationship_ids: affRels,
-    excluded_masked_ids: excluded,
-    topology_impact: `Scope: ${affected.length} component(s), ${affRels.length} relationship(s). Base snapshot remains immutable.`,
-    analytical_estimate_note:
-      meta.category === 'selection'
-        ? 'Selection/Mask preview only.'
-        : 'Direct parameter change preview (analytical). Re-run simulation for emergent actor & queue impact.',
-    requires_simulation_recompute: meta.category !== 'selection' && affected.length > 0,
-    generated_clip: generatedClip,
-    warnings: [],
   };
 }
 
@@ -1114,8 +841,8 @@ function makeDefaultDims(ov: Record<string, Partial<BehaviorDimensionSpec> & { c
 export function buildDefaultScenarioV2Local(experiment: 'exp_a' | 'exp_b' = 'exp_a'): PlaygroundScenarioV2 {
   const model = buildRetryStormModelLocal(DEFAULT_RETRY_STORM_PARAMS);
   const scenario: PlaygroundScenarioV2 = {
-    id: experiment === 'exp_a' ? 'exp_a_adaptive_actors' : 'exp_b_interactive_sculpting',
-    name: experiment === 'exp_a' ? 'Experiment A: Adaptive Actor Behavior' : 'Experiment B: Interactive Topology Sculpting',
+    id: experiment === 'exp_a' ? 'exp_a_adaptive_actors' : 'exp_b_fault_isolation',
+    name: experiment === 'exp_a' ? 'Experiment A: Adaptive Actor Behavior' : 'Experiment B: Fault Injection & Topology Isolation',
     model,
     duration_sec: 120,
     dt_sec: 1,
@@ -1374,8 +1101,8 @@ export function buildDefaultScenarioV2Local(experiment: 'exp_a' | 'exp_b' = 'exp
               { id: 'clip_net_noise_60', track_id: 'tr_noise', name: 'T=60..90 Network Jitter (+35 ms)', clip_type: 'network_degradation', start_sec: 60, duration_sec: 30, target_ids: ['app_1', 'db_1'], target_relationship_ids: [], target_property: 'latency_ms', target_unit: 'ms', composition_op: 'add', magnitude: 35, blend_alpha: 0.5, priority: 12, enabled: true, muted: false, solo: false, keyframes: [], noise_id: 'network_jitter', params: {} },
             ]
           : [
-              { id: 'clip_sculpt_noise_degrade', track_id: 'tr_resources', name: 'Sculpt: App 2 Noise Degrade (T=20..80)', clip_type: 'resource_change', start_sec: 20, duration_sec: 60, target_ids: ['app_2'], target_relationship_ids: [], target_property: 'capacity_rps', target_unit: 'rps', composition_op: 'multiply', magnitude: 0.55, blend_alpha: 0.5, priority: 15, enabled: true, muted: false, solo: false, keyframes: [], noise_id: 'network_jitter', params: {} },
-              { id: 'clip_sculpt_link_cut', track_id: 'tr_topology', name: 'Sculpt Cut: LB -> App 2 (T=45..70)', clip_type: 'topology_cut', start_sec: 45, duration_sec: 25, target_ids: ['app_2'], target_relationship_ids: ['rel_lb_app2'], target_property: 'availability', target_unit: 'state', composition_op: 'override', magnitude: 0, blend_alpha: 0.5, priority: 30, enabled: true, muted: false, solo: false, keyframes: [], params: {} },
+              { id: 'clip_noise_degrade_app2', track_id: 'tr_resources', name: 'App 2 Noise Degradation (T=20..80)', clip_type: 'resource_change', start_sec: 20, duration_sec: 60, target_ids: ['app_2'], target_relationship_ids: [], target_property: 'capacity_rps', target_unit: 'rps', composition_op: 'multiply', magnitude: 0.55, blend_alpha: 0.5, priority: 15, enabled: true, muted: false, solo: false, keyframes: [], noise_id: 'network_jitter', params: {} },
+              { id: 'clip_link_cut_lb_app2', track_id: 'tr_topology', name: 'Topology Cut: LB -> App 2 Deactivate (T=45..70)', clip_type: 'topology_cut', start_sec: 45, duration_sec: 25, target_ids: ['app_2'], target_relationship_ids: ['rel_lb_app2'], target_property: 'availability', target_unit: 'state', composition_op: 'override', magnitude: 0, blend_alpha: 0.5, priority: 30, enabled: true, muted: false, solo: false, keyframes: [], params: {} },
             ],
       markers:
         experiment === 'exp_a'

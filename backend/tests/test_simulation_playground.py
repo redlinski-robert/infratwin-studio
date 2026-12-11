@@ -15,7 +15,6 @@ from app.domain.sim_engine.conflicts import ConflictPolicy
 from app.domain.sim_engine.playground import (
     ActorProfile,
     ActorRoleKind,
-    BrushFalloffKind,
     InteractionMechanism,
     ModifierScope,
     ModifierStackItem,
@@ -31,17 +30,14 @@ from app.domain.sim_engine.playground import (
     RetryPolicySpec,
     RetryStormParams,
     RetryStrategyKind,
-    SculptBrushParams,
-    SculptOperationRequest,
-    SculptSelectionMode,
-    SculptToolKind,
+    SelectionMode,
     SimulationGranularity,
     TimeWindowSpec,
     build_retry_storm_model,
     compile_modifier_stack,
     evaluate_operator_graph,
     lower_operator_graph_to_ast_expr,
-    preview_sculpt_brush,
+    resolve_component_scope,
     run_playground_simulation,
     run_retry_storm_experiment,
     sample_noise_series,
@@ -258,11 +254,11 @@ def test_noise_correlated_vs_independent_entities() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 3. Sculpt Mode selection separation, Mask, Base Model Immutability & Modifiers
+# 3. Shared Component Scoping, Base Model Immutability & Non-Destructive Modifiers
 # ---------------------------------------------------------------------------
 
 
-def test_sculpt_spatial_distance_never_conflated_with_graph_distance() -> None:
+def test_shared_component_scope_separates_graph_distance_from_spatial_coordinates() -> None:
     # app_1 and db_1 are directly connected in graph (hop=1) but placed FAR apart spatially;
     # isolated_node is NOT connected in graph at all, but placed right next to app_1 spatially!
     model = Model(
@@ -278,63 +274,49 @@ def test_sculpt_spatial_distance_never_conflated_with_graph_distance() -> None:
     )
     sig_before = compute_model_domain_signature(model)
 
-    spatial = preview_sculpt_brush(
-        model,
-        SculptOperationRequest(
-            tool=SculptToolKind.DEGRADE,
+    spatial_ids = set(
+        resolve_component_scope(
+            model,
+            mode=SelectionMode.SPATIAL_DISTANCE,
             anchor_component_id="app_1",
-            brush=SculptBrushParams(selection_mode=SculptSelectionMode.SPATIAL_DISTANCE, radius=50.0),
-        ),
+            spatial_radius=50.0,
+        )
     )
-    spatial_ids = {t.component_id for t in spatial.affected_components}
     assert spatial_ids == {"app_1", "isolated"}
 
-    graph_sel = preview_sculpt_brush(
-        model,
-        SculptOperationRequest(
-            tool=SculptToolKind.DEGRADE,
+    graph_ids = set(
+        resolve_component_scope(
+            model,
+            mode=SelectionMode.GRAPH_DISTANCE,
             anchor_component_id="app_1",
-            brush=SculptBrushParams(selection_mode=SculptSelectionMode.GRAPH_DISTANCE, max_hops=1),
-        ),
+            max_hops=1,
+        )
     )
-    graph_ids = {t.component_id for t in graph_sel.affected_components}
     assert graph_ids == {"app_1", "db_1"}
 
     # Moving db_1 layout coordinates MUST NOT change graph_distance selection!
     moved_model = copy.deepcopy(model)
     moved_model.components[1].layout = Position(x=5000, y=5000)
-    graph_sel_moved = preview_sculpt_brush(
-        moved_model,
-        SculptOperationRequest(
-            tool=SculptToolKind.DEGRADE,
+    graph_ids_moved = set(
+        resolve_component_scope(
+            moved_model,
+            mode=SelectionMode.GRAPH_DISTANCE,
             anchor_component_id="app_1",
-            brush=SculptBrushParams(selection_mode=SculptSelectionMode.GRAPH_DISTANCE, max_hops=1),
-        ),
+            max_hops=1,
+        )
     )
-    assert {t.component_id for t in graph_sel_moved.affected_components} == {"app_1", "db_1"}
-    assert compute_model_domain_signature(model) == sig_before
+    assert graph_ids_moved == {"app_1", "db_1"}
 
-
-def test_sculpt_mask_protection_and_p2_unimplemented_tools() -> None:
-    model = build_retry_storm_model()
-    preview = preview_sculpt_brush(
+    # Layer filtering works cleanly without mutating the base model
+    data_only = resolve_component_scope(
         model,
-        SculptOperationRequest(
-            tool=SculptToolKind.FAILURE_BRUSH,
-            anchor_component_id="lb_1",
-            brush=SculptBrushParams(selection_mode=SculptSelectionMode.GRAPH_DISTANCE, max_hops=1),
-            existing_masked_ids=("app_1",),
-        ),
+        mode=SelectionMode.GRAPH_DISTANCE,
+        anchor_component_id="app_1",
+        max_hops=1,
+        target_layers=("data",),
     )
-    assert preview.implemented is True
-    assert "app_1" in preview.excluded_masked_ids
-    assert "app_1" not in {t.component_id for t in preview.affected_components}
-    assert "app_2" in {t.component_id for t in preview.affected_components}
-
-    # P2 tool reports implemented=False cleanly
-    p2_prev = preview_sculpt_brush(model, SculptOperationRequest(tool=SculptToolKind.CLONE))
-    assert p2_prev.implemented is False
-    assert p2_prev.modifier_preview is None
+    assert data_only == ("db_1",)
+    assert compute_model_domain_signature(model) == sig_before
 
 
 def test_modifier_stack_non_destructive_and_stack_vs_chronological_order() -> None:
@@ -364,9 +346,8 @@ def test_modifier_stack_non_destructive_and_stack_vs_chronological_order() -> No
         ModifierStackItem(
             id="m_cut",
             order=3,
-            name="Cut LB->app_2",
-            modifier_type=ModifierType.SCULPT_OPERATION,
-            params={"tool": "cut"},
+            name="Deactivate LB->app_2",
+            modifier_type=ModifierType.RELATIONSHIP_DEACTIVATION,
             scope=ModifierScope(relationship_ids=("rel_lb_app2",)),
         ),
     )
@@ -469,9 +450,8 @@ def test_simulation_cancellation_and_cut_modifier_effect() -> None:
                 ModifierStackItem(
                     id="cut_all",
                     order=1,
-                    name="Cut both backend links",
-                    modifier_type=ModifierType.SCULPT_OPERATION,
-                    params={"tool": "cut"},
+                    name="Deactivate both backend links",
+                    modifier_type=ModifierType.RELATIONSHIP_DEACTIVATION,
                     scope=ModifierScope(relationship_ids=("rel_lb_app1", "rel_lb_app2")),
                 ),
             ),
@@ -565,7 +545,7 @@ def test_playground_http_endpoints_end_to_end(client) -> None:
     assert len(body["operators"]) >= 35
     assert len(body["noise_generators"]) == 10
     assert len(body["actor_presets"]) == 9
-    assert len(body["sculpt_tools"]) == 14
+    assert "sculpt_tools" not in body
     assert len(body["heatmap_metrics"]) == 12
 
     # Noise preview endpoint
@@ -600,21 +580,9 @@ def test_playground_http_endpoints_end_to_end(client) -> None:
     assert e_resp.status_code == 200
     assert e_resp.json()["output_value"] == 42.0
 
-    # Sculpt preview endpoint
-    model_json = body["retry_storm_model"]
-    sc_resp = client.post(
-        "/api/v1/playground/sculpt/preview",
-        json={
-            "model": model_json,
-            "operation": {
-                "tool": "degrade",
-                "anchor_component_id": "app_1",
-                "brush": {"selection_mode": "graph_distance", "max_hops": 1, "strength": 0.6},
-            },
-        },
-    )
-    assert sc_resp.status_code == 200
-    assert len(sc_resp.json()["affected_components"]) >= 2
+    # Retired Sculpt endpoint must return 404
+    sc_resp = client.post("/api/v1/playground/sculpt/preview", json={})
+    assert sc_resp.status_code == 404
 
     # Retry Storm endpoint
     rs_resp = client.post("/api/v1/playground/experiments/retry-storm", json={"seed": 42, "duration_sec": 120})

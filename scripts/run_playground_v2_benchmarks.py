@@ -1,11 +1,11 @@
-"""Reproducible V2 Performance Benchmark Suite (Section 24).
+"""Reproducible V2 Performance Benchmark Suite.
 
 Separately measures:
-1. Full Simulation Compute (Experiment A Adaptive Actors + Experiment B Topology Sculpting)
+1. Full Simulation Compute (Experiment A Adaptive Actors + Experiment B Fault & Topology Isolation)
 2. Blueprint Evaluation latency (isolated loop)
-3. Multi-Population Actor Modeling scaling (100 / 1 000 / 10 000 / 100 000 actors)
-4. Heatmap V2 metric synthesis
-5. Sculpt Mode V2 live hover preview latency
+3. Timeline property conflict-resolution latency (isolated loop)
+4. Multi-Population Actor Modeling scaling (100 / 1 000 / 10 000 / 100 000 actors)
+5. Heatmap V2 metric synthesis
 
 Outputs JSON + CSV into `docs/experiments/benchmarks/playground-v2-benchmarks.{json,csv}`.
 """
@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from app.domain.sim_engine.playground.engine_v2 import (  # noqa: E402
     build_adaptive_actor_experiment,
-    build_interactive_sculpting_experiment,
+    build_fault_isolation_experiment,
     run_playground_v2,
 )
 from app.domain.sim_engine.playground.functions import (  # noqa: E402
@@ -34,9 +34,7 @@ from app.domain.sim_engine.playground.functions import (  # noqa: E402
     evaluate_blueprint_plan,
 )
 from app.domain.sim_engine.playground.timeline import (  # noqa: E402
-    SculptV2BrushConfig,
-    SculptV2Request,
-    preview_sculpt_v2,
+    resolve_property_at_tick,
 )
 
 
@@ -44,11 +42,11 @@ def main() -> None:
     out_dir = ROOT / "docs" / "experiments" / "benchmarks"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Reference Experiment A (Adaptive Actors) & Experiment B (Interactive Topology Sculpting)
+    # 1. Reference Experiment A (Adaptive Actors) & Experiment B (Fault & Topology Isolation)
     exp_a = build_adaptive_actor_experiment(seed=42, duration_sec=120)
     res_a = run_playground_v2(exp_a)
 
-    exp_b = build_interactive_sculpting_experiment(seed=42, duration_sec=120)
+    exp_b = build_fault_isolation_experiment(seed=42, duration_sec=120)
     res_b = run_playground_v2(exp_b)
 
     # 2. Isolated Blueprint Evaluation microbenchmark (500 ticks)
@@ -74,16 +72,22 @@ def main() -> None:
         )
         bp_samples.append((time.perf_counter() - t0) * 1000.0)
 
-    # 3. Isolated Sculpt V2 Live Hover Preview microbenchmark (200 hover frames)
-    sculpt_req = SculptV2Request(
-        anchor_component_id="app_1",
-        brush=SculptV2BrushConfig(tool="degrade", target_property="capacity_rps", operation_mode="multiply", magnitude=0.6),
-    )
-    sculpt_samples: list[float] = []
-    for _ in range(200):
+    # 3. Isolated Timeline Property Conflict Resolution microbenchmark (500 ticks)
+    tl_samples: list[float] = []
+    for i in range(500):
         t0 = time.perf_counter()
-        preview_sculpt_v2(exp_a.model, sculpt_req)
-        sculpt_samples.append((time.perf_counter() - t0) * 1000.0)
+        resolve_property_at_tick(
+            75.0,
+            "app_1",
+            "capacity_rps",
+            float(i % 120),
+            exp_a.timeline,
+            noise_library=noise_map,
+            curve_library=curve_map,
+            custom_functions=fn_map,
+            seed=42,
+        )
+        tl_samples.append((time.perf_counter() - t0) * 1000.0)
 
     # 4. Multi-Population Cohort Scaling (100 / 1 000 / 10 000 / 100 000 total actors)
     scaling_rows: list[dict] = []
@@ -134,8 +138,8 @@ def main() -> None:
         "microbenchmarks_ms": {
             "blueprint_eval_median_ms": round(statistics.median(bp_samples), 4),
             "blueprint_eval_p95_ms": round(sorted(bp_samples)[int(0.95 * len(bp_samples))], 4),
-            "sculpt_preview_median_ms": round(statistics.median(sculpt_samples), 4),
-            "sculpt_preview_p95_ms": round(sorted(sculpt_samples)[int(0.95 * len(sculpt_samples))], 4),
+            "timeline_resolve_median_ms": round(statistics.median(tl_samples), 4),
+            "timeline_resolve_p95_ms": round(sorted(tl_samples)[int(0.95 * len(tl_samples))], 4),
         },
         "multi_population_scaling": scaling_rows,
     }

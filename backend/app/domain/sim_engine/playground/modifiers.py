@@ -1,12 +1,12 @@
-"""Non-destructive Modifier Stack, declarative ScenarioGraphDelta, and Infrastructure Sculpt Mode.
+"""Non-destructive Modifier Stack, declarative ScenarioGraphDelta, and shared graph scope selection.
 
 Architectural invariants:
 - Base infrastructure Model / Snapshot is NEVER mutated (verified via `compute_model_domain_signature`).
 - Stack composition order (how modifiers build declarative overrides) is strictly separated from
   chronological runtime execution order (sorted by `(occurred_at_ms, -priority, ...)` via `SimulationEvent`).
-- Sculpt selection strictly separates `spatial_distance` (layout coordinates) from `graph_distance`
+- Shared scope selection (`resolve_component_scope`) strictly separates `graph_distance`
   (BFS topology hops), `component_hierarchy`, `failure_domain` (`build_failure_domain_index`),
-  `group_or_layer`, and `explicit_selection`.
+  `group_or_layer`, and `explicit_selection` from layout coordinates (`spatial_distance`).
 - Conflict resolution reuses `ConflictPolicy` from `app.domain.sim_engine.conflicts`.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import math
 from collections import defaultdict, deque
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import Field, model_validator
 
@@ -25,7 +25,7 @@ from app.domain.sim_engine.ast_dsl import AstValidationError
 from app.domain.sim_engine.conflicts import ConflictPolicy
 from app.domain.sim_engine.events import SimulationEvent, event_sort_key
 from app.domain.sim_engine.playground.actors import ActorProfile, RetryPolicySpec
-from app.domain.sim_engine.playground.prng import DeterministicPRNG, NoiseGeneratorSpec, derive_seed
+from app.domain.sim_engine.playground.prng import NoiseGeneratorSpec
 from app.domain.sim_engine.runtime import world_and_uid_map_from_domain_model
 from app.domain.sim_engine.world_index import build_failure_domain_index
 from app.domain.simulation_contract import compute_model_domain_signature
@@ -33,105 +33,15 @@ from app.domain.simulation_contract import compute_model_domain_signature
 MAX_MODIFIERS = 128
 
 
-class SculptToolKind(str, Enum):
-    # P0 implemented
-    CUT = "cut"
-    FAILURE_BRUSH = "failure_brush"
-    DEGRADE = "degrade"
-    NOISE = "noise"
-    MASK = "mask"
-    HEAL = "heal"
-    # P1 implemented
-    INFLATE = "inflate"
-    DEFLATE = "deflate"
-    SMOOTH = "smooth"
-    COLLAPSE = "collapse"
-    FRACTURE = "fracture"
-    # P2 roadmap (explicitly unavailable in PoC)
-    CLONE = "clone"
-    EXTRUDE = "extrude"
-    SUBDIVIDE = "subdivide"
+class SelectionMode(str, Enum):
+    """Shared non-destructive component scoping modes (topology, hierarchy, failure domain, layer, explicit)."""
 
-
-class SculptSelectionMode(str, Enum):
-    SPATIAL_DISTANCE = "spatial_distance"
+    EXPLICIT_SELECTION = "explicit_selection"
     GRAPH_DISTANCE = "graph_distance"
     COMPONENT_HIERARCHY = "component_hierarchy"
     FAILURE_DOMAIN = "failure_domain"
     GROUP_OR_LAYER = "group_or_layer"
-    EXPLICIT_SELECTION = "explicit_selection"
-
-
-class BrushFalloffKind(str, Enum):
-    CONSTANT = "constant"
-    LINEAR = "linear"
-    SMOOTH = "smooth"
-    GAUSSIAN = "gaussian"
-
-
-SCULPT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
-    {"tool": "cut", "label": "Cut", "label_pl": "Cut (Odcięcie relacji)", "implemented": True, "priority": "P0", "description": "Logically deactivates relationships/connections without deleting them from the base model."},
-    {"tool": "failure_brush", "label": "Failure Brush", "label_pl": "Failure Brush (Awaria)", "implemented": True, "priority": "P0", "description": "Simulates component outage non-destructively in the scenario."},
-    {"tool": "degrade", "label": "Degrade", "label_pl": "Degrade (Degradacja)", "implemented": True, "priority": "P0", "description": "Degrades component capacity, latency, and error resilience."},
-    {"tool": "noise", "label": "Noise", "label_pl": "Noise (Zaburzenie)", "implemented": True, "priority": "P0", "description": "Applies procedural disturbance to selected components."},
-    {"tool": "mask", "label": "Mask", "label_pl": "Mask (Ochrona)", "implemented": True, "priority": "P0", "description": "Protects selected components from subsequent sculpt brushes."},
-    {"tool": "heal", "label": "Heal", "label_pl": "Heal (Przywrócenie)", "implemented": True, "priority": "P0", "description": "Restores selected components/connections to operational baseline."},
-    {"tool": "inflate", "label": "Inflate", "label_pl": "Inflate (Zwiększ zasoby/ruch)", "implemented": True, "priority": "P1", "description": "Scales up capacity or traffic pressure within brush scope."},
-    {"tool": "deflate", "label": "Deflate", "label_pl": "Deflate (Zmniejsz zasoby/ruch)", "implemented": True, "priority": "P1", "description": "Scales down capacity or traffic pressure within brush scope."},
-    {"tool": "smooth", "label": "Smooth", "label_pl": "Smooth (Wyrównanie obciążenia)", "implemented": True, "priority": "P1", "description": "Rebalances load weights across sibling targets."},
-    {"tool": "collapse", "label": "Collapse", "label_pl": "Collapse (Redukcja redundancji)", "implemented": True, "priority": "P1", "description": "Deactivates failover/redundancy edges within scope."},
-    {"tool": "fracture", "label": "Fracture", "label_pl": "Fracture (Fragmentacja topologii)", "implemented": True, "priority": "P1", "description": "Partitions cross-group connections into isolated islands."},
-    {"tool": "clone", "label": "Clone (P2)", "label_pl": "Clone (Niedostępne - P2)", "implemented": False, "priority": "P2", "description": "Virtual topology replication (planned P2)."},
-    {"tool": "extrude", "label": "Extrude (P2)", "label_pl": "Extrude (Niedostępne - P2)", "implemented": False, "priority": "P2", "description": "Procedural model expansion (planned P2)."},
-    {"tool": "subdivide", "label": "Subdivide (P2)", "label_pl": "Subdivide (Niedostępne - P2)", "implemented": False, "priority": "P2", "description": "Logical component subdivision (planned P2)."},
-)
-
-_IMPLEMENTED_SCULPT_TOOLS = frozenset(t["tool"] for t in SCULPT_TOOL_CATALOG if t["implemented"])
-
-
-class SculptBrushParams(FrozenStrictModel):
-    radius: float = Field(default=180.0, ge=0.0, le=100_000.0)
-    strength: float = Field(default=0.7, ge=0.0, le=1.0)
-    falloff: BrushFalloffKind = BrushFalloffKind.SMOOTH
-    probability: float = Field(default=1.0, ge=0.0, le=1.0)
-    seed: int = Field(default=42, ge=0, le=(1 << 62))
-    start_sec: float = Field(default=0.0, ge=0.0, le=86_400.0)
-    duration_sec: float | None = Field(default=None, gt=0.0, le=86_400.0)
-    target_component_types: tuple[str, ...] = ()
-    target_layers: tuple[str, ...] = ()
-    target_state_dimensions: tuple[str, ...] = ("availability", "performance")
-    selection_mode: SculptSelectionMode = SculptSelectionMode.GRAPH_DISTANCE
-    max_hops: int = Field(default=1, ge=0, le=12)
-
-
-class SculptOperationRequest(FrozenStrictModel):
-    tool: SculptToolKind
-    anchor_component_id: str | None = Field(default=None, max_length=80)
-    anchor_position: tuple[float, float] | None = None
-    explicit_component_ids: tuple[str, ...] = ()
-    explicit_relationship_ids: tuple[str, ...] = ()
-    brush: SculptBrushParams = Field(default_factory=SculptBrushParams)
-    existing_masked_ids: tuple[str, ...] = ()
-    noise_spec: NoiseGeneratorSpec | None = None
-
-
-class SculptTargetPreview(FrozenStrictModel):
-    component_id: str
-    name: str
-    distance: float
-    weight: float
-    effective_strength: float
-
-
-class SculptPreviewResult(FrozenStrictModel):
-    tool: SculptToolKind
-    implemented: bool
-    selection_mode: SculptSelectionMode
-    affected_components: tuple[SculptTargetPreview, ...] = ()
-    affected_relationship_ids: tuple[str, ...] = ()
-    excluded_masked_ids: tuple[str, ...] = ()
-    modifier_preview: "ModifierStackItem | None" = None
-    warnings: tuple[str, ...] = ()
+    SPATIAL_DISTANCE = "spatial_distance"
 
 
 class ModifierType(str, Enum):
@@ -143,7 +53,7 @@ class ModifierType(str, Enum):
     RETRY_POLICY = "retry_policy"
     NETWORK_DEGRADATION = "network_degradation"
     RECOVERY_EVENT = "recovery_event"
-    SCULPT_OPERATION = "sculpt_operation"
+    RELATIONSHIP_DEACTIVATION = "relationship_deactivation"
     OPERATOR_BINDING = "operator_binding"
 
 
@@ -163,7 +73,7 @@ class ModifierScope(FrozenStrictModel):
     relationship_ids: tuple[str, ...] = ()
     layers: tuple[str, ...] = ()
     component_types: tuple[str, ...] = ()
-    selection_mode: SculptSelectionMode = SculptSelectionMode.EXPLICIT_SELECTION
+    selection_mode: SelectionMode = SelectionMode.EXPLICIT_SELECTION
 
 
 class ModifierStackItem(FrozenStrictModel):
@@ -188,7 +98,7 @@ class ModifierConflictRecord(FrozenStrictModel):
 
 
 class ScenarioGraphDelta(FrozenStrictModel):
-    """Non-destructive declarative graph delta computed from Base Snapshot + enabled Modifier Stack."""
+    """Non-destructive declarative graph delta computed from Base Snapshot + enabled Modifiers."""
 
     base_domain_signature: str
     deactivated_relationship_ids: tuple[str, ...] = ()
@@ -208,9 +118,6 @@ class ScenarioGraphDelta(FrozenStrictModel):
     conflicts: tuple[ModifierConflictRecord, ...] = ()
 
 
-SculptPreviewResult.model_rebuild()
-
-
 def _infer_builtin_layer(node: Node) -> str:
     tk = node.type_key.lower()
     if any(k in tk for k in ("load_balancer", "nginx", "haproxy", "firewall", "router", "switch", "vpn", "dns", "cdn")):
@@ -226,240 +133,117 @@ def _infer_builtin_layer(node: Node) -> str:
     return "application"
 
 
-def _compute_falloff(distance: float, radius: float, kind: BrushFalloffKind) -> float:
-    if radius <= 0.0:
-        return 1.0 if distance <= 0.0 else 0.0
-    norm = max(0.0, min(1.0, distance / radius))
-    if kind == BrushFalloffKind.CONSTANT:
-        return 1.0
-    if kind == BrushFalloffKind.LINEAR:
-        return 1.0 - norm
-    if kind == BrushFalloffKind.SMOOTH:
-        t = 1.0 - norm
-        return t * t * (3.0 - 2.0 * t)
-    # Gaussian
-    return math.exp(-3.0 * norm * norm)
+def resolve_component_scope(
+    model: Model,
+    *,
+    mode: SelectionMode = SelectionMode.EXPLICIT_SELECTION,
+    anchor_component_id: str | None = None,
+    explicit_component_ids: tuple[str, ...] = (),
+    max_hops: int = 1,
+    spatial_radius: float = 180.0,
+    target_component_types: tuple[str, ...] = (),
+    target_layers: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Pure, non-mutating component scoping helper decoupled from any presentation tool.
 
-
-def _node_matches_filters(node: Node, brush: SculptBrushParams) -> bool:
-    if brush.target_component_types and node.type_key not in brush.target_component_types:
-        return False
-    if brush.target_layers:
-        node_layer = str(node.properties.get("layer") or _infer_builtin_layer(node))
-        if node_layer not in brush.target_layers:
-            return False
-    return True
-
-
-def preview_sculpt_brush(model: Model, req: SculptOperationRequest) -> SculptPreviewResult:
-    """Pure, non-mutating preview of a Sculpt Mode operation before committing it to the Modifier Stack."""
-    if req.tool.value not in _IMPLEMENTED_SCULPT_TOOLS:
-        return SculptPreviewResult(
-            tool=req.tool,
-            implemented=False,
-            selection_mode=req.brush.selection_mode,
-            warnings=(f"Sculpt tool '{req.tool.value}' is planned for P2 and unavailable in this PoC.",),
-        )
-
+    Strictly separates logical graph distance (`GRAPH_DISTANCE`), component hierarchy,
+    failure-domain membership (`build_failure_domain_index`), layer filtering, and layout coordinates.
+    """
     nodes_by_id = {c.id: c for c in model.components}
-    masked_set = set(req.existing_masked_ids)
-    mode = req.brush.selection_mode
-    brush = req.brush
-    candidates: dict[str, float] = {}  # component_id -> normalized distance metric
-    warnings: list[str] = []
+    selected: set[str] = set()
 
-    if mode == SculptSelectionMode.EXPLICIT_SELECTION:
-        for cid in req.explicit_component_ids:
+    if mode == SelectionMode.EXPLICIT_SELECTION:
+        for cid in explicit_component_ids:
             if cid in nodes_by_id:
-                candidates[cid] = 0.0
-        if not candidates and req.anchor_component_id and req.anchor_component_id in nodes_by_id:
-            candidates[req.anchor_component_id] = 0.0
+                selected.add(cid)
+        if not selected and anchor_component_id and anchor_component_id in nodes_by_id:
+            selected.add(anchor_component_id)
 
-    elif mode == SculptSelectionMode.SPATIAL_DISTANCE:
-        # Uses layout coordinates ONLY (explicitly decoupled from logical topology)
-        if req.anchor_position is not None:
-            ax, ay = req.anchor_position
-        elif req.anchor_component_id and req.anchor_component_id in nodes_by_id:
-            anchor = nodes_by_id[req.anchor_component_id]
-            ax, ay = float(anchor.layout.x), float(anchor.layout.y)
-        else:
-            ax, ay = 0.0, 0.0
-        for cid, node in sorted(nodes_by_id.items()):
-            dist = math.hypot(float(node.layout.x) - ax, float(node.layout.y) - ay)
-            if dist <= brush.radius + 1e-9:
-                candidates[cid] = dist
-
-    elif mode == SculptSelectionMode.GRAPH_DISTANCE:
-        # Pure topological BFS distance (completely ignores x/y/z coordinates!)
+    elif mode == SelectionMode.GRAPH_DISTANCE:
         adj: dict[str, list[str]] = defaultdict(list)
         for rel in model.relationships:
             adj[rel.source].append(rel.target)
             adj[rel.target].append(rel.source)
         for k in adj:
             adj[k].sort()
-        seeds = [cid for cid in req.explicit_component_ids if cid in nodes_by_id]
-        if req.anchor_component_id and req.anchor_component_id in nodes_by_id and req.anchor_component_id not in seeds:
-            seeds.insert(0, req.anchor_component_id)
+        seeds = [cid for cid in explicit_component_ids if cid in nodes_by_id]
+        if anchor_component_id and anchor_component_id in nodes_by_id and anchor_component_id not in seeds:
+            seeds.insert(0, anchor_component_id)
         if seeds:
+            seen: dict[str, int] = {s: 0 for s in seeds}
             q: deque[tuple[str, int]] = deque((s, 0) for s in sorted(seeds))
-            for s in seeds:
-                candidates[s] = 0.0
             while q:
                 cur, d = q.popleft()
-                if d >= brush.max_hops:
+                if d >= max_hops:
                     continue
                 for nxt in adj.get(cur, ()):
-                    if nxt not in candidates:
-                        candidates[nxt] = float(d + 1)
+                    if nxt not in seen:
+                        seen[nxt] = d + 1
                         q.append((nxt, d + 1))
+            selected.update(seen.keys())
 
-    elif mode == SculptSelectionMode.COMPONENT_HIERARCHY:
+    elif mode == SelectionMode.COMPONENT_HIERARCHY:
         children_by_parent: dict[str, list[str]] = defaultdict(list)
         for node in model.components:
             if node.parent_id:
                 children_by_parent[node.parent_id].append(node.id)
-        root_ids = [cid for cid in req.explicit_component_ids if cid in nodes_by_id]
-        if req.anchor_component_id and req.anchor_component_id in nodes_by_id and req.anchor_component_id not in root_ids:
-            root_ids.insert(0, req.anchor_component_id)
-        q_h: deque[tuple[str, int]] = deque((r, 0) for r in sorted(root_ids))
-        for r in root_ids:
-            candidates[r] = 0.0
+        roots = [cid for cid in explicit_component_ids if cid in nodes_by_id]
+        if anchor_component_id and anchor_component_id in nodes_by_id and anchor_component_id not in roots:
+            roots.insert(0, anchor_component_id)
+        q_h: deque[str] = deque(sorted(roots))
+        selected.update(roots)
         while q_h:
-            cur, depth = q_h.popleft()
+            cur = q_h.popleft()
             for child in sorted(children_by_parent.get(cur, ())):
-                if child not in candidates:
-                    candidates[child] = float(depth + 1)
-                    q_h.append((child, depth + 1))
+                if child not in selected:
+                    selected.add(child)
+                    q_h.append(child)
 
-    elif mode == SculptSelectionMode.FAILURE_DOMAIN:
-        # Uses existing sim_engine world_index.build_failure_domain_index()!
+    elif mode == SelectionMode.FAILURE_DOMAIN:
         world, uid_map = world_and_uid_map_from_domain_model(model)
         rev_uid = {uid: nid for nid, uid in uid_map.items()}
         domain_index = build_failure_domain_index(world)
-        anchor_id = req.anchor_component_id or (req.explicit_component_ids[0] if req.explicit_component_ids else None)
+        anchor_id = anchor_component_id or (explicit_component_ids[0] if explicit_component_ids else None)
         if anchor_id and anchor_id in uid_map:
             anchor_uid = uid_map[anchor_id]
-            candidates[anchor_id] = 0.0
+            selected.add(anchor_id)
             for dom in domain_index.domains_by_uid.get(anchor_uid, ()):
                 for member_uid in dom.member_component_uids:
                     nid = rev_uid.get(member_uid)
                     if nid and nid in nodes_by_id:
-                        candidates.setdefault(nid, 0.5)
-        else:
-            warnings.append("No anchor component provided for failure_domain selection.")
+                        selected.add(nid)
 
-    elif mode == SculptSelectionMode.GROUP_OR_LAYER:
-        target_layers = set(brush.target_layers)
-        if not target_layers and req.anchor_component_id and req.anchor_component_id in nodes_by_id:
-            target_layers.add(str(nodes_by_id[req.anchor_component_id].properties.get("layer") or _infer_builtin_layer(nodes_by_id[req.anchor_component_id])))
+    elif mode == SelectionMode.GROUP_OR_LAYER:
+        layers_set = set(target_layers)
+        if not layers_set and anchor_component_id and anchor_component_id in nodes_by_id:
+            layers_set.add(
+                str(nodes_by_id[anchor_component_id].properties.get("layer") or _infer_builtin_layer(nodes_by_id[anchor_component_id]))
+            )
         for cid, node in sorted(nodes_by_id.items()):
             n_layer = str(node.properties.get("layer") or _infer_builtin_layer(node))
-            if n_layer in target_layers:
-                candidates[cid] = 0.0
+            if n_layer in layers_set:
+                selected.add(cid)
 
-    # Apply type/layer filters, mask protection, falloff, and deterministic probability draw
-    rng = DeterministicPRNG(derive_seed(brush.seed, "sculpt", req.tool.value, mode.value))
-    radius_denom = brush.radius if mode == SculptSelectionMode.SPATIAL_DISTANCE else float(max(1, brush.max_hops))
-    affected: list[SculptTargetPreview] = []
-    excluded_masked: list[str] = []
+    elif mode == SelectionMode.SPATIAL_DISTANCE:
+        if anchor_component_id and anchor_component_id in nodes_by_id:
+            anchor = nodes_by_id[anchor_component_id]
+            ax, ay = float(anchor.layout.x), float(anchor.layout.y)
+            for cid, node in sorted(nodes_by_id.items()):
+                if math.hypot(float(node.layout.x) - ax, float(node.layout.y) - ay) <= spatial_radius + 1e-9:
+                    selected.add(cid)
 
-    for cid in sorted(candidates.keys()):
+    # Apply component type & layer filters deterministically
+    result: list[str] = []
+    for cid in sorted(selected):
         node = nodes_by_id[cid]
-        if not _node_matches_filters(node, brush):
+        if target_component_types and node.type_key not in target_component_types:
             continue
-        if cid in masked_set and req.tool not in (SculptToolKind.MASK, SculptToolKind.HEAL):
-            excluded_masked.append(cid)
-            continue
-        dist = candidates[cid]
-        weight = _compute_falloff(dist, radius_denom, brush.falloff)
-        eff_strength = round(brush.strength * weight, 4)
-        if brush.probability < 1.0 and not rng.bernoulli(brush.probability * max(0.1, weight)):
-            continue
-        affected.append(
-            SculptTargetPreview(
-                component_id=cid,
-                name=node.name,
-                distance=round(dist, 4),
-                weight=round(weight, 4),
-                effective_strength=eff_strength,
-            )
-        )
-
-    affected_ids = {t.component_id for t in affected}
-    affected_rel_ids: list[str] = []
-    if req.tool == SculptToolKind.CUT:
-        if req.explicit_relationship_ids:
-            valid_rel_ids = {r.id for r in model.relationships}
-            affected_rel_ids = sorted(rid for rid in req.explicit_relationship_ids if rid in valid_rel_ids)
-        else:
-            affected_rel_ids = sorted(
-                r.id
-                for r in model.relationships
-                if (r.source in affected_ids or r.target in affected_ids)
-                and r.source not in masked_set
-                and r.target not in masked_set
-            )
-    elif req.tool == SculptToolKind.COLLAPSE:
-        affected_rel_ids = sorted(
-            r.id
-            for r in model.relationships
-            if r.type_key in ("FAILOVER_TO", "REPLICATES_TO")
-            and (r.source in affected_ids or r.target in affected_ids)
-        )
-    elif req.tool == SculptToolKind.FRACTURE:
-        affected_rel_ids = sorted(
-            r.id
-            for r in model.relationships
-            if (r.source in affected_ids) ^ (r.target in affected_ids)
-        )
-
-    tw = (
-        TimeWindowSpec(
-            start_sec=brush.start_sec,
-            end_sec=(brush.start_sec + brush.duration_sec) if brush.duration_sec is not None else None,
-        )
-        if brush.start_sec > 0.0 or brush.duration_sec is not None
-        else None
-    )
-
-    mod_params: dict[str, Any] = {
-        "tool": req.tool.value,
-        "strength": brush.strength,
-        "falloff": brush.falloff.value,
-        "weights": {t.component_id: t.effective_strength for t in affected},
-        "target_state_dimensions": list(brush.target_state_dimensions),
-    }
-    if req.noise_spec is not None:
-        mod_params["noise"] = req.noise_spec.model_dump(mode="json")
-
-    mod_preview = ModifierStackItem(
-        id=f"mod_sculpt_{req.tool.value}_{brush.seed % 10000}",
-        order=0,
-        enabled=True,
-        name=f"Sculpt: {req.tool.value} ({len(affected)} nodes, {len(affected_rel_ids)} edges)",
-        modifier_type=ModifierType.SCULPT_OPERATION,
-        params=mod_params,
-        scope=ModifierScope(
-            component_ids=tuple(t.component_id for t in affected),
-            relationship_ids=tuple(affected_rel_ids),
-            layers=brush.target_layers,
-            component_types=brush.target_component_types,
-            selection_mode=mode,
-        ),
-        time_window=tw,
-        priority=200 if req.tool == SculptToolKind.HEAL else 150,
-    )
-
-    return SculptPreviewResult(
-        tool=req.tool,
-        implemented=True,
-        selection_mode=mode,
-        affected_components=tuple(affected),
-        affected_relationship_ids=tuple(affected_rel_ids),
-        excluded_masked_ids=tuple(sorted(excluded_masked)),
-        modifier_preview=mod_preview,
-        warnings=tuple(warnings),
-    )
+        if target_layers:
+            node_layer = str(node.properties.get("layer") or _infer_builtin_layer(node))
+            if node_layer not in target_layers:
+                continue
+        result.append(cid)
+    return tuple(result)
 
 
 def compile_modifier_stack(
@@ -468,10 +252,10 @@ def compile_modifier_stack(
     *,
     default_conflict_policy: ConflictPolicy = ConflictPolicy.PRIORITY_WINS,
 ) -> ScenarioGraphDelta:
-    """Compile ordered Modifier Stack over an immutable Base Snapshot into ScenarioGraphDelta + SimulationEvents.
+    """Compile ordered scenario modifiers over an immutable Base Snapshot into ScenarioGraphDelta + SimulationEvents.
 
     Strictly separates:
-    1. Stack composition order (`order`, ascending) for declarative scenario overrides & masking.
+    1. Stack composition order (`order`, ascending) for declarative scenario overrides.
     2. Chronological runtime execution order (canonical `SimulationEvent` sort key by `occurred_at_ms`).
     """
     if len(modifiers) > MAX_MODIFIERS:
@@ -497,7 +281,6 @@ def compile_modifier_stack(
     events: list[SimulationEvent] = []
     conflicts: list[ModifierConflictRecord] = []
 
-    # Track slot writes for deterministic conflict detection on simultaneous overrides
     slot_owners: dict[str, tuple[ModifierStackItem, Any]] = {}
 
     def _resolve_slot(slot_key: str, mod: ModifierStackItem, new_val: Any) -> bool:
@@ -514,7 +297,6 @@ def compile_modifier_stack(
                 f"Conflicting modifiers on '{slot_key}': '{prev_mod.id}' vs '{mod.id}' under error_on_conflict."
             )
         if policy == ConflictPolicy.MOST_SEVERE_WINS:
-            # Higher numeric impact or failure state wins deterministically
             wins = str(new_val) > str(prev_val)
             winner = mod if wins else prev_mod
             conflicts.append(
@@ -529,7 +311,6 @@ def compile_modifier_stack(
             if wins:
                 slot_owners[slot_key] = (mod, new_val)
             return wins
-        # PRIORITY_WINS (higher priority wins; equal priority: later explicit stack order wins with recorded conflict)
         wins = mod.priority >= prev_mod.priority
         winner = mod if wins else prev_mod
         conflicts.append(
@@ -670,6 +451,8 @@ def compile_modifier_stack(
                         mod,
                         {"availability": "operational"},
                     )
+            for rid in mod.scope.relationship_ids:
+                deactivated_rels.discard(rid)
 
         elif mt == ModifierType.RETRY_POLICY:
             raw_pol = mod.params.get("retry_policy", mod.params)
@@ -704,119 +487,25 @@ def compile_modifier_stack(
                         dur_sec,
                     )
 
-        elif mt == ModifierType.SCULPT_OPERATION:
-            tool_str = str(mod.params.get("tool", "degrade"))
-            strength = max(0.0, min(1.0, float(mod.params.get("strength", 0.7))))
-            weights = mod.params.get("weights", {}) if isinstance(mod.params.get("weights"), dict) else {}
-
-            if tool_str == SculptToolKind.MASK.value:
-                for cid in cids:
-                    masked_ids.add(cid)
-            elif tool_str in (SculptToolKind.CUT.value, SculptToolKind.COLLAPSE.value, SculptToolKind.FRACTURE.value):
-                for rid in mod.scope.relationship_ids:
-                    if rid not in valid_rel_ids:
-                        continue
-                    if start_sec <= 0.0 and end_sec is None:
-                        deactivated_rels.add(rid)
-                    else:
-                        _schedule_event(
-                            "playground.relationship_cut",
-                            rid,
-                            start_sec,
-                            mod,
-                            {"active": False, "end_sec": end_sec},
-                            dur_sec,
-                        )
-            elif tool_str == SculptToolKind.FAILURE_BRUSH.value:
-                for cid in cids:
-                    if cid in masked_ids:
-                        continue
-                    if start_sec <= 0.0 and end_sec is None:
-                        if _resolve_slot(f"comp:{cid}:availability", mod, "unavailable"):
-                            initial_failed.add(cid)
-                    else:
-                        _schedule_event(
-                            "playground.component_failure",
-                            cid,
-                            start_sec,
-                            mod,
-                            {"availability": "unavailable", "end_sec": end_sec},
-                            dur_sec,
-                        )
-                        if end_sec is not None:
-                            _schedule_event(
-                                "playground.component_recovery",
-                                cid,
-                                end_sec,
-                                mod,
-                                {"availability": "operational"},
-                            )
-            elif tool_str == SculptToolKind.DEGRADE.value:
-                for cid in cids:
-                    if cid in masked_ids:
-                        continue
-                    w = float(weights.get(cid, strength))
-                    c_fac = max(0.15, 1.0 - 0.65 * w)
-                    l_ms = round(120.0 * w, 2)
-                    e_b = round(0.15 * w, 4)
-                    if start_sec <= 0.0 and end_sec is None:
-                        cap_mult[cid] = round(cap_mult.get(cid, 1.0) * c_fac, 4)
-                        lat_add[cid] = round(lat_add.get(cid, 0.0) + l_ms, 2)
-                        err_bias[cid] = round(min(1.0, err_bias.get(cid, 0.0) + e_b), 4)
-                    else:
-                        _schedule_event(
-                            "playground.degrade",
-                            cid,
-                            start_sec,
-                            mod,
-                            {"capacity_multiplier": c_fac, "latency_add_ms": l_ms, "error_bias": e_b, "end_sec": end_sec},
-                            dur_sec,
-                        )
-            elif tool_str == SculptToolKind.NOISE.value:
-                raw_n = mod.params.get("noise") or {"kind": "gaussian", "amplitude": round(25.0 * strength, 2)}
-                n_spec = NoiseGeneratorSpec.model_validate(raw_n)
-                for cid in cids:
-                    if cid in masked_ids:
-                        continue
-                    comp_noise[cid] = n_spec
-            elif tool_str == SculptToolKind.INFLATE.value:
-                for cid in cids:
-                    if cid in masked_ids:
-                        continue
-                    w = float(weights.get(cid, strength))
-                    cap_mult[cid] = round(cap_mult.get(cid, 1.0) * (1.0 + 0.75 * w), 4)
-            elif tool_str == SculptToolKind.DEFLATE.value:
-                for cid in cids:
-                    if cid in masked_ids:
-                        continue
-                    w = float(weights.get(cid, strength))
-                    cap_mult[cid] = round(max(0.1, cap_mult.get(cid, 1.0) * (1.0 - 0.5 * w)), 4)
-            elif tool_str == SculptToolKind.SMOOTH.value:
-                # Rebalances capacity multipliers gently toward their group mean
-                active_cids = [cid for cid in cids if cid not in masked_ids]
-                if active_cids:
-                    avg_cap = sum(cap_mult.get(cid, 1.0) for cid in active_cids) / len(active_cids)
-                    for cid in active_cids:
-                        cur = cap_mult.get(cid, 1.0)
-                        cap_mult[cid] = round(cur + strength * (avg_cap - cur), 4)
-            elif tool_str == SculptToolKind.HEAL.value:
-                for cid in cids:
-                    if start_sec <= 0.0:
-                        initial_failed.discard(cid)
-                        cap_mult[cid] = 1.0
-                        lat_add[cid] = 0.0
-                        err_bias[cid] = 0.0
-                        comp_noise.pop(cid, None)
-                    else:
-                        _schedule_event(
-                            "playground.component_recovery",
-                            cid,
-                            start_sec,
-                            mod,
-                            {"availability": "operational", "reset_degradation": True},
-                        )
-                for rid in mod.scope.relationship_ids:
-                    deactivated_rels.discard(rid)
+        elif mt == ModifierType.RELATIONSHIP_DEACTIVATION:
+            rel_ids = list(mod.scope.relationship_ids)
+            if not rel_ids and cids:
+                cid_set = set(cids)
+                rel_ids = sorted(r.id for r in base_model.relationships if r.source in cid_set or r.target in cid_set)
+            for rid in rel_ids:
+                if rid not in valid_rel_ids:
+                    continue
+                if start_sec <= 0.0 and end_sec is None:
+                    deactivated_rels.add(rid)
+                else:
+                    _schedule_event(
+                        "playground.relationship_cut",
+                        rid,
+                        start_sec,
+                        mod,
+                        {"active": False, "end_sec": end_sec},
+                        dur_sec,
+                    )
 
     events.sort(key=event_sort_key)
 

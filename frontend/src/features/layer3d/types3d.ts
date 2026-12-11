@@ -306,18 +306,6 @@ export interface HeatmapPlaneSample3D {
   color: string;
 }
 
-/** Non-destructive Sculpt Mode brush preview in 3D before committing a scenario modifier. */
-export interface SculptBrushPreview3D {
-  anchorX: number;
-  anchorZ: number;
-  layerIndex: number;
-  radiusWorld: number;
-  color: string;
-  toolLabel: string;
-  affectedComponentIds: ReadonlySet<string>;
-  maskedComponentIds: ReadonlySet<string>;
-}
-
 export const LAYER3D_LIMITS = {
   MAX_LAYERS: 32,
   MAX_INSTANCES: 100_000,

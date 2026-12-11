@@ -80,7 +80,7 @@ NoiseSharingMode = Literal["shared_signal", "independent_stream"]
 
 
 class NamedNoiseSource(FrozenStrictModel):
-    """Reusable named procedural signal source shared across Blueprints, Actors, Sculpt & Timeline."""
+    """Reusable named procedural signal source shared across Blueprints, Actors, Functions & Timeline."""
 
     id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
     name: str = Field(min_length=1, max_length=120)

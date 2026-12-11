@@ -36,7 +36,6 @@ import {
   type ProjectedNodeInstance3D,
   type ProjectedScene3D,
   type Scene3DTelemetry,
-  type SculptBrushPreview3D,
   type ViewMode3D,
 } from './types3d';
 
@@ -689,7 +688,6 @@ export class Layer3DWebGLEngine {
   private particleCount = 0;
   private particleBufCapacity = 0;
   private spatialHeatSamples: HeatmapPlaneSample3D[] = [];
-  private brushPreview: SculptBrushPreview3D | null = null;
   private noDataNodeIds: ReadonlySet<string> | null = null;
 
   private planeCount = 0;
@@ -1203,19 +1201,15 @@ export class Layer3DWebGLEngine {
   }
 
   /**
-   * Configures Playground visual HUD overlays (spatial plane heatmap aid, Sculpt Brush preview, No-Data markers).
+   * Configures Playground visual HUD overlays (spatial plane heatmap aid, No-Data markers).
    */
   setPlaygroundOverlays(opts: {
     spatialHeatSamples?: HeatmapPlaneSample3D[];
-    brushPreview?: SculptBrushPreview3D | null;
     noDataNodeIds?: ReadonlySet<string> | null;
   }): void {
     if (this.disposed) return;
     if (opts.spatialHeatSamples !== undefined) {
       this.spatialHeatSamples = opts.spatialHeatSamples;
-    }
-    if (opts.brushPreview !== undefined) {
-      this.brushPreview = opts.brushPreview;
     }
     if (opts.noDataNodeIds !== undefined) {
       this.noDataNodeIds = opts.noDataNodeIds;
@@ -1870,54 +1864,6 @@ export class Layer3DWebGLEngine {
         ctx.arc(sp.x, sp.y, pxRadius, 0, Math.PI * 2);
         ctx.fill();
       }
-    }
-
-    // 0b. Optional Sculpt Brush 3D Preview Halo before committing declarative scenario modifier
-    if (this.brushPreview) {
-      const bp = this.brushPreview;
-      const by =
-        bp.layerIndex >= 0 && bp.layerIndex < LAYER3D_LIMITS.MAX_LAYERS
-          ? this.layerElevations[bp.layerIndex] ?? 0
-          : 0;
-      const ringSegs = 28;
-      ctx.save();
-      ctx.beginPath();
-      let started = false;
-      for (let i = 0; i <= ringSegs; i += 1) {
-        const ang = (i / ringSegs) * Math.PI * 2;
-        const wx = bp.anchorX + Math.cos(ang) * bp.radiusWorld;
-        const wz = bp.anchorZ + Math.sin(ang) * bp.radiusWorld;
-        const pt = projectWorldToScreen(wx, by + 0.12, wz, matrices.viewProj, this.width, this.height);
-        if (!pt.visible) continue;
-        if (!started) {
-          ctx.moveTo(pt.x, pt.y);
-          started = true;
-        } else {
-          ctx.lineTo(pt.x, pt.y);
-        }
-      }
-      if (started) {
-        ctx.strokeStyle = bp.color;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      for (let i = 0; i < this.scene.nodes.length; i += 1) {
-        const n = this.scene.nodes[i];
-        const isAff = bp.affectedComponentIds.has(n.componentId);
-        const isMask = bp.maskedComponentIds.has(n.componentId);
-        if (!isAff && !isMask) continue;
-        const ny = (this.layerElevations[n.layerIndex] ?? 0) + n.scaleY * 0.5;
-        const sp = projectWorldToScreen(n.x, ny, n.z, matrices.viewProj, this.width, this.height);
-        if (!sp.visible) continue;
-        ctx.strokeStyle = isMask ? this.theme.hudMuted : bp.color;
-        ctx.lineWidth = isMask ? 1.5 : 2.2;
-        ctx.beginPath();
-        ctx.arc(sp.x, sp.y, isMask ? 14 : 17, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
 
     let drawnLabels = 0;

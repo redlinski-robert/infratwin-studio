@@ -171,76 +171,13 @@ export interface ActorProfile {
   enabled: boolean;
 }
 
-export type SculptToolKind =
-  | 'cut'
-  | 'failure_brush'
-  | 'degrade'
-  | 'noise'
-  | 'mask'
-  | 'heal'
-  | 'inflate'
-  | 'deflate'
-  | 'smooth'
-  | 'collapse'
-  | 'fracture'
-  | 'clone'
-  | 'extrude'
-  | 'subdivide';
-
-export type SculptSelectionMode =
+export type SelectionMode =
   | 'spatial_distance'
   | 'graph_distance'
   | 'component_hierarchy'
   | 'failure_domain'
   | 'group_or_layer'
   | 'explicit_selection';
-
-export type BrushFalloffKind = 'constant' | 'linear' | 'smooth' | 'gaussian';
-
-export interface SculptBrushParams {
-  radius: number;
-  strength: number;
-  falloff: BrushFalloffKind;
-  probability: number;
-  seed: number;
-  start_sec: number;
-  duration_sec?: number | null;
-  target_component_types: string[];
-  target_layers: string[];
-  target_state_dimensions: string[];
-  selection_mode: SculptSelectionMode;
-  max_hops: number;
-}
-
-export interface SculptOperationRequest {
-  tool: SculptToolKind;
-  anchor_component_id?: string | null;
-  anchor_position?: [number, number] | null;
-  explicit_component_ids: string[];
-  explicit_relationship_ids: string[];
-  brush: SculptBrushParams;
-  existing_masked_ids: string[];
-  noise_spec?: NoiseGeneratorSpec | null;
-}
-
-export interface SculptTargetPreview {
-  component_id: string;
-  name: string;
-  distance: number;
-  weight: number;
-  effective_strength: number;
-}
-
-export interface SculptPreviewResult {
-  tool: SculptToolKind;
-  implemented: boolean;
-  selection_mode: SculptSelectionMode;
-  affected_components: SculptTargetPreview[];
-  affected_relationship_ids: string[];
-  excluded_masked_ids: string[];
-  modifier_preview: ModifierStackItem | null;
-  warnings: string[];
-}
 
 export type ModifierType =
   | 'base_snapshot'
@@ -251,7 +188,7 @@ export type ModifierType =
   | 'retry_policy'
   | 'network_degradation'
   | 'recovery_event'
-  | 'sculpt_operation'
+  | 'relationship_deactivation'
   | 'operator_binding';
 
 export interface TimeWindowSpec {
@@ -264,7 +201,7 @@ export interface ModifierScope {
   relationship_ids: string[];
   layers: string[];
   component_types: string[];
-  selection_mode: SculptSelectionMode;
+  selection_mode: SelectionMode;
 }
 
 export interface ModifierStackItem {

@@ -8,14 +8,14 @@
 This experimental prototype unifies procedural infrastructure modeling, non-destructive scenario modification, deterministic discrete-time simulation, cohort actor populations, and multi-layer 3D/2D visualization inside InfraTwin Studio without duplicating the core domain model or simulation contracts.
 
 ### Separation of Responsibilities
-- **Domain Model**: Single shared `InfraModel` (components, relationships, failure domains) used simultaneously by 2D and 3D views. Base snapshot is never mutated by simulation runs or Sculpt operations.
+- **Domain Model**: Single shared `InfraModel` (components, relationships, failure domains) used simultaneously by 2D and 3D views. Base snapshot is never mutated by simulation runs or declarative scenario changes.
 - **Geometry**: 3D layer elevations and visual positions (`Layer3DViewport`, `webglEngine3d.ts`). Moving visual coordinates never modifies infrastructure dependencies.
 - **Topology**: Explicit component dependency graph, `ROUTES_TO` / `CALLS` / `DEPENDS_ON` / `READS_FROM` / `WRITES_TO` relationships, and failure domains (`world_index.py`).
 - **State**: Per-tick deterministic component metrics (utilization, latency, queue length, error rate, availability, `DataPresenceState`).
 - **Scenario & Modifier Stack**: Non-destructive ordered modifier stack compiled deterministically into chronological `SimulationEvent` entries separated from stack authoring order.
 - **Actor Population**: Cohort-based runtime by default (`O(cohorts × ticks)`), plus `aggregate` and bounded `agent_based` (`<= 2 000`) modes across 9 actor roles.
 - **Simulation Runtime**: Pure-Python deterministic backend engine (`backend/app/domain/sim_engine/playground/`) reusing `DeterministicEventQueue`, `SimulationClock`, `ConflictPolicy`, `CancellationToken`, `ast_dsl`, `rule_ir`, and `DataPresenceState`, paired with an API-first frontend adapter with deterministic local fallback (`frontend/src/features/playground/playgroundEngine.ts`).
-- **Visualization**: Presentation-only WebGL2 instanced billboard particles, 12-metric heatmap overlays (strictly distinguishing `NO DATA` from `0`), 3D Sculpt brush preview rings, and deterministic timeline scrubbing over recorded frames.
+- **Visualization**: Presentation-only WebGL2 instanced billboard particles (4 emitters), Heatmap V2 & Component/Edge Highlighting (13 metrics strictly distinguishing `NO DATA` from `0`), optional 3D spatial plane heatmap, and deterministic timeline scrubbing over recorded frames/checkpoints.
 
 ## 2. Implemented Features (P0 / P1 vs P2)
 
@@ -26,7 +26,7 @@ This experimental prototype unifies procedural infrastructure modeling, non-dest
 | Visual Operator Editor | **P0 + P1 Done** | 35+ typed operators (Arithmetic, Math incl. Piecewise & Curve, Logic, Temporal, Statistical, Domain, Noise), unit/type/cycle/div-by-zero/finite validation, zero `eval`/`exec`, lowering to existing `ast_dsl.py` / `rule_ir.py` |
 | Procedural Noise Generators | **P0 + P1 Done** | All 10 types (White, Gaussian, Pink, Brownian, Perlin, Simplex, Random Walk, Burst, Impulse, Periodic Disturbance), 9 parameters, 5 modes (temporal, spatial, correlated, independent, visual), SplitMix64 seed determinism |
 | Actor Profile & Cohort System | **P0 + P1 Done** | 9 actor roles, cohort default + aggregate + bounded agent-based, HTTP retry / manual refresh / polling / ICMP monitoring |
-| Infrastructure Sculpt Mode | **P0 + P1 Done** | P0: Cut, Failure Brush, Degrade, Noise, Mask, Heal; P1: Inflate, Deflate, Smooth, Collapse, Fracture; 6 selection modes separating spatial vs graph distance; pre-commit preview; **P2 explicitly marked unavailable**: Clone, Extrude, Subdivide |
+| Infrastructure Sculpt Mode | **Retired / Deferred R&D** | Withdrawn from active V2 scope (recoverable from Git commit `14b81fb`); shared graph scoping, non-destructive delta, and Timeline actions retained (see Section 8) |
 | Non-Destructive Modifier Stack | **P0 + P1 Done** | Immutable Base Snapshot, enable/disable, reorder, time windows, undo/redo, conflict resolution (`ConflictPolicy`), JSON export/import |
 | GPU-Instanced Particle System | **P0 Done** | 6-color semantic mapping, aggregation factor + GPU instance cap, decoupled from simulation output and FPS |
 | Heatmap System | **P0 + P1 Done** | 12 metrics, legend, units, fixed/dynamic normalization, thresholds, opacity, node/edge/spatial plane gradient, `NO DATA` vs `0`, topology-derived SPOF & Blast Radius |
@@ -137,5 +137,14 @@ node ./frontend/node_modules/tsx/dist/cli.mjs frontend/scripts/run-playground-pa
   1. `prng.py` (SplitMix64 PRNG + 10-type reproducible procedural noise generators).
   2. `operators.py` (typed visual operator DAG + physical unit checking + `ast_dsl`/`rule_ir` lowering without `eval`).
   3. `actors.py` (`CohortActorRuntime` with `O(cohorts)` memory and request/attempt conservation invariants).
-  4. `webglEngine3d.ts` lazy instanced particle pass + spatial/brush overlay helpers (zero overhead on standard 3D view).
-  5. Non-destructive `ModifierStack` separated from chronological `SimulationEvent` runtime schedule.
+  4. `webglEngine3d.ts` lazy instanced particle pass + spatial/no-data overlay helpers (zero overhead on standard 3D view).
+  5. Non-destructive `ModifierStack` / Multi-Track `TimelineSpec` separated from chronological `SimulationEvent` runtime schedule and user edit `History`.
+
+## 8. Deferred R&D Experiment: Sculpt Mode (Withdrawn from Active Scope)
+
+Sculpt Mode (evaluated in commits `5858c7c` and `14b81fb`) was retired from the active Simulation Playground workspace and codebase to reduce interaction complexity and keep development focused on Actor Behavior, Radar Chart, Blueprints, Custom Functions & Curves, Shared Noise Signals, Multi-Track Timeline, Highlighting, and Particle Visualization. All retired Sculpt code remains recoverable via Git history (`git show 14b81fb`).
+
+- **Reasons for withdrawal**: Direct analogy to 3D mesh sculpting (radius, falloff, continuous strokes) does not map naturally to discrete IT infrastructure topologies, where dependencies, failure domains, and service parameters are logical rather than geometric surfaces.
+- **Ergonomic issues observed**: Pointer-interception mode switching conflicted with normal component selection and camera navigation; stroke aggregation and brush falloff required excessive parameter configuration in a side dock to express simple discrete actions (such as failing a node or deactivating a link) that are clearer as explicit Timeline events.
+- **Reusable mechanisms preserved**: Non-destructive `ScenarioGraphDelta`, `compile_modifier_stack`, shared component scoping (`resolve_component_scope` separating graph distance, hierarchy, failure domains, layers, and coordinates), shared procedural Noise sources, component state/parameter overrides, Timeline clips/markers with conflict & expiration recomputation, chronological `History` undo/redo, and immutable base snapshot verification.
+- **Conditions justifying revisiting in the future**: Only if future large-scale spatial/geo-distributed topologies (e.g., multi-region physical datacenter racks or thousands of nodes with real spatial fields) require continuous regional selection/field painting that explicit graph selection, filters, Blueprints, and Timeline clips cannot ergonomically express.

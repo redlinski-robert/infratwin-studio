@@ -2,7 +2,7 @@
  * Deterministic Playground client-side simulation mirror, validators, catalogs, and Undo/Redo history.
  *
  * Used for:
- * - Instant interactive UI feedback (noise sparklines, operator graph validation, sculpt previews)
+ * - Instant interactive UI feedback (noise sparklines, operator graph validation)
  * - Seamless offline / jsdom test execution when backend API is unavailable
  * - When backend API is reachable, PlaygroundWorkspace calls `/api/v1/playground/*` as primary engine.
  */
@@ -25,9 +25,6 @@ import type {
   RetryPolicySpec,
   RetryStormComparisonResult,
   RetryStormParams,
-  SculptOperationRequest,
-  SculptPreviewResult,
-  SculptToolKind,
   SimulationTickFrame,
 } from './types';
 
@@ -57,30 +54,6 @@ export const DEFAULT_RETRY_STORM_PARAMS: RetryStormParams = {
   seed: 42,
   granularity: 'cohort',
 };
-
-export const SCULPT_TOOLS_META: Array<{
-  tool: SculptToolKind;
-  label: string;
-  labelPl: string;
-  implemented: boolean;
-  priority: 'P0' | 'P1' | 'P2';
-  descriptionPl: string;
-}> = [
-  { tool: 'cut', label: 'Cut', labelPl: 'Cut (Odcięcie)', implemented: true, priority: 'P0', descriptionPl: 'Dezaktywuje relacje logicznie bez usuwania z modelu bazowego.' },
-  { tool: 'failure_brush', label: 'Failure Brush', labelPl: 'Failure Brush', implemented: true, priority: 'P0', descriptionPl: 'Symuluje awarię komponentów niedestrukcyjnie.' },
-  { tool: 'degrade', label: 'Degrade', labelPl: 'Degrade', implemented: true, priority: 'P0', descriptionPl: 'Pogarsza przepustowość, opóźnienia i stabilność.' },
-  { tool: 'noise', label: 'Noise', labelPl: 'Noise', implemented: true, priority: 'P0', descriptionPl: 'Nakłada proceduralne zaburzenie na wybrane komponenty.' },
-  { tool: 'mask', label: 'Mask', labelPl: 'Mask', implemented: true, priority: 'P0', descriptionPl: 'Chroni wybrane komponenty przed działaniem kolejnych pędzli.' },
-  { tool: 'heal', label: 'Heal', labelPl: 'Heal', implemented: true, priority: 'P0', descriptionPl: 'Przywraca operacyjność wybranych komponentów i relacji.' },
-  { tool: 'inflate', label: 'Inflate', labelPl: 'Inflate', implemented: true, priority: 'P1', descriptionPl: 'Zwiększa pojemność zasobów w zasięgu pędzla.' },
-  { tool: 'deflate', label: 'Deflate', labelPl: 'Deflate', implemented: true, priority: 'P1', descriptionPl: 'Zmniejsza pojemność zasobów w zasięgu pędzla.' },
-  { tool: 'smooth', label: 'Smooth', labelPl: 'Smooth', implemented: true, priority: 'P1', descriptionPl: 'Wyrównuje obciążenie i wagi w grupie.' },
-  { tool: 'collapse', label: 'Collapse', labelPl: 'Collapse', implemented: true, priority: 'P1', descriptionPl: 'Redukuje relacje redundancji (FAILOVER_TO/REPLICATES_TO).' },
-  { tool: 'fracture', label: 'Fracture', labelPl: 'Fracture', implemented: true, priority: 'P1', descriptionPl: 'Fragmentuje topologię na odizolowane strefy.' },
-  { tool: 'clone', label: 'Clone (P2)', labelPl: 'Clone (Niedostępne)', implemented: false, priority: 'P2', descriptionPl: 'Wirtualna replikacja topologii (P2).' },
-  { tool: 'extrude', label: 'Extrude (P2)', labelPl: 'Extrude (Niedostępne)', implemented: false, priority: 'P2', descriptionPl: 'Proceduralna rozbudowa modelu (P2).' },
-  { tool: 'subdivide', label: 'Subdivide (P2)', labelPl: 'Subdivide (Niedostępne)', implemented: false, priority: 'P2', descriptionPl: 'Podział logiczny komponentu (P2).' },
-];
 
 export const NOISE_KINDS_META: Array<{ kind: NoiseKind; label: string; priority: 'P0' | 'P1' }> = [
   { kind: 'white', label: 'White Noise', priority: 'P0' },
@@ -608,186 +581,6 @@ export function buildRetryStormModelLocal(params: RetryStormParams = DEFAULT_RET
   };
 }
 
-export function previewSculptLocal(model: InfraModel, req: SculptOperationRequest): SculptPreviewResult {
-  const meta = SCULPT_TOOLS_META.find((t) => t.tool === req.tool);
-  if (!meta?.implemented) {
-    return {
-      tool: req.tool,
-      implemented: false,
-      selection_mode: req.brush.selection_mode,
-      affected_components: [],
-      affected_relationship_ids: [],
-      excluded_masked_ids: [],
-      modifier_preview: null,
-      warnings: [`Narzędzie '${req.tool}' jest zaplanowane w P2 (niedostępne w PoC).`],
-    };
-  }
-
-  const byId = new Map(model.components.map((c) => [c.id, c]));
-  const maskedSet = new Set(req.existing_masked_ids);
-  const cand = new Map<string, number>();
-  const mode = req.brush.selection_mode;
-
-  if (mode === 'explicit_selection') {
-    for (const id of req.explicit_component_ids) if (byId.has(id)) cand.set(id, 0);
-    if (cand.size === 0 && req.anchor_component_id && byId.has(req.anchor_component_id)) {
-      cand.set(req.anchor_component_id, 0);
-    }
-  } else if (mode === 'spatial_distance') {
-    const anchor = req.anchor_component_id ? byId.get(req.anchor_component_id) : undefined;
-    const ax = req.anchor_position?.[0] ?? anchor?.layout.x ?? 0;
-    const ay = req.anchor_position?.[1] ?? anchor?.layout.y ?? 0;
-    for (const c of model.components) {
-      const d = Math.hypot((c.layout?.x ?? 0) - ax, (c.layout?.y ?? 0) - ay);
-      if (d <= req.brush.radius) cand.set(c.id, d);
-    }
-  } else if (mode === 'graph_distance') {
-    const adj = new Map<string, string[]>();
-    for (const r of model.relationships) {
-      adj.set(r.source, [...(adj.get(r.source) ?? []), r.target]);
-      adj.set(r.target, [...(adj.get(r.target) ?? []), r.source]);
-    }
-    const startId = req.anchor_component_id ?? req.explicit_component_ids[0];
-    if (startId && byId.has(startId)) {
-      const q: Array<[string, number]> = [[startId, 0]];
-      cand.set(startId, 0);
-      while (q.length > 0) {
-        const [cur, d] = q.shift()!;
-        if (d >= req.brush.max_hops) continue;
-        for (const nxt of (adj.get(cur) ?? []).sort()) {
-          if (!cand.has(nxt)) {
-            cand.set(nxt, d + 1);
-            q.push([nxt, d + 1]);
-          }
-        }
-      }
-    }
-  } else if (mode === 'component_hierarchy') {
-    const startId = req.anchor_component_id ?? req.explicit_component_ids[0];
-    if (startId && byId.has(startId)) {
-      const q: Array<[string, number]> = [[startId, 0]];
-      cand.set(startId, 0);
-      while (q.length > 0) {
-        const [cur, depth] = q.shift()!;
-        for (const c of model.components) {
-          if (c.parent_id === cur && !cand.has(c.id)) {
-            cand.set(c.id, depth + 1);
-            q.push([c.id, depth + 1]);
-          }
-        }
-      }
-    }
-  } else if (mode === 'failure_domain') {
-    const anchor = req.anchor_component_id ? byId.get(req.anchor_component_id) : undefined;
-    const fd = anchor?.properties?.failure_domain;
-    if (anchor) cand.set(anchor.id, 0);
-    if (fd) {
-      for (const c of model.components) {
-        if (c.properties?.failure_domain === fd && !cand.has(c.id)) cand.set(c.id, 0.5);
-      }
-    }
-  } else if (mode === 'group_or_layer') {
-    const anchor = req.anchor_component_id ? byId.get(req.anchor_component_id) : undefined;
-    const targetLayers = new Set(
-      req.brush.target_layers.length > 0
-        ? req.brush.target_layers
-        : anchor?.properties?.layer
-          ? [String(anchor.properties.layer)]
-          : []
-    );
-    for (const c of model.components) {
-      if (targetLayers.has(String(c.properties?.layer ?? ''))) cand.set(c.id, 0);
-    }
-  }
-
-  const denom = mode === 'spatial_distance' ? Math.max(1, req.brush.radius) : Math.max(1, req.brush.max_hops);
-  const affected: SculptPreviewResult['affected_components'] = [];
-  const excludedMasked: string[] = [];
-
-  for (const [cid, dist] of Array.from(cand.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
-    const c = byId.get(cid);
-    if (!c) continue;
-    if (maskedSet.has(cid) && req.tool !== 'mask' && req.tool !== 'heal') {
-      excludedMasked.push(cid);
-      continue;
-    }
-    const norm = Math.max(0, Math.min(1, dist / denom));
-    const weight =
-      req.brush.falloff === 'constant'
-        ? 1
-        : req.brush.falloff === 'linear'
-          ? 1 - norm
-          : req.brush.falloff === 'gaussian'
-            ? Math.exp(-3 * norm * norm)
-            : (1 - norm) * (1 - norm) * (3 - 2 * (1 - norm));
-    affected.push({
-      component_id: cid,
-      name: c.name,
-      distance: Math.round(dist * 100) / 100,
-      weight: Math.round(weight * 1000) / 1000,
-      effective_strength: Math.round(req.brush.strength * weight * 1000) / 1000,
-    });
-  }
-
-  const affSet = new Set(affected.map((a) => a.component_id));
-  let affectedRels: string[] = [];
-  if (req.tool === 'cut') {
-    affectedRels =
-      req.explicit_relationship_ids.length > 0
-        ? req.explicit_relationship_ids.slice()
-        : model.relationships
-            .filter((r) => (affSet.has(r.source) || affSet.has(r.target)) && !maskedSet.has(r.source) && !maskedSet.has(r.target))
-            .map((r) => r.id);
-  } else if (req.tool === 'collapse') {
-    affectedRels = model.relationships
-      .filter((r) => (r.type_key === 'FAILOVER_TO' || r.type_key === 'REPLICATES_TO') && (affSet.has(r.source) || affSet.has(r.target)))
-      .map((r) => r.id);
-  } else if (req.tool === 'fracture') {
-    affectedRels = model.relationships.filter((r) => affSet.has(r.source) !== affSet.has(r.target)).map((r) => r.id);
-  }
-
-  const modifierPreview: ModifierStackItem = {
-    id: `mod_sculpt_${req.tool}_${Date.now() % 100000}`,
-    order: 100,
-    enabled: true,
-    name: `Sculpt: ${req.tool} (${affected.length} węzłów, ${affectedRels.length} relacji)`,
-    modifier_type: 'sculpt_operation',
-    params: {
-      tool: req.tool,
-      strength: req.brush.strength,
-      falloff: req.brush.falloff,
-      weights: Object.fromEntries(affected.map((a) => [a.component_id, a.effective_strength])),
-    },
-    scope: {
-      component_ids: affected.map((a) => a.component_id),
-      relationship_ids: affectedRels,
-      layers: req.brush.target_layers,
-      component_types: req.brush.target_component_types,
-      selection_mode: mode,
-    },
-    time_window:
-      req.brush.start_sec > 0 || req.brush.duration_sec
-        ? {
-            start_sec: req.brush.start_sec,
-            end_sec: req.brush.duration_sec ? req.brush.start_sec + req.brush.duration_sec : null,
-          }
-        : null,
-    priority: req.tool === 'heal' ? 200 : 150,
-    conflict_policy: 'priority_wins',
-  };
-
-  return {
-    tool: req.tool,
-    implemented: true,
-    selection_mode: mode,
-    affected_components: affected,
-    affected_relationship_ids: affectedRels,
-    excluded_masked_ids: excludedMasked,
-    modifier_preview: modifierPreview,
-    warnings: [],
-  };
-}
-
 /** Local deterministic simulation mirror (matching backend queueing & conservation equations). */
 export function runPlaygroundSimulationLocal(req: PlaygroundSimulationRequest): PlaygroundSimulationResult {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -807,45 +600,14 @@ export function runPlaygroundSimulationLocal(req: PlaygroundSimulationRequest): 
   for (const mod of enabledMods) {
     const startSec = mod.time_window?.start_sec ?? 0;
     const endSec = mod.time_window?.end_sec ?? null;
-    if (mod.modifier_type === 'sculpt_operation') {
-      const tool = String(mod.params.tool ?? '');
-      const str = Number(mod.params.strength ?? 0.7);
-      if (tool === 'mask') mod.scope.component_ids.forEach((id) => maskedIds.add(id));
-      else if (tool === 'cut' || tool === 'collapse' || tool === 'fracture') {
-        mod.scope.relationship_ids.forEach((rid) => deactivatedRels.add(rid));
-      } else if (tool === 'failure_brush') {
-        for (const cid of mod.scope.component_ids) {
-          if (maskedIds.has(cid)) continue;
-          if (startSec <= 0 && endSec === null) failedAtStart.add(cid);
-          else {
-            timedEvents.push({ timeSec: startSec, kind: 'failure', target: cid, payload: {} });
-            if (endSec !== null) timedEvents.push({ timeSec: endSec, kind: 'recovery', target: cid, payload: {} });
-          }
-        }
-      } else if (tool === 'degrade') {
-        for (const cid of mod.scope.component_ids) {
-          if (maskedIds.has(cid)) continue;
-          capMult.set(cid, (capMult.get(cid) ?? 1) * Math.max(0.15, 1 - 0.65 * str));
-          latAdd.set(cid, (latAdd.get(cid) ?? 0) + 120 * str);
-          errBias.set(cid, Math.min(1, (errBias.get(cid) ?? 0) + 0.15 * str));
-        }
-      } else if (tool === 'inflate') {
-        for (const cid of mod.scope.component_ids) {
-          if (!maskedIds.has(cid)) capMult.set(cid, (capMult.get(cid) ?? 1) * (1 + 0.75 * str));
-        }
-      } else if (tool === 'deflate') {
-        for (const cid of mod.scope.component_ids) {
-          if (!maskedIds.has(cid)) capMult.set(cid, Math.max(0.1, (capMult.get(cid) ?? 1) * (1 - 0.5 * str)));
-        }
-      } else if (tool === 'heal') {
-        for (const cid of mod.scope.component_ids) {
-          failedAtStart.delete(cid);
-          capMult.set(cid, 1);
-          latAdd.set(cid, 0);
-          errBias.set(cid, 0);
-        }
-        mod.scope.relationship_ids.forEach((rid) => deactivatedRels.delete(rid));
-      }
+    if (mod.modifier_type === 'relationship_deactivation') {
+      const relIds =
+        mod.scope.relationship_ids.length > 0
+          ? mod.scope.relationship_ids
+          : req.model.relationships
+              .filter((r) => mod.scope.component_ids.includes(r.source) || mod.scope.component_ids.includes(r.target))
+              .map((r) => r.id);
+      relIds.forEach((rid) => deactivatedRels.add(rid));
     } else if (mod.modifier_type === 'component_failure') {
       for (const cid of mod.scope.component_ids) {
         if (maskedIds.has(cid)) continue;

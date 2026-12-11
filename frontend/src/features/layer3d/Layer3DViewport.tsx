@@ -70,7 +70,6 @@ import {
   type ProjectedNodeInstance3D,
   type ProjectedScene3D,
   type Scene3DTelemetry,
-  type SculptBrushPreview3D,
 } from './types3d';
 import { Layer3DControlPanel } from './Layer3DControlPanel';
 import {
@@ -115,11 +114,8 @@ export interface Layer3DViewportProps {
   /** Optional Simulation Playground visual extensions (strictly presentation-only). */
   playgroundParticles?: ParticleBuffer3D | null;
   playgroundSpatialHeat?: HeatmapPlaneSample3D[] | null;
-  playgroundBrushPreview?: SculptBrushPreview3D | null;
   playgroundNoDataNodeIds?: ReadonlySet<string> | null;
   onSceneProjected?: (scene: ProjectedScene3D, layerElevations: Float32Array) => void;
-  onSculptClick?: (componentId: string | null) => void;
-  onSculptHover?: (componentId: string | null) => void;
   playgroundDefaultCollapsed?: boolean;
 }
 
@@ -176,11 +172,8 @@ export function Layer3DViewport({
   onEffectiveOverlayEval,
   playgroundParticles,
   playgroundSpatialHeat,
-  playgroundBrushPreview,
   playgroundNoDataNodeIds,
   onSceneProjected,
-  onSculptClick,
-  onSculptHover,
   playgroundDefaultCollapsed = false,
 }: Layer3DViewportProps) {
   const { locale, t } = useI18n();
@@ -229,10 +222,6 @@ export function Layer3DViewport({
   onEffectiveOverlayEvalRef.current = onEffectiveOverlayEval;
   const onSceneProjectedRef = useRef(onSceneProjected);
   onSceneProjectedRef.current = onSceneProjected;
-  const onSculptClickRef = useRef(onSculptClick);
-  onSculptClickRef.current = onSculptClick;
-  const onSculptHoverRef = useRef(onSculptHover);
-  onSculptHoverRef.current = onSculptHover;
   const wheelCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
@@ -808,7 +797,7 @@ export function Layer3DViewport({
     engine.updateOverlayVisualsFast(effectiveOverlayEval, highlightedNodeIds);
   }, [effectiveOverlayEval, highlightedNodeIds]);
 
-  // Stage B: Playground GPU Particles & Spatial Heatmap / Sculpt Brush HUD sync (ZERO scene rebuild!)
+  // Stage B: Playground GPU Particles & Spatial Heatmap HUD sync (ZERO scene rebuild!)
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !hasUploadedSceneRef.current || typeof engine.uploadParticles !== 'function') return;
@@ -824,10 +813,9 @@ export function Layer3DViewport({
     if (!engine || !hasUploadedSceneRef.current || typeof engine.setPlaygroundOverlays !== 'function') return;
     engine.setPlaygroundOverlays({
       spatialHeatSamples: playgroundSpatialHeat ?? [],
-      brushPreview: playgroundBrushPreview ?? null,
       noDataNodeIds: playgroundNoDataNodeIds ?? null,
     });
-  }, [playgroundSpatialHeat, playgroundBrushPreview, playgroundNoDataNodeIds]);
+  }, [playgroundSpatialHeat, playgroundNoDataNodeIds]);
 
   // Camera state & projection sync + live 3D Semantic Zoom 'auto' LOD
   // Guarded while pointer-dragging or using the joystick so instant preset un-highlight never snaps camera back mid-drag.
@@ -1006,7 +994,6 @@ export function Layer3DViewport({
 
     // Hover picking (fast O(1) spatial grid + incremental GPU highlight patch!)
     const hit = engineRef.current?.pickAtClientOffset(ox, oy);
-    onSculptHoverRef.current?.(hit?.node?.componentId ?? null);
     if (hit?.node) {
       hoveredComponentIdRef.current = hit.node.componentId;
       engineRef.current?.updateInteractionHighlightFast(selectedComponentId, hit.node.componentId);
@@ -1044,9 +1031,6 @@ export function Layer3DViewport({
     const ox = e.clientX - rect.left;
     const oy = e.clientY - rect.top;
     const hit = engineRef.current?.pickAtClientOffset(ox, oy);
-    if (onSculptClickRef.current) {
-      onSculptClickRef.current(hit?.node?.componentId ?? null);
-    }
     if (hit?.node) {
       onSelect({ kind: 'node', id: hit.node.componentId });
       engineRef.current?.updateInteractionHighlightFast(hit.node.componentId, hoveredComponentIdRef.current);
