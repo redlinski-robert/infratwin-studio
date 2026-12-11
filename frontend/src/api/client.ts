@@ -104,6 +104,15 @@ import type {
   VulnerabilitySyncRun,
   WhatIfSimulationResponse,
 } from '../types/infratwin';
+import type {
+  OperatorGraph,
+  PlaygroundSimulationRequest,
+  PlaygroundSimulationResult,
+  RetryStormComparisonResult,
+  RetryStormParams,
+  SculptOperationRequest,
+  SculptPreviewResult,
+} from '../features/playground/types';
 
 const SESSION_TOKEN_KEY = 'infratwin_session_token';
 
@@ -982,4 +991,15 @@ export const api = {
       'POST'
     );
   },
+
+  // Experimental Simulation Playground (DO NOT MERGE)
+  playgroundCatalog: () => request<Record<string, unknown>>('/playground/catalog'),
+  playgroundValidateOperators: (graph: OperatorGraph) =>
+    request<Record<string, unknown>>('/playground/operators/validate', 'POST', graph),
+  playgroundSculptPreview: (model: InfraModel, operation: SculptOperationRequest) =>
+    request<SculptPreviewResult>('/playground/sculpt/preview', 'POST', { model, operation }),
+  playgroundSimulate: (payload: PlaygroundSimulationRequest) =>
+    request<PlaygroundSimulationResult>('/playground/simulate', 'POST', payload),
+  playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>
+    request<RetryStormComparisonResult>('/playground/experiments/retry-storm', 'POST', params ?? {}),
 };

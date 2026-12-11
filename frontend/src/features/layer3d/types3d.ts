@@ -282,11 +282,40 @@ export interface Scene3DTelemetry {
   renderedEdges: number;
   renderedPlanes: number;
   renderedLabels: number;
+  renderedParticles?: number;
   lastFrameMs: number;
   sceneInitMs: number;
   gpuBuffersAllocated: number;
   gpuProgramsAllocated: number;
   gpuVaosAllocated: number;
+}
+
+/** GPU-instanced particle buffer (8 floats per particle: x, y, z, r, g, b, size, alpha). */
+export interface ParticleBuffer3D {
+  data: Float32Array;
+  count: number;
+}
+
+/** Purely visual spatial heatmap aid sample projected onto a layer plane (never fabricates domain data). */
+export interface HeatmapPlaneSample3D {
+  componentId: string;
+  x: number;
+  z: number;
+  layerIndex: number;
+  intensity: number; // 0..1
+  color: string;
+}
+
+/** Non-destructive Sculpt Mode brush preview in 3D before committing a scenario modifier. */
+export interface SculptBrushPreview3D {
+  anchorX: number;
+  anchorZ: number;
+  layerIndex: number;
+  radiusWorld: number;
+  color: string;
+  toolLabel: string;
+  affectedComponentIds: ReadonlySet<string>;
+  maskedComponentIds: ReadonlySet<string>;
 }
 
 export const LAYER3D_LIMITS = {

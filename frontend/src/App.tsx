@@ -1059,6 +1059,7 @@ export function App() {
         snapshots={snapshots}
         model={model}
         types={types}
+        rtypes={rtypes}
         modelVulnMatch={modelVulnMatch}
         attackPreset={attackPreset}
         eventExplorerPreset={eventExplorerPreset}

@@ -9,6 +9,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Swords,
   Terminal,
   Zap,
@@ -37,13 +38,14 @@ const MODULES = {
   security_center: { label: 'tabs.securityCenter', Icon: ShieldCheck },
   attack: { label: 'tabs.attack', Icon: Swords },
   failure: { label: 'tabs.failure', Icon: Zap },
+  playground: { label: 'tabs.playground', Icon: Sparkles },
   events: { label: 'tabs.events', Icon: Terminal },
   vulnerabilities: { label: 'tabs.vulnerabilities', Icon: ShieldAlert },
   misconfigurations: { label: 'tabs.misconfigurations', Icon: SlidersHorizontal },
   manuals: { label: 'tabs.manuals', Icon: BookOpen },
 } satisfies Record<WorkspaceTab, { label: I18nKey; Icon: typeof Layers }>;
 
-const SIMULATION_TABS = ['attack', 'failure'] as const;
+const SIMULATION_TABS = ['attack', 'failure', 'playground'] as const;
 const KNOWLEDGE_TABS = ['vulnerabilities', 'misconfigurations', 'manuals'] as const;
 
 type NavGroup = 'analysis' | 'simulation' | 'knowledge';

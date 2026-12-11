@@ -254,6 +254,17 @@ def _build_registry() -> dict[str, SettingDefinition]:
             default_value=True,
             editable_scopes=("installation", "user", "workspace", "project"),
         ),
+        SettingDefinition(
+            key="visualization.experimental_simulation_playground",
+            section="visualization",
+            label="Experimental Simulation Playground (Do Not Merge)",
+            label_pl="Eksperymentalny Simulation Playground (Do Not Merge)",
+            description="Enable the procedural Simulation Playground workspace (3D particles, heatmaps, operators, noise, actor cohorts, sculpt mode, modifier stack).",
+            description_pl="Włącza eksperymentalne środowisko proceduralnej symulacji (cząsteczki 3D, heatmapy, operatory, szum, kohorty aktorów, tryb Sculpt i stos modyfikatorów).",
+            value_type="bool",
+            default_value=True,
+            editable_scopes=("installation", "user", "workspace", "project"),
+        ),
         # Economics & Currency
         SettingDefinition(
             key="economics.base_currency",

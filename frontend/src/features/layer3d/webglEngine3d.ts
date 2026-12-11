@@ -32,9 +32,11 @@ import {
   LAYER3D_LIMITS,
   type CameraProjection3D,
   type CameraState3D,
+  type HeatmapPlaneSample3D,
   type ProjectedNodeInstance3D,
   type ProjectedScene3D,
   type Scene3DTelemetry,
+  type SculptBrushPreview3D,
   type ViewMode3D,
 } from './types3d';
 
@@ -486,6 +488,52 @@ void main() {
 }
 `;
 
+const PARTICLE_VERT_SRC = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec3 aWorldPos;
+layout(location = 2) in vec3 aColor;
+layout(location = 3) in vec2 aSizeAlpha;
+
+uniform mat4 uViewProj;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+
+out vec2 vCorner;
+out vec3 vColor;
+out float vAlpha;
+
+void main() {
+  float sz = aSizeAlpha.x;
+  vec3 worldPos = aWorldPos + (uCamRight * aCorner.x + uCamUp * aCorner.y) * sz;
+  vCorner = aCorner;
+  vColor = aColor;
+  vAlpha = aSizeAlpha.y;
+  gl_Position = uViewProj * vec4(worldPos, 1.0);
+}
+`;
+
+const PARTICLE_FRAG_SRC = `#version 300 es
+precision highp float;
+
+in vec2 vCorner;
+in vec3 vColor;
+in float vAlpha;
+
+out vec4 outColor;
+
+void main() {
+  float r = length(vCorner);
+  if (r > 1.0 || vAlpha <= 0.01) discard;
+  float core = 1.0 - smoothstep(0.0, 0.55, r);
+  float halo = 1.0 - smoothstep(0.35, 1.0, r);
+  vec3 col = mix(vColor, vec3(1.0), core * 0.45);
+  float alpha = clamp((halo * 0.65 + core * 0.55) * vAlpha, 0.0, 1.0);
+  outColor = vec4(col, alpha);
+}
+`;
+
 // ============================================================================
 // SHARED UNIT GEOMETRIES (strictly CCW outward normals for gl.CULL_FACE)
 // ============================================================================
@@ -584,6 +632,12 @@ interface TetherUniforms {
   layerOpacity: WebGLUniformLocation | null;
 }
 
+interface ParticleUniforms {
+  viewProj: WebGLUniformLocation | null;
+  camRight: WebGLUniformLocation | null;
+  camUp: WebGLUniformLocation | null;
+}
+
 /**
  * Native WebGL2 3D Renderer + Synchronized 2D HUD Canvas for InfraTwin Studio.
  */
@@ -612,22 +666,31 @@ export class Layer3DWebGLEngine {
   private nodeProgram!: WebGLProgram;
   private edgeProgram!: WebGLProgram;
   private tetherProgram!: WebGLProgram;
+  private particleProgram: WebGLProgram | null = null;
 
   private planeLocs!: PlaneUniforms;
   private nodeLocs!: NodeUniforms;
   private edgeLocs!: EdgeUniforms;
   private tetherLocs!: TetherUniforms;
+  private particleLocs: ParticleUniforms | null = null;
 
   private planeVao!: WebGLVertexArrayObject;
   private nodeVao!: WebGLVertexArrayObject;
   private edgeVao!: WebGLVertexArrayObject;
   private tetherVao!: WebGLVertexArrayObject;
+  private particleVao: WebGLVertexArrayObject | null = null;
 
   private planeInstBuf!: WebGLBuffer;
   private nodeStaticBuf!: WebGLBuffer;
   private nodeVisualBuf!: WebGLBuffer;
   private edgeInstBuf!: WebGLBuffer;
   private tetherInstBuf!: WebGLBuffer;
+  private particleInstBuf: WebGLBuffer | null = null;
+  private particleCount = 0;
+  private particleBufCapacity = 0;
+  private spatialHeatSamples: HeatmapPlaneSample3D[] = [];
+  private brushPreview: SculptBrushPreview3D | null = null;
+  private noDataNodeIds: ReadonlySet<string> | null = null;
 
   private planeCount = 0;
   private planeDataAsc = new Float32Array(0);
@@ -825,6 +888,11 @@ export class Layer3DWebGLEngine {
     this.nodeProgram = this.createProgram(NODE_VERT_SRC, NODE_FRAG_SRC);
     this.edgeProgram = this.createProgram(EDGE_VERT_SRC, EDGE_FRAG_SRC);
     this.tetherProgram = this.createProgram(TETHER_VERT_SRC, TETHER_FRAG_SRC);
+    this.particleProgram = null;
+    this.particleLocs = null;
+    this.particleVao = null;
+    this.particleInstBuf = null;
+    this.particleBufCapacity = 0;
 
     // Cache all uniform locations once (0 string lookups per frame)
     this.planeLocs = {
@@ -1067,6 +1135,91 @@ export class Layer3DWebGLEngine {
       target: [state.target[0], state.target[1], state.target[2]],
     };
     this.cameraProjection = projection;
+    this.requestRender();
+  }
+
+  getLayerElevations(): Float32Array {
+    return new Float32Array(this.layerElevations);
+  }
+
+  private ensureParticlePipeline(): void {
+    if (this.particleProgram && this.particleVao && this.particleInstBuf) return;
+    const { gl } = this;
+    this.particleProgram = this.createProgram(PARTICLE_VERT_SRC, PARTICLE_FRAG_SRC);
+    this.particleLocs = {
+      viewProj: gl.getUniformLocation(this.particleProgram, 'uViewProj'),
+      camRight: gl.getUniformLocation(this.particleProgram, 'uCamRight'),
+      camUp: gl.getUniformLocation(this.particleProgram, 'uCamUp'),
+    };
+    this.particleVao = this.allocVao();
+    gl.bindVertexArray(this.particleVao);
+    const pQuadVerts = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
+    const pQuadVbo = this.allocBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, pQuadVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, pQuadVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    this.particleInstBuf = this.allocBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleInstBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, 8 * 4, gl.DYNAMIC_DRAW);
+    this.particleBufCapacity = 1;
+    const partStride = 8 * 4;
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, partStride, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, partStride, 12);
+    gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, partStride, 24);
+    gl.vertexAttribDivisor(3, 1);
+    gl.bindVertexArray(null);
+    this.updateResourceCounts();
+  }
+
+  /**
+   * Uploads preallocated GPU-instanced particle buffer (8 floats per particle: x,y,z, r,g,b, size, alpha).
+   * Strictly presentation-only: particle rendering never feeds back into simulation state.
+   */
+  uploadParticles(data: Float32Array, count: number): void {
+    if (this.disposed || this.contextLost) return;
+    const safeCount = Math.max(0, Math.min(count, Math.floor(data.length / 8)));
+    this.particleCount = safeCount;
+    if (safeCount > 0) {
+      this.ensureParticlePipeline();
+      const { gl } = this;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.particleInstBuf);
+      const slice = data.subarray(0, safeCount * 8);
+      if (safeCount > this.particleBufCapacity) {
+        gl.bufferData(gl.ARRAY_BUFFER, slice, gl.DYNAMIC_DRAW);
+        this.particleBufCapacity = safeCount;
+      } else {
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, slice);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    }
+    this.requestRender();
+  }
+
+  /**
+   * Configures Playground visual HUD overlays (spatial plane heatmap aid, Sculpt Brush preview, No-Data markers).
+   */
+  setPlaygroundOverlays(opts: {
+    spatialHeatSamples?: HeatmapPlaneSample3D[];
+    brushPreview?: SculptBrushPreview3D | null;
+    noDataNodeIds?: ReadonlySet<string> | null;
+  }): void {
+    if (this.disposed) return;
+    if (opts.spatialHeatSamples !== undefined) {
+      this.spatialHeatSamples = opts.spatialHeatSamples;
+    }
+    if (opts.brushPreview !== undefined) {
+      this.brushPreview = opts.brushPreview;
+    }
+    if (opts.noDataNodeIds !== undefined) {
+      this.noDataNodeIds = opts.noDataNodeIds;
+    }
     this.requestRender();
   }
 
@@ -1633,6 +1786,22 @@ export class Layer3DWebGLEngine {
       drawCalls += 1;
     }
 
+    // 6. Optional GPU-Instanced Simulation Particles Pass (0 draw calls when particleCount === 0)
+    if (this.particleCount > 0 && this.particleProgram && this.particleLocs && this.particleVao) {
+      gl.disable(gl.CULL_FACE);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.particleProgram);
+      gl.uniformMatrix4fv(this.particleLocs.viewProj, false, matrices.viewProj);
+      const vm = matrices.view;
+      gl.uniform3f(this.particleLocs.camRight, vm[0], vm[4], vm[8]);
+      gl.uniform3f(this.particleLocs.camUp, vm[1], vm[5], vm[9]);
+      gl.bindVertexArray(this.particleVao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.particleCount);
+      drawCalls += 1;
+    }
+
     gl.disable(gl.CULL_FACE);
     gl.depthMask(true);
     gl.bindVertexArray(null);
@@ -1645,6 +1814,7 @@ export class Layer3DWebGLEngine {
     this.telemetry.renderedEdges = this.edgeCount;
     this.telemetry.renderedPlanes = this.planeCount;
     this.telemetry.renderedLabels = renderedLabels;
+    this.telemetry.renderedParticles = this.particleCount;
     this.telemetry.lastFrameMs = Math.max(0, t1 - t0);
     this.updateResourceCounts();
     return { ...this.telemetry };
@@ -1677,6 +1847,78 @@ export class Layer3DWebGLEngine {
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
+
+    // 0a. Optional Spatial Plane Heatmap visual aid gradients (strictly visual interpolation aid, never domain truth)
+    if (this.spatialHeatSamples.length > 0) {
+      for (let i = 0; i < this.spatialHeatSamples.length; i += 1) {
+        const s = this.spatialHeatSamples[i];
+        if (s.layerIndex < 0 || s.layerIndex >= LAYER3D_LIMITS.MAX_LAYERS) continue;
+        const y = this.layerElevations[s.layerIndex] ?? 0;
+        const sp = projectWorldToScreen(s.x, y + 0.05, s.z, matrices.viewProj, this.width, this.height);
+        if (!sp.visible) continue;
+        const pxRadius = clamp(32 + s.intensity * 68, 22, 115);
+        const rgb = parseColorToRgb01(s.color);
+        const r255 = Math.round(rgb[0] * 255);
+        const g255 = Math.round(rgb[1] * 255);
+        const b255 = Math.round(rgb[2] * 255);
+        const grad = ctx.createRadialGradient(sp.x, sp.y, 4, sp.x, sp.y, pxRadius);
+        const peakAlpha = clamp(0.14 + s.intensity * 0.28, 0.08, 0.44);
+        grad.addColorStop(0, `rgba(${r255},${g255},${b255},${peakAlpha.toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${r255},${g255},${b255},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, pxRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 0b. Optional Sculpt Brush 3D Preview Halo before committing declarative scenario modifier
+    if (this.brushPreview) {
+      const bp = this.brushPreview;
+      const by =
+        bp.layerIndex >= 0 && bp.layerIndex < LAYER3D_LIMITS.MAX_LAYERS
+          ? this.layerElevations[bp.layerIndex] ?? 0
+          : 0;
+      const ringSegs = 28;
+      ctx.save();
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i <= ringSegs; i += 1) {
+        const ang = (i / ringSegs) * Math.PI * 2;
+        const wx = bp.anchorX + Math.cos(ang) * bp.radiusWorld;
+        const wz = bp.anchorZ + Math.sin(ang) * bp.radiusWorld;
+        const pt = projectWorldToScreen(wx, by + 0.12, wz, matrices.viewProj, this.width, this.height);
+        if (!pt.visible) continue;
+        if (!started) {
+          ctx.moveTo(pt.x, pt.y);
+          started = true;
+        } else {
+          ctx.lineTo(pt.x, pt.y);
+        }
+      }
+      if (started) {
+        ctx.strokeStyle = bp.color;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      for (let i = 0; i < this.scene.nodes.length; i += 1) {
+        const n = this.scene.nodes[i];
+        const isAff = bp.affectedComponentIds.has(n.componentId);
+        const isMask = bp.maskedComponentIds.has(n.componentId);
+        if (!isAff && !isMask) continue;
+        const ny = (this.layerElevations[n.layerIndex] ?? 0) + n.scaleY * 0.5;
+        const sp = projectWorldToScreen(n.x, ny, n.z, matrices.viewProj, this.width, this.height);
+        if (!sp.visible) continue;
+        ctx.strokeStyle = isMask ? this.theme.hudMuted : bp.color;
+        ctx.lineWidth = isMask ? 1.5 : 2.2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, isMask ? 14 : 17, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     let drawnLabels = 0;
     const occupiedRects: { x: number; y: number; w: number; h: number }[] = [];
@@ -1833,7 +2075,9 @@ export class Layer3DWebGLEngine {
     for (let i = 0; i < candidates.length && compLabelsDrawn < labelBudget; i += 1) {
       const { index, node, sx, sy } = candidates[i];
       const isSelected = node.componentId === this.selectedComponentId;
-      const runtimeBadge = this.nodeRuntimeBadges[index];
+      const runtimeBadge = this.noDataNodeIds?.has(node.componentId)
+        ? 'NO DATA'
+        : this.nodeRuntimeBadges[index];
       const runtimeColor = this.nodeRuntimeColors[index] ?? node.accentColor;
       const showOverlayBadge = Boolean(this.overlayActive && runtimeBadge);
       const baseText =

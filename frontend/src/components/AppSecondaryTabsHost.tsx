@@ -15,6 +15,7 @@ import type {
   InfraModel,
   ModelVulnerabilityMatchResponse,
   NamedEntity,
+  RelationshipTypeDef,
   Selection,
   SnapshotSummary,
   TwinEntity,
@@ -43,6 +44,11 @@ const AttackSimulatorTab = lazy(() =>
 );
 const FailureSimulatorTab = lazy(() =>
   import('./FailureSimulatorTab').then((m) => ({ default: m.FailureSimulatorTab }))
+);
+const SimulationPlaygroundWorkspace = lazy(() =>
+  import('../features/playground/SimulationPlaygroundWorkspace').then((m) => ({
+    default: m.SimulationPlaygroundWorkspace,
+  }))
 );
 const EventExplorerTab = lazy(() =>
   import('./EventExplorerTab').then((m) => ({ default: m.EventExplorerTab }))
@@ -81,6 +87,7 @@ export interface AppSecondaryTabsHostProps {
   snapshots: SnapshotSummary[];
   model: InfraModel;
   types: ComponentTypeDef[];
+  rtypes?: RelationshipTypeDef[];
   modelVulnMatch: ModelVulnerabilityMatchResponse | null;
   attackPreset: { cveId?: string; entryId?: string } | null;
   eventExplorerPreset: EventExplorerPreset | null;
@@ -129,6 +136,7 @@ export function AppSecondaryTabsHost({
   snapshots,
   model,
   types,
+  rtypes = [],
   modelVulnMatch,
   attackPreset,
   eventExplorerPreset,
@@ -333,6 +341,17 @@ export function AppSecondaryTabsHost({
                 adaptFailureResultToContract(meta.model, meta.twinId, meta.revision, evaluatedSig, res)
               );
             }}
+          />
+        </Suspense>
+      )}
+
+      {activeTab === 'playground' && (
+        <Suspense fallback={loadingFallback}>
+          <SimulationPlaygroundWorkspace
+            activeModel={model}
+            types={types}
+            rtypes={rtypes}
+            onSwitchToMainEditor={() => onSetActiveTab('editor')}
           />
         </Suspense>
       )}

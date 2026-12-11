@@ -65,8 +65,12 @@ import {
   type CameraProjection3D,
   type CameraState3D,
   type CustomLayerMeta3D,
+  type HeatmapPlaneSample3D,
+  type ParticleBuffer3D,
   type ProjectedNodeInstance3D,
+  type ProjectedScene3D,
   type Scene3DTelemetry,
+  type SculptBrushPreview3D,
 } from './types3d';
 import { Layer3DControlPanel } from './Layer3DControlPanel';
 import {
@@ -108,6 +112,14 @@ export interface Layer3DViewportProps {
   onWebGLFallback?: (reason: string) => void;
   onTelemetry?: (telemetry: Scene3DTelemetry) => void;
   onEffectiveOverlayEval?: (evalResult: OverlayEvaluationResult | null) => void;
+  /** Optional Simulation Playground visual extensions (strictly presentation-only). */
+  playgroundParticles?: ParticleBuffer3D | null;
+  playgroundSpatialHeat?: HeatmapPlaneSample3D[] | null;
+  playgroundBrushPreview?: SculptBrushPreview3D | null;
+  playgroundNoDataNodeIds?: ReadonlySet<string> | null;
+  onSceneProjected?: (scene: ProjectedScene3D, layerElevations: Float32Array) => void;
+  onSculptClick?: (componentId: string | null) => void;
+  onSculptHover?: (componentId: string | null) => void;
 }
 
 interface TooltipState {
@@ -161,6 +173,13 @@ export function Layer3DViewport({
   onWebGLFallback,
   onTelemetry,
   onEffectiveOverlayEval,
+  playgroundParticles,
+  playgroundSpatialHeat,
+  playgroundBrushPreview,
+  playgroundNoDataNodeIds,
+  onSceneProjected,
+  onSculptClick,
+  onSculptHover,
 }: Layer3DViewportProps) {
   const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
@@ -206,6 +225,12 @@ export function Layer3DViewport({
   onTelemetryRef.current = onTelemetry;
   const onEffectiveOverlayEvalRef = useRef(onEffectiveOverlayEval);
   onEffectiveOverlayEvalRef.current = onEffectiveOverlayEval;
+  const onSceneProjectedRef = useRef(onSceneProjected);
+  onSceneProjectedRef.current = onSceneProjected;
+  const onSculptClickRef = useRef(onSculptClick);
+  onSculptClickRef.current = onSculptClick;
+  const onSculptHoverRef = useRef(onSculptHover);
+  onSculptHoverRef.current = onSculptHover;
   const wheelCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
@@ -725,6 +750,9 @@ export function Layer3DViewport({
       hasUploadedSceneRef.current = true;
       setTelemetry(snap);
       onTelemetryRef.current?.(snap);
+      if (onSceneProjectedRef.current && typeof engine.getLayerElevations === 'function') {
+        onSceneProjectedRef.current(projectedScene, engine.getLayerElevations());
+      }
     } catch (err) {
       const msg = translateWebGLError(err instanceof Error ? err.message : String(err));
       setWebglError(msg);
@@ -745,6 +773,9 @@ export function Layer3DViewport({
     );
     const snap = engine.renderFrameNow();
     setTelemetry(snap);
+    if (onSceneProjectedRef.current && typeof engine.getLayerElevations === 'function') {
+      onSceneProjectedRef.current(projectedScene, engine.getLayerElevations());
+    }
   }, [layer3d.explodeFactor, layer3d.viewMode, resolvedIsolatedKey, layer3d.layerSpacingOverrides]);
 
   // Stage B: O(L) Layer Opacity GPU uniform update (ZERO scene rebuild!)
@@ -774,6 +805,27 @@ export function Layer3DViewport({
     if (!engine || !hasUploadedSceneRef.current) return;
     engine.updateOverlayVisualsFast(effectiveOverlayEval, highlightedNodeIds);
   }, [effectiveOverlayEval, highlightedNodeIds]);
+
+  // Stage B: Playground GPU Particles & Spatial Heatmap / Sculpt Brush HUD sync (ZERO scene rebuild!)
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !hasUploadedSceneRef.current || typeof engine.uploadParticles !== 'function') return;
+    if (playgroundParticles) {
+      engine.uploadParticles(playgroundParticles.data, playgroundParticles.count);
+    } else {
+      engine.uploadParticles(new Float32Array(0), 0);
+    }
+  }, [playgroundParticles]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !hasUploadedSceneRef.current || typeof engine.setPlaygroundOverlays !== 'function') return;
+    engine.setPlaygroundOverlays({
+      spatialHeatSamples: playgroundSpatialHeat ?? [],
+      brushPreview: playgroundBrushPreview ?? null,
+      noDataNodeIds: playgroundNoDataNodeIds ?? null,
+    });
+  }, [playgroundSpatialHeat, playgroundBrushPreview, playgroundNoDataNodeIds]);
 
   // Camera state & projection sync + live 3D Semantic Zoom 'auto' LOD
   // Guarded while pointer-dragging or using the joystick so instant preset un-highlight never snaps camera back mid-drag.
@@ -952,6 +1004,7 @@ export function Layer3DViewport({
 
     // Hover picking (fast O(1) spatial grid + incremental GPU highlight patch!)
     const hit = engineRef.current?.pickAtClientOffset(ox, oy);
+    onSculptHoverRef.current?.(hit?.node?.componentId ?? null);
     if (hit?.node) {
       hoveredComponentIdRef.current = hit.node.componentId;
       engineRef.current?.updateInteractionHighlightFast(selectedComponentId, hit.node.componentId);
@@ -989,6 +1042,9 @@ export function Layer3DViewport({
     const ox = e.clientX - rect.left;
     const oy = e.clientY - rect.top;
     const hit = engineRef.current?.pickAtClientOffset(ox, oy);
+    if (onSculptClickRef.current) {
+      onSculptClickRef.current(hit?.node?.componentId ?? null);
+    }
     if (hit?.node) {
       onSelect({ kind: 'node', id: hit.node.componentId });
       engineRef.current?.updateInteractionHighlightFast(hit.node.componentId, hoveredComponentIdRef.current);

@@ -1007,6 +1007,7 @@ export type WorkspaceTab =
   | 'security_center'
   | 'attack'
   | 'failure'
+  | 'playground'
   | 'events'
   | 'vulnerabilities'
   | 'misconfigurations'

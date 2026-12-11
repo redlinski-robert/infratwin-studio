@@ -1,0 +1,5 @@
+population,granularity,median_wall_ms,p95_wall_ms,peak_memory_mb,events_processed,total_original_requests,total_retry_requests,conservation_ok
+100,cohort,81.773,106.11,13.444,3,1717,1565,True
+1000,cohort,171.976,238.223,13.039,3,12404,2528,True
+10000,cohort,101.589,152.553,13.085,3,120229,21202,True
+100000,cohort,56.202,85.287,13.075,3,1199684,208106,True
