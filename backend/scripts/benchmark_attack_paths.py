@@ -2,12 +2,13 @@
 
 Usage:
     python scripts/benchmark_attack_paths.py
-    python scripts/benchmark_attack_paths.py --json-out path/to/results.json
+    python scripts/benchmark_attack_paths.py --json-out results/benchmark.json
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 import time
@@ -442,9 +443,35 @@ def run_small_graph_oracle_comparison() -> list[dict[str, Any]]:
     return rows
 
 
+def _write_json_report(raw_path: str, payload: dict[str, Any]) -> Path:
+    """Write benchmark JSON report strictly within the current working directory."""
+    if not raw_path or "\x00" in raw_path:
+        raise ValueError("--json-out must be a non-empty valid file path.")
+    base_dir = os.path.normpath(os.path.realpath(os.getcwd()))
+    base_prefix = base_dir if base_dir.endswith(os.sep) else base_dir + os.sep
+    target_path = os.path.normpath(os.path.realpath(os.path.join(base_dir, raw_path)))
+    if not target_path.startswith(base_prefix):
+        raise ValueError(f"--json-out must resolve inside the working directory ({base_dir}).")
+    if target_path == base_dir:
+        raise ValueError("--json-out must point to a file path, not the working directory.")
+    parent_dir = os.path.normpath(os.path.dirname(target_path))
+    if parent_dir != base_dir:
+        if not parent_dir.startswith(base_prefix):
+            raise ValueError(f"--json-out parent directory must stay within {base_dir}.")
+        os.makedirs(parent_dir, exist_ok=True)
+    with open(target_path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2)
+    return Path(target_path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark Multi-Criteria Attack Path Analysis.")
-    parser.add_argument("--json-out", type=str, default=None, help="Optional path to save raw JSON results.")
+    parser.add_argument(
+        "--json-out",
+        type=str,
+        default=None,
+        help="Optional path (within the working directory) to save raw JSON results.",
+    )
     args = parser.parse_args()
 
     default_criteria = [
@@ -613,9 +640,7 @@ def main() -> None:
         )
 
     if args.json_out:
-        out_path = Path(args.json_out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        out_path = _write_json_report(args.json_out, payload)
         print(f"\nSaved JSON report to {out_path}")
 
 

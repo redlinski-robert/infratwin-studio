@@ -1163,3 +1163,34 @@ def test_review_fixes_lazy_catalog_backup_contracts_complete_status_and_strict_i
     safe_time = res_safe.rankings["recovery_time"].items[0].value
     assert unsafe_cost > safe_cost * 2.5
     assert unsafe_time > safe_time
+
+
+def test_benchmark_write_json_report_confines_paths(tmp_path, monkeypatch):
+    """Benchmark JSON writer must confine paths to cwd and reject traversal/outside paths."""
+    import json
+    from scripts.benchmark_attack_paths import _write_json_report
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+
+    out1 = _write_json_report("report.json", {"ok": True})
+    assert out1 == (work_dir / "report.json").resolve()
+    assert json.loads(out1.read_text(encoding="utf-8")) == {"ok": True}
+
+    out2 = _write_json_report("nested/sub/report.json", {"nested": 1})
+    assert out2 == (work_dir / "nested" / "sub" / "report.json").resolve()
+    assert json.loads(out2.read_text(encoding="utf-8")) == {"nested": 1}
+
+    sibling = tmp_path / "work_evil" / "escape.json"
+    for bad in [
+        "",
+        ".",
+        "bad\x00.json",
+        "../escape.json",
+        "nested/../../escape.json",
+        str(sibling),
+        str(tmp_path / "outside.json"),
+    ]:
+        with pytest.raises(ValueError):
+            _write_json_report(bad, {"bad": True})
