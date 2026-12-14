@@ -25,4 +25,13 @@ describe('generateUuid', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('fails closed when Web Crypto API is unavailable instead of falling back to Math.random', () => {
+    vi.stubGlobal('crypto', undefined);
+    try {
+      expect(() => generateUuid()).toThrow(/Web Crypto API/i);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

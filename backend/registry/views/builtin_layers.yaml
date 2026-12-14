@@ -51,6 +51,11 @@ layers:
       - apache_httpd
       - switch_basic
       - proxy_basic
+      - os_network_interface
+      - esxi_vswitch
+      - esxi_port_group
+      - hyperv_vswitch
+      - docker_network
     secondary_type_keys:
       - cisco_asa
       - fortigate
@@ -80,10 +85,20 @@ layers:
       - cloud_instance
       - proxmox
       - vmware_esxi
+      - vmware_workstation
+      - hyperv
       - ubuntu
       - debian
       - almalinux
       - windows_server
+      - os_service
+      - os_user_group
+      - os_scheduled_task
+      - windows_server_role
+      - proxmox_snapshot
+      - proxmox_resource_pool
+      - esxi_resource_pool
+      - hyperv_checkpoint
     secondary_type_keys: []
     fallback_categories:
       - Operating system
@@ -110,6 +125,12 @@ layers:
       - k8s_deployment
       - k8s_pod
       - k8s_service
+      - k8s_node
+      - k8s_persistent_volume
+      - docker_container
+      - docker_volume
+      - docker_image
+      - docker_compose_app
     secondary_type_keys: []
     fallback_categories:
       - Platform
@@ -147,7 +168,10 @@ layers:
       - rabbitmq_vhost
       - rabbitmq_exchange
       - rabbitmq_queue
+      - rabbitmq_stream
+      - rabbitmq_binding
       - rabbitmq_policy
+      - rabbitmq_permission
       - gitlab
       - jenkins
       - harbor
@@ -216,9 +240,13 @@ layers:
       - pg_schema
       - pg_table
       - pg_role
+      - os_volume_mount
+      - esxi_datastore
+      - hyperv_vhd
     secondary_type_keys:
       - backup_storage
       - veeam_backup
+      - proxmox_backup
     fallback_categories:
       - Database
       - Cache
@@ -249,6 +277,10 @@ layers:
       - wazuh
       - keycloak
       - active_directory
+      - ad_domain
+      - ad_ou
+      - ad_gpo
+      - ad_user_group
       - hashicorp_vault
       - okta_entra_id
       - firewall_basic
@@ -299,6 +331,7 @@ layers:
     primary_type_keys:
       - backup_storage
       - veeam_backup
+      - proxmox_backup
     secondary_type_keys: []
     property_triggers:
       - field: backup_enabled

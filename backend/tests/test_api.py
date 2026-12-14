@@ -49,8 +49,14 @@ def test_registry_and_model(client):
     assert len(saved["model"]["relationships"]) == 1
     assert save(client, t, m).status_code == 409
     with SessionLocal() as db:
-        assert len(db.scalars(select(Outbox)).all()) == 2
-    assert client.get(f"{P}/twins/{t['id']}/graph").status_code == 409
+        assert len(db.scalars(select(Outbox)).all()) == 0
+    g_res = client.get(f"{P}/twins/{t['id']}/graph")
+    assert g_res.status_code == 200, g_res.text
+    graph_data = g_res.json()
+    assert graph_data["revision"] == 1
+    assert graph_data["projected_revision"] == 1
+    assert len(graph_data["nodes"]) == 2
+    assert len(graph_data["edges"]) == 1
 
 
 def test_invalid_and_atomic(client):

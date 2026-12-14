@@ -3,7 +3,7 @@
 
 Lifecycle:
   1. Enforce strict safety guard (refuse DEV, QA, STAGING, PROD, or any non-fuzz target URL).
-  2. Start ephemeral PostgreSQL 17 + Neo4j 5.26 (tmpfs, zero persistent volumes) + API (INFRATWIN_ENV=fuzz).
+  2. Start ephemeral PostgreSQL 17 (tmpfs, zero persistent volumes) + API (GRAPH_ENGINE=pg_native, INFRATWIN_ENV=fuzz).
   3. Verify live /health/ready reports environment == "fuzz" and fuzz_allowed == true.
   4. Execute Schemathesis inside isolated infratwin-fuzz_fuzz-net with X-InfraTwin-Fuzz: 1.
   5. Unconditionally destroy all infratwin-fuzz containers and networks in finally.
@@ -141,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
 
     env = os.environ.copy()
     env["INFRATWIN_FUZZ_PG_PASSWORD"] = f"fuzzpg{secrets.token_hex(12)}"
-    env["INFRATWIN_FUZZ_NEO4J_PASSWORD"] = f"fuzzneo{secrets.token_hex(12)}"
+    env["INFRATWIN_FUZZ_GRAPH_ENGINE"] = "pg_native"
     env["INFRATWIN_FUZZ_SECRETS_KEY"] = f"fuzzkey{secrets.token_hex(16)}"
     use_prebuilt = bool(args.backend_image)
     if use_prebuilt:
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Cleaning any stale ephemeral '{PROJECT_NAME}' resources...")
         _run([*compose_base, "down", "-v", "--remove-orphans"], env=env)
 
-        print(f"Starting ephemeral '{PROJECT_NAME}' stack (PostgreSQL + Neo4j on tmpfs, INFRATWIN_ENV=fuzz)...")
+        print(f"Starting ephemeral '{PROJECT_NAME}' stack (PostgreSQL on tmpfs, GRAPH_ENGINE=pg_native, INFRATWIN_ENV=fuzz)...")
         stack_started = True
         up_cmd = [
             *compose_base,

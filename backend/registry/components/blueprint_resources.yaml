@@ -140,7 +140,7 @@
   hierarchy_rules:
     allowed_parent_types: [rabbitmq]
     default_parent_type: rabbitmq
-    allowed_child_types: [rabbitmq_exchange, rabbitmq_queue, rabbitmq_policy]
+    allowed_child_types: [rabbitmq_exchange, rabbitmq_queue, rabbitmq_stream, rabbitmq_binding, rabbitmq_policy, rabbitmq_permission]
     group_field: vhost
     propagate_failure_to_parent: degraded
     propagate_vulns_to_parent: true
@@ -528,3 +528,818 @@
       target_port: { type: integer, title: Port docelowy (Pod), minimum: 1, maximum: 65535, default: 8080, x-profile: network }
       exposed_public: { type: boolean, title: Ekspozycja publiczna (Ingress / LB), default: false, x-profile: security }
       tls_enabled: { type: boolean, title: Szyfrowanie TLS, default: true, x-profile: security }
+
+# --- Dodatkowe zasoby wewnętrzne: RabbitMQ ---
+- key: rabbitmq_stream
+  version: 1
+  label: Stream (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq, rabbitmq_vhost]
+    default_parent_type: rabbitmq
+    group_field: vhost
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: message
+    color: "#14b8a6"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Virtual Host, default: "/prod", x-profile: configuration }
+      max_age_hours: { type: integer, title: Maks. retencja (max-age), minimum: 0, x-unit: h, x-profile: configuration }
+      max_length_gb: { type: number, title: Maks. rozmiar strumienia, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: rabbitmq_binding
+  version: 1
+  label: Binding (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq, rabbitmq_vhost]
+    default_parent_type: rabbitmq
+    group_field: vhost
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: message
+    color: "#38bdf8"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Virtual Host, default: "/prod", x-profile: configuration }
+      source_exchange: { type: string, title: Źródłowy Exchange, x-profile: configuration }
+      destination_name: { type: string, title: Docelowa kolejka / Exchange, x-profile: configuration }
+      routing_key: { type: string, title: Klucz routingu, x-profile: configuration }
+
+- key: rabbitmq_permission
+  version: 1
+  label: Uprawnienie / Użytkownik (RabbitMQ)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: rabbitmq
+  hierarchy_rules:
+    allowed_parent_types: [rabbitmq, rabbitmq_vhost]
+    default_parent_type: rabbitmq
+    group_field: vhost
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: AUTHENTICATES_VIA
+    pin_type: auth
+    color: "#eab308"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vhost: { type: string, title: Virtual Host, default: "/prod", x-profile: configuration }
+      username: { type: string, title: Użytkownik, x-profile: identity }
+      configure_regex: { type: string, title: Uprawnienia configure, x-profile: security }
+      write_regex: { type: string, title: Uprawnienia write, x-profile: security }
+      read_regex: { type: string, title: Uprawnienia read, x-profile: security }
+
+# --- Dodatkowe zasoby wewnętrzne: Kubernetes ---
+- key: k8s_node
+  version: 1
+  label: Węzeł (Kubernetes Node)
+  category: Blueprint Resource
+  resource_role: provider
+  presentation_scope: blueprint_only
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_parent_types: [kubernetes, managed_k8s]
+    default_parent_type: kubernetes
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: HOSTED_ON
+    pin_type: route
+    color: "#6366f1"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      node_role:
+        type: string
+        title: Rola węzła
+        enum: [control_plane, worker, mixed]
+        default: worker
+        x-profile: configuration
+      cpu_cores: { type: integer, title: vCPU, minimum: 0, x-profile: resource }
+      memory_gb: { type: number, title: RAM, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: k8s_persistent_volume
+  version: 1
+  label: Persistent Volume (Kubernetes)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_parent_types: [kubernetes, managed_k8s, k8s_namespace]
+    default_parent_type: kubernetes
+    group_field: namespace
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      namespace: { type: string, title: Namespace, default: "default", x-profile: configuration }
+      storage_class: { type: string, title: StorageClass, x-profile: configuration }
+      storage_gb: { type: number, title: Pojemność PVC/PV, minimum: 0, x-unit: GB, x-profile: resource }
+      access_mode:
+        type: string
+        title: Tryb dostępu
+        enum: [ReadWriteOnce, ReadOnlyMany, ReadWriteMany]
+        default: ReadWriteOnce
+        x-profile: configuration
+
+# --- Zasoby wewnętrzne: Systemy operacyjne (Windows Server & Linux) ---
+- key: os_service
+  version: 1
+  label: Usługa systemowa (OS Service)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: operating_system
+  hierarchy_rules:
+    allowed_parent_types: [windows_server, ubuntu, debian, almalinux]
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: REQUIRES
+    pin_type: route
+    color: "#10b981"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      service_name: { type: string, title: Nazwa usługi / unit, x-profile: identity }
+      startup_type:
+        type: string
+        title: Tryb uruchamiania
+        enum: [automatic, manual, disabled]
+        default: automatic
+        x-profile: configuration
+      run_account: { type: string, title: Konto uruchomieniowe, x-profile: security }
+      listening_port: { type: integer, title: Port nasłuchu, minimum: 1, maximum: 65535, x-profile: network }
+
+- key: os_user_group
+  version: 1
+  label: Użytkownik / Grupa systemowa
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: operating_system
+  hierarchy_rules:
+    allowed_parent_types: [windows_server, ubuntu, debian, almalinux]
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: AUTHENTICATES_VIA
+    pin_type: auth
+    color: "#eab308"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      principal_kind:
+        type: string
+        title: Rodzaj konta
+        enum: [user, group, service_account]
+        default: user
+        x-profile: identity
+      privileged: { type: boolean, title: Uprawnienia administratora / sudo, default: false, x-profile: security }
+
+- key: os_network_interface
+  version: 1
+  label: Interfejs sieciowy (NIC / vNIC)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: operating_system
+  hierarchy_rules:
+    allowed_parent_types: [windows_server, ubuntu, debian, almalinux, physical_server, virtual_machine, vmware_esxi, vmware_workstation, hyperv]
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONNECTS_TO
+    pin_type: route
+    color: "#0ea5e9"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      interface_name: { type: string, title: Nazwa interfejsu (np. eth0, Ethernet0), x-profile: network }
+      ip_address: { type: string, title: Adres IP / CIDR, x-profile: network }
+      vlan_id: { type: integer, title: VLAN ID, minimum: 1, maximum: 4094, x-profile: network }
+
+- key: os_volume_mount
+  version: 1
+  label: Dysk / Wolumin / Punkt montowania
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: operating_system
+  hierarchy_rules:
+    allowed_parent_types: [windows_server, ubuntu, debian, almalinux, physical_server, virtual_machine]
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      mount_point: { type: string, title: Punkt montowania / litera dysku, x-profile: configuration }
+      filesystem:
+        type: string
+        title: System plików
+        enum: [ntfs, refs, ext4, xfs, btrfs, zfs, nfs, smb]
+        x-profile: configuration
+      storage_gb: { type: number, title: Pojemność, minimum: 0, x-unit: GB, x-profile: resource }
+      encrypted: { type: boolean, title: Szyfrowanie (BitLocker / LUKS), x-profile: security }
+
+- key: os_scheduled_task
+  version: 1
+  label: Zadanie harmonogramu (Cron / Task Scheduler)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: operating_system
+  hierarchy_rules:
+    allowed_parent_types: [windows_server, ubuntu, debian, almalinux]
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: USES
+    pin_type: policy
+    color: "#a855f7"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      schedule: { type: string, title: Harmonogram (cron / trigger), x-profile: configuration }
+      run_account: { type: string, title: Konto uruchomieniowe, x-profile: security }
+
+- key: windows_server_role
+  version: 1
+  label: Rola / Funkcja Windows Server
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: windows_server
+  hierarchy_rules:
+    allowed_parent_types: [windows_server]
+    default_parent_type: windows_server
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: PROVIDES
+    pin_type: policy
+    color: "#6366f1"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      role_key:
+        type: string
+        title: Rola serwerowa
+        enum: [ad_ds, dns, dhcp, iis, hyper_v, file_services]
+        default: dns
+        x-profile: configuration
+      enabled: { type: boolean, title: Rola zainstalowana i aktywna, default: true, x-profile: configuration }
+
+# --- Zasoby wewnętrzne: Active Directory ---
+- key: ad_domain
+  version: 1
+  label: Domena Active Directory
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: active_directory
+  hierarchy_rules:
+    allowed_parent_types: [active_directory, windows_server]
+    required_parent_roles: { windows_server: ad_ds }
+    allowed_child_types: [ad_ou, ad_gpo, ad_user_group]
+    default_parent_type: active_directory
+    group_field: domain_name
+    propagate_failure_to_parent: failed
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONTAINS
+    pin_type: auth
+    color: "#ef4444"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      domain_name: { type: string, title: Nazwa FQDN domeny, default: "corp.local", x-profile: identity }
+      functional_level: { type: string, title: Poziom funkcjonalny domeny, x-profile: configuration }
+
+- key: ad_ou
+  version: 1
+  label: Organizational Unit (OU)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: active_directory
+  hierarchy_rules:
+    allowed_parent_types: [active_directory, ad_domain, ad_ou, windows_server]
+    required_parent_roles: { windows_server: ad_ds }
+    allowed_child_types: [ad_ou, ad_gpo, ad_user_group]
+    default_parent_type: active_directory
+    group_field: domain_name
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONTAINS
+    pin_type: auth
+    color: "#f97316"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      domain_name: { type: string, title: Domena, default: "corp.local", x-profile: identity }
+      distinguished_name: { type: string, title: Distinguished Name (DN), x-profile: configuration }
+
+- key: ad_gpo
+  version: 1
+  label: Group Policy Object (GPO)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: active_directory
+  hierarchy_rules:
+    allowed_parent_types: [active_directory, ad_domain, ad_ou, windows_server]
+    required_parent_roles: { windows_server: ad_ds }
+    default_parent_type: active_directory
+    group_field: domain_name
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: REQUIRES
+    pin_type: policy
+    color: "#a855f7"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      domain_name: { type: string, title: Domena, default: "corp.local", x-profile: identity }
+      enforced: { type: boolean, title: Wymuszona (Enforced), default: false, x-profile: security }
+
+- key: ad_user_group
+  version: 1
+  label: Użytkownik / Grupa AD
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: active_directory
+  hierarchy_rules:
+    allowed_parent_types: [active_directory, ad_domain, ad_ou, windows_server]
+    required_parent_roles: { windows_server: ad_ds }
+    default_parent_type: active_directory
+    group_field: domain_name
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: AUTHENTICATES_VIA
+    pin_type: auth
+    color: "#eab308"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      domain_name: { type: string, title: Domena, default: "corp.local", x-profile: identity }
+      principal_kind:
+        type: string
+        title: Rodzaj obiektu AD
+        enum: [user, security_group, gmsa]
+        default: security_group
+        x-profile: identity
+      privileged_tier0: { type: boolean, title: Uprawnienia Tier-0 / Domain Admin, default: false, x-profile: security }
+
+# --- Dodatkowe zasoby wewnętrzne: Proxmox VE ---
+- key: proxmox_backup
+  version: 1
+  label: Kopia zapasowa (Proxmox Backup)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: proxmox
+  hierarchy_rules:
+    allowed_parent_types: [proxmox]
+    default_parent_type: proxmox
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: BACKED_UP_BY
+    pin_type: data
+    color: "#14b8a6"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      storage_target: { type: string, title: Docelowy magazyn / PBS, x-profile: configuration }
+      retention_days: { type: integer, title: Retencja, minimum: 0, x-unit: dni, x-profile: availability }
+
+- key: proxmox_snapshot
+  version: 1
+  label: Snapshot (Proxmox VM/LXC)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: proxmox
+  hierarchy_rules:
+    allowed_parent_types: [proxmox, virtual_machine, proxmox_lxc]
+    default_parent_type: proxmox
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: false
+    default_rel_type: PART_OF
+    pin_type: data
+    color: "#22d3ee"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      include_ram: { type: boolean, title: Z zapisem stanu RAM, default: false, x-profile: configuration }
+
+- key: proxmox_resource_pool
+  version: 1
+  label: Pula zasobów (Proxmox Resource Pool)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: proxmox
+  hierarchy_rules:
+    allowed_parent_types: [proxmox]
+    default_parent_type: proxmox
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: false
+    default_rel_type: CONTAINS
+    pin_type: policy
+    color: "#8b5cf6"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      pool_id: { type: string, title: Identyfikator puli, x-profile: identity }
+
+# --- Zasoby wewnętrzne: VMware ESXi & VMware Workstation ---
+- key: esxi_datastore
+  version: 1
+  label: Datastore (VMware ESXi)
+  category: Blueprint Resource
+  resource_role: provider
+  presentation_scope: blueprint_only
+  blueprint_domain: vmware_esxi
+  hierarchy_rules:
+    allowed_parent_types: [vmware_esxi]
+    default_parent_type: vmware_esxi
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      datastore_type:
+        type: string
+        title: Typ Datastore
+        enum: [vmfs, nfs, vsan, vvol]
+        default: vmfs
+        x-profile: configuration
+      storage_gb: { type: number, title: Pojemność, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: esxi_vswitch
+  version: 1
+  label: Virtual Switch (vSwitch / Virtual Network)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: vmware_esxi
+  hierarchy_rules:
+    allowed_parent_types: [vmware_esxi, vmware_workstation]
+    default_parent_type: vmware_esxi
+    allowed_child_types: [esxi_port_group]
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: route
+    color: "#0ea5e9"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      switch_mode:
+        type: string
+        title: Tryb przełącznika
+        enum: [standard, distributed, nat, host_only, bridged]
+        default: standard
+        x-profile: network
+
+- key: esxi_port_group
+  version: 1
+  label: Port Group (VMware ESXi)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: vmware_esxi
+  hierarchy_rules:
+    allowed_parent_types: [vmware_esxi, esxi_vswitch]
+    default_parent_type: vmware_esxi
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONNECTS_TO
+    pin_type: route
+    color: "#38bdf8"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      vlan_id: { type: integer, title: VLAN ID, minimum: 0, maximum: 4095, x-profile: network }
+      promiscuous_mode: { type: boolean, title: Promiscuous Mode, default: false, x-profile: security }
+
+- key: esxi_resource_pool
+  version: 1
+  label: Resource Pool (VMware ESXi)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: vmware_esxi
+  hierarchy_rules:
+    allowed_parent_types: [vmware_esxi]
+    default_parent_type: vmware_esxi
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: false
+    default_rel_type: CONTAINS
+    pin_type: policy
+    color: "#6366f1"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      cpu_limit_cores: { type: integer, title: Limit CPU, minimum: 0, x-profile: resource }
+      memory_limit_gb: { type: number, title: Limit RAM, minimum: 0, x-unit: GB, x-profile: resource }
+
+# --- Zasoby wewnętrzne: Microsoft Hyper-V ---
+- key: hyperv_vswitch
+  version: 1
+  label: Virtual Switch (Hyper-V)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: hyperv
+  hierarchy_rules:
+    allowed_parent_types: [hyperv, windows_server]
+    required_parent_roles: { windows_server: hyper_v }
+    default_parent_type: hyperv
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: ROUTES_TO
+    pin_type: route
+    color: "#0ea5e9"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      switch_type:
+        type: string
+        title: Typ Virtual Switch
+        enum: [external, internal, private]
+        default: external
+        x-profile: network
+
+- key: hyperv_vhd
+  version: 1
+  label: Virtual Hard Disk (VHD / VHDX)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: hyperv
+  hierarchy_rules:
+    allowed_parent_types: [hyperv, virtual_machine, windows_server]
+    required_parent_roles: { windows_server: hyper_v }
+    default_parent_type: hyperv
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      disk_format:
+        type: string
+        title: Format dysku
+        enum: [vhdx, vhd]
+        default: vhdx
+        x-profile: configuration
+      storage_gb: { type: number, title: Pojemność dysku, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: hyperv_checkpoint
+  version: 1
+  label: Checkpoint (Hyper-V)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: hyperv
+  hierarchy_rules:
+    allowed_parent_types: [hyperv, virtual_machine, windows_server]
+    required_parent_roles: { windows_server: hyper_v }
+    default_parent_type: hyperv
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: false
+    default_rel_type: PART_OF
+    pin_type: data
+    color: "#22d3ee"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      checkpoint_type:
+        type: string
+        title: Typ checkpointu
+        enum: [production, standard]
+        default: production
+        x-profile: configuration
+
+# --- Zasoby wewnętrzne: Docker / Podman ---
+- key: docker_container
+  version: 1
+  label: Kontener (Docker / OCI)
+  category: Blueprint Resource
+  resource_role: consumer
+  presentation_scope: blueprint_only
+  blueprint_domain: docker
+  hierarchy_rules:
+    allowed_parent_types: [docker, podman, docker_compose_app]
+    default_parent_type: docker
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONNECTS_TO
+    pin_type: route
+    color: "#8b5cf6"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      image: { type: string, title: Obraz OCI, x-profile: identity }
+      privileged: { type: boolean, title: Tryb privileged, default: false, x-profile: security }
+      run_as_non_root: { type: boolean, title: Użytkownik non-root, default: true, x-profile: security }
+
+- key: docker_network
+  version: 1
+  label: Sieć Docker (Bridge / Overlay)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: docker
+  hierarchy_rules:
+    allowed_parent_types: [docker, podman, docker_compose_app]
+    default_parent_type: docker
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONNECTS_TO
+    pin_type: route
+    color: "#0ea5e9"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      driver:
+        type: string
+        title: Sterownik sieci
+        enum: [bridge, overlay, host, macvlan, none]
+        default: bridge
+        x-profile: network
+      internal_only: { type: boolean, title: Sieć wewnętrzna (internal), default: false, x-profile: security }
+
+- key: docker_volume
+  version: 1
+  label: Wolumen Docker
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: docker
+  hierarchy_rules:
+    allowed_parent_types: [docker, podman, docker_compose_app]
+    default_parent_type: docker
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: false
+    propagate_misconfigs_to_parent: true
+    default_rel_type: READS_WRITES
+    pin_type: data
+    color: "#f59e0b"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      driver: { type: string, title: Driver wolumenu, default: "local", x-profile: configuration }
+      storage_gb: { type: number, title: Szacowany rozmiar, minimum: 0, x-unit: GB, x-profile: resource }
+
+- key: docker_image
+  version: 1
+  label: Obraz OCI (Docker Image)
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: docker
+  hierarchy_rules:
+    allowed_parent_types: [docker, podman]
+    default_parent_type: docker
+    propagate_failure_to_parent: none
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: false
+    default_rel_type: BASED_ON
+    pin_type: data
+    color: "#06b6d4"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      reference: { type: string, title: Referencja obrazu (repo:tag@sha256), x-profile: identity }
+
+- key: docker_compose_app
+  version: 1
+  label: Aplikacja Docker Compose
+  category: Blueprint Resource
+  resource_role: logical
+  presentation_scope: blueprint_only
+  blueprint_domain: docker
+  hierarchy_rules:
+    allowed_parent_types: [docker, podman]
+    default_parent_type: docker
+    allowed_child_types: [docker_container, docker_network, docker_volume]
+    propagate_failure_to_parent: degraded
+    propagate_vulns_to_parent: true
+    propagate_misconfigs_to_parent: true
+    default_rel_type: CONTAINS
+    pin_type: policy
+    color: "#10b981"
+  schema:
+    type: object
+    additionalProperties: false
+    properties:
+      description: { type: string, title: Opis, x-profile: identity }
+      compose_project: { type: string, title: Nazwa projektu Compose, x-profile: configuration }

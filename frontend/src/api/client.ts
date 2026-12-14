@@ -54,6 +54,7 @@ import type {
   ImpactResult,
   InfraModel,
   LayerDefinitionItem,
+  LayoutAlgorithm,
   LocationItem,
   ManualHealthCheckResponse,
   ManualListResponse,
@@ -75,6 +76,7 @@ import type {
   ProxmoxObservation,
   RelationshipTypeDef,
   ResourceGroupItem,
+  RuntimeStackItem,
   SecretMeta,
   SecurityCatalogResponse,
   SecurityControlInstanceItem,
@@ -85,6 +87,7 @@ import type {
   SecurityZoneItem,
   SnapshotSummary,
   SystemItem,
+  TechnologyCatalogResponse,
   TemplateFull,
   TemplateSummary,
   ThreatAssessmentDetail,
@@ -97,6 +100,7 @@ import type {
   UserViewPreferenceItem,
   ViewDefinitionItem,
   ViewLayoutEntryItem,
+  ViewLayoutResponse,
   VulnerabilityCreatePayload,
   VulnerabilityItem,
   VulnerabilityListResponse,
@@ -257,6 +261,25 @@ export const api = {
   listRelationshipTypes: () => request<RelationshipTypeDef[]>('/registry/relationships'),
   listTypeMisconfigs: (typeKey: string) =>
     request<MisconfigCatalogItem[]>(`/registry/misconfigs/${encodeURIComponent(typeKey)}`),
+  getTechnologyCatalog: () =>
+    request<TechnologyCatalogResponse>('/registry/technology-catalog'),
+  resolveTechnologyStack: (payload: {
+    type_key: string;
+    product_version?: string | null;
+    enabled_roles?: string[];
+    include_optional?: boolean;
+  }) =>
+    request<{
+      product_key: string;
+      product_version?: string | null;
+      profile_status: 'complete' | 'incomplete';
+      incomplete_reason?: string | null;
+      catalog_version: number;
+      items: RuntimeStackItem[];
+      conditional_notes: string[];
+      capabilities: string[];
+      additional_child_types: string[];
+    }>('/registry/technology-stack/resolve', 'POST', payload),
 
   // Model & Serialization
   getModel: (twinId: string) =>
@@ -818,11 +841,11 @@ export const api = {
       views_created: number;
     }>(`/projects/${projectId}/views/import`, 'POST', payload),
   getViewLayout: (projectId: string, viewId: string) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`
     ),
   saveViewLayout: (projectId: string, viewId: string, entries: ViewLayoutEntryItem[]) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`,
       'PUT',
       { entries }
@@ -843,10 +866,10 @@ export const api = {
       }[];
       remove_component_uids?: string[];
       camera?: { x: number; y: number; zoom: number };
-      layout_algorithm?: import('../types/infratwin').LayoutAlgorithm;
+      layout_algorithm?: LayoutAlgorithm;
     }
   ) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`,
       'PATCH',
       payload

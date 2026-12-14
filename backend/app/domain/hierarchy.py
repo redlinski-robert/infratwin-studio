@@ -48,6 +48,25 @@ def is_internal_node(node: Node, types: dict[tuple[str, int], ComponentType]) ->
     return scope == "blueprint_only" or (node.parent_id is not None and scope != "both")
 
 
+def resolve_stack_reference_node(
+    ref: Any,
+    nodes_by_id: dict[str, Node],
+    nodes_by_uid: dict[str, Node] | None = None,
+) -> Node | None:
+    """Resolve a Technology Stack `component_ref` consistently by component ID or durable component_uid."""
+    if not isinstance(ref, str):
+        return None
+    ref_key = ref.strip()
+    if not ref_key:
+        return None
+    target = nodes_by_id.get(ref_key)
+    if target is not None:
+        return target
+    if nodes_by_uid is not None:
+        return nodes_by_uid.get(ref_key)
+    return None
+
+
 def get_ancestor_chain(node_id: str, nodes: dict[str, Node]) -> list[str]:
     """Return ancestor IDs from immediate parent up to root, safely guarding against cycles."""
     chain: list[str] = []

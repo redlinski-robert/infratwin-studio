@@ -89,9 +89,10 @@ jobs:
       - name: Validate Docker Compose configurations
         run: |
           docker compose --env-file .env.example config --quiet
+          NEO4J_PASSWORD=validate_neo4j \
+            docker compose --env-file .env.example --profile neo4j config --quiet
           docker compose -f compose.test.yml config --quiet
           INFRATWIN_FUZZ_PG_PASSWORD=validate_pg \
-            INFRATWIN_FUZZ_NEO4J_PASSWORD=validate_neo4j \
             INFRATWIN_FUZZ_SECRETS_KEY=validate_key \
             docker compose -f compose.fuzz.yml config --quiet
 
@@ -228,7 +229,7 @@ jobs:
             --config p/python --config p/typescript --config p/react --config p/security-audit \
             --config .github/security/semgrep/infratwin-rules.yaml \
             --exclude __tests__ --severity ERROR \
-            --sarif --sarif-output /reports/semgrep.sarif \
+            --sarif-output /reports/semgrep.sarif \
             backend/app frontend/src
 
       - name: Run Trivy filesystem SCA, misconfig and license scan
@@ -295,7 +296,7 @@ jobs:
           retention-days: 14
 
   db-migrations-integration:
-    name: PostgreSQL 17 + Neo4j 5.26 migrations and integration
+    name: PostgreSQL 17 migrations and integration (pg_native)
     needs: [detect-changes]
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
@@ -314,21 +315,6 @@ jobs:
           --health-interval=5s
           --health-timeout=3s
           --health-retries=20
-      neo4j:
-        image: neo4j:5.26-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
-        env:
-          NEO4J_AUTH: neo4j/TestNeoPass2026LocalSafe
-          NEO4J_server_memory_heap_initial__size: 192m
-          NEO4J_server_memory_heap_max__size: 384m
-          NEO4J_server_memory_pagecache_size: 128m
-        ports:
-          - 7687:7687
-        options: >-
-          --health-cmd="cypher-shell -u neo4j -p TestNeoPass2026LocalSafe 'RETURN 1'"
-          --health-interval=10s
-          --health-timeout=8s
-          --health-retries=30
-          --health-start-period=20s
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -355,22 +341,20 @@ jobs:
           alembic upgrade head
           alembic check
 
-      - name: Run PostgreSQL + Neo4j integration tests
+      - name: Run PostgreSQL 17 integration tests (pg_native)
         working-directory: backend
         env:
           INTEGRATION_PG_ADMIN_URL: postgresql+psycopg://infratwin_ci:TestPgPass2026LocalSafe@127.0.0.1:5432/postgres
-          NEO4J_URI: bolt://127.0.0.1:7687
-          NEO4J_USER: neo4j
-          NEO4J_PASSWORD: TestNeoPass2026LocalSafe
+          GRAPH_ENGINE: pg_native
           AUTO_CREATE_SCHEMA: '0'
-        run: python -m pytest -v tests_integration --junitxml=pg-neo4j-junit.xml
+        run: python -m pytest -v tests_integration -m "not neo4j_legacy" --junitxml=pg-integration-junit.xml
 
-      - name: Upload PG + Neo4j integration JUnit report
+      - name: Upload PG 17 integration JUnit report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: pg-neo4j-integration-junit
-          path: backend/pg-neo4j-junit.xml
+          name: pg-integration-junit
+          path: backend/pg-integration-junit.xml
           if-no-files-found: ignore
           retention-days: 14
 

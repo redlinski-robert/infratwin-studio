@@ -19,6 +19,7 @@ from app.core.auth import (
     require_env_permission,
     require_twin_permission,
 )
+from app.core.config import get_graph_engine
 from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
 from app.domain.analysis import analyze
@@ -127,6 +128,8 @@ def _select_balanced_component_changes(
 
 def _link_outbox_parent(db: Session, twin_id: str, revision: int, event_id: str) -> None:
     """Link the Outbox row for (twin_id, revision) back to its triggering AuditLog event_id."""
+    if get_graph_engine() == "pg_native":
+        return
     outbox_row = db.scalar(
         select(Outbox)
         .where(Outbox.twin_id == twin_id, Outbox.revision == revision)

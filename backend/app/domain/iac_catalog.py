@@ -582,6 +582,8 @@ NON_CONTAINERIZABLE_TYPES: frozenset[str] = frozenset(
         "server_basic",
         "proxmox",
         "vmware_esxi",
+        "vmware_workstation",
+        "hyperv",
         "virtual_machine",
         "cloud_instance",
         "proxmox_lxc",
@@ -1093,7 +1095,7 @@ def _resolve_component_class(
         return ComponentClass.MANAGED_CLOUD_SERVICE
 
     # Hypervisors & hypervisor clusters
-    if platform_info["platform_kind"] == "hypervisor" or tk in ("proxmox", "vmware_esxi"):
+    if platform_info["platform_kind"] == "hypervisor" or tk in ("proxmox", "vmware_esxi", "vmware_workstation", "hyperv"):
         if explicit_mode == DeploymentMode.HYPERVISOR_CLUSTER or "cluster" in node.name.lower():
             return ComponentClass.HYPERVISOR_CLUSTER
         return ComponentClass.HYPERVISOR
@@ -1216,7 +1218,7 @@ def classify_model_components(
         chain_types = [nodes_by_id[hid].type_key for hid in host_chain if hid in nodes_by_id]
         hosted_on_docker = any(tk in ("docker", "podman") for tk in chain_types)
         hosted_on_k8s = any(tk in ("kubernetes", "managed_k8s", "k8s_namespace") for tk in chain_types)
-        hosted_on_hypervisor = any(tk in ("proxmox", "vmware_esxi") for tk in chain_types)
+        hosted_on_hypervisor = any(tk in ("proxmox", "vmware_esxi", "vmware_workstation", "hyperv") for tk in chain_types)
         hosted_on_vm = any(tk in ("virtual_machine", "cloud_instance", "proxmox_lxc") for tk in chain_types)
         hosted_on_bare_metal = any(tk in ("physical_server", "server_basic") for tk in chain_types)
 
@@ -1333,8 +1335,8 @@ def classify_model_components(
         elif eff_mode in (DeploymentMode.MANAGED_CLOUD, DeploymentMode.EXTERNAL_SERVICE):
             runtime_env = str(props.get("cloud_provider") or props.get("provider") or "external")
         elif hosted_on_hypervisor:
-            runtime_env = next((tk for tk in chain_types if tk in ("proxmox", "vmware_esxi")), "hypervisor")
-        elif node.type_key in ("active_directory", "exchange_server", "veeam_backup", "windows_server"):
+            runtime_env = next((tk for tk in chain_types if tk in ("proxmox", "vmware_esxi", "vmware_workstation", "hyperv")), "hypervisor")
+        elif node.type_key in ("active_directory", "exchange_server", "veeam_backup", "windows_server", "hyperv"):
             runtime_env = "windows"
         elif hosted_on_vm:
             runtime_env = "virtual_machine"

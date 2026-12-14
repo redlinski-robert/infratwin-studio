@@ -34,6 +34,7 @@ keywords = ["secrets_key", "master_key", "fernet_key"]
 description = "Explicit non-secret placeholders and isolated local test defaults"
 paths = [
   '''^\.env\.example$''',
+  '''^\.env\.playground\.example$''',
 ]
 regexes = [
   '''TestPgPass2026LocalSafe''',
@@ -41,4 +42,8 @@ regexes = [
   '''TestSecretsMasterKey2026LocalSafe''',
   '''change_this_postgres_password_2026''',
   '''change_this_neo4j_password_2026''',
+  '''change_this_playground_pg_password_2026''',
+  '''change_this_playground_neo4j_password_2026''',
+  # Declarative catalog component key in backend/registry/components/blueprint_resources.yaml (`- key: k8s_persistent_volume`)
+  '''^k8s_persistent_volume$''',
 ]

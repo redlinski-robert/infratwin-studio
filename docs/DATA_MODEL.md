@@ -24,14 +24,14 @@ erDiagram
 | relationship_types | key | Typ i schemat parametrów relacji |
 | relationships | twin_id, id | Źródło, cel, typ, parametry JSONB |
 | snapshots | id UUID string | Niezmienny zapis modelu i rewizji |
-| outbox_events | id integer | Zadanie projekcji grafu (także po usunięciu modelu) |
+| outbox_events | id integer | Zadanie projekcji grafu (używane wyłącznie w opcjonalnym trybie rollbacku `GRAPH_ENGINE=neo4j`, ADR-012) |
 | infrastructure_observations | id UUID string | Obserwacje i dowody w granicach `project_id` (7 atrybutów: źródło, czas, zakres, dowód, aktualność, weryfikacja, niepewność) |
 | vulnerability_instances | id UUID string | Trwałe instancje podatności (`project_id`, `component_uid`, `cve_id`) ze statusem VEX, rozdzielone od stanu komponentu |
 | misconfiguration_instances | id UUID string | Trwałe instancje błędów konfiguracji (`project_id`, `component_uid`, `misconfiguration_code`), rozdzielone od stanu komponentu |
 
 Klucze obce relacji złożone z `twin_id` oraz ID komponentu zapobiegają łączeniu różnych modeli. Model ma maksymalnie 2000 komponentów i 10000 relacji. W każdym modelu nazwa komponentu i trójka (source,target,type_key) są unikalne. Nie ma globalnej unikalności ID instancji między wariantami, co umożliwia łatwe klonowanie.
 
-Neo4j: `(:Component {twin_id,component_id,name,type_key,type_version,properties_json})-[:RELATES_TO {id,kind,properties_json}]->(:Component)`. `kind` zawiera semantyczny typ relacji. JSON przechowywany jako tekst; Neo4j nie przechowuje map jako wartości właściwości. To projekcja, nie pełny magazyn analityczny.
+Domyślny silnik grafowy (`GRAPH_ENGINE=pg_native`, ADR-012): buduje i keszuje indeksowany graf w pamięci Pythona kluczowany parą `(twin_id, revision)` bezpośrednio z tabel PostgreSQL (`components`, `relationships`, `component_types`), zapewniając natychmiastową spójność bez opóźnienia projekcji. Opcjonalny profil legacy Neo4j (`GRAPH_ENGINE=neo4j`, `--profile neo4j`): utrzymuje projekcję `(:Component {twin_id,component_id,name,type_key,type_version,properties_json})-[:RELATES_TO {id,kind,properties_json}]->(:Component)`.
 
 ## Konwencje parametrów
 
@@ -83,6 +83,6 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | GET/POST /api/v1/twins/{id}/snapshots | lista/zapis snapshotu |
 | GET /api/v1/twins/{id}/snapshots/{sid} | odczyt snapshotu |
 | POST /api/v1/analysis | walidacja i analiza deklarowanego modelu |
-| GET /api/v1/twins/{id}/graph | graf Neo4j po synchronizacji |
+| GET /api/v1/twins/{id}/graph | graf zależności (synchronicznie z PostgreSQL w trybie `pg_native`, ADR-012) |
 
 Wymiana modeli: zobacz `examples/modular-web-app.json`. Plik przenosi instancje i relacje, nie własne definicje typów; przed importem trzeba zarejestrować wymagane typy i wersje. Przenoszenie całego workspace i katalogu jest osobnym przyszłym formatem archiwum.

@@ -351,7 +351,7 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
           <button
             type="button"
             className="node-bp-btn node-bp-stack"
-            title="Otwórz Stos wykonawczy (silniki, runtime, wersje i CVE pod spodem)"
+            title="Otwórz Stos technologiczny (technologie osadzone, referencje, wersje i CVE)"
             onClick={(e) => {
               e.stopPropagation();
               d.onOpenBlueprint?.(d.nodeId!, 'stack');

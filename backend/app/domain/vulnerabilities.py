@@ -17,7 +17,7 @@ from app.core.security import validate_safe_http_url
 from app.domain.schemas import Model, VulnerabilityCreate, VulnerabilitySyncRequest
 from app.domain.validation import validate_model
 from app.persistence.models import Vulnerability, VulnerabilitySyncRun
-from app.domain.hierarchy import compute_parent_rollups, is_internal_node
+from app.domain.hierarchy import compute_parent_rollups, is_internal_node, resolve_stack_reference_node
 from app.domain.misconfigurations import get_misconfigs_by_codes_db
 from app.domain.semantics.catalog_contract import SimulationSupportStatus
 from app.domain.sim_engine.misconfigurations import get_misconfiguration_definition
@@ -334,7 +334,91 @@ PRODUCT_CATALOG: dict[str, dict[str, Any]] = {
         "vendor": "VMware / Broadcom",
         "product_name": "VMware ESXi",
     },
+    "vmware_workstation": {
+        "nvd_keyword": "vmware workstation",
+        "osv": None,
+        "kev_terms": ["vmware workstation"],
+        "vendor": "VMware / Broadcom",
+        "product_name": "VMware Workstation",
+    },
+    "hyperv": {
+        "nvd_keyword": "microsoft hyper-v",
+        "osv": None,
+        "kev_terms": ["hyper-v"],
+        "vendor": "Microsoft",
+        "product_name": "Microsoft Hyper-V",
+    },
     # Embedded runtime stack subcomponents (SBOM / Runtime)
+    "linux_kernel": {
+        "nvd_keyword": "linux kernel",
+        "osv": {"ecosystem": "Debian", "name": "linux"},
+        "kev_terms": ["linux kernel"],
+        "vendor": "Linux Kernel Organization",
+        "product_name": "Linux Kernel",
+    },
+    "qemu": {
+        "nvd_keyword": "qemu",
+        "osv": {"ecosystem": "Debian", "name": "qemu"},
+        "kev_terms": ["qemu"],
+        "vendor": "QEMU",
+        "product_name": "QEMU",
+    },
+    "glibc": {
+        "nvd_keyword": "gnu c library glibc",
+        "osv": {"ecosystem": "Debian", "name": "glibc"},
+        "kev_terms": ["glibc"],
+        "vendor": "GNU",
+        "product_name": "GNU C Library (glibc)",
+    },
+    "etcd": {
+        "nvd_keyword": "etcd",
+        "osv": {"ecosystem": "Go", "name": "go.etcd.io/etcd/v3"},
+        "kev_terms": ["etcd"],
+        "vendor": "CNCF",
+        "product_name": "etcd",
+    },
+    "containerd": {
+        "nvd_keyword": "containerd",
+        "osv": {"ecosystem": "Go", "name": "github.com/containerd/containerd"},
+        "kev_terms": ["containerd"],
+        "vendor": "CNCF",
+        "product_name": "containerd",
+    },
+    "runc": {
+        "nvd_keyword": "opencontainers runc",
+        "osv": {"ecosystem": "Go", "name": "github.com/opencontainers/runc"},
+        "kev_terms": ["runc"],
+        "vendor": "OCI",
+        "product_name": "runc",
+    },
+    "corosync": {
+        "nvd_keyword": "corosync",
+        "osv": {"ecosystem": "Debian", "name": "corosync"},
+        "kev_terms": ["corosync"],
+        "vendor": "ClusterLabs",
+        "product_name": "Corosync Cluster Engine",
+    },
+    "powershell": {
+        "nvd_keyword": "microsoft powershell",
+        "osv": None,
+        "kev_terms": ["powershell"],
+        "vendor": "Microsoft",
+        "product_name": "PowerShell",
+    },
+    "openssh": {
+        "nvd_keyword": "openssh",
+        "osv": {"ecosystem": "Debian", "name": "openssh"},
+        "kev_terms": ["openssh"],
+        "vendor": "OpenBSD",
+        "product_name": "OpenSSH",
+    },
+    "almalinux": {
+        "nvd_keyword": "almalinux",
+        "osv": {"ecosystem": "AlmaLinux", "name": "kernel"},
+        "kev_terms": ["almalinux", "red hat enterprise linux"],
+        "vendor": "AlmaLinux OS Foundation",
+        "product_name": "AlmaLinux",
+    },
     "erlang_otp": {
         "nvd_keyword": "erlang otp",
         "osv": {"ecosystem": "Debian", "name": "erlang"},
@@ -2732,14 +2816,18 @@ def detect_misconfigurations_with_unknowns(
                     ["component.properties.monitoring_enabled"],
                 )
 
-        # Runtime stack subcomponents checks (EOL & exposed plugins)
+        # Runtime / Technology stack subcomponents checks (EOL & exposed plugins)
         runtime_stack = p.get("runtime_stack")
         if isinstance(runtime_stack, list):
             for item in runtime_stack:
                 if not isinstance(item, dict) or item.get("enabled") is False:
                     continue
-                sub_name = str(item.get("name") or item.get("key") or "Podkomponent")
-                sub_ver = str(item.get("version") or "")
+                # Referenced components are evaluated once on their own node; never duplicate findings.
+                if item.get("representation") == "reference":
+                    continue
+                sub_key = str(item.get("product_key") or item.get("key") or "")
+                sub_name = str(item.get("name") or sub_key or "Podkomponent")
+                sub_ver = str(item.get("product_version") or item.get("version") or "")
                 sub_patch = item.get("patch_level")
                 if sub_patch == "eol":
                     add(
@@ -2751,7 +2839,7 @@ def detect_misconfigurations_with_unknowns(
                         0.28,
                         ["rce", "privilege_escalation"],
                     )
-                if item.get("key") == "rabbitmq_management" and exposed and node.id not in protected_ids:
+                if sub_key == "rabbitmq_management" and exposed and node.id not in protected_ids:
                     if p.get("waf_protected") is False:
                         add(
                             node.id,
@@ -3000,6 +3088,7 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
         return float(score) if score is not None else -1.0
 
     nodes_by_id = {n.id: n for n in model.components}
+    nodes_by_uid = {n.component_uid: n for n in model.components if n.component_uid}
     for node in model.components:
         pkeys = _component_product_keys(node)
         comp_ver = str(node.properties.get("version") or "").strip() or None
@@ -3037,6 +3126,7 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                         "match_reason": match_res.reason,
                         "missing_inputs": list(match_res.missing_inputs),
                         "matched_product_key": pk,
+                        "vulnerability_source": "component",
                     }
                     matched_list.append(entry)
                     if v.cve_id not in unique_cves:
@@ -3056,20 +3146,39 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                         "match_reason": match_res.reason,
                         "missing_inputs": list(match_res.missing_inputs),
                         "matched_product_key": pk,
+                        "vulnerability_source": "component",
                     }
                     indeterminate_list.append(ind_entry)
                     unique_indeterminate_cves.setdefault(v.cve_id, ind_entry)
 
-        # Also match CVEs for enabled subcomponents in `runtime_stack` (Erlang/OTP, OpenSSL, OpenJDK, Plugins...)
+        # Match CVEs for enabled embedded subcomponents in `runtime_stack`.
+        # Referenced items (`representation == "reference"`) are linked as dependency metadata
+        # rather than rescanned, preventing CVE duplication across referencing components.
+        referenced_stack_dependencies: list[dict] = []
         runtime_stack = node.properties.get("runtime_stack")
         if isinstance(runtime_stack, list):
             for sub in runtime_stack:
                 if not isinstance(sub, dict) or sub.get("enabled") is False:
                     continue
-                sub_pk = str(sub.get("cve_product") or sub.get("key") or "").strip().lower()
+                if sub.get("representation") == "reference":
+                    ref_id = sub.get("component_ref")
+                    ref_node = resolve_stack_reference_node(ref_id, nodes_by_id, nodes_by_uid)
+                    if ref_node is not None:
+                        referenced_stack_dependencies.append(
+                            {
+                                "stack_item_id": sub.get("id"),
+                                "component_ref": ref_node.id,
+                                "component_name": ref_node.name,
+                                "type_key": ref_node.type_key,
+                                "role": sub.get("role"),
+                                "relation_kind": sub.get("relation_kind") or "uses",
+                            }
+                        )
+                    continue
+                sub_pk = str(sub.get("cve_product") or sub.get("product_key") or sub.get("key") or "").strip().lower()
                 if not sub_pk:
                     continue
-                sub_ver = str(sub.get("version") or "").strip() or None
+                sub_ver = str(sub.get("product_version") or sub.get("version") or "").strip() or None
                 sub_patch = sub.get("patch_level")
                 sub_name = str(sub.get("name") or sub_pk)
                 for v in by_product.get(sub_pk, ()):
@@ -3088,9 +3197,14 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                             **vuln_view(v),
                             "match_status": match_res.status.value,
                             "verification_status": match_res.verification_status,
-                            "match_reason": f"Stos wykonawczy: {sub_name} {sub_ver or ''} ({match_res.reason})".strip(),
+                            "match_reason": f"Stos technologiczny: {sub_name} {sub_ver or ''} ({match_res.reason})".strip(),
                             "missing_inputs": list(match_res.missing_inputs),
                             "matched_product_key": sub_pk,
+                            "vulnerability_source": "embedded_stack",
+                            "stack_item_id": sub.get("id"),
+                            "stack_item_name": sub_name,
+                            "stack_item_role": sub.get("role"),
+                            "stack_product_key": sub.get("product_key") or sub.get("key"),
                         }
                         matched_list.append(entry)
                         if v.cve_id not in unique_cves:
@@ -3107,9 +3221,14 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                             **vuln_view(v),
                             "match_status": match_res.status.value,
                             "verification_status": match_res.verification_status,
-                            "match_reason": f"Stos wykonawczy: {sub_name} ({match_res.reason})",
+                            "match_reason": f"Stos technologiczny: {sub_name} ({match_res.reason})",
                             "missing_inputs": list(match_res.missing_inputs),
                             "matched_product_key": sub_pk,
+                            "vulnerability_source": "embedded_stack",
+                            "stack_item_id": sub.get("id"),
+                            "stack_item_name": sub_name,
+                            "stack_item_role": sub.get("role"),
+                            "stack_product_key": sub.get("product_key") or sub.get("key"),
                         }
                         indeterminate_list.append(ind_entry)
                         unique_indeterminate_cves.setdefault(v.cve_id, ind_entry)
@@ -3135,6 +3254,7 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                 "max_cvss": max(known_scores) if known_scores else None,
                 "vulnerabilities": matched_list,
                 "indeterminate_vulnerabilities": indeterminate_list,
+                "referenced_stack_dependencies": referenced_stack_dependencies,
             }
         )
 

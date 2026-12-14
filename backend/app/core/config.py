@@ -27,6 +27,22 @@ NEO4J_CONNECTION_ACQUISITION_TIMEOUT = float(
     os.getenv("INFRATWIN_NEO4J_ACQUIRE_TIMEOUT_SEC", "10")
 )
 
+def _read_env_int(name: str, default: int, minimum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(minimum, int(raw.strip()))
+    except ValueError:
+        return default
+
+
+# ADR-012: Default to PostgreSQL-native Python graph engine; keep "neo4j" as rollback option.
+VALID_GRAPH_ENGINES = frozenset({"pg_native", "neo4j"})
+GRAPH_ENGINE = os.getenv("GRAPH_ENGINE", "pg_native").strip().lower()
+GRAPH_CACHE_MAX_ENTRIES = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_ENTRIES", 64, 1)
+GRAPH_CACHE_MAX_MB = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", 64, 1)
+
 # INFRA-386: Bounded request body size guard (16 MiB default -> HTTP 413 Payload Too Large)
 MAX_REQUEST_BODY_BYTES = max(
     1024, int(os.getenv("INFRATWIN_MAX_REQUEST_BODY_BYTES", str(16 * 1024 * 1024)))
@@ -82,6 +98,22 @@ def get_auth_mode() -> str:
     return mode if mode in ("single_user", "rbac") else "single_user"
 
 
+def get_graph_engine() -> str:
+    """Return active graph engine mode ('pg_native' default or 'neo4j' legacy rollback, ADR-012)."""
+    mode = os.getenv("GRAPH_ENGINE", GRAPH_ENGINE).strip().lower()
+    return mode if mode in VALID_GRAPH_ENGINES else "pg_native"
+
+
+def get_graph_cache_max_entries() -> int:
+    """Return maximum number of revision-keyed graph snapshots held in process RAM."""
+    return _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_ENTRIES", GRAPH_CACHE_MAX_ENTRIES, 1)
+
+
+def get_graph_cache_max_bytes() -> int:
+    """Return approximate memory ceiling (in bytes) for process-local graph snapshot cache."""
+    return _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", GRAPH_CACHE_MAX_MB, 1) * 1024 * 1024
+
+
 def get_max_request_body_bytes() -> int:
     """Read maximum allowed HTTP request body size dynamically (supports runtime/test env overrides)."""
     raw = os.getenv("INFRATWIN_MAX_REQUEST_BODY_BYTES")
@@ -91,16 +123,6 @@ def get_max_request_body_bytes() -> int:
         return max(1024, int(raw.strip()))
     except ValueError:
         return MAX_REQUEST_BODY_BYTES
-
-
-def _read_env_int(name: str, default: int, minimum: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return max(minimum, int(raw.strip()))
-    except ValueError:
-        return default
 
 
 def get_sim_sync_limit_caps() -> dict[str, int]:
@@ -142,4 +164,9 @@ def validate_runtime_security_config() -> None:
         log.warning(
             "INFRATWIN_SECRETS_KEY is not set; using derived local development fallback key "
             "(single_user mode only). Configure INFRATWIN_SECRETS_KEY in .env for persistent/production use."
+        )
+    if get_graph_engine() == "neo4j" and not os.getenv("NEO4J_PASSWORD", "").strip():
+        log.warning(
+            "GRAPH_ENGINE=neo4j is enabled, but NEO4J_PASSWORD is empty. "
+            "Configure NEO4J_PASSWORD (and start --profile neo4j) or switch back to GRAPH_ENGINE=pg_native."
         )

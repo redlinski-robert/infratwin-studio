@@ -2,6 +2,7 @@
 from uuid import uuid4
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
+from app.core.config import get_graph_engine
 from app.core.correlation import build_outbox_correlation_fields
 from app.domain.identity import (
     ensure_project_identities_for_write,
@@ -323,4 +324,10 @@ def write_model(
     refresh_project_shared_flags(db, twin.project_id)
     if expected_revision is None:
         twin.revision += 1
-    db.add(Outbox(twin_id=twin.id, revision=twin.revision, **build_outbox_correlation_fields()))
+    if get_graph_engine() == "pg_native":
+        twin.graph_revision = twin.revision
+        from app.domain.graph_engine import schedule_graph_cache_invalidation
+
+        schedule_graph_cache_invalidation(db, twin.id)
+    else:
+        db.add(Outbox(twin_id=twin.id, revision=twin.revision, **build_outbox_correlation_fields()))

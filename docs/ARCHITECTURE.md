@@ -3,8 +3,8 @@
 ## ADR-001: modularny monolit
 FastAPI obsługuje domeny projektów, katalogu, modeli i snapshotów. Osobny proces synchronizuje graf. Oba procesy korzystają z tego samego kodu domenowego. React i Caddy są w jednym kontenerze wdrożeniowym; Caddy serwuje statyczny build i przekazuje żądania API. Migracje są jednorazowym kontenerem. Bazy nie mają opublikowanych portów.
 
-## ADR-002: nadrzędność PostgreSQL
-Cały model, jego rewizje, definicje i współrzędne są zapisywane w PostgreSQL. JSONB przechowuje specyficzne parametry, a klucze relacyjne zapewniają integralność. Neo4j zawiera tylko aktualną projekcję. Edytor czyta PostgreSQL, więc nie jest blokowany opóźnieniami Neo4j. Zapis całego modelu jest operacją atomową z kontrolą `expected_revision`; klient może otrzymać 409 przy konflikcie.
+## ADR-002: nadrzędność PostgreSQL *(projekcja Neo4j zastąpiona przez ADR-012)*
+Cały model, jego rewizje, definicje i współrzędne są zapisywane w PostgreSQL. JSONB przechowuje specyficzne parametry, a klucze relacyjne zapewniają integralność. Od **ADR-012** domyślnym silnikiem grafowym jest synchroniczny `PgNativeGraphEngine` nad PostgreSQL (`GRAPH_ENGINE=pg_native`), a historyczna projekcja Neo4j + `graph-worker` pozostaje dostępna wyłącznie jako opcjonalny profil rollbacku (`GRAPH_ENGINE=neo4j`, `--profile neo4j`). Zapis całego modelu jest operacją atomową z kontrolą `expected_revision`; klient może otrzymać 409 przy konflikcie.
 
 ```mermaid
 sequenceDiagram
@@ -104,3 +104,26 @@ Model domenowy InfraTwin nie może być ograniczany semantyką pojedynczego narz
    - Każdy artefakt przechodzi lokalną walidację składniową i semantyczną (`syntax_valid`, `semantic_valid`), przy czym raport jawnie utrzymuje `production_ready: false` z komunikatem informującym o konieczności weryfikacji obrazów w rejestrze, dostarczenia sekretów runtime i przeglądu bezpieczeństwa.
 5. **Zakres generatorów (luka Ansible)**:
    - Obsługiwane generatory: Docker Compose, Kubernetes YAML, Terraform HCL oraz konfiguracje natywne (`component_config`: RabbitMQ `definitions.json`, PostgreSQL `init.sql`, Reverse Proxy `.conf`). Generator **Ansible** nie jest obecnie zaimplementowany (istnieje wyłącznie discovery z `ansible_facts`) i jest raportowany w macierzy jako `UNSUPPORTED` do czasu realizacji dedykowanego zadania.
+
+## ADR-011: Zunifikowany model produktów, stosów technologicznych i hierarchicznych Blueprintów
+Szczegółowa specyfikacja decyzji znajduje się w [ADR-011-unified-product-technology-stack-model.md](ADR-011-unified-product-technology-stack-model.md). Decyzja porządkuje modelowanie wielopoziomowej infrastruktury IT bez tworzenia równoległych encji bazodanowych ani równoległych silników:
+
+1. **Niezależność kategorii produktu od kontekstu i jedno źródło prawdy w backendzie**:
+   - Kategoria produktu opisuje wyłącznie jego naturę technologiczną (np. `windows_server`, `ubuntu`, `debian`, `almalinux` zawsze pozostają w kategorii `Operating system`), a profile technologiczne i domyślne stosy przeniesiono z frontendu do deklaratywnego rejestru backendowego (`backend/registry/technology_catalog.yaml` + `app/registry/technology_stacks.py`), udostępnianego przez `GET /api/v1/registry/components` (`technology_profile`), `GET /api/v1/registry/technology-catalog` oraz `POST /api/v1/registry/technology-stack/resolve`.
+   - Usunięto redundantny katalog `RUNTIME_SUBCOMPONENT_CATALOG` i błędny fallback `KVM/QEMU` / `OpenSSL` z `frontend/src/utils/blueprints.ts`. Dla produktów bez zweryfikowanego profilu zwracany jest pusty stos ze statusem `profile_status: "incomplete"`, a wersje i `patch_level` nie są fabrykowane (domyślnie `null` / `unknown`).
+2. **Trzy sposoby reprezentowania technologii oraz rozszerzalne role produktów**:
+   - Technologia może występować jako: (a) samodzielny komponent grafu (`Component`), (b) osadzony element stosu (`representation: "embedded"` ze stabilnym lokalnym `id`), lub (c) referencja do istniejącego komponentu (`representation: "reference"`, `component_ref`, `component_ref_uid`).
+   - Zasoby zarządzane przez produkty wykorzystują istniejący model `Component` z `presentation_scope: "blueprint_only"`. Opcjonalne role produktów (`enabled_roles`, np. `Hyper-V`, `AD DS`, `DNS`, `DHCP`, `IIS`, `File Services` w Windows Server) deklaratywnie rozszerzają stos, możliwości oraz reguły hierarchii `hierarchy_rules.role_extensions`.
+3. **Spójność silników analitycznych, symulacyjnych, IaC oraz kompatybilność wsteczna**:
+   - Referencje stosu zapobiegają duplikacji podatności CVE (`referenced_stack_dependencies`, podział `vulnerability_source: component | embedded_stack`), zasobów (`effective_host_map` uwzględniająca zagnieżdżenie `parent_id`) i kosztów, przy jednoczesnym zachowaniu propagacji awarii w `failure_sim.py` dla wymaganych referencji (z poszanowaniem HA/failover i pominięciem wyłączonych/opcjonalnych pluginów).
+   - Zachowano 100% kompatybilności wstecznej historycznych projektów i snapshotów (brak nowych migracji Alembic ponad `0018`, brak mutacji historycznych snapshotów przy zmianie definicji katalogowych) oraz twarde kontrakty IaC z ADR-010 (OS, hypervisory, AD i zasoby `blueprint_only` nigdy nie generują fikcyjnych kontenerów Docker/K8s).
+
+## ADR-012: Usunięcie obowiązkowego lokalnego Neo4j i przejście na natywny silnik grafowy nad PostgreSQL (`pg_native`)
+Szczegółowa specyfikacja decyzji znajduje się w [ADR-012-graph-engine-without-local-neo4j.md](ADR-012-graph-engine-without-local-neo4j.md). Na podstawie empirycznych wyników `GRAPH-BENCH-01` i `GRAPH-BENCH-02` w `infratwin-compute-lab` (`-74.1%` RAM stosu E2E, `-90.8%` idle RAM, `-86.3%` cold start, `3.0x` szybsze `GET /graph`, `4.9x` szybsze `PUT /model`, `978x` szybszy lokalny blast radius):
+
+1. **Natywny silnik grafowy `PgNativeGraphEngine` jako domyślny (`GRAPH_ENGINE=pg_native`):**
+   - Endpointy `GET /api/v1/twins/{id}/graph` i `GET /api/v1/twins/{id}/components/{cid}/impact` działają za interfejsem `GraphEngine` (`app/domain/graph_engine.py`) na bazie danych PostgreSQL 17 i pamięci podręcznej LRU `RevisionGraphCache` kluczowanej `(twin_id, revision)` z ochroną single-flight przed cache stampede oraz inwalidacją metadanych `ComponentType` (`REV-14`).
+   - Zapis modelu i operacje na twinach synchronicznie aktualizują `twin.graph_revision = twin.revision`, nie tworząc wierszy w `outbox_events` ani nie wymagając procesu `graph-worker` ani kontenera Neo4j.
+2. **Opcjonalny profil rollbacku i brak migracji destrukcyjnych (Etap 1):**
+   - Usługi `neo4j*` i `graph-worker*` w `compose.yaml`, `compose.local.yaml`, `compose.test.yml` oraz `compose.fuzz.yml` przeniesiono pod `profiles: [neo4j]`. Flaga `GRAPH_ENGINE=neo4j` (oraz `-WithLegacyNeo4j` w `scripts/local-environment.ps1`) zachowuje pełną ścieżkę powrotu przez 1 cykl wydawniczy bez zmian schematu Alembic (`0018`).
+   - Zmiana nie modyfikuje silników symulacji ani definicji produktu `neo4j` w katalogu modelowanych komponentów IT.

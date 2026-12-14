@@ -1,8 +1,9 @@
-"""Real PostgreSQL 17 + Neo4j 5.26 integration tests (INFRA-10 / IT-SYNC-001).
+"""Real PostgreSQL 17 (ADR-012 pg_native default) + optional legacy Neo4j 5.26 integration tests.
 
 Covers:
-1. Clean Alembic schema recreation from 0001 to 0008 and `alembic check` on PostgreSQL 17.
-2. Outbox -> graph_worker -> Neo4j 5.26 projection lifecycle (IT-SYNC-001):
+1. Clean Alembic schema recreation from 0001 to head and `alembic check` on PostgreSQL 17.
+2. ADR-012 PostgreSQL-native graph engine (`pg_native`): synchronous `/graph` & `/impact`, cache, zero Outbox growth.
+3. Optional legacy rollback (`@pytest.mark.neo4j_legacy`, IT-SYNC-001) Outbox -> graph_worker -> Neo4j 5.26 lifecycle:
    - Model save while worker is paused (409 on /graph, postgresql fallback on /impact).
    - Worker catch-up without duplicate nodes, /impact switching to source=neo4j.
    - Transient Neo4j unavailability: PG write stays unblocked, outbox row is preserved,
@@ -16,11 +17,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from neo4j import GraphDatabase
-from neo4j.exceptions import ServiceUnavailable
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import make_url
 
+from app.domain.graph_engine import get_graph_cache_stats
 from app.persistence.db import SessionLocal
 from app.persistence.models import Outbox, Twin
 from app.workers.graph_worker import process_one
@@ -119,7 +119,7 @@ def _count_neo4j_components(neo4j_drv, twin_id: str) -> int:
 
 
 def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alembic):
-    """Recreates schema from scratch (0001 -> 0008) on a blank PostgreSQL 17 DB and runs alembic check."""
+    """Recreates schema from scratch (0001 -> head) on a blank PostgreSQL 17 DB and runs alembic check."""
     fresh_db = f"infratwin_mig_{uuid.uuid4().hex[:10]}"
     fresh_url = make_url(pg_admin_url).set(database=fresh_db).render_as_string(hide_password=False)
 
@@ -200,10 +200,112 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
         admin_engine.dispose()
 
 
+def test_pg17_adr012_pg_native_graph_impact_and_cache_e2e(
+    api_client, tracked_twin_ids, monkeypatch
+):
+    """ADR-012 PG17 integration: synchronous /graph & /impact without Neo4j, zero outbox growth, cache & rename parity."""
+    monkeypatch.setenv("GRAPH_ENGINE", "pg_native")
+    ready = api_client.get("/health/ready")
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["graph"] == "pg_native"
+    assert ready.json()["graph_engine"] == "pg_native"
+
+    suffix = uuid.uuid4().hex[:8]
+    proj = api_client.post(
+        "/api/v1/projects",
+        json={"name": f"adr012-pg-{suffix}", "description": "PG17 native graph engine test"},
+    )
+    assert proj.status_code == 201, proj.text
+    project_id = proj.json()["id"]
+
+    twin_res = api_client.post(f"/api/v1/projects/{project_id}/twins", json={"name": "PgNativeBaseline"})
+    assert twin_res.status_code == 201, twin_res.text
+    twin_id = twin_res.json()["id"]
+    tracked_twin_ids.append(twin_id)
+    assert twin_res.json()["graph_revision"] == 0
+
+    comps = _sample_components_rev1() + [
+        {
+            "id": "child-role-01",
+            "name": "Internal Worker",
+            "type_key": "fastapi",
+            "type_version": 1,
+            "parent_id": "vm-01",
+            "properties": {"cpu_cores": 1, "memory_gb": 1},
+            "layout": {"x": 120, "y": 140},
+        }
+    ]
+    save1 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 0,
+            "components": comps,
+            "relationships": _sample_relationships_rev1(),
+        },
+    )
+    assert save1.status_code == 200, save1.text
+    assert save1.json()["revision"] == 1
+    assert save1.json()["graph_revision"] == 1
+
+    # Zero outbox rows emitted in pg_native mode
+    with SessionLocal() as db:
+        assert list(db.scalars(select(Outbox).where(Outbox.twin_id == twin_id))) == []
+
+    # Synchronous /graph read (200 immediately, zero 409) + cache hit on second call
+    g1 = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert g1.status_code == 200, g1.text
+    g1_data = g1.json()
+    assert g1_data["revision"] == 1
+    assert g1_data["projected_revision"] == 1
+    assert g1_data["project_id"] == project_id
+    assert len(g1_data["nodes"]) == 4
+    assert len(g1_data["edges"]) == 3
+    assert g1_data["containment"] == [{"parent_id": "vm-01", "child_id": "child-role-01"}]
+
+    hits_before = get_graph_cache_stats()["hits"]
+    g1_cached = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert g1_cached.status_code == 200
+    assert g1_cached.json() == g1_data
+    assert get_graph_cache_stats()["hits"] > hits_before
+
+    # Synchronous /impact (projection_stale=False, source=postgresql, includes upward & explicit propagation)
+    imp = api_client.get(f"/api/v1/twins/{twin_id}/components/db-01/impact")
+    assert imp.status_code == 200, imp.text
+    imp_data = imp.json()
+    assert imp_data["projection_stale"] is False
+    assert imp_data["source"] == "postgresql"
+    assert any(c["id"] == "api-01" for c in imp_data["affected_components"])
+
+    # Revision 2 swap & containment change must immediately invalidate cache (zero stale reads)
+    save2 = api_client.put(
+        f"/api/v1/twins/{twin_id}/model",
+        json={
+            "schema_version": "0.1",
+            "expected_revision": 1,
+            "components": _sample_components_rev1()[:2],
+            "relationships": [_sample_relationships_rev1()[0]],
+        },
+    )
+    assert save2.status_code == 200, save2.text
+    g2 = api_client.get(f"/api/v1/twins/{twin_id}/graph")
+    assert g2.status_code == 200
+    assert g2.json()["revision"] == 2
+    assert len(g2.json()["nodes"]) == 2
+    assert g2.json()["containment"] == []
+
+    # Cleanup
+    assert api_client.delete(f"/api/v1/projects/{project_id}").status_code == 204
+    with SessionLocal() as db:
+        assert list(db.scalars(select(Outbox).where(Outbox.twin_id == twin_id))) == []
+
+
+@pytest.mark.neo4j_legacy
 def test_it_sync_001_outbox_worker_pause_catchup_and_deletion(
-    api_client, neo4j_drv, tracked_twin_ids
+    api_client, neo4j_drv, tracked_twin_ids, monkeypatch
 ):
     """IT-SYNC-001: verifies rev 1 sync, worker stop + rev 2 save, 409/PG fallback, catch-up, and delete."""
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "it-sync-001")
     _drain_outbox(neo4j_drv)
 
@@ -304,10 +406,15 @@ def test_it_sync_001_outbox_worker_pause_catchup_and_deletion(
     assert _count_neo4j_components(neo4j_drv, twin_id) == 0
 
 
+@pytest.mark.neo4j_legacy
 def test_neo4j_transient_outage_preserves_outbox_and_recovers(
     api_client, neo4j_drv, tracked_twin_ids, monkeypatch
 ):
     """Simulates Neo4j unavailability: PG writes succeed, outbox is retained, replay recovers."""
+    from neo4j import GraphDatabase
+    from neo4j.exceptions import ServiceUnavailable
+
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "it-sync-outage")
     _drain_outbox(neo4j_drv)
 
@@ -380,10 +487,12 @@ def test_neo4j_transient_outage_preserves_outbox_and_recovers(
     _drain_outbox(neo4j_drv)
 
 
+@pytest.mark.neo4j_legacy
 def test_stale_outbox_events_and_full_replay_rebuild(
-    api_client, neo4j_drv, tracked_twin_ids
+    api_client, neo4j_drv, tracked_twin_ids, monkeypatch
 ):
     """Stale/late outbox rows never regress Neo4j, and rebuild replay recovers dropped graph data."""
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "it-sync-replay")
     _drain_outbox(neo4j_drv)
 
@@ -463,7 +572,7 @@ def test_stale_outbox_events_and_full_replay_rebuild(
     api_client.delete(f"/api/v1/projects/{project_id}")
 
 
-def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, neo4j_drv, tracked_twin_ids):
+def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, tracked_twin_ids):
     """LOG-01 PostgreSQL 17 integration: TIMESTAMPTZ UTC storage, indexes, filters, and retention."""
     from datetime import datetime, timedelta, timezone
     from app.core.structured_logging import (
@@ -474,7 +583,6 @@ def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, 
     from app.persistence.models import StructuredEvent
 
     project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "log01-pg")
-    _drain_outbox(neo4j_drv)
 
     save = api_client.put(
         f"/api/v1/twins/{twin_id}/model",
@@ -486,7 +594,6 @@ def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, 
         },
     )
     assert save.status_code == 200, save.text
-    assert _drain_outbox(neo4j_drv) >= 1
 
     # Emit an explicit event and verify PostgreSQL TIMESTAMPTZ + indexes + filters
     emit_event(
@@ -511,10 +618,10 @@ def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, 
         assert db_events[0]["timestamp"].endswith("Z")
         assert db_events[0]["duration_ms"] == 4.25
 
-        graph_events = query_structured_events(
-            db, category="GRAPH", action="graph.projection.completed", project_id=project_id
+        comp_events = query_structured_events(
+            db, category="COMPONENT", action="component.changed", project_id=project_id
         )
-        assert len(graph_events) >= 1
+        assert len(comp_events) >= 1
 
         # Insert an aged event (40 days old) and verify retention deletes it cleanly on PostgreSQL 17
         aged_id = str(uuid.uuid4())
@@ -541,13 +648,12 @@ def test_log01_postgres_structured_events_utc_filters_and_retention(api_client, 
         assert still_there is None
 
     api_client.delete(f"/api/v1/projects/{project_id}")
-    _drain_outbox(neo4j_drv)
 
 
 def test_log02_aud01_postgres_concurrency_immutability_trigger_and_correlation(
-    api_client, neo4j_drv, tracked_twin_ids
+    api_client, tracked_twin_ids
 ):
-    """LOG-02 & AUD-01 PostgreSQL 17 integration: concurrent serialized hash-chain, DB append-only trigger, rollback, retention, and PG->Neo4j correlation."""
+    """LOG-02 & AUD-01 PostgreSQL 17 integration: concurrent serialized hash-chain, DB append-only trigger, rollback, retention, and API/Audit correlation."""
     from concurrent.futures import ThreadPoolExecutor
     from sqlalchemy.exc import DBAPIError
     from app.core.audit import (
@@ -560,9 +666,8 @@ def test_log02_aud01_postgres_concurrency_immutability_trigger_and_correlation(
     from app.persistence.models import AuditLog
 
     project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "aud01-pg")
-    _drain_outbox(neo4j_drv)
 
-    # 1. End-to-end correlation: API -> AuditLog -> Outbox -> graph_worker -> Neo4j 5.26
+    # 1. End-to-end correlation: API -> http.access -> AuditLog -> component.changed
     corr_id = f"pg-corr-{uuid.uuid4().hex[:12]}"
     trace_id = new_trace_id()
     save = api_client.put(
@@ -580,19 +685,22 @@ def test_log02_aud01_postgres_concurrency_immutability_trigger_and_correlation(
     )
     assert save.status_code == 200, save.text
     assert save.headers["X-Correlation-Id"] == corr_id
-    assert _drain_outbox(neo4j_drv) >= 1
 
     with SessionLocal() as db:
         evs = query_structured_events(db, correlation_id=corr_id)
         actions = {e["action"] for e in evs}
-        assert {"http.access", "graph.projection.completed"}.issubset(actions)
+        assert {"http.access", "component.changed"}.issubset(actions)
         audit_row = db.scalar(
             select(AuditLog).where(AuditLog.action == "model.save", AuditLog.correlation_id == corr_id)
         )
         assert audit_row is not None
-        graph_ev = next(e for e in evs if e["action"] == "graph.projection.completed")
-        assert graph_ev["trace_id"] == trace_id
-        assert graph_ev["parent_event_id"] == audit_row.event_id
+        assert audit_row.request_id == save.headers["X-Request-Id"]
+        comp_ev = next(e for e in evs if e["action"] == "component.changed")
+        assert comp_ev["trace_id"] == trace_id
+        assert comp_ev["parent_event_id"] == audit_row.event_id
+        access_ev = next(e for e in evs if e["action"] == "http.access")
+        assert access_ev["trace_id"] == trace_id
+        assert access_ev["request_id"] == audit_row.request_id
 
     # 2. Concurrent PostgreSQL 17 hash-chain inserts via pg_advisory_xact_lock (ZERO forks/gaps)
     def _concurrent_insert(idx: int) -> int:
@@ -658,13 +766,14 @@ def test_log02_aud01_postgres_concurrency_immutability_trigger_and_correlation(
         assert verify_audit_chain(db)["valid"] is True
 
     api_client.delete(f"/api/v1/projects/{project_id}")
-    _drain_outbox(neo4j_drv)
 
 
+@pytest.mark.neo4j_legacy
 def test_dom04_dom05_pg_neo4j_direct_project_twin_identity_and_stale_projection(
-    api_client, neo4j_drv, tracked_twin_ids
+    api_client, neo4j_drv, tracked_twin_ids, monkeypatch
 ):
     """DOM-04/DOM-05 (Scenario AB): direct Project->Twin syncs project_id & component_uid to Neo4j and detects stale TwinProjection."""
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     suffix = uuid.uuid4().hex[:8]
     proj = api_client.post(
         "/api/v1/projects",
@@ -724,13 +833,16 @@ def test_dom04_dom05_pg_neo4j_direct_project_twin_identity_and_stale_projection(
     assert _count_neo4j_components(neo4j_drv, twin_id) == 0
 
 
+@pytest.mark.neo4j_legacy
 def test_pg17_write_model_renames_swaps_and_neo4j_monotonic_projection_e2e(
-    api_client, neo4j_drv, tracked_twin_ids
+    api_client, neo4j_drv, tracked_twin_ids, monkeypatch
 ):
     """Gate E2E on live PG 17 + Neo4j 5.26: REV-01 chain/swap/inversion, REV-04 out-of-order guard, empty TrustBoundary."""
     from types import SimpleNamespace
     from app.domain.repository import read_model
     from app.persistence.neo4j_graph import project, project_security
+
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
 
     project_id, twin_id = _create_test_twin(api_client, tracked_twin_ids, "gate-rev01-rev04")
 

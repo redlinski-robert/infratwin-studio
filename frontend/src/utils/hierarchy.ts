@@ -122,16 +122,47 @@ export function getDescendants(
  */
 export function getAllowedChildTypes(
   parentType: ComponentTypeDef | undefined,
-  allTypes: ComponentTypeDef[]
+  allTypes: ComponentTypeDef[],
+  enabledRoles?: string[]
 ): ComponentTypeDef[] {
   if (!parentType) return [];
+  const activeRoleSet = new Set(enabledRoles ?? []);
   const explicit = new Set<string>(parentType.hierarchy_rules?.allowed_child_types ?? []);
+
+  // Merge role-expanded child types from backend hierarchy_rules.role_extensions and technology_profile.optional_roles
+  const roleExtensions = parentType.hierarchy_rules?.role_extensions;
+  if (roleExtensions) {
+    for (const rkey of activeRoleSet) {
+      for (const ck of roleExtensions[rkey]?.allowed_child_types ?? []) {
+        explicit.add(ck);
+      }
+    }
+  }
+  for (const optRole of parentType.technology_profile?.optional_roles ?? []) {
+    if (activeRoleSet.has(optRole.key)) {
+      for (const ck of optRole.additional_child_types ?? []) {
+        explicit.add(ck);
+      }
+    }
+  }
+
   const domain = parentType.blueprint_domain ?? null;
 
   // Also include nested child types of direct children (e.g. pg_schema -> pg_table, k8s_namespace -> k8s_deployment -> k8s_pod)
   const matching = new Map<string, ComponentTypeDef>();
   for (const t of allTypes) {
     if (t.key === parentType.key) continue;
+    const rawReqRoles = t.hierarchy_rules?.required_parent_roles;
+    if (Array.isArray(rawReqRoles)) {
+      if (rawReqRoles.length > 0 && !rawReqRoles.some((rk) => activeRoleSet.has(rk))) {
+        continue;
+      }
+    } else if (rawReqRoles && typeof rawReqRoles === 'object') {
+      const reqRole = rawReqRoles[parentType.key];
+      if (reqRole && !activeRoleSet.has(reqRole)) {
+        continue;
+      }
+    }
     const allowedParents = t.hierarchy_rules?.allowed_parent_types ?? [];
     if (
       explicit.has(t.key) ||

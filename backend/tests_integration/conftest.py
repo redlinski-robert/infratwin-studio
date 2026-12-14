@@ -1,7 +1,7 @@
-"""Session fixtures for real PostgreSQL 17 + Neo4j 5.26 integration tests.
+"""Session fixtures for real PostgreSQL 17 integration tests (and optional legacy Neo4j 5.26 rollback).
 
 Creates an isolated ephemeral PostgreSQL database before importing app modules so
-`AUTO_CREATE_SCHEMA=0` and Alembic migrations 0001..0008 are exercised end-to-end
+`AUTO_CREATE_SCHEMA=0` and Alembic migrations 0001..head are exercised end-to-end
 without touching any shared DEV or TEST data.
 """
 from __future__ import annotations
@@ -33,15 +33,18 @@ def _require_pg_admin_url() -> str:
     )
 
 
+def _has_neo4j_env() -> bool:
+    return bool(os.environ.get("NEO4J_URI") and os.environ.get("NEO4J_PASSWORD"))
+
+
 def _require_neo4j_env() -> None:
-    if not os.environ.get("NEO4J_URI") or not os.environ.get("NEO4J_PASSWORD"):
+    if not _has_neo4j_env():
         raise RuntimeError(
-            "Neo4j integration tests require NEO4J_URI and NEO4J_PASSWORD environment variables."
+            "Legacy Neo4j integration tests require NEO4J_URI and NEO4J_PASSWORD environment variables."
         )
 
 
 _PG_ADMIN_URL = _require_pg_admin_url()
-_require_neo4j_env()
 
 _EPHEMERAL_DB_NAME = f"infratwin_it_{uuid.uuid4().hex[:10]}"
 _EPHEMERAL_DB_URL = (
@@ -90,7 +93,7 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-# Provision isolated PostgreSQL 17 database and run migrations 0001..0008 before importing app
+# Provision isolated PostgreSQL 17 database and run migrations 0001..head before importing app
 _create_database(_PG_ADMIN_URL, _EPHEMERAL_DB_NAME)
 _UPGRADE_RESULT = _run_alembic(_EPHEMERAL_DB_URL, "upgrade", "head")
 if _UPGRADE_RESULT.returncode != 0:
@@ -106,9 +109,9 @@ os.environ.setdefault("INFRATWIN_AUTH_MODE", "single_user")
 os.environ.setdefault("INFRATWIN_SECRETS_KEY", secrets.token_urlsafe(32))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from app.domain.graph_engine import reset_graph_engine_cache  # noqa: E402
 from app.main import app  # noqa: E402
 from app.persistence.db import engine as app_engine  # noqa: E402
-from app.persistence.neo4j_graph import driver as neo4j_driver, init_graph  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -128,24 +131,32 @@ def run_alembic():
 
 @pytest.fixture(scope="session")
 def neo4j_drv():
+    _require_neo4j_env()
+    from app.persistence.neo4j_graph import driver as neo4j_driver, init_graph
+
     with neo4j_driver() as drv:
         init_graph(drv)
         yield drv
 
 
 @pytest.fixture(scope="session")
-def tracked_twin_ids(neo4j_drv):
+def tracked_twin_ids():
     twin_ids: list[str] = []
     yield twin_ids
-    for tid in twin_ids:
-        neo4j_drv.execute_query(
-            "MATCH (n) WHERE n.twin_id = $twin DETACH DELETE n",
-            twin=tid,
-        )
+    if twin_ids and _has_neo4j_env():
+        from app.persistence.neo4j_graph import driver as neo4j_driver
+
+        with neo4j_driver() as drv:
+            for tid in twin_ids:
+                drv.execute_query(
+                    "MATCH (n) WHERE n.twin_id = $twin DETACH DELETE n",
+                    twin=tid,
+                )
 
 
 @pytest.fixture
 def api_client():
+    reset_graph_engine_cache()
     with TestClient(app) as client:
         yield client
 
