@@ -327,7 +327,8 @@ function SimulationGraphInner({
       // Place attacker origin cleanly above the topmost entry / component
       const entryNodes = displayComponents.filter((c) => {
         const tone = effectiveOverlays[c.id]?.tone;
-        return tone === 'entry' || effectiveOverlays[c.id]?.badge?.startsWith('START');
+        const badge = effectiveOverlays[c.id]?.badge;
+        return tone === 'entry' || badge?.startsWith('START') || badge?.startsWith('ENTRY');
       });
       const refNodes = entryNodes.length > 0 ? entryNodes : displayComponents;
       const avgX = Math.round(refNodes.reduce((s, n) => s + n.layout.x, 0) / refNodes.length);

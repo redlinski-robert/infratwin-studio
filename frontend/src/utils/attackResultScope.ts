@@ -71,6 +71,8 @@ export interface ScopedMetricDisplay {
 
 export interface PathNodeClassification {
   pathNodeIds: string[];
+  isTopologicalOnly: boolean;
+  topologicalReachableNodeIds: string[];
   compromisedNodeIds: string[];
   conditionalNodeIds: string[];
   blockedNodeIds: string[];
@@ -87,7 +89,7 @@ export interface PathNodeClassification {
   annotatedSteps: Array<
     AttackPathStepDetail & {
       isAfterBlock: boolean;
-      effectiveStatus: 'allowed' | 'conditional' | 'blocked' | 'unreached_after_block';
+      effectiveStatus: 'allowed' | 'conditional' | 'blocked' | 'unreached_after_block' | 'topological';
     }
   >;
 }
@@ -171,7 +173,7 @@ export interface IndividualGraphProjection {
   animatedFlows: AnimatedAttackFlowEdgeSpec[];
   attackerOriginActive: boolean;
   legend: Array<{ tone: SimNodeOverlay['tone']; label: string }>;
-  activeStep: (AttackPathStepDetail & { isAfterBlock: boolean }) | null;
+  activeStep: PathNodeClassification['annotatedSteps'][number] | null;
 }
 
 export interface ScenarioComparisonColumn {
@@ -304,6 +306,8 @@ export function buildIndividualScenarioTitle(path: AttackPathItem): string {
 export function extractPathNodeClassification(path: AttackPathItem): PathNodeClassification {
   const pathNodeIds = [...path.node_ids];
   const pathNodeSet = new Set(pathNodeIds);
+  const isTopologicalOnly = path.validation_status === 'topological_only';
+  const topologicalReachable: string[] = [];
   const compromised: string[] = [];
   const conditional: string[] = [];
   const blocked: string[] = [];
@@ -315,7 +319,7 @@ export function extractPathNodeClassification(path: AttackPathItem): PathNodeCla
 
   for (const step of path.steps) {
     const isAfterBlock = encounteredBlock;
-    let effectiveStatus: 'allowed' | 'conditional' | 'blocked' | 'unreached_after_block';
+    let effectiveStatus: 'allowed' | 'conditional' | 'blocked' | 'unreached_after_block' | 'topological';
     if (isAfterBlock) {
       effectiveStatus = 'unreached_after_block';
       unreachedAfterBlock.push(step.target_id);
@@ -328,6 +332,10 @@ export function extractPathNodeClassification(path: AttackPathItem): PathNodeCla
     } else if (step.step_status === 'conditional') {
       effectiveStatus = 'conditional';
       conditional.push(step.target_id);
+    } else if (isTopologicalOnly) {
+      // NEVER conflate topological reachability with model-validated compromise!
+      effectiveStatus = 'topological';
+      topologicalReachable.push(step.target_id);
     } else {
       effectiveStatus = 'allowed';
       compromised.push(step.target_id);
@@ -340,10 +348,16 @@ export function extractPathNodeClassification(path: AttackPathItem): PathNodeCla
   }
 
   // Fallback ONLY if backend provided explicit consequences.compromised_node_ids and steps were omitted
-  const compromisedNodeIds =
-    path.steps.length > 0
+  const compromisedNodeIds = isTopologicalOnly
+    ? []
+    : path.steps.length > 0
       ? Array.from(new Set(compromised))
       : Array.from(new Set(path.consequences?.compromised_node_ids ?? []));
+  const topologicalReachableNodeIds = isTopologicalOnly
+    ? path.steps.length > 0
+      ? Array.from(new Set(topologicalReachable))
+      : pathNodeIds
+    : [];
   const conditionalNodeIds =
     path.steps.length > 0
       ? Array.from(new Set(conditional))
@@ -376,6 +390,8 @@ export function extractPathNodeClassification(path: AttackPathItem): PathNodeCla
 
   return {
     pathNodeIds,
+    isTopologicalOnly,
+    topologicalReachableNodeIds,
     compromisedNodeIds,
     conditionalNodeIds,
     blockedNodeIds,
@@ -826,8 +842,16 @@ export function buildAnalysisMethodologyData(
         value: `${meta.entry_count} / ${meta.target_count}`,
       },
       {
-        label: isEn ? 'Evaluated Stages' : 'Ocenione etapy',
+        label: isEn ? 'Search Evaluated Stages' : 'Etapy ocenione w wyszukiwaniu',
         value: meta.evaluated_stages.length > 0 ? meta.evaluated_stages.join(', ') : '—',
+      },
+      {
+        label: isEn ? 'Selected Scenario Metrics' : 'Metryki wybranego scenariusza',
+        value: `${Object.keys(path.metrics).length} (${
+          path.consequences
+            ? isEn ? 'consequences evaluated' : 'konsekwencje obliczone'
+            : isEn ? 'consequences not evaluated' : 'konsekwencje nieobliczone'
+        })`,
       },
       {
         label: isEn ? 'Cost Model' : 'Model kosztów',
@@ -1142,7 +1166,26 @@ export function buildIndividualScenarioGraphOverlay(
       continue;
     }
 
-    if (step.step_status === 'conditional') {
+    if (step.effectiveStatus === 'topological') {
+      overlays[step.target_id] = {
+        tone: 'info',
+        badge: isEntryStep
+          ? isEn
+            ? 'ENTRY (TOPO)'
+            : 'WEJŚCIE (TOPO)'
+          : isEn
+            ? 'REACHABLE'
+            : 'OSIĄGALNY',
+        subtitle: isEn
+          ? 'Topological reachability only (not validated as compromised)'
+          : 'Tylko osiągalność topologiczna (bez oceny kompromitacji)',
+        exploitTag: isCurrent
+          ? isEn
+            ? `Step #${step.step_index + 1} (Topological)`
+            : `Krok #${step.step_index + 1} (Topologiczny)`
+          : undefined,
+      };
+    } else if (step.step_status === 'conditional') {
       overlays[step.target_id] = {
         tone: 'conditional',
         badge: isEntryStep
@@ -1350,6 +1393,17 @@ export function buildScenarioComparisonMatrix(
     }
     for (const p of scenarios) {
       const cls = classifications.get(p.id)!;
+      if (cls.isTopologicalOnly) {
+        cells[p.id] = {
+          formattedValue: formatMetricStateLabel('not_evaluated', locale),
+          state: 'not_evaluated',
+          stateLabel: formatMetricStateLabel('not_evaluated', locale),
+          note: isEn
+            ? `Topological only (${cls.pathNodeIds.length} on path — compromise not evaluated)`
+            : `Tylko topologia (${cls.pathNodeIds.length} na ścieżce — kompromitacja nieoceniona)`,
+        };
+        continue;
+      }
       const st: MetricDisplayState = p.validation_status === 'conditional' ? 'conditional' : 'estimated';
       cells[p.id] = {
         formattedValue: String(cls.compromisedNodeIds.length),

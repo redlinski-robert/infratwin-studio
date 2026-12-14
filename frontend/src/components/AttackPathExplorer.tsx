@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -132,6 +132,15 @@ export function AttackPathExplorer({
   const isEn = locale === 'en';
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [compareWithGlobal, setCompareWithGlobal] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyPathId = (pathId: string) => {
     try {
@@ -142,7 +151,11 @@ export function AttackPathExplorer({
       // ignore clipboard restrictions in headless/test environments
     }
     setCopiedId(pathId);
-    window.setTimeout(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
       setCopiedId((cur) => (cur === pathId ? null : cur));
     }, 1800);
   };
@@ -184,6 +197,23 @@ export function AttackPathExplorer({
     shortest_path: 0.20,
     control_coverage_gap: 0.15,
   });
+
+  // Prune stale comparison IDs when analysis paths change, and reset global comparison on a new global simulation run
+  const globalSummaryRef = globalResult?.summary ?? null;
+  useEffect(() => {
+    setCompareWithGlobal(false);
+  }, [globalSummaryRef]);
+
+  useEffect(() => {
+    if (!analysis) {
+      setCompareIds([]);
+      return;
+    }
+    setCompareIds((prev) => {
+      const next = prev.filter((pid) => Boolean(analysis.paths[pid]));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [analysis]);
 
   // Sync active tab when rankings arrive or change
   useEffect(() => {
@@ -929,8 +959,18 @@ export function AttackPathExplorer({
                     <div>
                       <small className="muted-text">
                         {t('attackPaths.pathNodes')} ({pathCls.pathNodeIds.length}) ·{' '}
-                        {isEn ? 'Model-compromised' : 'Skompromitowane wg modelu'}:{' '}
-                        <strong>{pathCls.compromisedNodeIds.length}</strong>
+                        {pathCls.isTopologicalOnly ? (
+                          <span>
+                            {isEn
+                              ? 'Topological only (compromise not evaluated)'
+                              : 'Tylko topologia (kompromitacja nieoceniona)'}
+                          </span>
+                        ) : (
+                          <>
+                            {isEn ? 'Model-compromised' : 'Skompromitowane wg modelu'}:{' '}
+                            <strong>{pathCls.compromisedNodeIds.length}</strong>
+                          </>
+                        )}
                         {pathCls.conditionalNodeIds.length > 0
                           ? ` · ${isEn ? 'conditional' : 'warunkowe'}: ${pathCls.conditionalNodeIds.length}`
                           : ''}
@@ -946,7 +986,9 @@ export function AttackPathExplorer({
                             ? 'sec-chip sec-chip-ok'
                             : isCond
                               ? 'sec-chip sec-chip-warn'
-                              : 'sec-chip sec-chip-crit';
+                              : pathCls.isTopologicalOnly
+                                ? 'sec-chip sec-chip-info'
+                                : 'sec-chip sec-chip-crit';
                           return (
                             <button
                               key={nid}

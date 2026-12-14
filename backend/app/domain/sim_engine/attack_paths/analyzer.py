@@ -450,7 +450,23 @@ def analyze_attack_paths(
     )
 
 
-def evaluate_single_attack_path(
+def resolve_single_path_default_criteria(
+    *,
+    has_threat_assessment: bool,
+    registry: CriterionRegistry = DEFAULT_CRITERION_REGISTRY,
+) -> list[str]:
+    """Return computable non-composite criteria for single-path enrichment without false PARTIAL status."""
+    out: list[str] = []
+    for c in registry.list_all(domain="attack_path"):
+        if c.is_composite or c.id == "expected_financial_loss":
+            continue
+        if not has_threat_assessment and "threat_findings" in c.required_eval_stages:
+            continue
+        out.append(c.id)
+    return out
+
+
+def validate_and_build_single_candidate(
     *,
     model: Model,
     types: Mapping[tuple[str, int], Any],
@@ -458,22 +474,10 @@ def evaluate_single_attack_path(
     edge_ids: Iterable[str],
     edge_types: Iterable[str] | None = None,
     expected_path_id: str | None = None,
-    criteria: Iterable[str] | None = None,
     scenario: ScenarioContext | None = None,
-    snapshot_id: str | None = None,
-    vuln_scan: dict[str, Any] | None = None,
-    has_threat_assessment: bool = False,
-    findings_by_comp: Mapping[str, list[dict[str, Any]]] | None = None,
-    findings_by_rel: Mapping[str, list[dict[str, Any]]] | None = None,
-    controls_by_target: Mapping[str, list[dict[str, Any]]] | None = None,
-    comp_codes: Mapping[str, str] | None = None,
-    boundary_by_comp: Mapping[str, str] | None = None,
-    evidence_refs_by_comp: Mapping[str, list[str]] | None = None,
-    registry: CriterionRegistry = DEFAULT_CRITERION_REGISTRY,
     include_structural_attack_hops: bool = True,
-) -> SinglePathEvaluationResult:
-    """Evaluate additional metrics/consequences for ONE specific AttackPath without re-running candidate search."""
-    t0 = time.perf_counter()
+) -> CandidatePath:
+    """Validate single-path topology, RelationshipContracts, and deterministic identity before costly stages."""
     scen = scenario or ScenarioContext()
     node_tuple = tuple(node_ids)
     edge_tuple = tuple(edge_ids)
@@ -493,15 +497,11 @@ def evaluate_single_attack_path(
     if missing_nodes:
         raise ValueError(f"Components not found in current model/snapshot: {', '.join(missing_nodes)}.")
 
-    # Determine criteria & stages to evaluate (default: all non-composite criteria in domain)
-    if criteria is not None:
-        req_criteria = list(criteria)
-    else:
-        req_criteria = [
-            c.id for c in registry.list_all(domain="attack_path") if not c.is_composite
-        ]
-    validated_criteria = registry.validate_ids(req_criteria, domain="attack_path")
-    required_stages = registry.required_eval_stages(validated_criteria)
+    for nid in node_tuple:
+        comp = nodes_by_id[nid]
+        ct = types.get((comp.type_key, comp.type_version))
+        if ct is not None and getattr(ct, "category", "") == "Business":
+            raise ValueError(f"Business component '{nid}' cannot be a technical attack path node.")
 
     event_class = (
         EventClass.RANSOMWARE_PROPAGATION
@@ -548,9 +548,12 @@ def evaluate_single_attack_path(
             target_protected_by=protected_by_map.get(tgt),
             attack_profile=scen.attack_profile,
         )
-        hop_status = "blocked" if dec.status == "non_propagating" else dec.status
+        if dec.status == "non_propagating":
+            raise ValueError(
+                f"Hop {hop_idx + 1} ({src} -> {tgt} via {rtype} '{eid}') is non-propagating under RelationshipContracts."
+            )
         resolved_edge_types.append(rtype)
-        resolved_statuses.append(hop_status)
+        resolved_statuses.append(dec.status)
         resolved_missings.append(dec.missing_inputs)
         resolved_blockers.append(dec.blocking_controls)
         resolved_rationales.append(dec.rationale)
@@ -567,7 +570,7 @@ def evaluate_single_attack_path(
             f"Path identity mismatch for current model/scenario: expected '{expected_path_id}', computed '{path_id}'."
         )
 
-    cand = CandidatePath(
+    return CandidatePath(
         id=path_id,
         entry_component_id=node_tuple[0],
         target_component_id=node_tuple[-1],
@@ -580,6 +583,56 @@ def evaluate_single_attack_path(
         edge_blocking_controls=tuple(resolved_blockers),
         edge_rationales=tuple(resolved_rationales),
     )
+
+
+def evaluate_single_attack_path(
+    *,
+    model: Model,
+    types: Mapping[tuple[str, int], Any],
+    node_ids: Iterable[str],
+    edge_ids: Iterable[str],
+    edge_types: Iterable[str] | None = None,
+    expected_path_id: str | None = None,
+    criteria: Iterable[str] | None = None,
+    scenario: ScenarioContext | None = None,
+    snapshot_id: str | None = None,
+    vuln_scan: dict[str, Any] | None = None,
+    has_threat_assessment: bool = False,
+    findings_by_comp: Mapping[str, list[dict[str, Any]]] | None = None,
+    findings_by_rel: Mapping[str, list[dict[str, Any]]] | None = None,
+    controls_by_target: Mapping[str, list[dict[str, Any]]] | None = None,
+    comp_codes: Mapping[str, str] | None = None,
+    boundary_by_comp: Mapping[str, str] | None = None,
+    evidence_refs_by_comp: Mapping[str, list[str]] | None = None,
+    registry: CriterionRegistry = DEFAULT_CRITERION_REGISTRY,
+    include_structural_attack_hops: bool = True,
+    prevalidated_candidate: CandidatePath | None = None,
+) -> SinglePathEvaluationResult:
+    """Evaluate additional metrics/consequences for ONE specific AttackPath without re-running candidate search."""
+    t0 = time.perf_counter()
+    scen = scenario or ScenarioContext()
+
+    cand = prevalidated_candidate or validate_and_build_single_candidate(
+        model=model,
+        types=types,
+        node_ids=node_ids,
+        edge_ids=edge_ids,
+        edge_types=edge_types,
+        expected_path_id=expected_path_id,
+        scenario=scen,
+        include_structural_attack_hops=include_structural_attack_hops,
+    )
+
+    # Determine criteria & stages to evaluate (default: computable non-composite criteria without false PARTIAL)
+    if criteria is not None:
+        req_criteria = list(criteria)
+    else:
+        req_criteria = resolve_single_path_default_criteria(
+            has_threat_assessment=has_threat_assessment,
+            registry=registry,
+        )
+    validated_criteria = registry.validate_ids(req_criteria, domain="attack_path")
+    required_stages = registry.required_eval_stages(validated_criteria)
 
     eval_ctx = PathEvaluationContext(
         model=model,

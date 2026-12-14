@@ -1969,6 +1969,8 @@ def run_single_attack_path_evaluation(
     from app.domain.sim_engine.attack_paths import (
         ScenarioContext,
         evaluate_single_attack_path,
+        resolve_single_path_default_criteria,
+        validate_and_build_single_candidate,
     )
     from app.domain.sim_engine.ranking import DEFAULT_CRITERION_REGISTRY
 
@@ -1976,19 +1978,38 @@ def run_single_attack_path_evaluation(
 
     req_criteria = getattr(req, "criteria", None)
     if req_criteria is not None:
-        validated_criteria = DEFAULT_CRITERION_REGISTRY.validate_ids(list(req_criteria), domain="attack_path")
+        validated_criteria: list[str] | None = DEFAULT_CRITERION_REGISTRY.validate_ids(
+            list(req_criteria), domain="attack_path"
+        )
     else:
-        validated_criteria = [
-            c.id for c in DEFAULT_CRITERION_REGISTRY.list_all(domain="attack_path") if not c.is_composite
-        ]
-    required_stages = DEFAULT_CRITERION_REGISTRY.required_eval_stages(validated_criteria)
-
-    vuln_scan: dict[str, Any] | None = None
-    if required_stages & {"vulnerabilities", "attack_step", "integrity", "confidentiality_data", "blast_radius", "economic"}:
-        vuln_scan = match_model_vulnerabilities(db, req.model)
+        validated_criteria = None
 
     twin_id = getattr(req, "twin_id", None)
     assessment_id = getattr(req, "assessment_id", None)
+
+    # Validate path topology, RelationshipContracts, non-Business constraint, and expected_path_id
+    # BEFORE running expensive vulnerability scanning or Threat Modeling DB queries!
+    base_scen = ScenarioContext(
+        attack_profile=req.attack_profile,
+        attacker_skill=req.attacker_skill,
+        simulation_mode=getattr(req, "simulation_mode", "deterministic"),
+        include_misconfigurations=getattr(req, "include_misconfigurations", True),
+        selected_cve_ids=tuple(getattr(req, "selected_cve_ids", []) or ()),
+        cost_model=getattr(req, "cost_model", "ponemon_ibm"),
+        detection_hours=getattr(req, "detection_hours", None),
+        outage_hours=getattr(req, "outage_hours", None),
+        assessment_id=assessment_id,
+    )
+    prevalidated_candidate = validate_and_build_single_candidate(
+        model=req.model,
+        types=types,
+        node_ids=req.node_ids,
+        edge_ids=req.edge_ids,
+        edge_types=getattr(req, "edge_types", None),
+        expected_path_id=getattr(req, "expected_path_id", None),
+        scenario=base_scen,
+    )
+
     has_tm = False
     resolved_aid: str | None = assessment_id
     findings_by_comp: dict[str, list[dict[str, Any]]] = {}
@@ -2009,17 +2030,21 @@ def run_single_attack_path_evaluation(
             evidence_refs_by_comp,
         ) = _load_optional_threat_context(db, twin_id, assessment_id)
 
-    scen = ScenarioContext(
-        attack_profile=req.attack_profile,
-        attacker_skill=req.attacker_skill,
-        simulation_mode=getattr(req, "simulation_mode", "deterministic"),
-        include_misconfigurations=getattr(req, "include_misconfigurations", True),
-        selected_cve_ids=tuple(getattr(req, "selected_cve_ids", []) or ()),
-        cost_model=getattr(req, "cost_model", "ponemon_ibm"),
-        detection_hours=getattr(req, "detection_hours", None),
-        outage_hours=getattr(req, "outage_hours", None),
-        assessment_id=resolved_aid,
+    effective_criteria = (
+        validated_criteria
+        if validated_criteria is not None
+        else resolve_single_path_default_criteria(
+            has_threat_assessment=has_tm,
+            registry=DEFAULT_CRITERION_REGISTRY,
+        )
     )
+    required_stages = DEFAULT_CRITERION_REGISTRY.required_eval_stages(effective_criteria)
+
+    vuln_scan: dict[str, Any] | None = None
+    if required_stages & {"vulnerabilities", "attack_step", "integrity", "confidentiality_data", "blast_radius", "economic"}:
+        vuln_scan = match_model_vulnerabilities(db, req.model)
+
+    scen = base_scen.model_copy(update={"assessment_id": resolved_aid})
 
     eval_res = evaluate_single_attack_path(
         model=req.model,
@@ -2028,7 +2053,7 @@ def run_single_attack_path_evaluation(
         edge_ids=req.edge_ids,
         edge_types=getattr(req, "edge_types", None),
         expected_path_id=getattr(req, "expected_path_id", None),
-        criteria=validated_criteria,
+        criteria=effective_criteria,
         scenario=scen,
         snapshot_id=getattr(req, "snapshot_id", None),
         vuln_scan=vuln_scan,
@@ -2039,5 +2064,6 @@ def run_single_attack_path_evaluation(
         comp_codes=comp_codes,
         boundary_by_comp=boundary_by_comp,
         evidence_refs_by_comp=evidence_refs_by_comp,
+        prevalidated_candidate=prevalidated_candidate,
     )
     return eval_res.model_dump(mode="json")

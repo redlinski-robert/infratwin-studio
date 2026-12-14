@@ -1201,4 +1201,251 @@ describe('Attack Simulation Methodology & Unified Result Scope Refactoring', () 
     expect(cmp.nonComparableMetrics.length).toBeGreaterThanOrEqual(2);
     expect(cmp.comparableRows.find((r) => r.metricId === 'blast_radius')?.cells['ap_lazy_path_b'].state).toBe('not_evaluated');
   });
+
+  it('H1 & H4: pins Evaluate Additional Consequences to path.scenario_context despite sidebar drift and keeps search metadata.evaluated_stages unpolluted', async () => {
+    const globalResult = makeDistinctGlobalResult();
+    mockRunAttackSimulation.mockResolvedValue(globalResult);
+
+    const enrichedPathB: AttackPathItem = {
+      ...makePathBLazy(),
+      consequences: {
+        path_node_ids: ['gw', 'api', 'pii'],
+        compromised_node_ids: ['gw', 'pii'],
+        conditional_node_ids: ['api'],
+        blocked_node_ids: [],
+        consequence_node_ids: ['billing'],
+        disrupted_business_ids: [],
+        data_breach_node_ids: ['pii'],
+        dos_only_node_ids: [],
+        protected_by_resilience_ids: [],
+        exposed_records: 5000,
+        estimated_recovery_hours: 6.0,
+        scenario_loss_pln: 88000,
+        estimated_scenario_loss_pln: 42000,
+        downtime_cost_pln: 22000,
+        recovery_cost_pln: 20000,
+        cost_model_key: 'ponemon_ibm',
+        affected_regimes: [],
+        regulatory_regimes_detail: [],
+        data_breaches_detail: [],
+      },
+    };
+    mockEvaluateSingleAttackPath.mockResolvedValue({
+      path: enrichedPathB,
+      evaluated_stages: ['blast_radius', 'economic'],
+      evaluation_ms: 3.1,
+      methodology_version: '2.0.0',
+      warnings: [],
+    } satisfies SinglePathEvaluationResult);
+
+    render(
+      <AttackSimulatorTab
+        hasTwin={true}
+        twinId="twin-1"
+        revision={1}
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        modelMatch={null}
+        onFocusComponent={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByText(/Uruchom domyślną symulację/i));
+    await waitFor(() => expect(screen.getByTestId('attack-result-scope-bar')).toBeTruthy());
+
+    // Select lazy Path B (recorded scenario_context: apt_data_exfiltration / high)
+    fireEvent.click(screen.getAllByText('ap_lazy_path_b')[0]);
+
+    // Mutate sidebar controls AFTER simulation run (profile -> ransomware, skill -> low)
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[0], { target: { value: 'ransomware' } });
+    fireEvent.change(selects[1], { target: { value: 'low' } });
+
+    // Trigger single-path evaluation: MUST send pinned path.scenario_context, NOT drifted sidebar values!
+    fireEvent.click(screen.getByTestId('banner-evaluate-additional-btn'));
+    await waitFor(() => expect(mockEvaluateSingleAttackPath).toHaveBeenCalledTimes(1));
+    const callArg = mockEvaluateSingleAttackPath.mock.calls[0][0];
+    expect(callArg.attack_profile).toBe('apt_data_exfiltration');
+    expect(callArg.attacker_skill).toBe('high');
+    expect(callArg.expected_path_id).toBe('ap_lazy_path_b');
+
+    // H4: Verify shared search metadata.evaluated_stages was NOT polluted with 'economic' on another path!
+    fireEvent.click(screen.getAllByText('ap_blocked_path_c')[0]);
+    fireEvent.click(within(screen.getByTestId('analysis-methodology-panel')).getByRole('button'));
+    const methText = screen.getByTestId('analysis-methodology-body').textContent ?? '';
+    expect(methText).toContain('topology, attack_step');
+    expect(methText).not.toContain('blast_radius, economic');
+  });
+
+  it('H2: never classifies topological_only paths as compromised in KPIs, trace, graph overlay, or comparison matrix', () => {
+    const topoPath: AttackPathItem = {
+      ...makePathBLazy(),
+      id: 'ap_topo_only',
+      validation_status: 'topological_only',
+      steps: [
+        {
+          step_index: 0,
+          source_id: null,
+          target_id: 'gw',
+          edge_id: null,
+          edge_type: 'INTERNET_ENTRY',
+          stage: 'Entry Component (Topological)',
+          step_status: 'allowed',
+          via_cves: [],
+          via_misconfigs: [],
+          applied_controls: [],
+          blocking_reasons: [],
+          missing_inputs: [],
+          crosses_boundary: false,
+          rationale: 'Topological entry',
+        },
+        {
+          step_index: 1,
+          source_id: 'gw',
+          target_id: 'db',
+          edge_id: 'e2',
+          edge_type: 'READS_WRITES',
+          stage: 'Contract Traversal',
+          step_status: 'allowed',
+          via_cves: [],
+          via_misconfigs: [],
+          applied_controls: [],
+          blocking_reasons: [],
+          missing_inputs: [],
+          crosses_boundary: false,
+          rationale: 'Topological hop',
+        },
+      ],
+      node_ids: ['gw', 'db'],
+      node_names: ['Public-GW', 'Catalog-DB'],
+      edge_ids: ['e2'],
+      edge_types: ['READS_WRITES'],
+      hop_count: 1,
+    };
+
+    const cls = extractPathNodeClassification(topoPath);
+    expect(cls.isTopologicalOnly).toBe(true);
+    expect(cls.compromisedNodeIds).toEqual([]);
+    expect(cls.topologicalReachableNodeIds).toEqual(['gw', 'db']);
+    expect(cls.annotatedSteps.every((s) => s.effectiveStatus === 'topological')).toBe(true);
+
+    const proj = buildIndividualScenarioGraphOverlay(
+      topoPath,
+      null,
+      SAMPLE_MODEL,
+      {
+        mode: 'off',
+        title: '',
+        description: '',
+        disclaimer: '',
+        compatibleWithCurrentScope: true,
+        requiredScope: null,
+        weights: new Map(),
+        badgePrefix: '',
+      },
+      'en'
+    );
+    expect(proj.overlays['gw'].tone).toBe('info');
+    expect(proj.overlays['db'].tone).toBe('info');
+    expect(proj.overlays['db'].badge).toBe('REACHABLE');
+
+    const cmp = buildScenarioComparisonMatrix([topoPath, makePathA()], null, false, 'en');
+    const compRow = cmp.comparableRows.find((r) => r.metricId === 'compromised_components');
+    expect(compRow?.cells['ap_topo_only'].state).toBe('not_evaluated');
+    expect(compRow?.cells['ap_topo_only'].formattedValue).toBe('Not evaluated');
+  });
+
+  it('M4 & L4: renders English locale cleanly, marks legacy_heuristic explicitly, and resets scope on re-run', async () => {
+    workspaceStore.setLocale('en');
+    const base = makeDistinctGlobalResult();
+    const heuristicGlobal: AttackSimulationResult = {
+      ...base,
+      simulation_semantics: {
+        ...base.simulation_semantics!,
+        mode: 'legacy_heuristic',
+        classification: 'HEURISTIC_UNVALIDATED',
+        heuristic_warning: 'Legacy heuristic mode enabled.',
+      },
+      methodology: {
+        ...base.methodology!,
+        simulation_mode: 'legacy_heuristic',
+        classification: 'HEURISTIC_UNVALIDATED',
+        score_semantics: 'heuristic_score',
+      },
+      attack_path_analysis: {
+        ...base.attack_path_analysis!,
+        paths: {
+          ...base.attack_path_analysis!.paths,
+          ap_eval_path_a: {
+            ...makePathA(),
+            consequences: {
+              ...makePathA().consequences!,
+              data_breaches_detail: [
+                {
+                  component_id: 'db',
+                  component_name: 'Catalog-DB',
+                  data_classification: 'pii_rodo',
+                  data_classification_label: 'PII / RODO',
+                  total_records: 500,
+                  exposed_records: 350,
+                  records_source: 'declared',
+                  cost_per_record_pln: 10,
+                  cost_source: 'declared',
+                  encryption_at_rest: false,
+                  breach_cost_pln: 3500,
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    mockRunAttackSimulation.mockResolvedValue(heuristicGlobal);
+
+    render(
+      <AttackSimulatorTab
+        hasTwin={true}
+        twinId="twin-1"
+        revision={1}
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        modelMatch={null}
+        onFocusComponent={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByText(/Uruchom domyślną symulację/i));
+    await waitFor(() => expect(screen.getByTestId('attack-result-scope-bar')).toBeTruthy());
+
+    // Heuristic disclosure & English KPI labels
+    expect(screen.getByTestId('analysis-methodology-panel').textContent).toContain('HEURISTIC / UNVALIDATED');
+    expect(screen.getByTestId('global-kpi-grid').textContent).toContain('Heuristic Score (Legacy)');
+    expect(screen.getByTestId('global-kpi-grid').textContent).toContain('nodes');
+    expect(screen.getByTestId('global-kpi-grid').textContent).not.toContain('węzłów');
+
+    // Global CostLedgerModal renders English filter & headers
+    fireEvent.click(screen.getByTestId('kpi-total-loss'));
+    const gModal = screen.getByTestId('cost-ledger-modal');
+    expect(gModal.textContent).toContain('All entries');
+    expect(gModal.textContent).toContain('Running Total');
+    expect(gModal.textContent).not.toContain('Wszystkie pozycje');
+    fireEvent.click(screen.getByText('Close'));
+
+    // Switch to Individual Scenario -> English data breaches table headers and STEP playback badge
+    fireEvent.click(screen.getAllByText('ap_eval_path_a')[0]);
+    expect(screen.getByTestId('attack-result-scope-bar').getAttribute('data-active-scope')).toBe('individual_scenario');
+    const breachesCard = screen.getByTestId('individual-data-breaches-card');
+    expect(breachesCard.textContent).toContain('Encryption at Rest');
+    expect(breachesCard.textContent).toContain('No (risk!)');
+    expect(breachesCard.textContent).not.toContain('Szyfrowanie at-rest');
+
+    fireEvent.click(screen.getByTestId('playback-next'));
+    expect(screen.getByTestId('individual-playback-live-banner').textContent).toContain('STEP 1/2');
+
+    // Re-running simulation cleanly resets scope to global_propagation and clears playback
+    fireEvent.click(screen.getByText(/Uruchom symulację ataku/i));
+    await waitFor(() => expect(mockRunAttackSimulation).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('attack-result-scope-bar').getAttribute('data-active-scope')).toBe('global_propagation');
+    expect(screen.getByTestId('playback-counter').textContent).toContain('Final view');
+  });
 });

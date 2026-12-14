@@ -842,6 +842,7 @@ export function FailureSimulatorTab({
         <CostLedgerModal
           open={ledgerModal.open}
           title={ledgerModal.title}
+          scopeKind="failure"
           subtitle={`${result.failure_mode_label} · czas trwania ${formatDurationHours(result.duration_hours)} · HA: ${(result.ha_works ?? result.failover_works) ? 'tak' : 'nie'} · Failover: ${result.failover_works ? 'tak' : 'nie'} · Repliki: ${(result.replication_works ?? result.failover_works) ? 'tak' : 'nie'}`}
           initialFilter={ledgerModal.filter}
           entries={result.cost_ledger ?? []}

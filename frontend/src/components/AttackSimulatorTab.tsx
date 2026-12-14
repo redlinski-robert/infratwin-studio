@@ -164,10 +164,25 @@ export function AttackSimulatorTab({
   const [copiedBannerId, setCopiedBannerId] = useState(false);
   const pathQuerySeqRef = useRef(0);
   const evalPathSeqRef = useRef(0);
+  const copiedBannerTimerRef = useRef<number | null>(null);
   const latestModelRef = useRef(model);
   const latestTwinIdRef = useRef(twinId);
+  const latestResultRef = useRef(result);
+  const latestPathAnalysisRef = useRef(pathAnalysis);
+  const latestSelectedPathIdRef = useRef(selectedPathId);
   latestModelRef.current = model;
   latestTwinIdRef.current = twinId;
+  latestResultRef.current = result;
+  latestPathAnalysisRef.current = pathAnalysis;
+  latestSelectedPathIdRef.current = selectedPathId;
+
+  useEffect(() => {
+    return () => {
+      if (copiedBannerTimerRef.current !== null) {
+        window.clearTimeout(copiedBannerTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (preselectedCve) {
@@ -391,15 +406,17 @@ export function AttackSimulatorTab({
       }
       setPathAnalysis(updated);
       // Gracefully handle previously selected path that no longer exists in the new analysis
-      if (selectedPathId && !updated.paths[selectedPathId]) {
+      const curSelected = latestSelectedPathIdRef.current;
+      if (curSelected && !updated.paths[curSelected]) {
         setSelectedPathId('');
         setResultScopeMode('global_propagation');
         setIsPlaying(false);
         setPlayStep(null);
         onSelectAttackPath?.(null);
       }
-      if (result) {
-        const merged = { ...result, attack_path_analysis: updated };
+      const curResult = latestResultRef.current;
+      if (curResult) {
+        const merged = { ...curResult, attack_path_analysis: updated };
         setResult(merged);
         onResultReady?.(merged, { model: startModel, twinId: startTwinId, revision: startRevision });
       }
@@ -413,7 +430,7 @@ export function AttackSimulatorTab({
     }
   };
 
-  // Stage 4: Isolated single-path additional evaluation (NEVER re-runs candidate BFS!)
+  // Stage 4: Isolated single-path additional evaluation (NEVER re-runs candidate BFS, pinned to path.scenario_context!)
   const handleEvaluateSinglePath = async (targetPath: AttackPathItem) => {
     const seq = ++evalPathSeqRef.current;
     const startModel = model;
@@ -423,9 +440,56 @@ export function AttackSimulatorTab({
     setErr('');
     try {
       const { detHours, outHours } = resolveOptionalHours();
-      const simModeRaw = String(targetPath.scenario_context?.simulation_mode ?? 'deterministic');
+      const sc = targetPath.scenario_context ?? {};
+      const validProfiles: AttackProfile[] = [
+        'opportunistic',
+        'ransomware',
+        'apt_data_exfiltration',
+        'supply_chain_insider',
+      ];
+      const validSkills: AttackerSkill[] = ['low', 'medium', 'high', 'nation_state'];
+      const validCostModels: CostModelKey[] = [
+        'ponemon_ibm',
+        'fair_ale',
+        'conservative_direct',
+        'worst_case_stress',
+      ];
+      const scProfile =
+        typeof sc.attack_profile === 'string' && validProfiles.includes(sc.attack_profile as AttackProfile)
+          ? (sc.attack_profile as AttackProfile)
+          : profile;
+      const scSkill =
+        typeof sc.attacker_skill === 'string' && validSkills.includes(sc.attacker_skill as AttackerSkill)
+          ? (sc.attacker_skill as AttackerSkill)
+          : skill;
+      const scCostModel =
+        typeof sc.cost_model === 'string' && validCostModels.includes(sc.cost_model as CostModelKey)
+          ? (sc.cost_model as CostModelKey)
+          : costModel;
       const simMode: 'deterministic' | 'legacy_heuristic' =
-        simModeRaw === 'legacy_heuristic' ? 'legacy_heuristic' : 'deterministic';
+        sc.simulation_mode === 'legacy_heuristic' ? 'legacy_heuristic' : 'deterministic';
+      const scIncludeMisconfigs =
+        typeof sc.include_misconfigurations === 'boolean'
+          ? sc.include_misconfigurations
+          : includeMisconfigs;
+      const scSelectedCves = Array.isArray(sc.selected_cve_ids)
+        ? sc.selected_cve_ids.map((x) => String(x))
+        : selectedCves;
+      const scDetHours =
+        'detection_hours' in sc
+          ? typeof sc.detection_hours === 'number'
+            ? sc.detection_hours
+            : null
+          : detHours;
+      const scOutHours =
+        'outage_hours' in sc
+          ? typeof sc.outage_hours === 'number'
+            ? sc.outage_hours
+            : null
+          : outHours;
+      const scAssessmentId =
+        typeof sc.assessment_id === 'string' && sc.assessment_id ? sc.assessment_id : undefined;
+
       const evalRes = await api.evaluateSingleAttackPath({
         model: startModel,
         node_ids: targetPath.node_ids,
@@ -433,41 +497,37 @@ export function AttackSimulatorTab({
         edge_types: targetPath.edge_types,
         expected_path_id: targetPath.id,
         twin_id: startTwinId || undefined,
+        assessment_id: scAssessmentId,
         snapshot_id: targetPath.snapshot_id ?? undefined,
-        selected_cve_ids: selectedCves,
-        include_misconfigurations: includeMisconfigs,
-        attack_profile: profile,
-        attacker_skill: skill,
-        detection_hours: detHours,
-        outage_hours: outHours,
-        cost_model: costModel,
+        selected_cve_ids: scSelectedCves,
+        include_misconfigurations: scIncludeMisconfigs,
+        attack_profile: scProfile,
+        attacker_skill: scSkill,
+        detection_hours: scDetHours,
+        outage_hours: scOutHours,
+        cost_model: scCostModel,
         simulation_mode: simMode,
       });
       if (seq !== evalPathSeqRef.current || latestModelRef.current !== startModel || latestTwinIdRef.current !== startTwinId) {
         return;
       }
-      setPathAnalysis((prev) => {
-        if (!prev) return prev;
-        const nextAnalysis: AttackPathAnalysisResult = {
-          ...prev,
-          paths: {
-            ...prev.paths,
-            [evalRes.path.id]: evalRes.path,
-          },
-          metadata: {
-            ...prev.metadata,
-            evaluated_stages: Array.from(
-              new Set([...prev.metadata.evaluated_stages, ...evalRes.evaluated_stages])
-            ).sort(),
-          },
-        };
-        if (result) {
-          const merged = { ...result, attack_path_analysis: nextAnalysis };
-          setResult(merged);
-          onResultReady?.(merged, { model: startModel, twinId: startTwinId, revision: startRevision });
-        }
-        return nextAnalysis;
-      });
+      const prevAnalysis = latestPathAnalysisRef.current;
+      if (!prevAnalysis) return;
+      // Update ONLY the enriched path without polluting shared search metadata.evaluated_stages!
+      const nextAnalysis: AttackPathAnalysisResult = {
+        ...prevAnalysis,
+        paths: {
+          ...prevAnalysis.paths,
+          [evalRes.path.id]: evalRes.path,
+        },
+      };
+      setPathAnalysis(nextAnalysis);
+      const curResult = latestResultRef.current;
+      if (curResult) {
+        const merged = { ...curResult, attack_path_analysis: nextAnalysis };
+        setResult(merged);
+        onResultReady?.(merged, { model: startModel, twinId: startTwinId, revision: startRevision });
+      }
     } catch (e) {
       if (seq !== evalPathSeqRef.current) return;
       setErr(e instanceof Error ? e.message : String(e));
@@ -487,7 +547,13 @@ export function AttackSimulatorTab({
       // ignore clipboard restrictions in headless/test environments
     }
     setCopiedBannerId(true);
-    window.setTimeout(() => setCopiedBannerId(false), 1800);
+    if (copiedBannerTimerRef.current !== null) {
+      window.clearTimeout(copiedBannerTimerRef.current);
+    }
+    copiedBannerTimerRef.current = window.setTimeout(() => {
+      copiedBannerTimerRef.current = null;
+      setCopiedBannerId(false);
+    }, 1800);
   };
 
   const effectiveStepCount =
@@ -1270,7 +1336,11 @@ export function AttackSimulatorTab({
                           : 'Wyciąg strat — Globalna propagacja ataku',
                       })
                     }
-                    title="Kliknij, aby zobaczyć pełny wyciąg pozycji kosztowych globalnej propagacji"
+                    title={
+                      isEn
+                        ? 'Click to open the full Global Propagation cost statement'
+                        : 'Kliknij, aby zobaczyć pełny wyciąg pozycji kosztowych globalnej propagacji'
+                    }
                   >
                     <span className="kpi-head-row">
                       {isEn ? 'Estimated Scenario Loss (Cost Model)' : 'Szacowana strata (model kosztowy)'}{' '}
@@ -1281,10 +1351,16 @@ export function AttackSimulatorTab({
                     </strong>
                     <small>
                       {activeScope.result.outcome === 'blocked'
-                        ? 'Brak strat - kliknij, aby sprawdzić podsumowanie'
-                        : `Wyciąg (${activeScope.result.cost_ledger.length} poz.) · Zakres: ${formatPln(
-                            activeScope.result.financial_impact.total_min_loss_pln
-                          )} - ${formatPln(activeScope.result.financial_impact.total_worst_case_loss_pln)}`}
+                        ? isEn
+                          ? 'No modelled losses — click to inspect summary'
+                          : 'Brak strat - kliknij, aby sprawdzić podsumowanie'
+                        : isEn
+                          ? `Statement (${activeScope.result.cost_ledger.length} items) · Range: ${formatPln(
+                              activeScope.result.financial_impact.total_min_loss_pln
+                            )} - ${formatPln(activeScope.result.financial_impact.total_worst_case_loss_pln)}`
+                          : `Wyciąg (${activeScope.result.cost_ledger.length} poz.) · Zakres: ${formatPln(
+                              activeScope.result.financial_impact.total_min_loss_pln
+                            )} - ${formatPln(activeScope.result.financial_impact.total_worst_case_loss_pln)}`}
                     </small>
                   </button>
                   <button
@@ -1305,10 +1381,11 @@ export function AttackSimulatorTab({
                       {isEn ? 'Potential Data Exposure' : 'Potencjalna ekspozycja danych'} <Receipt size={12} />
                     </span>
                     <strong className={activeScope.result.summary.total_exposed_records > 0 ? 'text-crit' : 'text-ok'}>
-                      {formatInt(activeScope.result.summary.total_exposed_records)} rek.
+                      {formatInt(activeScope.result.summary.total_exposed_records)} {isEn ? 'rec.' : 'rek.'}
                     </strong>
                     <small>
-                      Koszt: {formatPln(activeScope.result.financial_impact.data_breach_cost_pln)} · kliknij po szczegóły
+                      {isEn ? 'Cost:' : 'Koszt:'} {formatPln(activeScope.result.financial_impact.data_breach_cost_pln)} ·{' '}
+                      {isEn ? 'click for details' : 'kliknij po szczegóły'}
                     </small>
                   </button>
                   <button
@@ -1332,16 +1409,20 @@ export function AttackSimulatorTab({
                       {formatPln(activeScope.result.legal_penalties.total_expected_pln)}
                     </strong>
                     <small>
-                      Pułap ustawowy: {formatPln(activeScope.result.legal_penalties.total_max_pln)} · orientacyjnie (nie automatyczne)
+                      {isEn ? 'Statutory ceiling:' : 'Pułap ustawowy:'}{' '}
+                      {formatPln(activeScope.result.legal_penalties.total_max_pln)} ·{' '}
+                      {isEn ? 'indicative (not automatic)' : 'orientacyjnie (nie automatyczne)'}
                     </small>
                   </button>
                   <div className="kpi-card" data-testid="kpi-compromise-reach">
                     <span>{isEn ? 'Global Propagation Reach' : 'Zasięg globalnej propagacji'}</span>
                     <strong>
-                      {activeScope.result.summary.compromised_count} / {model.components.length} węzłów
+                      {activeScope.result.summary.compromised_count} / {model.components.length}{' '}
+                      {isEn ? 'nodes' : 'węzłów'}
                     </strong>
                     <small>
-                      {globalScoreLabel}: <strong>{activeScope.result.summary.overall_success_probability.toFixed(2)}</strong> / 1.0 · Przestój:{' '}
+                      {globalScoreLabel}: <strong>{activeScope.result.summary.overall_success_probability.toFixed(2)}</strong> / 1.0 ·{' '}
+                      {isEn ? 'Outage:' : 'Przestój:'}{' '}
                       {formatDurationHours(activeScope.result.summary.effective_outage_hours)} · Dwell:{' '}
                       {formatDurationHours(activeScope.result.summary.effective_detection_hours)}
                     </small>
@@ -1452,11 +1533,25 @@ export function AttackSimulatorTab({
                     <div className="kpi-card" data-testid="ind-kpi-compromised">
                       <span className="kpi-head-row">
                         {isEn ? 'Path vs Model-Compromised' : 'Ścieżka vs Skompromitowane'}
+                        {cls.isTopologicalOnly && (
+                          <span className="metric-state-badge is-not_evaluated">
+                            {formatMetricStateLabel('not_evaluated', locale)}
+                          </span>
+                        )}
                       </span>
-                      <strong className={cls.compromisedNodeIds.length > 0 ? 'text-crit' : 'text-ok'}>
-                        {cls.compromisedNodeIds.length} {isEn ? 'compromised' : 'skompr.'} / {cls.pathNodeIds.length} {isEn ? 'on path' : 'na ścieżce'}
-                      </strong>
+                      {cls.isTopologicalOnly ? (
+                        <strong className="muted-text">
+                          {cls.pathNodeIds.length} {isEn ? 'on path (topological only)' : 'na ścieżce (tylko topologia)'}
+                        </strong>
+                      ) : (
+                        <strong className={cls.compromisedNodeIds.length > 0 ? 'text-crit' : 'text-ok'}>
+                          {cls.compromisedNodeIds.length} {isEn ? 'compromised' : 'skompr.'} / {cls.pathNodeIds.length} {isEn ? 'on path' : 'na ścieżce'}
+                        </strong>
+                      )}
                       <small>
+                        {cls.isTopologicalOnly
+                          ? `${isEn ? 'Compromise not validated (no exploit/CVE stage)' : 'Kompromitacja nieoceniona (tylko osiągalność topologiczna)'} · `
+                          : ''}
                         {cls.conditionalNodeIds.length > 0
                           ? `${isEn ? 'Conditional' : 'Warunkowe'}: ${cls.conditionalNodeIds.length} · `
                           : ''}
@@ -1540,7 +1635,13 @@ export function AttackSimulatorTab({
                       }
                     >
                       <span className="kpi-head-row">
-                        {isEn ? 'Scenario Financial Estimate' : 'Szacowana strata scenariuszowa'}{' '}
+                        {costSum.estimatedScenarioLossPln === null && costSum.worstCaseScenarioLossPln !== null
+                          ? isEn
+                            ? 'Worst-Case Scenario Loss'
+                            : 'Strata pesymistyczna scenariusza'
+                          : isEn
+                            ? 'Scenario Financial Estimate'
+                            : 'Szacowana strata scenariuszowa'}{' '}
                         <Receipt size={12} />
                       </span>
                       <strong
@@ -1951,7 +2052,7 @@ export function AttackSimulatorTab({
                               activeGlobalStep.outcome === 'blocked' ? 'sev-ok' : 'sev-critical'
                             }`}
                           >
-                            KROK {activeGlobalStep.step}/{totalSteps} · {activeGlobalStep.stage}
+                            {isEn ? 'STEP' : 'KROK'} {activeGlobalStep.step}/{totalSteps} · {activeGlobalStep.stage}
                           </span>
                           <strong>
                             {activeGlobalStep.source_name} → {activeGlobalStep.target_name}
@@ -1961,7 +2062,9 @@ export function AttackSimulatorTab({
                       )}
                       {activeScope.type === 'individual_scenario' && individualGraphProjection?.activeStep && (() => {
                         const st = individualGraphProjection.activeStep;
-                        const srcName = st.source_id ? (compNameById.get(st.source_id) ?? st.source_id) : 'Internet / Entry';
+                        const srcName = st.source_id
+                          ? (compNameById.get(st.source_id) ?? st.source_id)
+                          : isEn ? 'Internet / Entry' : 'Internet / Wejście';
                         const tgtName = compNameById.get(st.target_id) ?? st.target_id;
                         return (
                           <div
@@ -1976,12 +2079,14 @@ export function AttackSimulatorTab({
                                   ? 'sev-ok'
                                   : st.step_status === 'blocked'
                                     ? 'sev-ok'
-                                    : st.step_status === 'conditional'
-                                      ? 'sev-medium'
-                                      : 'sev-critical'
+                                    : st.effectiveStatus === 'topological'
+                                      ? 'sev-low'
+                                      : st.step_status === 'conditional'
+                                        ? 'sev-medium'
+                                        : 'sev-critical'
                               }`}
                             >
-                              KROK {st.step_index + 1}/{totalSteps} · {st.stage}
+                              {isEn ? 'STEP' : 'KROK'} {st.step_index + 1}/{totalSteps} · {st.stage}
                             </span>
                             <strong>
                               {srcName} → {tgtName} ({st.edge_type})
@@ -2279,9 +2384,11 @@ export function AttackSimulatorTab({
                             ? isEn ? 'Unreached after block' : 'Nieosiągnięty po blokadzie'
                             : step.step_status === 'blocked'
                               ? isEn ? 'Blocked' : 'Zablokowany'
-                              : step.step_status === 'conditional'
-                                ? isEn ? 'Conditional' : 'Warunkowy'
-                                : isEn ? 'Allowed' : 'Dopuszczony';
+                              : step.effectiveStatus === 'topological'
+                                ? isEn ? 'Topological only' : 'Tylko topologia'
+                                : step.step_status === 'conditional'
+                                  ? isEn ? 'Conditional' : 'Warunkowy'
+                                  : isEn ? 'Allowed' : 'Dopuszczony';
                           return (
                             <div
                               key={`${step.step_index}-${step.target_id}`}
@@ -2312,9 +2419,11 @@ export function AttackSimulatorTab({
                                         ? ''
                                         : step.step_status === 'blocked'
                                           ? 'chip-cost'
-                                          : step.step_status === 'conditional'
-                                            ? 'chip-warn'
-                                            : 'chip-crit'
+                                          : step.effectiveStatus === 'topological'
+                                            ? 'chip-accent'
+                                            : step.step_status === 'conditional'
+                                              ? 'chip-warn'
+                                              : 'chip-crit'
                                     }`}
                                   >
                                     {statusBadgeText}
@@ -2398,7 +2507,13 @@ export function AttackSimulatorTab({
                           </div>
                           <div className="methodology-dl-row">
                             <dt>{isEn ? 'Model-compromised (allowed before block)' : 'Skompromitowane wg modelu'}</dt>
-                            <dd><strong>{cls.compromisedNodeIds.length}</strong></dd>
+                            <dd>
+                              <strong>
+                                {cls.isTopologicalOnly
+                                  ? formatMetricStateLabel('not_evaluated', locale)
+                                  : cls.compromisedNodeIds.length}
+                              </strong>
+                            </dd>
                           </div>
                           <div className="methodology-dl-row">
                             <dt>{isEn ? 'Conditional (assumption-dependent)' : 'Warunkowe (zależne od założeń)'}</dt>
@@ -2422,7 +2537,18 @@ export function AttackSimulatorTab({
                           </div>
                           <div className="methodology-dl-row">
                             <dt>{isEn ? 'Unique impacted total (deduplicated)' : 'Unikalnie dotknięte łącznie (bez dublowania)'}</dt>
-                            <dd><strong>{cls.uniqueImpactedNodeIds.length}</strong></dd>
+                            <dd>
+                              {path.consequences ? (
+                                <strong>{cls.uniqueImpactedNodeIds.length}</strong>
+                              ) : (
+                                <>
+                                  <strong>{cls.uniqueImpactedNodeIds.length}</strong>{' '}
+                                  <small className="muted-text">
+                                    ({isEn ? 'path only — consequences not evaluated' : 'tylko ścieżka — konsekwencje nieobliczone'})
+                                  </small>
+                                </>
+                              )}
+                            </dd>
                           </div>
                         </dl>
                       </div>
@@ -2514,12 +2640,12 @@ export function AttackSimulatorTab({
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>Komponent</th>
-                            <th>Klasyfikacja</th>
-                            <th>Potencjalnie ujawnione rekordy</th>
-                            <th>Koszt / rekord</th>
-                            <th>Szyfrowanie at-rest</th>
-                            <th>Szacowany koszt wycieku</th>
+                            <th>{isEn ? 'Component' : 'Komponent'}</th>
+                            <th>{isEn ? 'Classification' : 'Klasyfikacja'}</th>
+                            <th>{isEn ? 'Potentially Exposed Records' : 'Potencjalnie ujawnione rekordy'}</th>
+                            <th>{isEn ? 'Cost / Record' : 'Koszt / rekord'}</th>
+                            <th>{isEn ? 'Encryption at Rest' : 'Szyfrowanie at-rest'}</th>
+                            <th>{isEn ? 'Estimated Breach Cost' : 'Szacowany koszt wycieku'}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2537,7 +2663,9 @@ export function AttackSimulatorTab({
                               <td>{formatPln(b.cost_per_record_pln)}</td>
                               <td>
                                 <span className={b.encryption_at_rest ? 'text-ok' : 'text-crit'}>
-                                  {b.encryption_at_rest ? 'Tak' : 'Nie (ryzyko!)'}
+                                  {b.encryption_at_rest
+                                    ? isEn ? 'Yes' : 'Tak'
+                                    : isEn ? 'No (risk!)' : 'Nie (ryzyko!)'}
                                 </span>
                               </td>
                               <td className="text-crit">

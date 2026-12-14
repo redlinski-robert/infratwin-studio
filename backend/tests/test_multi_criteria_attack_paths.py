@@ -1273,9 +1273,28 @@ def test_search_metadata_options_blocked_node_separation_and_single_path_evaluat
     assert enriched.consequences.potential_regulatory_penalty_max_pln is not None
     assert len(enriched.consequences.data_breaches_detail) >= 1
     assert len(enriched.consequences.regulatory_regimes_detail) >= 1
-    # Expected financial loss remains honestly UNAVAILABLE (never fabricated!)
-    assert enriched.metrics["expected_financial_loss"].presence.value == "unavailable"
-    assert enriched.metrics["expected_financial_loss"].value is None
+    # M1: Default single-path enrichment does NOT poison evaluation_status to PARTIAL via expected_financial_loss
+    assert enriched.evaluation_status == PathEvaluationStatus.COMPLETE
+    assert "expected_financial_loss" not in enriched.metrics
+
+    # Explicit request for expected_financial_loss still reports UNAVAILABLE honestly (never fabricated!)
+    efl_res = evaluate_single_attack_path(
+        model=model,
+        types=types,
+        node_ids=target_path.node_ids,
+        edge_ids=target_path.edge_ids,
+        edge_types=target_path.edge_types,
+        expected_path_id=target_path.id,
+        criteria=["expected_financial_loss", "worst_case_financial_loss"],
+        scenario=target_path.scenario_context,
+        vuln_scan=ref_vuln_scan,
+        has_threat_assessment=True,
+        findings_by_comp=findings_by_comp,
+        include_structural_attack_hops=False,
+    )
+    assert efl_res.path.metrics["expected_financial_loss"].presence.value == "unavailable"
+    assert efl_res.path.metrics["expected_financial_loss"].value is None
+    assert efl_res.path.evaluation_status == PathEvaluationStatus.PARTIAL
 
     # 3. Mismatched path ID, cycle, or non-existent edge rejected cleanly
     with pytest.raises(ValueError, match="Path identity mismatch"):
@@ -1344,6 +1363,110 @@ def test_search_metadata_options_blocked_node_separation_and_single_path_evaluat
     assert "pii-db" in blk_eval.path.consequences.blocked_node_ids
     assert "pii-db" not in blk_eval.path.consequences.compromised_node_ids
     assert "pii-db" not in blk_eval.path.consequences.data_breach_node_ids
+
+    # 5. M2: Reject 1-node Business component and non_propagating edges (MONITORED_BY)
+    biz_mon_model = Model(
+        components=[
+            Node(id="gw", name="GW", type_key="nginx", properties={"exposed_public": True}),
+            Node(id="siem", name="SIEM", type_key="siem", properties={}),
+            Node(id="biz", name="Checkout-Service", type_key="business_service", properties={}),
+        ],
+        relationships=[
+            Edge(id="m1", source="gw", target="siem", type_key="MONITORED_BY", properties={}),
+        ],
+    )
+    biz_mon_types = {
+        ("nginx", 1): _ctype("nginx", "Network"),
+        ("siem", 1): _ctype("siem", "Security"),
+        ("business_service", 1): _ctype("business_service", "Business"),
+    }
+    with pytest.raises(ValueError, match="Business component"):
+        evaluate_single_attack_path(
+            model=biz_mon_model,
+            types=biz_mon_types,
+            node_ids=("biz",),
+            edge_ids=(),
+            include_structural_attack_hops=False,
+        )
+    with pytest.raises(ValueError, match="non-propagating"):
+        evaluate_single_attack_path(
+            model=biz_mon_model,
+            types=biz_mon_types,
+            node_ids=("gw", "siem"),
+            edge_ids=("m1",),
+            include_structural_attack_hops=False,
+        )
+
+    # 6. M3: worst_case_stress reputation multiplier invariant (estimated <= worst_case) & fair_ale warning
+    rep_model = Model(
+        components=[
+            Node(
+                id="gw",
+                name="Public-GW",
+                type_key="nginx",
+                properties={
+                    "exposed_public": True,
+                    "auth_required": False,
+                    "reputational_loss_pln": 100_000.0,
+                    "mttr_hours": 4.0,
+                    "downtime_cost_per_hour_pln": 5_000.0,
+                },
+            ),
+            Node(
+                id="db",
+                name="Core-DB",
+                type_key="postgresql",
+                properties={
+                    "auth_required": False,
+                    "reputational_loss_pln": 200_000.0,
+                    "mttr_hours": 6.0,
+                    "replacement_cost_pln": 50_000.0,
+                },
+            ),
+        ],
+        relationships=[
+            Edge(id="e1", source="gw", target="db", type_key="READS_WRITES", properties={"auth_mechanism": "none"}),
+        ],
+    )
+    rep_types = {
+        ("nginx", 1): _ctype("nginx", "Network"),
+        ("postgresql", 1): _ctype("postgresql", "Database"),
+    }
+    rep_scan = {
+        "components": [],
+        "misconfigurations": [
+            {"component_id": "gw", "code": "MISCONF-NO-AUTH", "severity": "HIGH", "impact_types": ["auth_bypass"]},
+            {"component_id": "db", "code": "MISCONF-NO-AUTH", "severity": "HIGH", "impact_types": ["auth_bypass"]},
+        ],
+    }
+    wc_eval = evaluate_single_attack_path(
+        model=rep_model,
+        types=rep_types,
+        node_ids=("gw", "db"),
+        edge_ids=("e1",),
+        criteria=["worst_case_financial_loss", "downtime_cost", "recovery_cost"],
+        scenario=ScenarioContext(cost_model="worst_case_stress"),
+        vuln_scan=rep_scan,
+        include_structural_attack_hops=False,
+    )
+    assert wc_eval.path.consequences is not None
+    assert wc_eval.path.consequences.reputational_loss_pln == 450_000.0
+    assert wc_eval.path.consequences.estimated_scenario_loss_pln is not None
+    assert wc_eval.path.consequences.scenario_loss_pln is not None
+    assert wc_eval.path.consequences.estimated_scenario_loss_pln <= wc_eval.path.consequences.scenario_loss_pln
+    assert wc_eval.path.consequences.estimated_scenario_loss_pln == wc_eval.path.consequences.scenario_loss_pln
+
+    fair_eval = evaluate_single_attack_path(
+        model=rep_model,
+        types=rep_types,
+        node_ids=("gw", "db"),
+        edge_ids=("e1",),
+        criteria=["worst_case_financial_loss"],
+        scenario=ScenarioContext(cost_model="fair_ale"),
+        vuln_scan=rep_scan,
+        include_structural_attack_hops=False,
+    )
+    assert any("fair_ale" in w for w in fair_eval.warnings)
 
 
 @pytest.mark.integration
@@ -1429,7 +1552,27 @@ def test_api_single_path_evaluate_and_global_methodology_metadata(client) -> Non
     assert eval_json["path"]["consequences"] is not None
     assert eval_json["path"]["consequences"]["downtime_cost_pln"] > 0
     assert eval_json["path"]["consequences"]["recovery_cost_pln"] > 0
-    assert eval_json["path"]["metrics"]["expected_financial_loss"]["presence"] == "unavailable"
+    # Default single-path enrichment keeps COMPLETE when model provides all inputs for computable criteria
+    assert eval_json["path"]["evaluation_status"] == "complete"
+
+    # Explicit request for expected_financial_loss still returns UNAVAILABLE honestly
+    eval_efl = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={
+            "model": model_dict,
+            "twin_id": twin["id"],
+            "node_ids": path_item["node_ids"],
+            "edge_ids": path_item["edge_ids"],
+            "edge_types": path_item["edge_types"],
+            "expected_path_id": path_item["id"],
+            "attack_profile": "apt_data_exfiltration",
+            "attacker_skill": "high",
+            "criteria": ["expected_financial_loss", "worst_case_financial_loss"],
+        },
+    )
+    assert eval_efl.status_code == 200, eval_efl.text
+    assert eval_efl.json()["path"]["metrics"]["expected_financial_loss"]["presence"] == "unavailable"
+    assert eval_efl.json()["path"]["metrics"]["expected_financial_loss"]["value"] is None
 
     # 3. Invalid path / mismatched ID returns 422 cleanly
     bad_eval = client.post(
@@ -1442,3 +1585,105 @@ def test_api_single_path_evaluate_and_global_methodology_metadata(client) -> Non
         },
     )
     assert bad_eval.status_code == 422
+
+
+@pytest.mark.security
+def test_api_single_path_evaluate_rbac_and_snapshot_isolation(client, monkeypatch) -> None:
+    """Verify RBAC permission enforcement and cross-project snapshot_id/twin_id isolation on /attack-paths/evaluate."""
+    p_a = client.post("/api/v1/projects", json={"name": "EvalRBAC-Alpha"}).json()
+    e_a = client.post(f"/api/v1/projects/{p_a['id']}/environments", json={"name": "DEV"}).json()
+    twin_a = client.post(f"/api/v1/environments/{e_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
+
+    p_b = client.post("/api/v1/projects", json={"name": "EvalRBAC-Beta"}).json()
+    e_b = client.post(f"/api/v1/projects/{p_b['id']}/environments", json={"name": "DEV"}).json()
+    twin_b = client.post(f"/api/v1/environments/{e_b['id']}/twins", json={"name": "Beta-Twin"}).json()
+
+    model_dict = {
+        "schema_version": "0.1",
+        "components": [
+            {
+                "id": "gw-1",
+                "name": "Edge-NGINX",
+                "type_key": "nginx",
+                "type_version": 1,
+                "properties": {"exposed_public": True, "auth_required": False},
+                "layout": {"x": 80, "y": 100},
+            },
+            {
+                "id": "db-1",
+                "name": "Vault-DB",
+                "type_key": "postgresql",
+                "type_version": 1,
+                "properties": {"data_classification": "pii_rodo", "records_count": 5000, "auth_required": False},
+                "layout": {"x": 380, "y": 100},
+            },
+        ],
+        "relationships": [
+            {"id": "r-gw-db", "source": "gw-1", "target": "db-1", "type_key": "READS_WRITES", "properties": {"auth_mechanism": "none"}},
+        ],
+    }
+    assert client.put(f"/api/v1/twins/{twin_a['id']}/model", json={"expected_revision": 0, **model_dict}).status_code == 200
+    assert client.put(f"/api/v1/twins/{twin_b['id']}/model", json={"expected_revision": 0, **model_dict}).status_code == 200
+
+    snap_a = client.post(f"/api/v1/twins/{twin_a['id']}/snapshots", json={"name": "alpha-snap"}).json()
+    snap_b = client.post(f"/api/v1/twins/{twin_b['id']}/snapshots", json={"name": "beta-snap"}).json()
+
+    viewer_u = client.post(
+        "/api/v1/auth/users",
+        json={"username": "eval_viewer", "display_name": "Viewer", "password": "ViewerPassword123!", "global_role": "member"},
+    ).json()
+    analyst_a = client.post(
+        "/api/v1/auth/users",
+        json={"username": "eval_analyst_a", "display_name": "Analyst A", "password": "AnalystPassword123!", "global_role": "member"},
+    ).json()
+    assert client.put(f"/api/v1/projects/{p_a['id']}/members", json={"user_id": viewer_u["id"], "role": "viewer"}).status_code == 200
+    assert client.put(f"/api/v1/projects/{p_a['id']}/members", json={"user_id": analyst_a["id"], "role": "security_analyst"}).status_code == 200
+
+    monkeypatch.setenv("INFRATWIN_AUTH_MODE", "rbac")
+    monkeypatch.setenv("INFRATWIN_SECRETS_KEY", "SinglePathEvalRbacTestKey2026!")
+
+    def _hdr(username: str, password: str) -> dict[str, str]:
+        tok = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+        assert tok.status_code == 200, tok.text
+        return {"Authorization": f"Bearer {tok.json()['access_token']}"}
+
+    h_viewer = _hdr("eval_viewer", "ViewerPassword123!")
+    h_analyst_a = _hdr("eval_analyst_a", "AnalystPassword123!")
+
+    base_payload = {
+        "model": model_dict,
+        "node_ids": ["gw-1", "db-1"],
+        "edge_ids": ["r-gw-db"],
+        "edge_types": ["READS_WRITES"],
+    }
+
+    # 1. Viewer lacks security:simulate -> 403
+    assert client.post("/api/v1/simulations/attack-paths/evaluate", json=base_payload, headers=h_viewer).status_code == 403
+
+    # 2. Analyst A attempting cross-project twin_id or snapshot_id -> 403 (no existence oracle)
+    assert client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={**base_payload, "twin_id": twin_b["id"]},
+        headers=h_analyst_a,
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={**base_payload, "twin_id": twin_a["id"], "snapshot_id": snap_b["id"]},
+        headers=h_analyst_a,
+    ).status_code == 403
+
+    # 3. Non-existent snapshot_id -> 404
+    assert client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={**base_payload, "twin_id": twin_a["id"], "snapshot_id": "nonexistent-snap-id"},
+        headers=h_analyst_a,
+    ).status_code == 404
+
+    # 4. Authorized analyst with own twin_id + own snapshot_id -> 200
+    ok_res = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={**base_payload, "twin_id": twin_a["id"], "snapshot_id": snap_a["id"]},
+        headers=h_analyst_a,
+    )
+    assert ok_res.status_code == 200, ok_res.text
+    assert ok_res.json()["path"]["snapshot_id"] == snap_a["id"]

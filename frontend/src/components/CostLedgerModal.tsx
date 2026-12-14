@@ -38,10 +38,10 @@ const CAT_COLORS: Record<string, string> = {
   reputation: 'var(--text-subtle)',
 };
 
-const SOURCE_LABELS: Record<string, { label: string; cls: string }> = {
-  declared: { label: 'Zadeklarowane w komponencie', cls: 'chip chip-cost' },
-  calculated: { label: 'Wyliczone ze wzoru / regulacji', cls: 'chip chip-accent' },
-  estimated: { label: 'Stawka domyślna / heurystyka', cls: 'chip chip-warn' },
+const SOURCE_LABELS: Record<string, { pl: string; en: string; cls: string }> = {
+  declared: { pl: 'Zadeklarowane w komponencie', en: 'Declared on component', cls: 'chip chip-cost' },
+  calculated: { pl: 'Wyliczone ze wzoru / regulacji', en: 'Calculated from formula / regulation', cls: 'chip chip-accent' },
+  estimated: { pl: 'Stawka domyślna / heurystyka', en: 'Default rate / heuristic', cls: 'chip chip-warn' },
 };
 
 export function CostLedgerModal({
@@ -361,14 +361,14 @@ export function CostLedgerModal({
                   className={`btn-xs${filter === 'all' ? ' btn-active' : ''}`}
                   onClick={() => setFilter('all')}
                 >
-                  Wszystkie pozycje ({entries.length})
+                  {isEn ? `All entries (${entries.length})` : `Wszystkie pozycje (${entries.length})`}
                 </button>
                 {hasDataBreach && (
                   <button
                     className={`btn-xs${filter === 'data_breach' ? ' btn-active' : ''}`}
                     onClick={() => setFilter('data_breach')}
                   >
-                    Wyciek danych
+                    {isEn ? 'Data Breach' : 'Wyciek danych'}
                   </button>
                 )}
                 {hasDataLoss && (
@@ -376,7 +376,7 @@ export function CostLedgerModal({
                     className={`btn-xs${filter === 'data_loss' ? ' btn-active' : ''}`}
                     onClick={() => setFilter('data_loss')}
                   >
-                    Utrata danych (RPO)
+                    {isEn ? 'Data Loss (RPO)' : 'Utrata danych (RPO)'}
                   </button>
                 )}
                 {hasLegal && (
@@ -384,7 +384,7 @@ export function CostLedgerModal({
                     className={`btn-xs${filter === 'legal' ? ' btn-active' : ''}`}
                     onClick={() => setFilter('legal')}
                   >
-                    Potencjalne kary regulacyjne
+                    {isEn ? 'Potential Regulatory Penalties' : 'Potencjalne kary regulacyjne'}
                   </button>
                 )}
                 {hasDowntime && (
@@ -392,7 +392,7 @@ export function CostLedgerModal({
                     className={`btn-xs${filter === 'downtime_sla' ? ' btn-active' : ''}`}
                     onClick={() => setFilter('downtime_sla')}
                   >
-                    Przestój i SLA
+                    {isEn ? 'Downtime & SLA' : 'Przestój i SLA'}
                   </button>
                 )}
                 {hasOther && (
@@ -400,7 +400,7 @@ export function CostLedgerModal({
                     className={`btn-xs${filter === 'other' ? ' btn-active' : ''}`}
                     onClick={() => setFilter('other')}
                   >
-                    DFIR / Odtworzenie / Wizerunek
+                    {isEn ? 'DFIR / Recovery / Reputation' : 'DFIR / Odtworzenie / Wizerunek'}
                   </button>
                 )}
               </div>
@@ -408,15 +408,23 @@ export function CostLedgerModal({
               {/* Bank-Statement Ledger Table */}
               {filteredWithRunning.length === 0 ? (
                 <div className="empty-card">
-                  Brak naliczonych pozycji kosztowych dla wybranego filtra (0 PLN).
+                  {isEn
+                    ? 'No cost entries recorded for the selected filter (0 PLN).'
+                    : 'Brak naliczonych pozycji kosztowych dla wybranego filtra (0 PLN).'}
                 </div>
               ) : (
                 <div className="ledger-list">
                   <div className="ledger-row ledger-head">
-                    <span>Nr</span>
-                    <span>Pozycja, komponent i sposób wyliczenia</span>
-                    <span style={{ textAlign: 'right' }}>Obciążenie</span>
-                    <span style={{ textAlign: 'right' }}>Saldo narastająco</span>
+                    <span>{isEn ? 'No.' : 'Nr'}</span>
+                    <span>
+                      {isEn
+                        ? 'Entry, Component & Calculation Basis'
+                        : 'Pozycja, komponent i sposób wyliczenia'}
+                    </span>
+                    <span style={{ textAlign: 'right' }}>{isEn ? 'Charge' : 'Obciążenie'}</span>
+                    <span style={{ textAlign: 'right' }}>
+                      {isEn ? 'Running Total' : 'Saldo narastająco'}
+                    </span>
                   </div>
                   {filteredWithRunning.map((item) => {
                     const dotColor = CAT_COLORS[item.category] ?? 'var(--accent)';
@@ -431,11 +439,11 @@ export function CostLedgerModal({
                             <span className="rel-dot" style={{ background: dotColor }} />
                             <strong>{item.title}</strong>
                             <span className="chip">{item.category_label}</span>
-                            <span className={srcBadge.cls}>{srcBadge.label}</span>
+                            <span className={srcBadge.cls}>{isEn ? srcBadge.en : srcBadge.pl}</span>
                           </div>
                           <div className="ledger-tx-meta">
                             <span>
-                              Dotyczy:{' '}
+                              {isEn ? 'Component:' : 'Dotyczy:'}{' '}
                               {item.component_id ? (
                                 <button
                                   className="link-btn"
@@ -457,7 +465,7 @@ export function CostLedgerModal({
                           <strong className="text-crit">-{formatPln(item.amount_pln)}</strong>
                           {item.max_amount_pln !== null && item.max_amount_pln > item.amount_pln && (
                             <small className="muted-text">
-                              pułap: {formatPln(item.max_amount_pln)}
+                              {isEn ? 'ceiling:' : 'pułap:'} {formatPln(item.max_amount_pln)}
                             </small>
                           )}
                         </div>
@@ -471,7 +479,9 @@ export function CostLedgerModal({
                   <div className="ledger-row ledger-total-row">
                     <span />
                     <strong>
-                      RAZEM ({filter === 'all' ? 'WSZYSTKIE POZYCJE STRAT' : 'WYBRANA KATEGORIA'})
+                      {isEn
+                        ? `TOTAL (${filter === 'all' ? 'ALL LOSS ENTRIES' : 'SELECTED CATEGORY'})`
+                        : `RAZEM (${filter === 'all' ? 'WSZYSTKIE POZYCJE STRAT' : 'WYBRANA KATEGORIA'})`}
                     </strong>
                     <strong className="text-crit" style={{ textAlign: 'right' }}>
                       -{formatPln(filteredSum)}

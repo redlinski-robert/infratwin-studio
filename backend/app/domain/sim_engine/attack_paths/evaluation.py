@@ -1648,7 +1648,7 @@ def _evaluate_isolated_consequences_and_economics(
             rep_val = get_num(ctx.nodes_by_id[cid].properties or {}, "reputational_loss_pln", 0.0)
             if rep_val > 0:
                 has_rep_declared = True
-                rep_loss_acc += rep_val * worst_cm["downtime_mult"]
+                rep_loss_acc += rep_val * worst_cm["reputation_mult"]
                 rep_loss_base_acc += rep_val * cm["reputation_mult"]
 
         legal_max_pln = 0.0
@@ -1723,6 +1723,15 @@ def _evaluate_isolated_consequences_and_economics(
                 + (potential_regulatory_penalty_pln or 0.0),
                 2,
             )
+            econ_warnings: tuple[str, ...] = ()
+            if cm.get("weight_by_probability"):
+                econ_warnings = (
+                    (
+                        "Wybrany model kosztów (fair_ale) definiuje ważenie prawdopodobieństwem P, lecz w analizie "
+                        "indywidualnego scenariusza zastosowano wyłącznie mnożniki wtórne (SLF) bez ważenia "
+                        "nieskalibrowanym wynikiem modelowym."
+                    ),
+                )
             metrics["worst_case_financial_loss"] = MetricValue(
                 criterion_id="worst_case_financial_loss",
                 value=scenario_loss_pln,
@@ -1737,6 +1746,7 @@ def _evaluate_isolated_consequences_and_economics(
                     f"data_breach_worst={breach_worst}",
                     f"legal_max={legal_max_pln}",
                 ),
+                warnings=econ_warnings,
             )
         else:
             metrics["worst_case_financial_loss"] = MetricValue.unavailable(

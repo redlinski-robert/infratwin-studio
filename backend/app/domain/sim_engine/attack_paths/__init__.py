@@ -4,7 +4,9 @@ from app.domain.sim_engine.attack_paths.analyzer import (
     build_attack_adjacency,
     evaluate_single_attack_path,
     resolve_entry_component_ids,
+    resolve_single_path_default_criteria,
     resolve_target_component_ids,
+    validate_and_build_single_candidate,
 )
 from app.domain.sim_engine.attack_paths.constraints import (
     BLOCKING_INSPECTION_MODES,
@@ -79,6 +81,8 @@ __all__ = [
     "evaluate_protection_controls_for_target",
     "evaluate_single_attack_path",
     "resolve_entry_component_ids",
+    "resolve_single_path_default_criteria",
     "resolve_target_component_ids",
     "search_attack_path_candidates",
+    "validate_and_build_single_candidate",
 ]

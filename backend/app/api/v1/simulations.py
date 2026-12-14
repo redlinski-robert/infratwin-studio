@@ -367,8 +367,9 @@ def _authorize_optional_threat_refs(
     actor: Actor,
     twin_id: str | None,
     assessment_id: str | None,
+    snapshot_id: str | None = None,
 ) -> None:
-    """Enforce independent RBAC on optional twin_id and assessment_id without if/elif bypass or existence oracle."""
+    """Enforce independent RBAC on optional twin_id, assessment_id, and snapshot_id without existence oracle."""
     if twin_id:
         require_twin_permission(db, actor, twin_id, "security:read")
     if assessment_id:
@@ -381,6 +382,14 @@ def _authorize_optional_threat_refs(
         require_twin_permission(db, actor, assess.twin_id, "security:read")
         if twin_id and assess.twin_id != twin_id:
             raise HTTPException(status_code=404, detail="Threat assessment does not belong to specified twin")
+    if snapshot_id:
+        snap = db.get(Snapshot, snapshot_id)
+        if snap is None:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        # Always verify authorization on the snapshot's twin before revealing mismatch
+        require_twin_permission(db, actor, snap.twin_id, "security:read")
+        if twin_id and snap.twin_id != twin_id:
+            raise HTTPException(status_code=404, detail="Snapshot does not belong to specified twin")
 
 
 @router.get("/attack-paths/criteria")
@@ -410,7 +419,7 @@ def run_attack_path_analysis(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack_paths"
     )
-    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id)
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
     try:
         result = run_multi_criteria_attack_paths(db, body)
     except (UnknownCriterionError, InvalidWeightConfigError, ValidationError) as exc:
@@ -444,7 +453,7 @@ def evaluate_single_attack_path_endpoint(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack_paths_evaluate"
     )
-    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id)
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
     try:
         result = run_single_attack_path_evaluation(db, body)
     except (UnknownCriterionError, InvalidWeightConfigError, ValidationError, ValueError) as exc:
@@ -476,7 +485,7 @@ def run_attack_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack"
     )
-    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id)
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
     try:
         result = simulate_attack(db, body)
     except (UnknownCriterionError, InvalidWeightConfigError, ValidationError) as exc:
