@@ -246,6 +246,66 @@ class VulnerabilitySyncRequest(Strict):
     max_per_product: int = Field(default=8, ge=1, le=30)
 
 
+class AttackPathSearchOptionsInput(Strict):
+    max_depth: int = Field(default=6, ge=1, le=15)
+    max_expansions: int = Field(default=2000, ge=10, le=50_000)
+    max_candidates: int = Field(default=200, ge=1, le=2_000)
+    max_slack_hops: int = Field(default=2, ge=0, le=6)
+    max_visits_per_node: int = Field(default=8, ge=1, le=64)
+    max_wall_time_ms: int | None = Field(default=5000, ge=50, le=60_000)
+    max_memory_mb: int | None = Field(default=256, ge=16, le=2048)
+    include_blocked: bool = False
+    include_conditional: bool = True
+    diversity_enabled: bool = False
+    diversity_max_similarity: float = Field(default=0.70, ge=0.0, le=1.0)
+
+
+class CustomWeightsInput(Strict):
+    name: SafeShortLabel = "Custom Weighted Score"
+    weights: dict[str, float] = Field(min_length=1, max_length=30)
+    missing_data_policy: Literal["renormalize_available", "exclude_incomplete", "penalize_missing"] = "renormalize_available"
+    min_weight_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class AttackPathAnalysisRequest(Strict):
+    model: Model
+    twin_id: str | None = Field(default=None, max_length=36)
+    assessment_id: str | None = Field(default=None, max_length=36)
+    snapshot_id: str | None = Field(default=None, max_length=36)
+    entry_component_ids: list[str] = Field(default_factory=list, max_length=100)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    selected_cve_ids: list[str] = Field(default_factory=list, max_length=200)
+    include_misconfigurations: bool = True
+    attack_profile: Literal[
+        "opportunistic", "ransomware", "apt_data_exfiltration", "supply_chain_insider"
+    ] = "apt_data_exfiltration"
+    attacker_skill: Literal["low", "medium", "high", "nation_state"] = "high"
+    detection_hours: float | None = Field(default=None, ge=0.01, le=8760)
+    outage_hours: float | None = Field(default=None, ge=0.0, le=8760)
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    criteria: list[str] | None = Field(default=None, max_length=30)
+    top_k: int = Field(default=5, ge=1, le=20)
+    custom_weights: CustomWeightsInput | None = None
+    search_options: AttackPathSearchOptionsInput = Field(default_factory=AttackPathSearchOptionsInput)
+
+
+class ThreatAssessmentAttackPathsRequest(Strict):
+    include_internal_resources: bool = True
+    entry_component_ids: list[str] = Field(default_factory=list, max_length=100)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    attack_profile: Literal[
+        "opportunistic", "ransomware", "apt_data_exfiltration", "supply_chain_insider"
+    ] = "apt_data_exfiltration"
+    attacker_skill: Literal["low", "medium", "high", "nation_state"] = "high"
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    criteria: list[str] | None = Field(default=None, max_length=30)
+    top_k: int = Field(default=5, ge=1, le=20)
+    custom_weights: CustomWeightsInput | None = None
+    search_options: AttackPathSearchOptionsInput = Field(default_factory=AttackPathSearchOptionsInput)
+
+
 class AttackSimulationRequest(Strict):
     model: Model
     entry_component_ids: list[str] = Field(default_factory=list, max_length=100)
@@ -260,6 +320,16 @@ class AttackSimulationRequest(Strict):
     max_hops: int = Field(default=6, ge=1, le=15)
     cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
     simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    # Optional backward-compatible multi-criteria attack path analysis extensions
+    include_path_analysis: bool = False
+    twin_id: str | None = Field(default=None, max_length=36)
+    assessment_id: str | None = Field(default=None, max_length=36)
+    snapshot_id: str | None = Field(default=None, max_length=36)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    criteria: list[str] | None = Field(default=None, max_length=30)
+    top_k: int = Field(default=5, ge=1, le=20)
+    custom_weights: CustomWeightsInput | None = None
+    search_options: AttackPathSearchOptionsInput | None = None
 
 
 class FailureSimulationRequest(Strict):

@@ -97,6 +97,7 @@ export interface Layer3DViewportProps {
   vulnMatch?: ModelVulnerabilityMatchResponse | null;
   securityAssessment?: ThreatAssessmentDetail | null;
   attackResult?: AttackSimulationResult | null;
+  selectedAttackPathId?: string | null;
   failureResult?: FailureSimulationResult | null;
   activeImpact?: ImpactResult | null;
   hasLatestSim?: boolean;
@@ -150,6 +151,7 @@ export function Layer3DViewport({
   vulnMatch,
   securityAssessment,
   attackResult,
+  selectedAttackPathId,
   failureResult,
   activeImpact,
   hasLatestSim = false,
@@ -228,6 +230,7 @@ export function Layer3DViewport({
       vulnMatch,
       securityAssessment,
       attackResult,
+      selectedAttackPathId,
       failureResult,
       activeImpact,
       hasLatestSim,
@@ -245,6 +248,7 @@ export function Layer3DViewport({
       vulnMatch,
       securityAssessment,
       attackResult,
+      selectedAttackPathId,
       failureResult,
       activeImpact,
       hasLatestSim,

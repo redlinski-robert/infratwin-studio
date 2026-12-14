@@ -49,6 +49,7 @@ export interface Overlay3DDataContext {
   vulnMatch?: ModelVulnerabilityMatchResponse | null;
   securityAssessment?: ThreatAssessmentDetail | null;
   attackResult?: AttackSimulationResult | null;
+  selectedAttackPathId?: string | null;
   failureResult?: FailureSimulationResult | null;
   activeImpact?: ImpactResult | null;
   providerUtil?: Map<string, { cpu?: number | null; ram?: number | null }>;
@@ -237,6 +238,7 @@ export function resolveOverlay3DEvaluation(
     vulnMatch: ctx.vulnMatch,
     securityAssessment: ctx.securityAssessment,
     attackResult: ctx.attackResult,
+    selectedAttackPathId: ctx.selectedAttackPathId,
     failureResult: ctx.failureResult,
     activeImpact: ctx.activeImpact,
     providerUtil: ctx.providerUtil,
@@ -288,6 +290,16 @@ export function buildOverlay3DCatalog(ctx: Overlay3DDataContext): Overlay3DCatal
       categoryLabelPl: 'Odporność',
       categoryLabelEn: 'Resilience',
       available: true,
+    },
+    {
+      key: 'sim_attack_paths',
+      labelPl: 'Ścieżki ataku (Attack Paths)',
+      labelEn: 'Attack Paths',
+      categoryLabelPl: 'Symulacje',
+      categoryLabelEn: 'Simulation',
+      available: Boolean(ctx.attackResult),
+      unavailableReasonPl: 'Uruchom symulację ataku, aby wyświetlić ścieżki w 3D',
+      unavailableReasonEn: 'Run an attack simulation to view paths in 3D',
     },
     {
       key: 'sim_blast_radius',

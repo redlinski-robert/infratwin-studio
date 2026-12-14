@@ -3222,80 +3222,238 @@ def get_assessment_detail(db: Session, twin: Twin, assessment_id: str) -> dict[s
 # ================= Numbered Threat Modeling Diagram Payload (5 Views + Mermaid) =================
 
 
+class AssessmentNotFoundError(LookupError):
+    """Raised when a requested ThreatAssessment does not exist or does not belong to the twin."""
+
+
+DEFAULT_THREAT_MODELING_CRITERIA: tuple[str, ...] = (
+    "residual_risk",
+    "inherent_risk",
+    "shortest_path",
+    "control_coverage_gap",
+    "blast_radius",
+    "worst_case_financial_loss",
+)
+
+
+def _compute_attack_paths_analysis(
+    model: Model,
+    types: dict[tuple[str, int], ComponentType],
+    comp_codes: dict[str, str],
+    findings_by_comp: dict[str, list[dict[str, Any]]],
+    *,
+    findings_by_rel: dict[str, list[dict[str, Any]]] | None = None,
+    controls_by_target: dict[str, list[dict[str, Any]]] | None = None,
+    boundary_by_comp: dict[str, str] | None = None,
+    evidence_refs_by_comp: dict[str, list[str]] | None = None,
+    vuln_scan: dict[str, Any] | None = None,
+    assessment_id: str | None = None,
+    snapshot_id: str | None = None,
+    criteria: list[str] | None = None,
+    top_k: int = 5,
+    custom_weights: Any | None = None,
+    search_options: Any | None = None,
+    entry_component_ids: list[str] | None = None,
+    target_component_ids: list[str] | None = None,
+    attack_profile: str = "apt_data_exfiltration",
+    attacker_skill: str = "high",
+    cost_model: str = "ponemon_ibm",
+    simulation_mode: str = "deterministic",
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run Multi-Criteria Attack Path Analysis over Threat Modeling context and produce legacy + full payloads."""
+    from app.domain.sim_engine.attack_paths import (
+        CandidateSearchOptions,
+        ScenarioContext,
+        analyze_attack_paths,
+    )
+
+    eff_criteria = list(criteria) if criteria else list(DEFAULT_THREAT_MODELING_CRITERIA)
+    eff_opts = search_options or CandidateSearchOptions(
+        max_depth=6,
+        max_expansions=2000,
+        max_candidates=200,
+        max_slack_hops=2,
+        include_blocked=False,
+        include_conditional=True,
+    )
+    scen = ScenarioContext(
+        attack_profile=attack_profile,
+        attacker_skill=attacker_skill,
+        simulation_mode=simulation_mode,  # type: ignore[arg-type]
+        cost_model=cost_model,
+        assessment_id=assessment_id,
+    )
+    analysis = analyze_attack_paths(
+        model=model,
+        types=types,
+        criteria=eff_criteria,
+        top_k=top_k,
+        search_options=eff_opts,
+        scenario=scen,
+        custom_weights=custom_weights,
+        entry_component_ids=entry_component_ids,
+        target_component_ids=target_component_ids,
+        snapshot_id=snapshot_id,
+        vuln_scan=vuln_scan,
+        has_threat_assessment=True,
+        findings_by_comp=findings_by_comp,
+        findings_by_rel=findings_by_rel or {},
+        controls_by_target=controls_by_target or {},
+        comp_codes=comp_codes,
+        boundary_by_comp=boundary_by_comp or {},
+        evidence_refs_by_comp=evidence_refs_by_comp or {},
+    )
+
+    nodes_by_id = {c.id: c for c in model.components}
+    primary_ranking = analysis.rankings.get("residual_risk") or next(iter(analysis.rankings.values()), None)
+    ordered_ids = [item.path_id for item in primary_ranking.items] if primary_ranking else list(analysis.paths.keys())
+
+    legacy_paths: list[dict[str, Any]] = []
+    for pid in ordered_ids:
+        ap = analysis.paths.get(pid)
+        if ap is None:
+            continue
+        res_mv = ap.metrics.get("residual_risk")
+        score_val = float(res_mv.value) if (res_mv is not None and res_mv.value is not None) else 0.0
+        tgt_node = nodes_by_id.get(ap.target_component_id)
+        legacy_paths.append(
+            {
+                "id": ap.id,
+                "entry_component_id": ap.entry_component_id,
+                "entry_code": comp_codes.get(ap.entry_component_id, ap.entry_component_id),
+                "target_component_id": ap.target_component_id,
+                "target_code": comp_codes.get(ap.target_component_id, ap.target_component_id),
+                "target_name": tgt_node.name if tgt_node else ap.target_component_id,
+                "node_ids": list(ap.node_ids),
+                "node_codes": list(ap.node_codes),
+                "edge_ids": list(ap.edge_ids),
+                "hop_count": ap.hop_count,
+                "finding_codes": list(ap.finding_references)[:10],
+                "path_risk_score": round(score_val, 2),
+                "validation_status": ap.validation_status.value,
+            }
+        )
+
+    return legacy_paths, analysis.model_dump(mode="json")
+
+
 def _compute_attack_paths(
     model: Model,
     types: dict[tuple[str, int], ComponentType],
     comp_codes: dict[str, str],
     findings_by_comp: dict[str, list[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
-    """Deterministically extract bounded threat-informed attack paths honoring RelationshipContracts (INFRA-109)."""
-    from app.domain.sim_engine.propagation import extract_bounded_attack_paths
-
-    nodes_by_id = {c.id: c for c in model.components}
-    adj: dict[str, list[tuple[str, str, str, dict[str, Any]]]] = defaultdict(list)
-    for r in model.relationships:
-        adj[r.source].append((r.target, r.id, r.type_key, dict(r.properties or {})))
-    for c in model.components:
-        if c.parent_id and c.parent_id in nodes_by_id:
-            adj[c.parent_id].append((c.id, f"contains-{c.id}", "CONTAINS", {}))
-            if (c.properties or {}).get("privileged") is True or (c.properties or {}).get("superuser") is True:
-                adj[c.id].append((c.parent_id, f"escalate-{c.id}", "ESCALATES_TO_PARENT", {}))
-
-    entries = [c.id for c in model.components if _is_exposed_public(c)]
-    if not entries:
-        entries = [
-            c.id
-            for c in model.components
-            if (types.get((c.type_key, c.type_version)) and types[(c.type_key, c.type_version)].category in ("Network", "Application"))
-        ][:2]
-
-    crown_jewels = {
-        c.id
-        for c in model.components
-        if _is_sensitive_component(c, types.get((c.type_key, c.type_version)))
-        or (types.get((c.type_key, c.type_version)) and types[(c.type_key, c.type_version)].category in ("Database", "Storage", "Identity & IAM"))
-    }
-
-    bounded = extract_bounded_attack_paths(
-        entries=entries,
-        crown_jewels=crown_jewels,
-        adjacency=adj,
-        max_depth=6,
-        max_paths=12,
-        max_expansions=2000,
-        max_slack_hops=1,
+    """Backward-compatible helper delegating to Multi-Criteria Attack Path Analysis."""
+    legacy_paths, _analysis = _compute_attack_paths_analysis(
+        model,
+        types,
+        comp_codes,
+        findings_by_comp,
+        top_k=10,
     )
+    return legacy_paths
 
-    paths: list[dict[str, Any]] = []
-    for node_path, edge_path in bounded:
-        start = node_path[0]
-        cur = node_path[-1]
-        path_findings = []
-        risk_acc = 0.0
-        for nid in node_path:
-            for f in findings_by_comp.get(nid, []):
-                if f["status"] in ("confirmed", "needs_verification", "potential"):
-                    path_findings.append(f["code"])
-                    risk_acc += float(f["residual_risk_score"])
-        paths.append(
-            {
-                "id": f"AP{len(paths) + 1:02d}",
-                "entry_component_id": start,
-                "entry_code": comp_codes.get(start, start),
-                "target_component_id": cur,
-                "target_code": comp_codes.get(cur, cur),
-                "target_name": nodes_by_id[cur].name,
-                "node_ids": node_path,
-                "node_codes": [comp_codes.get(n, n) for n in node_path],
-                "edge_ids": edge_path,
-                "hop_count": max(0, len(node_path) - 1),
-                "finding_codes": list(dict.fromkeys(path_findings))[:10],
-                "path_risk_score": round(risk_acc, 2),
-            }
+
+def analyze_threat_assessment_attack_paths(
+    db: Session,
+    twin: Twin,
+    assessment_id: str,
+    *,
+    include_internal_resources: bool = True,
+    criteria: list[str] | None = None,
+    top_k: int = 5,
+    custom_weights: Any | None = None,
+    search_options: Any | None = None,
+    entry_component_ids: list[str] | None = None,
+    target_component_ids: list[str] | None = None,
+    attack_profile: str = "apt_data_exfiltration",
+    attacker_skill: str = "high",
+    cost_model: str = "ponemon_ibm",
+    simulation_mode: str = "deterministic",
+) -> dict[str, Any]:
+    """Run parameterized Multi-Criteria Attack Path Analysis against a persisted ThreatAssessment."""
+    from app.domain.sim_engine.ranking.normalization import validate_and_normalize_weights
+    from app.domain.sim_engine.ranking.registry import DEFAULT_CRITERION_REGISTRY
+
+    # Validate criteria & custom weights upfront BEFORE DB/CVE work (M7)
+    eff_criteria = list(criteria) if criteria else list(DEFAULT_THREAT_MODELING_CRITERIA)
+    if custom_weights is not None and "custom_weighted_score" not in eff_criteria:
+        eff_criteria.append("custom_weighted_score")
+    validated_criteria = list(DEFAULT_CRITERION_REGISTRY.validate_ids(eff_criteria, domain="attack_path"))
+    if custom_weights is not None:
+        validate_and_normalize_weights(custom_weights.weights, DEFAULT_CRITERION_REGISTRY, domain="attack_path")
+
+    assessment = db.get(ThreatAssessment, assessment_id)
+    if not assessment or assessment.twin_id != twin.id:
+        raise AssessmentNotFoundError("Assessment not found")
+    detail = get_assessment_detail(db, twin, assessment_id)
+    model = _load_assessment_model(db, twin, assessment)
+    types = validate_model(db, model)
+
+    if not include_internal_resources:
+        visible_comps = [c for c in model.components if not is_internal_node(c, types)]
+        vis_ids = {c.id for c in visible_comps}
+        model = Model(
+            schema_version=model.schema_version,
+            components=visible_comps,
+            relationships=[r for r in model.relationships if r.source in vis_ids and r.target in vis_ids],
         )
 
-    paths.sort(key=lambda p: (-p["path_risk_score"], p["hop_count"], p["id"]))
-    return paths[:10]
+    findings_by_comp: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    findings_by_rel: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for f in detail["findings"]:
+        if f["target_component_id"]:
+            findings_by_comp[f["target_component_id"]].append(f)
+        if f["target_relationship_id"]:
+            findings_by_rel[f["target_relationship_id"]].append(f)
+
+    controls_by_target: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for c in detail["controls"]:
+        controls_by_target[c["target_id"] or "__TWIN__"].append(c)
+
+    boundary_by_comp: dict[str, str] = {}
+    for b in detail["boundaries"]:
+        for cid in b["member_component_ids"]:
+            boundary_by_comp[cid] = b["id"]
+
+    evidence_refs_by_comp: dict[str, list[str]] = defaultdict(list)
+    for ev in detail.get("evidences") or []:
+        if ev.get("component_id"):
+            evidence_refs_by_comp[ev["component_id"]].append(str(ev["id"]))
+
+    # Lazy CVE scan only when requested criteria need vulnerabilities / attack_step / integrity
+    cw_keys = tuple(custom_weights.weights.keys()) if custom_weights is not None else ()
+    req_stages = DEFAULT_CRITERION_REGISTRY.required_eval_stages(validated_criteria, custom_weight_keys=cw_keys)
+    vuln_scan = (
+        match_model_vulnerabilities(db, model)
+        if (req_stages & {"vulnerabilities", "attack_step", "integrity"})
+        else None
+    )
+
+    _legacy, analysis_payload = _compute_attack_paths_analysis(
+        model,
+        types,
+        detail["component_codes"],
+        findings_by_comp,
+        findings_by_rel=findings_by_rel,
+        controls_by_target=controls_by_target,
+        boundary_by_comp=boundary_by_comp,
+        evidence_refs_by_comp=evidence_refs_by_comp,
+        vuln_scan=vuln_scan,
+        assessment_id=assessment_id,
+        snapshot_id=assessment.snapshot_id,
+        criteria=validated_criteria,
+        top_k=top_k,
+        custom_weights=custom_weights,
+        search_options=search_options,
+        entry_component_ids=entry_component_ids,
+        target_component_ids=target_component_ids,
+        attack_profile=attack_profile,
+        attacker_skill=attacker_skill,
+        cost_model=cost_model,
+        simulation_mode=simulation_mode,
+    )
+    return analysis_payload
 
 
 def build_threat_diagram_payload(
@@ -3441,7 +3599,25 @@ def build_threat_diagram_payload(
             }
         )
 
-    attack_paths = _compute_attack_paths(model, types, comp_codes, findings_by_comp)
+    boundary_by_comp = {cid: b["id"] for cid, b in comp_to_boundary.items()}
+    evidence_refs_by_comp: dict[str, list[str]] = defaultdict(list)
+    for ev in detail.get("evidences") or []:
+        if ev.get("component_id"):
+            evidence_refs_by_comp[ev["component_id"]].append(str(ev["id"]))
+
+    attack_paths, attack_path_analysis = _compute_attack_paths_analysis(
+        model,
+        types,
+        comp_codes,
+        findings_by_comp,
+        findings_by_rel=findings_by_rel,
+        controls_by_target=controls_by_target,
+        boundary_by_comp=boundary_by_comp,
+        evidence_refs_by_comp=evidence_refs_by_comp,
+        assessment_id=assessment_id,
+        snapshot_id=assessment.snapshot_id,
+        top_k=5,
+    )
     mermaid_code = _render_numbered_mermaid(diagram_nodes, diagram_edges, boundaries, findings_by_comp)
 
     return {
@@ -3459,6 +3635,7 @@ def build_threat_diagram_payload(
             for b in boundaries
         ],
         "attack_paths": attack_paths,
+        "attack_path_analysis": attack_path_analysis,
         "mermaid": mermaid_code,
     }
 

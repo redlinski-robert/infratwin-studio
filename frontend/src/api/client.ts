@@ -9,8 +9,12 @@ import type {
   ApplicationEnvironmentView,
   ApplicationItem,
   ApplyManualAiUpdates,
+  AttackPathAnalysisRequest,
+  AttackPathAnalysisResult,
   AttackSimulationRequest,
   AttackSimulationResult,
+  CriterionDefinitionItem,
+  ThreatAssessmentAttackPathsRequest,
   AuditChainVerifyReport,
   AuditLogEntry,
   BuiltinLayersRegistryResponse,
@@ -363,6 +367,12 @@ export const api = {
   // Attack & Failure Simulations
   runAttackSimulation: (payload: AttackSimulationRequest) =>
     request<AttackSimulationResult>('/simulations/attack', 'POST', payload),
+  listAttackPathCriteria: () =>
+    request<{ domain: string; count: number; criteria: CriterionDefinitionItem[] }>(
+      '/simulations/attack-paths/criteria'
+    ),
+  runAttackPathAnalysis: (payload: AttackPathAnalysisRequest) =>
+    request<AttackPathAnalysisResult>('/simulations/attack-paths', 'POST', payload),
   runFailureSimulation: (payload: FailureSimulationRequest) =>
     request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
 
@@ -483,6 +493,16 @@ export const api = {
   getThreatDiagram: (twinId: string, assessmentId: string, includeInternal = true) =>
     request<ThreatDiagramPayload>(
       `/twins/${twinId}/security/assessments/${assessmentId}/diagram?include_internal_resources=${includeInternal ? 'true' : 'false'}`
+    ),
+  analyzeThreatAssessmentAttackPaths: (
+    twinId: string,
+    assessmentId: string,
+    payload: ThreatAssessmentAttackPathsRequest
+  ) =>
+    request<AttackPathAnalysisResult>(
+      `/twins/${twinId}/security/assessments/${assessmentId}/attack-paths`,
+      'POST',
+      payload
     ),
   diffThreatAssessments: (twinId: string, baseId: string, targetId: string) =>
     request<SecurityDiffResponse>(`/twins/${twinId}/security/assessments/${baseId}/diff/${targetId}`),

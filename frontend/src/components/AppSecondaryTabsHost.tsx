@@ -294,6 +294,11 @@ export function AppSecondaryTabsHost({
               onSetActiveTab('editor');
               onInspectModelResource(componentId);
             }}
+            onSelectAttackPath={(pathId) => {
+              if (simCacheKeyRef.current) {
+                workspaceStore.putSimulationCache(simCacheKeyRef.current, { selectedAttackPathId: pathId });
+              }
+            }}
             onResultReady={(res, meta) => {
               if (!meta.twinId || meta.twinId !== latestTidRef.current) return;
               const evaluatedSig = computeDomainSignature(meta.model);

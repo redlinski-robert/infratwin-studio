@@ -25,6 +25,12 @@ from app.domain.semantics.relationship_contracts import (
     evaluate_edge_propagation,
     propagates_availability_failure_for_edge,
 )
+from app.domain.sim_engine.attack_paths.constraints import (
+    BLOCKING_INSPECTION_MODES as _BLOCKING_INSPECTION_MODES,
+    DETECT_ONLY_INSPECTION_MODES as _DETECT_ONLY_MODES,
+    HTTP_WAF_TARGET_TYPES as _HTTP_WAF_TARGET_TYPES,
+    WAF_PROVIDER_TYPES as _WAF_PROVIDER_TYPES,
+)
 from app.domain.sim_engine.propagation import (
     AVAILABILITY_PROPAGATION_REL_KINDS,
     LATERAL_PROPAGATION_REL_KINDS,
@@ -92,6 +98,344 @@ PROFILE_META = {
 # Contract-derived edge sets from RelationshipContract registry (INFRA-109 / INFRA-61)
 LATERAL_EDGE_TYPES = LATERAL_PROPAGATION_REL_KINDS
 OUTAGE_PROPAGATION_EDGES = AVAILABILITY_PROPAGATION_REL_KINDS
+
+NON_COMPROMISE_MISCONFIG_CODES: frozenset[str] = frozenset(
+    {
+        "NO_BACKUP",
+        "NO_MONITORING",
+        "NO_ENCRYPTION_AT_REST",
+        "PG_NO_AUDIT_LOGGING",
+        "NGINX_SERVER_TOKENS_AND_STATUS",
+        "BP_CLASSIC_QUEUE_NO_DLX",
+        "RMQ_CLASSIC_NO_QUORUM_DLX",
+    }
+)
+NON_COMPROMISE_MISCONFIG_CLASSES: frozenset[str] = frozenset(
+    {"detectability", "resilience", "recovery_data", "availability_performance"}
+)
+
+
+def is_detection_only_cve(v: dict) -> tuple[bool, str | None, str]:
+    """Check whether a matched vulnerability is DETECTION_ONLY or NOT_SUPPORTED for simulation transitions."""
+    formal_def = get_vulnerability_definition(str(v.get("cve_id") or ""))
+    if formal_def is not None and formal_def.simulation_support in (
+        SimulationSupportStatus.DETECTION_ONLY,
+        SimulationSupportStatus.NOT_SUPPORTED,
+    ):
+        reason = formal_def.limitations[0] if formal_def.limitations else formal_def.simulation_support.value
+        return True, reason, formal_def.simulation_support.value
+    raw_support = str(v.get("simulation_support") or "")
+    if raw_support in (
+        SimulationSupportStatus.DETECTION_ONLY.value,
+        SimulationSupportStatus.NOT_SUPPORTED.value,
+    ):
+        return True, v.get("simulation_limitation") or raw_support, raw_support
+    return False, None, SimulationSupportStatus.SIMULATION_SUPPORTED.value
+
+
+def evaluate_component_attack_defense(
+    *,
+    node: Any,
+    nodes: dict[str, Any],
+    cves: list[dict],
+    misconfigs: list[dict],
+    protected_by_edges: list[tuple[str, Any]],
+    is_entry: bool,
+    attack_profile: str,
+    attacker_skill: str,
+    is_legacy_heuristic: bool,
+) -> tuple[float, list[dict], list[dict], list[str], bool, list[dict], bool, list[Any], list[dict]]:
+    """Pure, side-effect-free component defense/exploitability evaluator shared by aggregate & per-path engines.
+
+    Returns:
+      (final_score, used_cves, used_misconfigs, active_defenses, has_exploit_vector,
+       dos_candidates, dos_blocked, detect_only_prot_nodes, detection_only_cves_skipped)
+    """
+    cid = node.id
+    p = node.properties
+    skill_mult = SKILL_MULTIPLIER[attacker_skill]
+
+    best_unauth_rce_score = 0.0
+    best_other_cve_score = 0.0
+    best_cve_score = 0.0
+    used_cves: list[dict] = []
+    dos_candidates: list[dict] = []
+    det_only_skipped: list[dict] = []
+
+    for v in cves:
+        if is_entry and v["attack_vector"] == "LOCAL" and attack_profile != "supply_chain_insider":
+            continue
+
+        if not is_legacy_heuristic:
+            is_det_only, lim_reason, support_val = is_detection_only_cve(v)
+            if is_det_only:
+                det_only_skipped.append(
+                    {
+                        "component_id": cid,
+                        "component_name": node.name,
+                        "cve_id": v["cve_id"],
+                        "simulation_support": support_val,
+                        "reason": lim_reason,
+                    }
+                )
+                continue
+
+            formal_def = get_vulnerability_definition(str(v.get("cve_id") or ""))
+            is_dos = (
+                bool(v.get("is_dos_only"))
+                or (formal_def is not None and formal_def.is_availability_only())
+                or is_availability_only_impact(v.get("impact_types") or [])
+            )
+            if is_dos:
+                dos_candidates.append(
+                    {
+                        "component_id": cid,
+                        "component_name": node.name,
+                        "cve_id": v["cve_id"],
+                        "title": v.get("title") or v["cve_id"],
+                        "effect_classes": [
+                            c.value for c in classify_legacy_impact_types(v.get("impact_types") or [])
+                        ],
+                        "affected_dimensions": ["availability", "execution"],
+                        "security_compromised": False,
+                        "data_exfiltration_triggered": False,
+                    }
+                )
+                continue
+
+            imp_set = {str(imp).lower() for imp in (v.get("impact_types") or [])}
+            if imp_set & {"rce", "privilege_escalation", "auth_bypass", "sqli"}:
+                vec_score = 0.85
+            else:
+                vec_score = 0.78
+            if attack_profile == "ransomware" and v.get("ransomware_use"):
+                vec_score = min(0.92, vec_score + 0.05)
+            used_cves.append(v)
+            best_cve_score = max(best_cve_score, vec_score)
+            if "rce" in imp_set and "auth_bypass" not in imp_set:
+                best_unauth_rce_score = max(best_unauth_rce_score, vec_score)
+            else:
+                best_other_cve_score = max(best_other_cve_score, vec_score)
+        else:
+            raw_cvss = v.get("cvss_score")
+            cvss_val = float(raw_cvss) if raw_cvss is not None else 5.0
+            base = (cvss_val / 10.0) * 0.72
+            if v["cisa_kev"]:
+                base += 0.22
+            if v["attack_vector"] == "NETWORK":
+                base += 0.06
+            if attack_profile == "ransomware" and v.get("ransomware_use"):
+                base += 0.10
+            used_cves.append(v)
+            best_cve_score = max(best_cve_score, min(0.95, base))
+
+    mis_score = 0.0
+    used_mis: list[dict] = []
+    severity_exposure = {"CRITICAL": 0.78, "HIGH": 0.66, "MEDIUM": 0.56, "LOW": 0.36}
+    for m in misconfigs:
+        if m["code"] in NON_COMPROMISE_MISCONFIG_CODES:
+            continue
+        if not is_legacy_heuristic:
+            m_impacts = m.get("impact_types") or []
+            m_classes = set(m.get("impact_classes") or [])
+            if (m_impacts and is_availability_only_impact(m_impacts)) or (
+                m_classes and m_classes.issubset(NON_COMPROMISE_MISCONFIG_CLASSES)
+            ):
+                continue
+        used_mis.append(m)
+        if not is_legacy_heuristic:
+            sev_base = severity_exposure.get(str(m.get("severity") or "MEDIUM").upper(), 0.50)
+            mis_score = max(mis_score, sev_base) if mis_score == 0.0 else min(0.90, max(mis_score, sev_base) + 0.06)
+        else:
+            mis_score += m["exploit_bonus"] * 0.65
+
+    has_exploit_vector = bool(used_cves or used_mis)
+    defenses: list[str] = []
+
+    prot_entries = [(nodes[tid], rel) for tid, rel in protected_by_edges if tid in nodes]
+    blocking_prot_nodes: list[Any] = []
+    detect_only_prot_nodes: list[Any] = []
+    for pnode, prel in prot_entries:
+        if pnode.type_key in _WAF_PROVIDER_TYPES and node.type_key not in _HTTP_WAF_TARGET_TYPES:
+            continue
+        pmode = str((prel.properties or {}).get("inspection_mode") or "").strip().lower()
+        if pmode in _BLOCKING_INSPECTION_MODES:
+            blocking_prot_nodes.append(pnode)
+        elif pmode in _DETECT_ONLY_MODES:
+            detect_only_prot_nodes.append(pnode)
+
+    inline_waf_blocking = (
+        p.get("waf_protected") is True
+        and (is_legacy_heuristic or node.type_key in _HTTP_WAF_TARGET_TYPES)
+    )
+    prot_targets = [pn.name for pn in blocking_prot_nodes]
+    has_waf_or_fw = inline_waf_blocking or bool(prot_targets)
+    is_isolated_internal = (
+        is_entry
+        and attack_profile != "supply_chain_insider"
+        and p.get("exposed_public") is False
+        and p.get("network_zone") in ("app_internal", "data_restricted", "management")
+    )
+    dos_blocked = is_isolated_internal or (
+        bool(prot_targets) and attack_profile != "supply_chain_insider"
+    )
+
+    if not used_cves:
+        defenses.append("Brak dopasowanych podatności CVE dla tego komponentu")
+    if not used_mis:
+        defenses.append("Brak krytycznych luk konfiguracyjnych")
+    if is_isolated_internal:
+        defenses.append(f"Brak ekspozycji publicznej (strefa wewnętrzna: {p.get('network_zone')})")
+    if has_waf_or_fw and attack_profile != "supply_chain_insider":
+        if prot_targets:
+            defenses.append(f"Aktywna ochrona WAF / Firewall (PROTECTED_BY: {', '.join(prot_targets)})")
+        else:
+            defenses.append("Aktywna ochrona WAF / IPS (waf_protected=true)")
+    elif detect_only_prot_nodes:
+        defenses.append("WAF w trybie detect_only (tylko detekcja, bez blokowania ruchu)")
+
+    has_critical_mis = any(m.get("severity") == "CRITICAL" for m in used_mis)
+    has_auth_bypass_mis = any("auth_bypass" in (m.get("impact_types") or []) for m in used_mis)
+    mfa_applies = p.get("mfa_enabled") is True and (
+        is_legacy_heuristic
+        or best_unauth_rce_score == 0.0
+        or attack_profile == "supply_chain_insider"
+    )
+    if mfa_applies:
+        defenses.append("Włączone uwierzytelnianie MFA")
+    if p.get("auth_required") is True:
+        defenses.append("Wymagane uwierzytelnianie (auth_required=true)")
+    if p.get("tls_enabled") is True:
+        defenses.append("Szyfrowanie transmisji TLS")
+    if p.get("patch_level") == "up_to_date":
+        defenses.append("Aktualne łatki bezpieczeństwa (patch_level=up_to_date)")
+
+    if not is_legacy_heuristic:
+        eff_other_cve = best_other_cve_score
+        eff_mis = mis_score
+        if p.get("mfa_enabled") is True and attack_profile != "supply_chain_insider":
+            eff_other_cve *= 0.72
+            eff_mis *= 0.72
+        eff_cve = max(best_unauth_rce_score, eff_other_cve)
+        if used_cves and used_mis:
+            raw_prob = min(0.94, max(eff_cve, eff_mis) + 0.05)
+        else:
+            raw_prob = max(eff_cve, eff_mis)
+    else:
+        raw_prob = min(0.96, best_cve_score + mis_score)
+
+    if not has_exploit_vector:
+        if is_entry and attack_profile == "supply_chain_insider":
+            raw_prob = 0.72
+            has_exploit_vector = True
+        elif not is_legacy_heuristic:
+            raw_prob = 0.0
+        elif is_entry:
+            raw_prob = 0.10 if attacker_skill in ("high", "nation_state") else 0.05
+        else:
+            raw_prob = 0.24 if attacker_skill in ("high", "nation_state") else 0.14
+
+    if is_isolated_internal:
+        raw_prob *= 0.35
+    if has_waf_or_fw and attack_profile != "supply_chain_insider":
+        raw_prob *= 0.52 if is_entry else 0.65
+    if p.get("mfa_enabled") is True and (
+        is_legacy_heuristic or attack_profile == "supply_chain_insider"
+    ):
+        raw_prob *= 0.72
+    if p.get("auth_required") is True and not used_cves and not has_auth_bypass_mis:
+        raw_prob *= 0.75
+    if p.get("tls_enabled") is True and not used_cves and not has_critical_mis:
+        raw_prob *= 0.85
+    if p.get("patch_level") == "up_to_date" and not used_cves and not has_critical_mis:
+        raw_prob *= 0.55
+
+    if not is_legacy_heuristic and not has_exploit_vector:
+        return 0.0, used_cves, used_mis, defenses, False, dos_candidates, dos_blocked, detect_only_prot_nodes, det_only_skipped
+
+    final_prob = round(min(0.97, max(0.02, raw_prob * skill_mult)), 3)
+    return (
+        final_prob,
+        used_cves,
+        used_mis,
+        defenses,
+        has_exploit_vector,
+        dos_candidates,
+        dos_blocked,
+        detect_only_prot_nodes,
+        det_only_skipped,
+    )
+
+
+def evaluate_lateral_edge_trust(
+    *,
+    edge: Any,
+    target_node: Any,
+    attack_profile: str,
+    is_legacy_heuristic: bool,
+) -> tuple[float, list[str]]:
+    """Pure lateral-movement edge trust factor & active edge defense evaluator shared across attack engines."""
+    trust_factor = (
+        0.86
+        if edge.type_key in ("WRITES_TO", "READS_FROM", "READS_WRITES", "REQUIRES", "ROUTES_TO", "CALLS_API")
+        else 0.72
+    )
+    if target_node.properties.get("auth_required") is False:
+        trust_factor = 0.96
+    elif target_node.properties.get("tls_enabled") is False:
+        trust_factor = min(0.94, trust_factor + 0.08)
+
+    edge_defenses: list[str] = []
+    enc = edge.properties.get("encryption_in_transit")
+    auth_m = edge.properties.get("auth_mechanism")
+    if enc == "mtls" or auth_m == "mtls_cert":
+        trust_factor *= 0.62
+        edge_defenses.append("mTLS na połączeniu")
+    elif enc == "none":
+        trust_factor = min(0.97, trust_factor + 0.08)
+    if auth_m == "none":
+        trust_factor = min(0.97, trust_factor + 0.08)
+    elif auth_m in ("jwt_oauth2", "kerberos", "iam_role"):
+        trust_factor *= 0.84
+        edge_defenses.append(f"Uwierzytelnianie {auth_m} na połączeniu")
+    if edge.properties.get("access_scope") == "read_only" and attack_profile == "ransomware":
+        trust_factor *= 0.68
+        edge_defenses.append("Dostęp read-only ogranicza szyfrowanie danych")
+
+    raw_fns = edge.properties.get("functions")
+    if isinstance(raw_fns, list):
+        for fn in raw_fns:
+            if not isinstance(fn, dict) or fn.get("enabled") is False:
+                continue
+            fkey = str(fn.get("key") or "")
+            fparams = fn.get("params") if isinstance(fn.get("params"), dict) else {}
+            if fkey == "mtls_enforcer":
+                trust_factor *= 0.60
+                edge_defenses.append("Funkcja połączenia: Wymuszenie mTLS")
+            elif fkey == "jwt_validator":
+                trust_factor *= 0.78
+                edge_defenses.append("Funkcja połączenia: Weryfikacja JWT / OAuth2")
+            elif fkey == "network_policy_egress":
+                trust_factor *= 0.68 if fparams.get("default_deny", True) else 0.85
+                edge_defenses.append("Funkcja połączenia: NetworkPolicy Zero-Trust")
+            elif fkey == "owasp_waf_filter":
+                waf_mode = str(fparams.get("mode", "block")).strip().lower()
+                if waf_mode in _BLOCKING_INSPECTION_MODES and (
+                    is_legacy_heuristic or target_node.type_key in _HTTP_WAF_TARGET_TYPES
+                ):
+                    trust_factor *= 0.58
+                    edge_defenses.append("Funkcja połączenia: Filtr OWASP CRS (blokowanie)")
+            elif fkey == "mfa_step_up":
+                trust_factor *= 0.66
+                edge_defenses.append("Funkcja połączenia: Wymuszenie MFA")
+            elif fkey == "rate_limiter":
+                trust_factor *= 0.90
+                edge_defenses.append("Funkcja połączenia: Rate Limiting")
+            elif fkey == "schema_validator":
+                trust_factor *= 0.88
+                edge_defenses.append("Funkcja połączenia: Walidacja schematu / filtr payloadu")
+
+    return round(max(0.12, min(0.97, trust_factor)), 3), edge_defenses
 
 
 def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
@@ -214,7 +558,6 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
             host_of[e.source] = e.target
             hosted_children[e.target].append(e.source)
 
-    skill_mult = SKILL_MULTIPLIER[req.attacker_skill]
     entry_threshold = ENTRY_BREACH_THRESHOLD[req.attacker_skill]
     lateral_threshold = LATERAL_BREACH_THRESHOLD[req.attacker_skill]
     profile_info = PROFILE_META[req.attack_profile]
@@ -252,59 +595,6 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
     seen_detection_only: set[tuple[str, str]] = set()
     seen_dos_impacts: set[tuple[str, str]] = set()
 
-    _blocking_inspection_modes = frozenset({"block_prevention", "block", "prevent", "enforce"})
-    _detect_only_modes = frozenset({"detect_only", "detection_only", "monitor", "log_only", "audit"})
-    _http_waf_target_types = frozenset(
-        {
-            "nginx",
-            "caddy",
-            "haproxy",
-            "load_balancer",
-            "apache_httpd",
-            "traefik",
-            "kong_gateway",
-            "proxy_basic",
-            "fastapi",
-            "backend",
-            "app_basic",
-            "spring_boot",
-            "django_app",
-            "dotnet_api",
-            "frontend",
-            "react",
-            "nextjs",
-            "api_gateway",
-            "microservice",
-            "wordpress",
-            "magento_shop",
-            "jira_confluence",
-            "metabase_bi",
-            "grafana",
-            "gitlab",
-            "jenkins",
-            "k8s_ingress",
-            "k8s_service",
-            "waf",
-            "waf_basic",
-            "cloudflare_waf",
-        }
-    )
-    _waf_provider_types = frozenset({"waf", "waf_basic", "cloudflare_waf"})
-    _non_compromise_misconfig_codes = frozenset(
-        {
-            "NO_BACKUP",
-            "NO_MONITORING",
-            "NO_ENCRYPTION_AT_REST",
-            "PG_NO_AUDIT_LOGGING",
-            "NGINX_SERVER_TOKENS_AND_STATUS",
-            "BP_CLASSIC_QUEUE_NO_DLX",
-            "RMQ_CLASSIC_NO_QUORUM_DLX",
-        }
-    )
-    _non_compromise_misconfig_classes = frozenset(
-        {"detectability", "resilience", "recovery_data", "availability_performance"}
-    )
-
     def _commit_dos_impacts(cid: str, candidates_dos: list[dict]) -> None:
         for item in candidates_dos:
             dos_key = (cid, str(item["cve_id"]))
@@ -318,260 +608,45 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
             pnode = nodes.get(tid)
             if pnode is None:
                 continue
-            if pnode.type_key in _waf_provider_types and node.type_key not in _http_waf_target_types:
+            if pnode.type_key in _WAF_PROVIDER_TYPES and node.type_key not in _HTTP_WAF_TARGET_TYPES:
                 continue
             pmode = str((prel.properties or {}).get("inspection_mode") or "").strip().lower()
-            if pmode in _blocking_inspection_modes:
+            if pmode in _BLOCKING_INSPECTION_MODES:
                 return True
         return False
-
-    def _is_detection_only_cve(v: dict) -> tuple[bool, str | None, str]:
-        formal_def = get_vulnerability_definition(str(v.get("cve_id") or ""))
-        if formal_def is not None and formal_def.simulation_support in (
-            SimulationSupportStatus.DETECTION_ONLY,
-            SimulationSupportStatus.NOT_SUPPORTED,
-        ):
-            reason = formal_def.limitations[0] if formal_def.limitations else formal_def.simulation_support.value
-            return True, reason, formal_def.simulation_support.value
-        raw_support = str(v.get("simulation_support") or "")
-        if raw_support in (
-            SimulationSupportStatus.DETECTION_ONLY.value,
-            SimulationSupportStatus.NOT_SUPPORTED.value,
-        ):
-            return True, v.get("simulation_limitation") or raw_support, raw_support
-        return False, None, SimulationSupportStatus.SIMULATION_SUPPORTED.value
 
     def evaluate_node_defense(
         cid: str, is_entry: bool
     ) -> tuple[float, list[dict], list[dict], list[str], bool, list[dict], bool]:
-        """Returns (exposure_score, used_cves, used_misconfigs, active_defenses, has_exploit_vector, dos_candidates, dos_blocked).
-
-        Hard invariants in deterministic mode (INFRA-98, INFRA-99, INFRA-100, INFRA-101):
-        - Never converts CVSS to attack probability or truncates CVE list by CVSS order.
-        - Pure DoS / availability-only CVEs NEVER set security=compromised or trigger data exfiltration,
-          and NEVER mutate availability_impacts_by_node as a side effect on blocked/isolated targets.
-        - DETECTION_ONLY CVEs NEVER execute security transitions and are explicitly reported.
-        """
-        node = nodes[cid]
-        p = node.properties
-        cves = cves_by_node.get(cid, [])
-        mis = misconfigs_by_node.get(cid, [])
-
-        best_unauth_rce_score = 0.0
-        best_other_cve_score = 0.0
-        best_cve_score = 0.0
-        used_cves: list[dict] = []
-        dos_candidates: list[dict] = []
-        for v in cves:
-            if is_entry and v["attack_vector"] == "LOCAL" and req.attack_profile != "supply_chain_insider":
-                continue
-
-            if not is_legacy_heuristic:
-                is_det_only, lim_reason, support_val = _is_detection_only_cve(v)
-                if is_det_only:
-                    det_key = (cid, str(v["cve_id"]))
-                    if det_key not in seen_detection_only:
-                        seen_detection_only.add(det_key)
-                        detection_only_skipped.append(
-                            {
-                                "component_id": cid,
-                                "component_name": node.name,
-                                "cve_id": v["cve_id"],
-                                "simulation_support": support_val,
-                                "reason": lim_reason,
-                            }
-                        )
-                    continue
-
-                formal_def = get_vulnerability_definition(str(v.get("cve_id") or ""))
-                is_dos = (
-                    bool(v.get("is_dos_only"))
-                    or (formal_def is not None and formal_def.is_availability_only())
-                    or is_availability_only_impact(v.get("impact_types") or [])
-                )
-                if is_dos:
-                    dos_candidates.append(
-                        {
-                            "component_id": cid,
-                            "component_name": node.name,
-                            "cve_id": v["cve_id"],
-                            "title": v.get("title") or v["cve_id"],
-                            "effect_classes": [
-                                c.value for c in classify_legacy_impact_types(v.get("impact_types") or [])
-                            ],
-                            "affected_dimensions": ["availability", "execution"],
-                            "security_compromised": False,
-                            "data_exfiltration_triggered": False,
-                        }
-                    )
-                    continue
-
-                # Deterministic formal vector exposure derived strictly from effect classes (NEVER CVSS!)
-                imp_set = {str(imp).lower() for imp in (v.get("impact_types") or [])}
-                if imp_set & {"rce", "privilege_escalation", "auth_bypass", "sqli"}:
-                    vec_score = 0.85
-                else:
-                    vec_score = 0.78
-                if req.attack_profile == "ransomware" and v.get("ransomware_use"):
-                    vec_score = min(0.92, vec_score + 0.05)
-                used_cves.append(v)
-                best_cve_score = max(best_cve_score, vec_score)
-                if "rce" in imp_set and "auth_bypass" not in imp_set:
-                    best_unauth_rce_score = max(best_unauth_rce_score, vec_score)
-                else:
-                    best_other_cve_score = max(best_other_cve_score, vec_score)
-            else:
-                # Explicitly separated legacy heuristic mode (HEURISTIC / UNVALIDATED)
-                raw_cvss = v.get("cvss_score")
-                cvss_val = float(raw_cvss) if raw_cvss is not None else 5.0
-                base = (cvss_val / 10.0) * 0.72
-                if v["cisa_kev"]:
-                    base += 0.22
-                if v["attack_vector"] == "NETWORK":
-                    base += 0.06
-                if req.attack_profile == "ransomware" and v.get("ransomware_use"):
-                    base += 0.10
-                used_cves.append(v)
-                best_cve_score = max(best_cve_score, min(0.95, base))
-
-        mis_score = 0.0
-        used_mis: list[dict] = []
-        severity_exposure = {"CRITICAL": 0.78, "HIGH": 0.66, "MEDIUM": 0.56, "LOW": 0.36}
-        for m in mis:
-            if m["code"] in _non_compromise_misconfig_codes:
-                continue
-            if not is_legacy_heuristic:
-                m_impacts = m.get("impact_types") or []
-                m_classes = set(m.get("impact_classes") or [])
-                if (m_impacts and is_availability_only_impact(m_impacts)) or (
-                    m_classes and m_classes.issubset(_non_compromise_misconfig_classes)
-                ):
-                    continue
-            used_mis.append(m)
-            if not is_legacy_heuristic:
-                sev_base = severity_exposure.get(str(m.get("severity") or "MEDIUM").upper(), 0.50)
-                mis_score = max(mis_score, sev_base) if mis_score == 0.0 else min(0.90, max(mis_score, sev_base) + 0.06)
-            else:
-                mis_score += m["exploit_bonus"] * 0.65
-
-        has_exploit_vector = bool(used_cves or used_mis)
-        defenses: list[str] = []
-
-        # Check active security controls with formal class, explicit blocking mode, and protocol scoping (INFRA-101)
-        prot_entries = [(nodes[tid], rel) for tid, rel in protected_by.get(cid, ()) if tid in nodes]
-        blocking_prot_nodes: list[Any] = []
-        detect_only_prot_nodes: list[Any] = []
-        for pnode, prel in prot_entries:
-            # HTTP WAF applies strictly to HTTP/web services (both blocking AND detection!)
-            if pnode.type_key in _waf_provider_types and node.type_key not in _http_waf_target_types:
-                continue
-            pmode = str((prel.properties or {}).get("inspection_mode") or "").strip().lower()
-            if pmode in _blocking_inspection_modes:
-                blocking_prot_nodes.append(pnode)
-            elif pmode in _detect_only_modes:
-                detect_only_prot_nodes.append(pnode)
-            # rate_limit_only or omitted inspection_mode NEVER counts as preventive exploit blocking!
-
-        inline_waf_blocking = (
-            p.get("waf_protected") is True
-            and (is_legacy_heuristic or node.type_key in _http_waf_target_types)
+        (
+            final_prob,
+            used_cves,
+            used_mis,
+            defenses,
+            has_vector,
+            dos_cands,
+            dos_blocked,
+            detect_only_prot_nodes,
+            det_only_skipped,
+        ) = evaluate_component_attack_defense(
+            node=nodes[cid],
+            nodes=nodes,
+            cves=cves_by_node.get(cid, []),
+            misconfigs=misconfigs_by_node.get(cid, []),
+            protected_by_edges=protected_by.get(cid, []),
+            is_entry=is_entry,
+            attack_profile=req.attack_profile,
+            attacker_skill=req.attacker_skill,
+            is_legacy_heuristic=is_legacy_heuristic,
         )
         if detect_only_prot_nodes:
-            # detect_only WAF acts strictly as a DETECTION control (shortens dwell time, never blocks!)
             monitored_ids.add(cid)
-
-        prot_targets = [pn.name for pn in blocking_prot_nodes]
-        has_waf_or_fw = inline_waf_blocking or bool(prot_targets)
-        is_isolated_internal = (
-            is_entry
-            and req.attack_profile != "supply_chain_insider"
-            and p.get("exposed_public") is False
-            and p.get("network_zone") in ("app_internal", "data_restricted", "management")
-        )
-        dos_blocked = is_isolated_internal or (
-            bool(prot_targets) and req.attack_profile != "supply_chain_insider"
-        )
-
-        if not used_cves:
-            defenses.append("Brak dopasowanych podatności CVE dla tego komponentu")
-        if not used_mis:
-            defenses.append("Brak krytycznych luk konfiguracyjnych")
-        if is_isolated_internal:
-            defenses.append(f"Brak ekspozycji publicznej (strefa wewnętrzna: {p.get('network_zone')})")
-        if has_waf_or_fw and req.attack_profile != "supply_chain_insider":
-            if prot_targets:
-                defenses.append(f"Aktywna ochrona WAF / Firewall (PROTECTED_BY: {', '.join(prot_targets)})")
-            else:
-                defenses.append("Aktywna ochrona WAF / IPS (waf_protected=true)")
-        elif detect_only_prot_nodes:
-            defenses.append("WAF w trybie detect_only (tylko detekcja, bez blokowania ruchu)")
-
-        has_critical_mis = any(m.get("severity") == "CRITICAL" for m in used_mis)
-        has_auth_bypass_mis = any("auth_bypass" in (m.get("impact_types") or []) for m in used_mis)
-        mfa_applies = p.get("mfa_enabled") is True and (
-            is_legacy_heuristic
-            or best_unauth_rce_score == 0.0
-            or req.attack_profile == "supply_chain_insider"
-        )
-        if mfa_applies:
-            defenses.append("Włączone uwierzytelnianie MFA")
-        if p.get("auth_required") is True:
-            defenses.append("Wymagane uwierzytelnianie (auth_required=true)")
-        if p.get("tls_enabled") is True:
-            defenses.append("Szyfrowanie transmisji TLS")
-        if p.get("patch_level") == "up_to_date":
-            defenses.append("Aktualne łatki bezpieczeństwa (patch_level=up_to_date)")
-
-        if not is_legacy_heuristic:
-            eff_other_cve = best_other_cve_score
-            eff_mis = mis_score
-            # MFA reduces auth/credential vectors only; NEVER reduces unauthenticated RCE vector!
-            if p.get("mfa_enabled") is True and req.attack_profile != "supply_chain_insider":
-                eff_other_cve *= 0.72
-                eff_mis *= 0.72
-            eff_cve = max(best_unauth_rce_score, eff_other_cve)
-            if used_cves and used_mis:
-                raw_prob = min(0.94, max(eff_cve, eff_mis) + 0.05)
-            else:
-                raw_prob = max(eff_cve, eff_mis)
-        else:
-            raw_prob = min(0.96, best_cve_score + mis_score)
-
-        # If no CVE and no exploitable misconfiguration was found:
-        if not has_exploit_vector:
-            if is_entry and req.attack_profile == "supply_chain_insider":
-                raw_prob = 0.72
-                has_exploit_vector = True
-            elif not is_legacy_heuristic:
-                # Deterministic mode: hardened component without exploit vector has zero local exploitability.
-                raw_prob = 0.0
-            elif is_entry:
-                # Hardened entry point with no CVEs and no misconfigs is very hard to breach
-                raw_prob = 0.10 if req.attacker_skill in ("high", "nation_state") else 0.05
-            else:
-                raw_prob = 0.24 if req.attacker_skill in ("high", "nation_state") else 0.14
-
-        # Apply defense mitigations (note: software patches don't fix critical misconfigs like guest/guest!)
-        if is_isolated_internal:
-            raw_prob *= 0.35
-        if has_waf_or_fw and req.attack_profile != "supply_chain_insider":
-            raw_prob *= 0.52 if is_entry else 0.65
-        if p.get("mfa_enabled") is True and (
-            is_legacy_heuristic or req.attack_profile == "supply_chain_insider"
-        ):
-            raw_prob *= 0.72
-        if p.get("auth_required") is True and not used_cves and not has_auth_bypass_mis:
-            raw_prob *= 0.75
-        if p.get("tls_enabled") is True and not used_cves and not has_critical_mis:
-            raw_prob *= 0.85
-        if p.get("patch_level") == "up_to_date" and not used_cves and not has_critical_mis:
-            raw_prob *= 0.55
-
-        if not is_legacy_heuristic and not has_exploit_vector:
-            return 0.0, used_cves, used_mis, defenses, False, dos_candidates, dos_blocked
-
-        final_prob = round(min(0.97, max(0.02, raw_prob * skill_mult)), 3)
-        return final_prob, used_cves, used_mis, defenses, has_exploit_vector, dos_candidates, dos_blocked
+        for skipped in det_only_skipped:
+            det_key = (cid, str(skipped["cve_id"]))
+            if det_key not in seen_detection_only:
+                seen_detection_only.add(det_key)
+                detection_only_skipped.append(skipped)
+        return final_prob, used_cves, used_mis, defenses, has_vector, dos_cands, dos_blocked
 
     # Evaluate entry points first: distinguish BREACHED vs BLOCKED
     best_prob: dict[str, float] = {}
@@ -716,69 +791,18 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
                 if edge_dec.outcome in (PropagationOutcome.BLOCKED, PropagationOutcome.DOES_NOT_PROPAGATE):
                     continue
                 tgt = nodes[e.target]
-                trust_factor = 0.86 if e.type_key in ("WRITES_TO", "READS_FROM", "READS_WRITES", "REQUIRES", "ROUTES_TO", "CALLS_API") else 0.72
-                if tgt.properties.get("auth_required") is False:
-                    trust_factor = 0.96
-                elif tgt.properties.get("tls_enabled") is False:
-                    trust_factor = min(0.94, trust_factor + 0.08)
-
-                edge_defenses: list[str] = []
-                enc = e.properties.get("encryption_in_transit")
-                auth_m = e.properties.get("auth_mechanism")
-                if enc == "mtls" or auth_m == "mtls_cert":
-                    trust_factor *= 0.62
-                    edge_defenses.append("mTLS na połączeniu")
-                elif enc == "none":
-                    trust_factor = min(0.97, trust_factor + 0.08)
-                if auth_m == "none":
-                    trust_factor = min(0.97, trust_factor + 0.08)
-                elif auth_m in ("jwt_oauth2", "kerberos", "iam_role"):
-                    trust_factor *= 0.84
-                    edge_defenses.append(f"Uwierzytelnianie {auth_m} na połączeniu")
-                if e.properties.get("access_scope") == "read_only" and req.attack_profile == "ransomware":
-                    trust_factor *= 0.68
-                    edge_defenses.append("Dostęp read-only ogranicza szyfrowanie danych")
-
-                # Apply active relationship functions (guards, filters, Zero-Trust policies)
-                raw_fns = e.properties.get("functions")
-                if isinstance(raw_fns, list):
-                    for fn in raw_fns:
-                        if not isinstance(fn, dict) or fn.get("enabled") is False:
-                            continue
-                        fkey = str(fn.get("key") or "")
-                        fparams = fn.get("params") if isinstance(fn.get("params"), dict) else {}
-                        if fkey == "mtls_enforcer":
-                            trust_factor *= 0.60
-                            edge_defenses.append("Funkcja połączenia: Wymuszenie mTLS")
-                        elif fkey == "jwt_validator":
-                            trust_factor *= 0.78
-                            edge_defenses.append("Funkcja połączenia: Weryfikacja JWT / OAuth2")
-                        elif fkey == "network_policy_egress":
-                            trust_factor *= 0.68 if fparams.get("default_deny", True) else 0.85
-                            edge_defenses.append("Funkcja połączenia: NetworkPolicy Zero-Trust")
-                        elif fkey == "owasp_waf_filter":
-                            waf_mode = str(fparams.get("mode", "block")).strip().lower()
-                            if waf_mode in _blocking_inspection_modes and (
-                                is_legacy_heuristic or tgt.type_key in _http_waf_target_types
-                            ):
-                                trust_factor *= 0.58
-                                edge_defenses.append("Funkcja połączenia: Filtr OWASP CRS (blokowanie)")
-                        elif fkey == "mfa_step_up":
-                            trust_factor *= 0.66
-                            edge_defenses.append("Funkcja połączenia: Wymuszenie MFA")
-                        elif fkey == "rate_limiter":
-                            trust_factor *= 0.90
-                            edge_defenses.append("Funkcja połączenia: Rate Limiting")
-                        elif fkey == "schema_validator":
-                            trust_factor *= 0.88
-                            edge_defenses.append("Funkcja połączenia: Walidacja schematu / filtr payloadu")
-
+                trust_factor, edge_defenses = evaluate_lateral_edge_trust(
+                    edge=e,
+                    target_node=tgt,
+                    attack_profile=req.attack_profile,
+                    is_legacy_heuristic=is_legacy_heuristic,
+                )
                 candidates.append(
                     (
                         e.target,
                         e.id,
                         e.type_key,
-                        round(max(0.12, min(0.97, trust_factor)), 3),
+                        trust_factor,
                         "Lateral Movement",
                         f"Ruch boczny z {nodes[cur_id].name} do {tgt.name} po relacji {e.type_key}",
                         edge_defenses,
@@ -1617,7 +1641,7 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
     attack_failure_states = {cid: "failed_direct" for cid in compromised_ids}
     parent_rollups = compute_parent_rollups(req.model, types, vuln_scan=scan, failure_states=attack_failure_states)
 
-    return {
+    result: dict[str, Any] = {
         "outcome": outcome,
         "outcome_label": outcome_label,
         "attack_profile": req.attack_profile,
@@ -1675,3 +1699,229 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
             "parent_compromised_children": dict(parent_compromised_children),
         },
     }
+
+    wants_path_analysis = bool(
+        getattr(req, "include_path_analysis", False)
+        or getattr(req, "criteria", None) is not None
+        or getattr(req, "custom_weights", None) is not None
+    )
+    if wants_path_analysis:
+        result["attack_path_analysis"] = run_multi_criteria_attack_paths(
+            db,
+            req,
+            prevalidated_types=types,
+            precomputed_vuln_scan=scan,
+        )
+
+    return result
+
+
+def _load_optional_threat_context(
+    db: Session,
+    twin_id: str | None,
+    assessment_id: str | None,
+) -> tuple[
+    bool,
+    str | None,
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, str],
+    dict[str, str],
+    dict[str, list[str]],
+]:
+    """Optionally load Threat Modeling assessment findings/controls/boundaries for a twin without mutating DB."""
+    if not twin_id and not assessment_id:
+        return False, None, {}, {}, {}, {}, {}, {}
+
+    from sqlalchemy import select
+
+    from app.domain.threat_engine import get_assessment_detail
+    from app.persistence.models import ThreatAssessment, Twin
+
+    assessment: ThreatAssessment | None = None
+    twin: Twin | None = None
+    if assessment_id:
+        assessment = db.get(ThreatAssessment, assessment_id)
+        if assessment is None:
+            return False, None, {}, {}, {}, {}, {}, {}
+        if twin_id and assessment.twin_id != twin_id:
+            return False, None, {}, {}, {}, {}, {}, {}
+        twin = db.get(Twin, assessment.twin_id)
+    elif twin_id:
+        twin = db.get(Twin, twin_id)
+        if twin is not None:
+            assessment = db.scalar(
+                select(ThreatAssessment)
+                .where(ThreatAssessment.twin_id == twin.id)
+                .order_by(ThreatAssessment.created_at.desc())
+                .limit(1)
+            )
+
+    if assessment is None or twin is None:
+        return False, None, {}, {}, {}, {}, {}, {}
+
+    detail = get_assessment_detail(db, twin, assessment.id)
+    findings_by_comp: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    findings_by_rel: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for f in detail["findings"]:
+        if f.get("target_component_id"):
+            findings_by_comp[f["target_component_id"]].append(f)
+        if f.get("target_relationship_id"):
+            findings_by_rel[f["target_relationship_id"]].append(f)
+
+    controls_by_target: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for c in detail["controls"]:
+        controls_by_target[c.get("target_id") or "__TWIN__"].append(c)
+
+    boundary_by_comp: dict[str, str] = {}
+    for b in detail["boundaries"]:
+        for cid in b.get("member_component_ids") or []:
+            boundary_by_comp[cid] = b["id"]
+
+    evidence_refs_by_comp: dict[str, list[str]] = defaultdict(list)
+    for ev in detail.get("evidences") or []:
+        if ev.get("component_id"):
+            evidence_refs_by_comp[ev["component_id"]].append(str(ev["id"]))
+
+    return (
+        True,
+        assessment.id,
+        findings_by_comp,
+        findings_by_rel,
+        controls_by_target,
+        detail.get("component_codes") or {},
+        boundary_by_comp,
+        evidence_refs_by_comp,
+    )
+
+
+def run_multi_criteria_attack_paths(
+    db: Session,
+    req: Any,
+    *,
+    prevalidated_types: dict[tuple[str, int], Any] | None = None,
+    precomputed_vuln_scan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Execute Multi-Criteria Attack Path Analysis with lazy module evaluation and optional Threat Modeling linkage."""
+    from app.domain.sim_engine.attack_paths import (
+        CandidateSearchOptions,
+        ScenarioContext,
+        analyze_attack_paths,
+    )
+    from app.domain.sim_engine.ranking import (
+        DEFAULT_ATTACK_PATH_CRITERIA,
+        DEFAULT_CRITERION_REGISTRY,
+        CustomWeightConfig,
+        MissingDataPolicy,
+    )
+
+    types = prevalidated_types if prevalidated_types is not None else validate_model(db, req.model)
+
+    raw_opts = getattr(req, "search_options", None)
+    if raw_opts is not None:
+        search_opts = CandidateSearchOptions(
+            max_depth=raw_opts.max_depth,
+            max_expansions=raw_opts.max_expansions,
+            max_candidates=raw_opts.max_candidates,
+            max_slack_hops=raw_opts.max_slack_hops,
+            max_visits_per_node=raw_opts.max_visits_per_node,
+            max_wall_time_ms=raw_opts.max_wall_time_ms,
+            max_memory_mb=raw_opts.max_memory_mb,
+            include_blocked=raw_opts.include_blocked,
+            include_conditional=raw_opts.include_conditional,
+            diversity_enabled=raw_opts.diversity_enabled,
+            diversity_max_similarity=raw_opts.diversity_max_similarity,
+        )
+    else:
+        search_opts = CandidateSearchOptions(
+            max_depth=getattr(req, "max_hops", 6),
+        )
+
+    raw_cw = getattr(req, "custom_weights", None)
+    custom_weights: CustomWeightConfig | None = None
+    if raw_cw is not None:
+        custom_weights = CustomWeightConfig(
+            name=raw_cw.name,
+            weights=dict(raw_cw.weights),
+            missing_data_policy=MissingDataPolicy(raw_cw.missing_data_policy),
+            min_weight_coverage=raw_cw.min_weight_coverage,
+        )
+
+    req_criteria = getattr(req, "criteria", None)
+    eff_criteria = list(req_criteria) if req_criteria is not None else list(DEFAULT_ATTACK_PATH_CRITERIA)
+    if custom_weights is not None and "custom_weighted_score" not in eff_criteria:
+        eff_criteria.append("custom_weighted_score")
+
+    # Validate criteria & custom weights upfront BEFORE any DB/CVE scans (M7)
+    from app.domain.sim_engine.ranking.normalization import validate_and_normalize_weights
+
+    validated_criteria = DEFAULT_CRITERION_REGISTRY.validate_ids(eff_criteria, domain="attack_path")
+    if custom_weights is not None:
+        validate_and_normalize_weights(custom_weights.weights, DEFAULT_CRITERION_REGISTRY, domain="attack_path")
+    cw_keys = tuple(custom_weights.weights.keys()) if custom_weights is not None else ()
+    required_stages = DEFAULT_CRITERION_REGISTRY.required_eval_stages(validated_criteria, custom_weight_keys=cw_keys)
+
+    # Lazy CVE/misconfig scan for security, consequence, and economic stages so BLOCKED/DoS separation stays consistent (H1)
+    vuln_scan = precomputed_vuln_scan
+    if vuln_scan is None and (
+        required_stages & {"vulnerabilities", "attack_step", "integrity", "confidentiality_data", "blast_radius", "economic"}
+    ):
+        vuln_scan = match_model_vulnerabilities(db, req.model)
+
+    # Optional Threat Modeling context ONLY when twin_id/assessment_id supplied and threat/control stages requested
+    twin_id = getattr(req, "twin_id", None)
+    assessment_id = getattr(req, "assessment_id", None)
+    has_tm = False
+    resolved_aid: str | None = assessment_id
+    findings_by_comp: dict[str, list[dict[str, Any]]] = {}
+    findings_by_rel: dict[str, list[dict[str, Any]]] = {}
+    controls_by_target: dict[str, list[dict[str, Any]]] = {}
+    comp_codes: dict[str, str] = {}
+    boundary_by_comp: dict[str, str] = {}
+    evidence_refs_by_comp: dict[str, list[str]] = {}
+    if twin_id or assessment_id:
+        (
+            has_tm,
+            resolved_aid,
+            findings_by_comp,
+            findings_by_rel,
+            controls_by_target,
+            comp_codes,
+            boundary_by_comp,
+            evidence_refs_by_comp,
+        ) = _load_optional_threat_context(db, twin_id, assessment_id)
+
+    scen = ScenarioContext(
+        attack_profile=req.attack_profile,
+        attacker_skill=req.attacker_skill,
+        simulation_mode=getattr(req, "simulation_mode", "deterministic"),
+        include_misconfigurations=getattr(req, "include_misconfigurations", True),
+        selected_cve_ids=tuple(getattr(req, "selected_cve_ids", []) or ()),
+        cost_model=getattr(req, "cost_model", "ponemon_ibm"),
+        detection_hours=getattr(req, "detection_hours", None),
+        outage_hours=getattr(req, "outage_hours", None),
+        assessment_id=resolved_aid,
+    )
+
+    analysis = analyze_attack_paths(
+        model=req.model,
+        types=types,
+        criteria=validated_criteria,
+        top_k=getattr(req, "top_k", 5),
+        search_options=search_opts,
+        scenario=scen,
+        custom_weights=custom_weights,
+        entry_component_ids=getattr(req, "entry_component_ids", None) or None,
+        target_component_ids=getattr(req, "target_component_ids", None) or None,
+        snapshot_id=getattr(req, "snapshot_id", None),
+        vuln_scan=vuln_scan,
+        has_threat_assessment=has_tm,
+        findings_by_comp=findings_by_comp,
+        findings_by_rel=findings_by_rel,
+        controls_by_target=controls_by_target,
+        comp_codes=comp_codes,
+        boundary_by_comp=boundary_by_comp,
+        evidence_refs_by_comp=evidence_refs_by_comp,
+    )
+    return analysis.model_dump(mode="json")
