@@ -25,6 +25,7 @@ from app.core.config import (
     get_graph_engine,
 )
 from app.domain.repository import read_model
+from app.domain.schemas import Model
 from app.domain.semantics.relationship_contracts import (
     propagates_availability_failure_for_edge,
 )
@@ -46,13 +47,23 @@ class GraphBackendUnavailableError(RuntimeError):
     """Raised in legacy Neo4j mode when the external graph database is unavailable (HTTP 503)."""
 
 
+class GraphHistoricalRevisionUnsupportedError(RuntimeError):
+    """Raised in legacy Neo4j mode when a caller requests a historical revision (`revision != twin.revision`)."""
+
+
 class GraphEngine(Protocol):
     """Technology-neutral graph query adapter for `/graph` and `/impact` endpoints."""
 
     name: str
 
-    def read_graph(self, db: Session, twin: Twin) -> dict[str, Any]:
-        """Return full projected graph (`revision`, `project_id`, `projected_revision`, `nodes`, `edges`, `containment`)."""
+    def read_graph(
+        self,
+        db: Session,
+        twin: Twin,
+        *,
+        revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Return projected graph (`revision`, `project_id`, `projected_revision`, `nodes`, `edges`, `containment`)."""
 
     def query_component_impact(
         self,
@@ -61,6 +72,7 @@ class GraphEngine(Protocol):
         component_id: str,
         *,
         max_depth: int = 6,
+        revision: int | None = None,
     ) -> dict[str, Any]:
         """Return upstream blast radius and downstream dependencies for `component_id`."""
 
@@ -138,6 +150,8 @@ class RevisionGraphCache:
         self,
         key: CacheKey,
         loader: Callable[[], PreparedGraphSnapshot],
+        *,
+        is_historical: bool = False,
     ) -> PreparedGraphSnapshot:
         """Return cached snapshot or execute `loader` once across concurrent callers for `key`."""
         with self._lock:
@@ -174,26 +188,39 @@ class RevisionGraphCache:
             raise
 
         with self._lock:
-            self._store_locked(key, snapshot)
+            self._store_locked(key, snapshot, is_historical=is_historical)
             inflight.value = snapshot
             self._inflight.pop(key, None)
             inflight.event.set()
         return snapshot
 
-    def _store_locked(self, key: CacheKey, snapshot: PreparedGraphSnapshot) -> None:
+    def _store_locked(
+        self,
+        key: CacheKey,
+        snapshot: PreparedGraphSnapshot,
+        *,
+        is_historical: bool = False,
+    ) -> None:
         bind_key, twin_id, rev = key[0], key[1], key[2]
-        # Never allow a late load of an older revision to evict or overwrite a newer cached revision.
-        if any(k[0] == bind_key and k[1] == twin_id and k[2] > rev for k in self._entries):
-            return
+        if not is_historical:
+            # Never allow a late load of an older live revision to evict or overwrite a newer cached revision.
+            if any(k[0] == bind_key and k[1] == twin_id and k[2] > rev for k in self._entries):
+                return
 
         existing = self._entries.pop(key, None)
         if existing is not None:
             self._current_bytes = max(0, self._current_bytes - existing.estimated_bytes)
 
-        # Drop superseded revisions (or stale type_meta signatures of the same revision) for (bind_key, twin_id).
-        stale_keys = [
-            k for k in self._entries if k[0] == bind_key and k[1] == twin_id and k[2] <= rev and k != key
-        ]
+        if is_historical:
+            # Historical reads coexist with live revisions in LRU; drop only stale type_meta entries for the same rev.
+            stale_keys = [
+                k for k in self._entries if k[0] == bind_key and k[1] == twin_id and k[2] == rev and k != key
+            ]
+        else:
+            # Drop superseded revisions (or stale type_meta signatures of the same revision) for (bind_key, twin_id).
+            stale_keys = [
+                k for k in self._entries if k[0] == bind_key and k[1] == twin_id and k[2] <= rev and k != key
+            ]
         for stale_key in stale_keys:
             removed = self._entries.pop(stale_key)
             self._current_bytes = max(0, self._current_bytes - removed.estimated_bytes)
@@ -303,14 +330,14 @@ def _estimate_snapshot_bytes(
     return max(512, 1024 + node_bytes + edge_bytes + containment_bytes)
 
 
-def _build_prepared_snapshot(
-    db: Session,
-    twin: Twin,
+def _build_prepared_snapshot_from_model(
+    model: Model,
+    *,
+    twin_id: str,
+    revision: int,
     project_id: str | None,
     type_meta: dict[tuple[str, int], TypeMetaEntry],
 ) -> PreparedGraphSnapshot:
-    model = read_model(db, twin.id)
-
     cached_nodes: list[_CachedNode] = []
     nodes_by_id: dict[str, _CachedNode] = {}
     for comp in model.components:
@@ -364,9 +391,9 @@ def _build_prepared_snapshot(
     children_of = {k: tuple(v) for k, v in children_mut.items()}
 
     return PreparedGraphSnapshot(
-        twin_id=twin.id,
+        twin_id=twin_id,
         project_id=project_id,
-        revision=int(twin.revision),
+        revision=int(revision),
         ordered_nodes=ordered_nodes,
         ordered_edges=ordered_edges,
         ordered_containment=ordered_containment,
@@ -375,6 +402,22 @@ def _build_prepared_snapshot(
         incoming_avail=incoming_avail,
         children_of=children_of,
         estimated_bytes=_estimate_snapshot_bytes(ordered_nodes, ordered_edges, ordered_containment),
+    )
+
+
+def _build_prepared_snapshot(
+    db: Session,
+    twin: Twin,
+    project_id: str | None,
+    type_meta: dict[tuple[str, int], TypeMetaEntry],
+) -> PreparedGraphSnapshot:
+    model = read_model(db, twin.id)
+    return _build_prepared_snapshot_from_model(
+        model,
+        twin_id=twin.id,
+        revision=int(twin.revision),
+        project_id=project_id,
+        type_meta=type_meta,
     )
 
 
@@ -490,23 +533,51 @@ class PgNativeGraphEngine:
     def __init__(self, cache: RevisionGraphCache) -> None:
         self._cache = cache
 
-    def _get_snapshot(self, db: Session, twin: Twin) -> PreparedGraphSnapshot:
+    def _get_snapshot(
+        self,
+        db: Session,
+        twin: Twin,
+        *,
+        revision: int | None = None,
+    ) -> PreparedGraphSnapshot:
+        target_rev = int(twin.revision) if revision is None else int(revision)
+        is_historical = target_rev != int(twin.revision)
         project_id = _resolve_twin_project_id(db, twin)
         type_meta_sig, type_meta = _load_type_meta(db)
         key: CacheKey = (
             _bind_cache_key(db),
             twin.id,
-            int(twin.revision),
+            target_rev,
             project_id,
             type_meta_sig,
         )
-        return self._cache.get_or_load(
-            key,
-            lambda: _build_prepared_snapshot(db, twin, project_id, type_meta),
-        )
 
-    def read_graph(self, db: Session, twin: Twin) -> dict[str, Any]:
-        snapshot = self._get_snapshot(db, twin)
+        def _load() -> PreparedGraphSnapshot:
+            if is_historical:
+                from app.domain.graph_revisions import reconstruct_model_at_revision
+
+                hist_model, _ = reconstruct_model_at_revision(
+                    db, twin.id, target_rev, verify_hash=True
+                )
+                return _build_prepared_snapshot_from_model(
+                    hist_model,
+                    twin_id=twin.id,
+                    revision=target_rev,
+                    project_id=project_id,
+                    type_meta=type_meta,
+                )
+            return _build_prepared_snapshot(db, twin, project_id, type_meta)
+
+        return self._cache.get_or_load(key, _load, is_historical=is_historical)
+
+    def read_graph(
+        self,
+        db: Session,
+        twin: Twin,
+        *,
+        revision: int | None = None,
+    ) -> dict[str, Any]:
+        snapshot = self._get_snapshot(db, twin, revision=revision)
         return {
             "revision": snapshot.revision,
             "project_id": snapshot.project_id,
@@ -547,8 +618,9 @@ class PgNativeGraphEngine:
         component_id: str,
         *,
         max_depth: int = 6,
+        revision: int | None = None,
     ) -> dict[str, Any]:
-        snapshot = self._get_snapshot(db, twin)
+        snapshot = self._get_snapshot(db, twin, revision=revision)
         return _compute_impact_from_snapshot(snapshot, component_id, max_depth=max_depth)
 
     def invalidate(self, twin_id: str) -> int:
@@ -560,7 +632,17 @@ class Neo4jLegacyGraphEngine:
 
     name = "neo4j"
 
-    def read_graph(self, db: Session, twin: Twin) -> dict[str, Any]:
+    def read_graph(
+        self,
+        db: Session,
+        twin: Twin,
+        *,
+        revision: int | None = None,
+    ) -> dict[str, Any]:
+        if revision is not None and int(revision) != int(twin.revision):
+            raise GraphHistoricalRevisionUnsupportedError(
+                "Odczyt historycznych rewizji grafu wymaga silnika GRAPH_ENGINE=pg_native."
+            )
         if twin.graph_revision != twin.revision:
             raise GraphProjectionPendingError(
                 f"Graf zależności oczekuje na aktualizację do rewizji {twin.revision}."
@@ -586,7 +668,12 @@ class Neo4jLegacyGraphEngine:
         component_id: str,
         *,
         max_depth: int = 6,
+        revision: int | None = None,
     ) -> dict[str, Any]:
+        if revision is not None and int(revision) != int(twin.revision):
+            raise GraphHistoricalRevisionUnsupportedError(
+                "Analiza wpływu dla historycznych rewizji wymaga silnika GRAPH_ENGINE=pg_native."
+            )
         model = read_model(db, twin.id)
         if not any(c.id == component_id for c in model.components):
             raise InvalidModel(f"Component not found: {component_id}")

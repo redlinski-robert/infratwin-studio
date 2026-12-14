@@ -22,6 +22,7 @@ from app.core.auth import (
 from app.core.config import get_graph_engine
 from app.core.correlation import build_outbox_correlation_fields
 from app.domain.graph_engine import invalidate_graph_cache
+from app.domain.graph_revisions import record_graph_revision
 from app.domain.identity import check_import_collisions, list_project_identities
 from app.domain.migration import run_project_identity_backfill, run_project_migration_dry_run
 from app.domain.schemas import IdentityCollisionCheckRequest, Named, ProjectInput
@@ -220,6 +221,13 @@ def create_project_twin(
     )
     db.add(t)
     flush(db, conflict_detail="Name already exists")
+    record_graph_revision(
+        db,
+        t.id,
+        0,
+        {"schema_version": "0.1", "components": [], "relationships": []},
+        force_checkpoint=True,
+    )
     audit_entry = audit_action(
         db,
         actor,
@@ -424,6 +432,13 @@ def create_twin(
     )
     db.add(t)
     flush(db, conflict_detail="Name already exists")
+    record_graph_revision(
+        db,
+        t.id,
+        0,
+        {"schema_version": "0.1", "components": [], "relationships": []},
+        force_checkpoint=True,
+    )
     audit_entry = audit_action(
         db,
         actor,

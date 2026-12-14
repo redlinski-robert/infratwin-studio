@@ -1,6 +1,6 @@
 # ADR-012: Usunięcie obowiązkowego lokalnego Neo4j i przejście na natywny silnik grafowy nad PostgreSQL (`pg_native`)
 
-Status: Implemented (Stage 1 - `GRAPH_ENGINE=pg_native`, optional legacy `neo4j` rollback profile)  
+Status: Implemented (Stage 1 + Stage 2 `P07` Checkpoint+Delta - `GRAPH_ENGINE=pg_native`, optional legacy `neo4j` rollback profile)  
 Data: 2026-12-13  
 Powiązane decyzje i badania: ADR-002 (nadrzędność PostgreSQL — zastąpiona w zakresie projekcji grafowej przez ADR-012), ADR-007 (niezależność warstw/widoków), ADR-009 (pipeline CI/CD), ADR-011 (zunifikowany model produktów i stosów technologicznych), `infratwin-compute-lab` Eksperyment 04 (`GRAPH-BENCH-01`) oraz Eksperyment 05 (`GRAPH-BENCH-02`).
 
@@ -51,9 +51,21 @@ flowchart LR
    - Nie wprowadzono zmian w silnikach symulacji (`sim_engine`, `failure_sim`, `attack_sim`, `simulation_executions`).
    - Produkt `neo4j` w katalogu modelowanych komponentów IT (oraz jego reguły CVE, misconfig, IaC i instrukcje) pozostaje nietknięty.
 
+### Zakres Etapu 2 — Historia rewizji `P07` (Checkpoint + Delta, wdrożony)
+
+1. **Tabela `graph_revisions` (migracja Alembic `0019_graph_revisions_p07.py`):**
+   - Klucz główny `(twin_id, revision)` z FK `ON DELETE CASCADE` do `digital_twins`, indeksy `(twin_id, checkpoint_revision, revision)` i `(twin_id, created_at)` oraz ograniczenia `CHECK` (`kind IN ('checkpoint', 'delta', 'noop')`, `codec IN ('json+zlib', 'none')`).
+   - Domyślny interwał checkpointów `k = 25` (`INFRATWIN_GRAPH_CHECKPOINT_INTERVAL`), kodowanie kanoniczne UTF-8 JSON + `zlib` (`codec='json+zlib'`, zero dodatkowych zależności zewnętrznych) z detekcją `noop` (0 bajtów payloadu) po kanonicznym SHA-256 i ścisłym rozróżnianiem `True != 1` / `False != 0`.
+2. **Dual-write, odczyt historyczny i synchronizacja przyrostowa:**
+   - Transakcyjny zapis `record_graph_revision` w `write_model`, tworzeniu twinów (`rev 0`) oraz dual-write w `create_snapshot` (tabela `snapshots` pozostaje w 100% wstecznie kompatybilna).
+   - Odczyt historycznych rewizji w `PgNativeGraphEngine` (`GET /api/v1/twins/{id}/graph?revision=N`, `GET /api/v1/twins/{id}/components/{cid}/impact?revision=N`) ze współdzieleniem pamięci podręcznej LRU `RevisionGraphCache` oraz weryfikacją integralności SHA-256.
+   - Nowe endpointy historii: `GET /api/v1/twins/{id}/revisions`, `GET /api/v1/twins/{id}/revisions/{revision}` oraz `GET /api/v1/twins/{id}/revisions/deltas?since_revision=R` (z wykrywaniem luk `history_gap` i granic `checkpoint_boundary`).
+3. **Bezpieczna retencja i backfill:**
+   - `prune_graph_revisions_before()` promuje najstarszą zachowywaną rewizję do samodzielnego checkpointu i przepina `checkpoint_revision` przed usunięciem starszych wierszy.
+   - Idempotentny backfill `python -m app.workers.backfill_graph_revisions` uzupełnia `graph_revisions` z historycznych wierszy `snapshots` i bieżącego stanu twinów z pełną weryfikacją SHA-256.
+
 ### Kolejne etapy (poza niniejszym PR)
 
-- **Etap 2 (osobny PR):** opcjonalne wdrożenie skompresowanych snapshotów `P07` (Checkpoint `k=25` + Delta `msgpack+zlib` + wykrywanie no-op po SHA-256) w tabeli `graph_revisions`.
 - **Etap 3 (po 1 cyklu wydawniczym karencji):** trwałe usunięcie kodu `neo4j_graph.py`, `graph_worker.py`, `rebuild_graph.py`, profili `neo4j` z Compose, pakietu `neo4j` z lockfile'ów oraz migracja Alembic usuwająca nieużywane kolumny/tabele projekcji.
 
 ## Konsekwencje

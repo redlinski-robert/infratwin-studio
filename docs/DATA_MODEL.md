@@ -23,7 +23,8 @@ erDiagram
 | components | twin_id, id | Instancja w wariancie, `component_uid`, typ+wersja, JSONB parametrów, layout x/y |
 | relationship_types | key | Typ i schemat parametrów relacji |
 | relationships | twin_id, id | Źródło, cel, typ, parametry JSONB |
-| snapshots | id UUID string | Niezmienny zapis modelu i rewizji |
+| snapshots | id UUID string | Niezmienny nazwany zapis modelu i rewizji (wstecznie kompatybilny) |
+| graph_revisions | twin_id, revision | Skompresowana historia `P07` (checkpoint co `k=25` + przyrostowe delty `json+zlib` + `noop` po SHA-256, ADR-012 Etap 2) |
 | outbox_events | id integer | Zadanie projekcji grafu (używane wyłącznie w opcjonalnym trybie rollbacku `GRAPH_ENGINE=neo4j`, ADR-012) |
 | infrastructure_observations | id UUID string | Obserwacje i dowody w granicach `project_id` (7 atrybutów: źródło, czas, zakres, dowód, aktualność, weryfikacja, niepewność) |
 | vulnerability_instances | id UUID string | Trwałe instancje podatności (`project_id`, `component_uid`, `cve_id`) ze statusem VEX, rozdzielone od stanu komponentu |
@@ -83,6 +84,9 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | GET/POST /api/v1/twins/{id}/snapshots | lista/zapis snapshotu |
 | GET /api/v1/twins/{id}/snapshots/{sid} | odczyt snapshotu |
 | POST /api/v1/analysis | walidacja i analiza deklarowanego modelu |
-| GET /api/v1/twins/{id}/graph | graf zależności (synchronicznie z PostgreSQL w trybie `pg_native`, ADR-012) |
+| GET /api/v1/twins/{id}/graph | graf zależności (synchronicznie z PostgreSQL w trybie `pg_native`, opcjonalny parametr `?revision=N`, ADR-012) |
+| GET /api/v1/twins/{id}/revisions | lista metadanych historii `P07` (`checkpoint`/`delta`/`noop`, SHA-256, kompresja) |
+| GET /api/v1/twins/{id}/revisions/{rev} | rekonstrukcja i weryfikacja SHA-256 modelu dla historycznej rewizji `rev` |
+| GET /api/v1/twins/{id}/revisions/deltas | strumień delt przyrostowych od `since_revision` (wykrywanie luk i granic checkpointów) |
 
 Wymiana modeli: zobacz `examples/modular-web-app.json`. Plik przenosi instancje i relacje, nie własne definicje typów; przed importem trzeba zarejestrować wymagane typy i wersje. Przenoszenie całego workspace i katalogu jest osobnym przyszłym formatem archiwum.

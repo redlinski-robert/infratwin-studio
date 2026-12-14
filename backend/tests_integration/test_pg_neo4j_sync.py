@@ -143,7 +143,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
         head_lines = [line.strip() for line in heads.stdout.splitlines() if line.strip()]
         assert len(head_lines) == 1, f"Expected a single Alembic head, got: {head_lines}"
         head_rev = head_lines[0].split()[0]
-        assert head_rev.isdigit() and int(head_rev) >= 18, f"Expected head revision >= 0018, got: {head_rev}"
+        assert head_rev.isdigit() and int(head_rev) >= 19, f"Expected head revision >= 0019, got: {head_rev}"
 
         hist = run_alembic(fresh_url, "history")
         assert hist.returncode == 0, hist.stderr
@@ -175,6 +175,7 @@ def test_alembic_clean_recreation_0001_to_0008_and_check(pg_admin_url, run_alemb
             "project_components",
             "components",
             "relationships",
+            "graph_revisions",
             "outbox_events",
             "secrets",
             "audit_logs",
@@ -293,6 +294,16 @@ def test_pg17_adr012_pg_native_graph_impact_and_cache_e2e(
     assert g2.json()["revision"] == 2
     assert len(g2.json()["nodes"]) == 2
     assert g2.json()["containment"] == []
+
+    # ADR-012 Stage 2 (P07): Historical revision 1 remains reconstructible on PG17 with BYTEA payload
+    revs_res = api_client.get(f"/api/v1/twins/{twin_id}/revisions")
+    assert revs_res.status_code == 200, revs_res.text
+    assert revs_res.json()["total_revisions"] == 3  # rev 0, 1, 2
+    g1_hist = api_client.get(f"/api/v1/twins/{twin_id}/graph?revision=1")
+    assert g1_hist.status_code == 200, g1_hist.text
+    assert g1_hist.json()["revision"] == 1
+    assert len(g1_hist.json()["nodes"]) == 4
+    assert g1_hist.json()["containment"] == [{"parent_id": "vm-01", "child_id": "child-role-01"}]
 
     # Cleanup
     assert api_client.delete(f"/api/v1/projects/{project_id}").status_code == 204
