@@ -200,8 +200,6 @@ jobs:
               image: ${BACKEND_REF}
             api:
               image: ${BACKEND_REF}
-            graph-worker:
-              image: ${BACKEND_REF}
             frontend:
               image: ${FRONTEND_REF}
           EOF
