@@ -21,7 +21,6 @@ from typing import Any
 
 import yaml
 
-from app.core.config import REGISTRY_DIR
 from app.domain.schemas import (
     ALLOWED_STACK_PATCH_LEVELS,
     ALLOWED_STACK_RELATION_KINDS,
@@ -36,8 +35,9 @@ _ALLOWED_RELS_SET = frozenset(ALLOWED_STACK_RELATION_KINDS)
 _ALLOWED_REPRS_SET = frozenset(ALLOWED_STACK_REPRESENTATIONS)
 _ALLOWED_PATCHES_SET = frozenset(ALLOWED_STACK_PATCH_LEVELS)
 
-_VER_NUM_RE = re.compile(r"[vV]?(\d+(?:\.\d+){0,3})")
-_CLAUSE_RE = re.compile(r"^\s*(<=|<|>=|>|==|=)\s*[vV]?(\d+(?:\.\d+){0,3})\s*$")
+_REGISTRY_ROOT = (Path(__file__).resolve().parents[2] / "registry").resolve()
+_MAX_VERSION_SEGMENT_DIGITS = 12
+_CLAUSE_RE = re.compile(r"^(<=|<|>=|>|==|=)\s*[vV]?(\d{1,12}(?:\.\d{1,12}){0,3})$")
 
 _CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE: dict[str, Any] | None = None
@@ -55,10 +55,26 @@ def clear_technology_catalog_cache() -> None:
 def _parse_version_tuple(raw: str | None) -> tuple[int, ...] | None:
     if not raw or not isinstance(raw, str):
         return None
-    m = _VER_NUM_RE.search(raw.strip())
-    if not m:
+    text = raw.strip()
+    n = len(text)
+    i = 0
+    while i < n and not ("0" <= text[i] <= "9"):
+        i += 1
+    if i >= n:
         return None
-    return tuple(int(part) for part in m.group(1).split("."))
+    parts: list[int] = []
+    while i < n and len(parts) < 4:
+        start = i
+        while i < n and ("0" <= text[i] <= "9"):
+            i += 1
+        if i - start > _MAX_VERSION_SEGMENT_DIGITS:
+            return None
+        parts.append(int(text[start:i]))
+        if len(parts) < 4 and i + 1 < n and text[i] == "." and ("0" <= text[i + 1] <= "9"):
+            i += 1
+        else:
+            break
+    return tuple(parts)
 
 
 def _cmp_tuples(a: tuple[int, ...], b: tuple[int, ...]) -> int:
@@ -147,17 +163,20 @@ def _validate_stack_spec(
     }
 
 
-def _load_inline_component_profiles(directory: Path) -> dict[str, dict[str, Any]]:
+def _load_inline_component_profiles() -> dict[str, dict[str, Any]]:
     """Collect any inline `technology_profile` blocks declared directly inside `components/*.yaml`."""
     profiles: dict[str, dict[str, Any]] = {}
-    comp_dir = directory / "components"
-    if not comp_dir.is_dir():
+    comp_dir = (_REGISTRY_ROOT / "components").resolve()
+    if not comp_dir.is_relative_to(_REGISTRY_ROOT) or not comp_dir.is_dir():
         return profiles
     for path in sorted(comp_dir.rglob("*.yaml")):
+        resolved = path.resolve()
+        if not resolved.is_relative_to(comp_dir) or not resolved.is_file():
+            continue
         try:
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            doc = yaml.safe_load(resolved.read_text(encoding="utf-8"))
         except Exception as exc:
-            log.warning("Failed scanning inline technology_profile in %s: %s", path, exc)
+            log.warning("Failed scanning inline technology_profile in %s: %s", resolved.name, exc)
             continue
         entries = doc if isinstance(doc, list) else ([doc] if isinstance(doc, dict) else [])
         for entry in entries:
@@ -169,9 +188,9 @@ def _load_inline_component_profiles(directory: Path) -> dict[str, dict[str, Any]
     return profiles
 
 
-def _load_and_validate_catalog(directory: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    catalog_path = directory / "technology_catalog.yaml"
-    if not catalog_path.is_file():
+def _load_and_validate_catalog() -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    catalog_path = (_REGISTRY_ROOT / "technology_catalog.yaml").resolve()
+    if not catalog_path.is_relative_to(_REGISTRY_ROOT) or not catalog_path.is_file():
         empty = {
             "schema_version": "1.0",
             "catalog_version": 1,
@@ -231,7 +250,7 @@ def _load_and_validate_catalog(directory: Path) -> tuple[dict[str, Any], dict[st
             "capabilities": list(tspec.get("capabilities") or []),
         }
 
-    inline_profiles = _load_inline_component_profiles(directory)
+    inline_profiles = _load_inline_component_profiles()
     raw_profiles = {**(raw.get("product_profiles") or {}), **inline_profiles}
     validated_profiles: dict[str, dict[str, Any]] = {}
     for pkey, pspec in raw_profiles.items():
@@ -291,7 +310,7 @@ def _get_loaded_catalog() -> dict[str, Any]:
     global _CATALOG_CACHE, _INLINE_PROFILES_CACHE
     with _CACHE_LOCK:
         if _CATALOG_CACHE is None:
-            _CATALOG_CACHE, _INLINE_PROFILES_CACHE = _load_and_validate_catalog(REGISTRY_DIR)
+            _CATALOG_CACHE, _INLINE_PROFILES_CACHE = _load_and_validate_catalog()
         return _CATALOG_CACHE
 
 

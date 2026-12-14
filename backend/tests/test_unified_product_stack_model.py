@@ -1219,3 +1219,16 @@ def test_review_m1_l1_discovery_merge_product_version_and_cve_catalog_parity():
         if t.get("cve_product") and t["cve_product"] not in PRODUCT_CATALOG
     ]
     assert missing == [], f"Missing cve_product entries in PRODUCT_CATALOG: {missing}"
+
+
+def test_parse_version_tuple_linear_and_adversarial_inputs() -> None:
+    from app.registry.technology_stacks import _parse_version_tuple, version_satisfies_constraint
+
+    assert _parse_version_tuple("v4.0.5") == (4, 0, 5)
+    assert _parse_version_tuple("PostgreSQL 17.2") == (17, 2)
+    assert _parse_version_tuple("1.2.3.4.5") == (1, 2, 3, 4)
+    assert _parse_version_tuple("unknown") is None
+    assert _parse_version_tuple(None) is None
+    assert _parse_version_tuple("9" * 20000) is None
+    assert _parse_version_tuple("v" + "9" * 20000) is None
+    assert version_satisfies_constraint("9" * 20000, ">=4.0") is None
