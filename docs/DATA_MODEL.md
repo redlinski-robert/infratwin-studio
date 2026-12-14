@@ -88,5 +88,8 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | GET /api/v1/twins/{id}/revisions | lista metadanych historii `P07` (`checkpoint`/`delta`/`noop`, SHA-256, kompresja) |
 | GET /api/v1/twins/{id}/revisions/{rev} | rekonstrukcja i weryfikacja SHA-256 modelu dla historycznej rewizji `rev` |
 | GET /api/v1/twins/{id}/revisions/deltas | strumień delt przyrostowych od `since_revision` (wykrywanie luk i granic checkpointów) |
+| GET /api/v1/simulations/attack-paths/criteria | katalog zarejestrowanych kryteriów wielokryterialnego rankingu ścieżek (jednostki, kierunek, metodologia, ograniczenia) |
+| POST /api/v1/simulations/attack-paths | wielokryterialna analiza ścieżek ataku (wspólna kolekcja `paths`, niezależne rankingi Top-K `1–20`, custom weights, strict/diverse, metadane kompletności) |
+| POST /api/v1/twins/{id}/security/assessments/{aid}/attack-paths | wielokryterialna analiza ścieżek wzbogacona o ustalenia i kontrole aktywnego `ThreatAssessment` (RBAC per projekt) |
 
 Wymiana modeli: zobacz `examples/modular-web-app.json`. Plik przenosi instancje i relacje, nie własne definicje typów; przed importem trzeba zarejestrować wymagane typy i wersje. Przenoszenie całego workspace i katalogu jest osobnym przyszłym formatem archiwum.
