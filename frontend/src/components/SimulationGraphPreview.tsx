@@ -34,7 +34,7 @@ const HANDLE_DIRECTIONS: Record<Position, [number, number]> = {
 const SIDES = Object.values(Position);
 
 export interface SimNodeOverlay {
-  tone: 'entry' | 'crit' | 'warn' | 'breach' | 'ok' | 'info' | 'dim';
+  tone: 'entry' | 'crit' | 'warn' | 'breach' | 'ok' | 'info' | 'dim' | 'conditional' | 'dos' | 'resilience';
   badge?: string;
   subtitle?: string;
   activePulse?: 'breach' | 'blocked';
@@ -269,11 +269,14 @@ function SimulationGraphInner({
     const toneRank: Record<SimNodeOverlay['tone'], number> = {
       dim: 0,
       info: 1,
-      ok: 2,
-      warn: 3,
-      breach: 4,
-      crit: 5,
-      entry: 6,
+      resilience: 2,
+      ok: 3,
+      warn: 4,
+      dos: 5,
+      conditional: 6,
+      breach: 7,
+      crit: 8,
+      entry: 9,
     };
     const merged: Record<string, SimNodeOverlay> = { ...overlays };
     for (const root of mainComponents) {
