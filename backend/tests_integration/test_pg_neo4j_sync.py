@@ -694,9 +694,13 @@ def test_log02_aud01_postgres_concurrency_immutability_trigger_and_correlation(
             select(AuditLog).where(AuditLog.action == "model.save", AuditLog.correlation_id == corr_id)
         )
         assert audit_row is not None
-        assert audit_row.trace_id == trace_id
+        assert audit_row.request_id == save.headers["X-Request-Id"]
         comp_ev = next(e for e in evs if e["action"] == "component.changed")
         assert comp_ev["trace_id"] == trace_id
+        assert comp_ev["parent_event_id"] == audit_row.event_id
+        access_ev = next(e for e in evs if e["action"] == "http.access")
+        assert access_ev["trace_id"] == trace_id
+        assert access_ev["request_id"] == audit_row.request_id
 
     # 2. Concurrent PostgreSQL 17 hash-chain inserts via pg_advisory_xact_lock (ZERO forks/gaps)
     def _concurrent_insert(idx: int) -> int:
