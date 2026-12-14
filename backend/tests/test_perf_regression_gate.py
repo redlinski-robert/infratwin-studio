@@ -726,6 +726,7 @@ def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeyp
     fake_prev_rev["value"] = None
 
     # Verify decoupled graph_worker does not hold PG row locks across Neo4j writes and invalidates _TYPE_META_CACHE on edits
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     proj = client.post("/api/v1/projects", json={"name": "WorkerDecoupledProj"}).json()
     env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
     twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "WorkerTwin"}).json()

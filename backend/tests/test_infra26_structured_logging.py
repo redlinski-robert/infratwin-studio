@@ -439,6 +439,7 @@ def test_log01_api_middleware_utc_storage_filters_and_retention(client, monkeypa
 
 @pytest.mark.integration
 def test_log01_graph_worker_emits_structured_graph_events(client, monkeypatch):
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     monkeypatch.setenv("INFRATWIN_LOG_LEVEL", "INFO")
     monkeypatch.setenv("INFRATWIN_LOG_DB_ENABLED", "1")
     sink = get_event_sink()

@@ -534,6 +534,7 @@ def test_log03_export_json_csv_secret_redaction_and_csv_formula_injection_defens
 @pytest.mark.integration
 def test_qa_log01_e2e_request_outbox_worker_retry_audit_and_correlation_timeline(client, monkeypatch):
     """QA-LOG-01: Full E2E flow from HTTP request (with spoofed headers) -> Audit -> Outbox -> Worker fail & retry -> Event Explorer timeline."""
+    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
     proj = client.post(f"{P}/projects", json={"name": "QaLog01E2ECorp"}).json()
     pid = proj["id"]
     twin = client.post(f"{P}/projects/{pid}/twins", json={"name": "MainTwin"}).json()

@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 import math
 import re
+import sys
 import time
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request
@@ -17,6 +18,7 @@ from app.core.config import (
     CORS_ORIGINS,
     get_app_env,
     get_auth_mode,
+    get_graph_engine,
     get_max_request_body_bytes,
     validate_runtime_security_config,
 )
@@ -37,7 +39,6 @@ from app.domain.validation import InvalidModel
 from app.domain.views import ViewConflictError
 from app.domain.vulnerabilities import seed_vulnerabilities
 from app.persistence.db import Base, SessionLocal, engine
-from app.persistence.neo4j_graph import close_shared_driver
 from app.registry.loader import seed
 from app.registry.security_loader import seed_security_catalog
 
@@ -78,12 +79,15 @@ async def lifespan(_app: FastAPI):
             "phase": "startup",
             "auth_mode": get_auth_mode(),
             "environment": get_app_env(),
+            "graph_engine": get_graph_engine(),
             "app_version": APP_VERSION,
             "auto_create_schema": AUTO_CREATE_SCHEMA,
         },
     )
     yield
-    close_shared_driver()
+    neo4j_mod = sys.modules.get("app.persistence.neo4j_graph")
+    if neo4j_mod is not None and hasattr(neo4j_mod, "close_shared_driver"):
+        neo4j_mod.close_shared_driver()
     emit_event_safe(
         module="infratwin.api",
         source="api",
@@ -95,6 +99,7 @@ async def lifespan(_app: FastAPI):
             "phase": "shutdown",
             "auth_mode": get_auth_mode(),
             "environment": get_app_env(),
+            "graph_engine": get_graph_engine(),
             "app_version": APP_VERSION,
             "auto_create_schema": AUTO_CREATE_SCHEMA,
         },
@@ -105,7 +110,7 @@ app = FastAPI(
     title="InfraTwin Studio API",
     description=(
         "Design-first digital infrastructure modelling platform. "
-        "PostgreSQL source of truth + asynchronous Neo4j graph projection."
+        "PostgreSQL source of truth + PostgreSQL-native Python graph engine (optional legacy Neo4j profile)."
     ),
     version=APP_VERSION,
     lifespan=lifespan,

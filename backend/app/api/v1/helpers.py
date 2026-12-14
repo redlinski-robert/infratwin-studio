@@ -12,6 +12,7 @@ from app.core.auth import (
     require_project_permission,
     require_twin_permission,
 )
+from app.core.config import get_graph_engine
 from app.domain.iac_catalog import get_type_iac_profile
 from app.domain.repository import RevisionConflictError, write_model
 from app.domain.schemas import Model
@@ -124,13 +125,14 @@ def named(obj) -> dict:
 
 
 def twin_view(twin: Twin) -> dict:
+    graph_rev = twin.revision if get_graph_engine() == "pg_native" else twin.graph_revision
     return {
         **named(twin),
         "project_id": twin.project_id,
         "environment_id": twin.environment_id,
         "legacy_environment_name": getattr(twin, "legacy_environment_name", None),
         "revision": twin.revision,
-        "graph_revision": twin.graph_revision,
+        "graph_revision": graph_rev,
     }
 
 

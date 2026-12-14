@@ -115,6 +115,7 @@ _SAFE_METADATA_KEYS = frozenset(
         "outbox_event_id",
         "components_count",
         "phase",
+        "graph_engine",
         "app_version",
         "auto_create_schema",
         "reason",
@@ -153,7 +154,9 @@ _EVENT_DETAIL_ALLOWLISTS: dict[str, frozenset[str]] = {
     "graph.projection.completed": frozenset({"twin_id", "revision", "outbox_event_id", "components_count"}),
     "graph.projection.deleted": frozenset({"twin_id", "outbox_event_id"}),
     "graph.projection.failed": frozenset({"twin_id", "outbox_event_id"}),
-    "system.lifecycle": frozenset({"phase", "auth_mode", "environment", "app_version", "auto_create_schema"}),
+    "system.lifecycle": frozenset(
+        {"phase", "auth_mode", "environment", "graph_engine", "app_version", "auto_create_schema"}
+    ),
     "logging.dropped": frozenset({"reason", "dropped_total", "queue_size", "queue_max"}),
     "logging.retention.pruned": frozenset({"deleted_count", "retention_days", "max_rows"}),
     "model.layout.updated": frozenset({"twin_id", "revision", "component_count"}),

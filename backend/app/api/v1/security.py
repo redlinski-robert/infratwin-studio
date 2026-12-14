@@ -73,7 +73,7 @@ from app.persistence.models import (
     TrustBoundary,
     utcnow,
 )
-from app.persistence.neo4j_graph import project_security_safe
+from app.core.config import get_graph_engine
 from app.registry.security_loader import get_active_catalog_meta, seed_security_catalog
 
 log = logging.getLogger("infratwin.security_api")
@@ -81,8 +81,12 @@ router = APIRouter(prefix="/api/v1", tags=["security"])
 
 
 def _try_project_security_to_neo4j(db: Session, twin_id: str, assessment_id: str) -> None:
-    """Best-effort read-projection sync into Neo4j; never fails PostgreSQL transactions."""
+    """Best-effort read-projection sync into legacy Neo4j; skipped in ADR-012 pg_native mode."""
+    if get_graph_engine() == "pg_native":
+        return
     try:
+        from app.persistence.neo4j_graph import project_security_safe
+
         boundaries = list(db.scalars(select(TrustBoundary).where(TrustBoundary.twin_id == twin_id)))
         findings = list(db.scalars(select(ThreatFinding).where(ThreatFinding.assessment_id == assessment_id)))
         controls_raw = list(db.scalars(select(SecurityControlInstance).where(SecurityControlInstance.twin_id == twin_id)))

@@ -13,6 +13,7 @@ from app.db import Base, engine  # noqa: E402
 from app.core.audit import reset_audit_write_failure_count  # noqa: E402
 from app.core.auth import reset_auth_deny_throttle  # noqa: E402
 from app.domain.event_explorer import reset_audit_read_dedupe_cache  # noqa: E402
+from app.domain.graph_engine import reset_graph_engine_cache  # noqa: E402
 
 
 @pytest.fixture
@@ -21,6 +22,7 @@ def client():
     reset_audit_write_failure_count()
     reset_auth_deny_throttle()
     reset_audit_read_dedupe_cache()
+    reset_graph_engine_cache()
     with TestClient(app) as c:
         yield c
 

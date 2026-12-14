@@ -13,7 +13,7 @@
   - **Auto-layout** warstwowy oraz ukrywanie krawędzi `HOSTED_ON`.
   - **Dynamiczne formularze pogrupowane w profile:** Tożsamość, Zasoby, Konfiguracja, Obciążenie, Sieć, Dostępność, Bezpieczeństwo, Ekonomia, Biznes.
 - **Analiza architektury:** pojemność korzeniowa vs alokacje hostów, wykorzystanie %, roczny TCO (12 mies. OPEX + CAPEX), struktura kosztów wg kategorii, **prognoza przyrostu danych (6/12 mies.) i czas do zapełnienia dysku**, wykrywanie **SPOF**, brakujących backupów i konfliktów portów.
-- **PostgreSQL + Neo4j (Transactional Outbox):** PostgreSQL stanowi źródło prawdy, a osobny `graph-worker` asynchronicznie projektuje graf do Neo4j. Wbudowany **Inspektor Neo4j & Blast Radius** podświetla na grafie łańcuchy zależności i wpływ awarii.
+- **PostgreSQL 17 + natywny silnik grafowy Python (`pg_native`, ADR-012):** PostgreSQL stanowi jedyne źródło prawdy, a wbudowany `PgNativeGraphEngine` z pamięcią podręczną `(twin_id, revision)` single-flight obsługuje synchronicznie zapytania `/graph` i **Blast Radius** bez wymogu uruchamiania kontenera Neo4j (opcjonalny profil rollbacku `--profile neo4j` pozostaje dostępny).
 - **Import / Eksport JSON i YAML**, porównywanie wariantów/snapshotów (**Diff**) oraz gotowe szablony architektur (`Modułowa aplikacja Web`, `Simple 3-Tier Web App`, `HA Enterprise Multi-Host Cluster`, `Microservices Kubernetes`, `Zero-Trust DMZ`, `Corporate On-Prem AD`, `AI RAG Platform`).
 
 ## Architektura
@@ -93,10 +93,18 @@ W przeglądarce certyfikat będzie zaufany po dodaniu tego CA do magazynu zaufan
 docker compose run --rm api sh -c "pip install -q pytest httpx && pytest -q"
 ```
 
-## Odbudowa projekcji Neo4j
+## Opcjonalny tryb rollbacku Neo4j (legacy)
+
+Domyślny stos lokalny (`GRAPH_ENGINE=pg_native`) działa wyłącznie na PostgreSQL 17 bez kontenera Neo4j ani `graph-worker`. Aby w okresie karencji uruchomić historyczną projekcję Neo4j (wymaga `NEO4J_PASSWORD` w `.env`):
 
 ```powershell
-docker compose stop graph-worker
-docker compose run --rm api python -m app.rebuild_graph
-docker compose start graph-worker
+.\scripts\local-environment.ps1 dev start -WithLegacyNeo4j
+```
+
+Odbudowa projekcji w trybie `--profile neo4j`:
+
+```powershell
+docker compose --profile neo4j stop graph-worker
+docker compose --profile neo4j run --rm api python -m app.rebuild_graph
+docker compose --profile neo4j start graph-worker
 ```
