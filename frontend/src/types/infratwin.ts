@@ -1359,6 +1359,289 @@ export interface CostModelMeta {
   formula_summary: string;
 }
 
+export type AttackPathCriterionCategory =
+  | 'topological'
+  | 'security'
+  | 'consequence'
+  | 'economic'
+  | 'composite'
+  | 'resilience'
+  | 'operational';
+
+export type OptimizationDirection = 'minimize' | 'maximize';
+export type CriterionAvailabilityStatus = 'available' | 'partially_available' | 'not_evaluated' | 'unavailable';
+export type MetricPresence = 'available' | 'unavailable' | 'not_applicable' | 'unknown' | 'not_computed';
+export type PathValidationStatus = 'model_allowed' | 'conditional' | 'blocked' | 'topological_only';
+export type MissingDataPolicy = 'renormalize_available' | 'exclude_incomplete' | 'penalize_missing';
+
+export interface AttackPathMetricValue {
+  criterion_id: string;
+  value: number | null;
+  presence: MetricPresence;
+  unit: string;
+  evaluation_method: string;
+  provider_module: string;
+  provenance: string[];
+  assumptions: string[];
+  warnings: string[];
+  unavailable_reason?: string | null;
+}
+
+export interface CriterionDefinitionItem {
+  id: string;
+  name: string;
+  name_en: string;
+  description: string;
+  description_en: string;
+  category: AttackPathCriterionCategory;
+  unit: string;
+  direction: OptimizationDirection;
+  supported_domains: string[];
+  required_inputs: string[];
+  provider_module: string;
+  evaluation_method: string;
+  methodology: string;
+  limitations: string[];
+  is_composite: boolean;
+  is_expensive: boolean;
+  correlation_group?: string | null;
+}
+
+export interface CriterionAvailabilityReport {
+  criterion_id: string;
+  name: string;
+  name_en: string;
+  description: string;
+  description_en: string;
+  category: AttackPathCriterionCategory;
+  unit: string;
+  direction: OptimizationDirection;
+  status: CriterionAvailabilityStatus;
+  available_count: number;
+  total_candidates: number;
+  reason?: string | null;
+  required_inputs: string[];
+  provider_module: string;
+  evaluation_method: string;
+  methodology: string;
+  limitations: string[];
+  is_composite: boolean;
+  correlation_group?: string | null;
+}
+
+export interface ScoreContribution {
+  criterion_id: string;
+  raw_value: number | null;
+  unit: string;
+  direction: OptimizationDirection;
+  normalized_value: number | null;
+  raw_weight: number;
+  normalized_weight: number;
+  effective_weight: number;
+  weighted_contribution: number | null;
+  normalization_method: string;
+  snapshot_comparable: boolean;
+  missing: boolean;
+  missing_reason?: string | null;
+}
+
+export interface RankedAttackPathEntry {
+  path_id: string;
+  rank: number;
+  criterion_id: string;
+  value: number;
+  unit: string;
+  direction: OptimizationDirection;
+  evaluation_status: string;
+  evaluation_method: string;
+  ranking_mode: 'strict' | 'diverse';
+  rationale: string;
+  tie_breaker_used?: string | null;
+  diversity_similarity_to_higher?: number | null;
+  contributions: ScoreContribution[];
+}
+
+export interface CriterionRankingResult {
+  criterion_id: string;
+  criterion_name: string;
+  criterion_name_en: string;
+  category: AttackPathCriterionCategory;
+  direction: OptimizationDirection;
+  unit: string;
+  availability: CriterionAvailabilityStatus;
+  unavailable_reason?: string | null;
+  ranking_mode: 'strict' | 'diverse';
+  diversity_max_similarity?: number | null;
+  top_k_requested: number;
+  total_eligible: number;
+  excluded_missing_count: number;
+  filtered_by_diversity_count: number;
+  items: RankedAttackPathEntry[];
+  normalization_notes: string[];
+  warnings: string[];
+  methodology: string;
+  limitations: string[];
+}
+
+export interface AttackPathStepDetail {
+  step_index: number;
+  source_id: string | null;
+  target_id: string;
+  edge_id: string | null;
+  edge_type: string;
+  stage: string;
+  step_status: 'allowed' | 'conditional' | 'blocked';
+  step_score?: number | null;
+  via_cves: string[];
+  via_misconfigs: string[];
+  applied_controls: string[];
+  blocking_reasons: string[];
+  missing_inputs: string[];
+  crosses_boundary: boolean;
+  rationale: string;
+}
+
+export interface AttackPathConsequenceSummary {
+  path_node_ids: string[];
+  consequence_node_ids: string[];
+  disrupted_business_ids: string[];
+  data_breach_node_ids: string[];
+  dos_only_node_ids: string[];
+  protected_by_resilience_ids: string[];
+  exposed_records?: number | null;
+  estimated_recovery_hours?: number | null;
+  scenario_loss_pln?: number | null;
+  downtime_cost_pln?: number | null;
+  recovery_cost_pln?: number | null;
+  affected_regimes: string[];
+}
+
+export interface AttackPathItem {
+  id: string;
+  snapshot_id?: string | null;
+  entry_component_id: string;
+  target_component_id: string;
+  node_ids: string[];
+  node_names: string[];
+  node_codes: string[];
+  edge_ids: string[];
+  edge_types: string[];
+  hop_count: number;
+  scenario_context: Record<string, unknown>;
+  validation_status: PathValidationStatus;
+  finding_references: string[];
+  control_references: string[];
+  metrics: Record<string, AttackPathMetricValue>;
+  evaluation_status: string;
+  evaluation_method: string;
+  evaluation_version: string;
+  evaluation_digest: string;
+  evidence_references: string[];
+  assumptions: string[];
+  warnings: string[];
+  steps: AttackPathStepDetail[];
+  consequences?: AttackPathConsequenceSummary | null;
+}
+
+export interface AttackPathSearchMetadata {
+  candidate_count: number;
+  evaluated_count: number;
+  allowed_count: number;
+  conditional_count: number;
+  blocked_count: number;
+  expansions: number;
+  search_complete: boolean;
+  ranking_scope: 'complete_bounded_search' | 'evaluated_candidates';
+  termination_reason: string;
+  depth_pruned: boolean;
+  slack_pruned: boolean;
+  visit_cap_pruned: boolean;
+  entry_count: number;
+  target_count: number;
+  entry_coverage: Record<string, { expansions: number; candidates: number }>;
+  wall_time_ms: number;
+  candidate_generation_ms: number;
+  evaluation_ms: number;
+  ranking_ms: number;
+  model_version: string;
+  methodology_version: string;
+  engine_version: string;
+  simulation_mode: string;
+  evaluated_stages: string[];
+  assumptions: string[];
+  warnings: string[];
+}
+
+export interface AttackPathAnalysisResult {
+  paths: Record<string, AttackPathItem>;
+  rankings: Record<string, CriterionRankingResult>;
+  criteria_catalog: CriterionAvailabilityReport[];
+  custom_weight_summary?: {
+    name: string;
+    raw_weights: Record<string, number>;
+    normalized_weights: Record<string, number>;
+    missing_data_policy: MissingDataPolicy;
+    min_weight_coverage: number;
+    correlation_warnings: string[];
+    normalization_notes: string[];
+  } | null;
+  metadata: AttackPathSearchMetadata;
+}
+
+export interface AttackPathSearchOptions {
+  max_depth?: number;
+  max_expansions?: number;
+  max_candidates?: number;
+  max_slack_hops?: number;
+  max_visits_per_node?: number;
+  include_blocked?: boolean;
+  include_conditional?: boolean;
+  diversity_enabled?: boolean;
+  diversity_max_similarity?: number;
+}
+
+export interface CustomWeightConfigInput {
+  name: string;
+  weights: Record<string, number>;
+  missing_data_policy?: MissingDataPolicy;
+  min_weight_coverage?: number;
+}
+
+export interface AttackPathAnalysisRequest {
+  model: InfraModel;
+  twin_id?: string | null;
+  assessment_id?: string | null;
+  snapshot_id?: string | null;
+  entry_component_ids?: string[];
+  target_component_ids?: string[];
+  selected_cve_ids?: string[];
+  include_misconfigurations?: boolean;
+  attack_profile?: AttackProfile;
+  attacker_skill?: AttackerSkill;
+  detection_hours?: number | null;
+  outage_hours?: number | null;
+  cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  criteria?: string[];
+  top_k?: number;
+  custom_weights?: CustomWeightConfigInput | null;
+  search_options?: AttackPathSearchOptions;
+}
+
+export interface ThreatAssessmentAttackPathsRequest {
+  include_internal_resources?: boolean;
+  entry_component_ids?: string[];
+  target_component_ids?: string[];
+  attack_profile?: AttackProfile;
+  attacker_skill?: AttackerSkill;
+  cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  criteria?: string[];
+  top_k?: number;
+  custom_weights?: CustomWeightConfigInput | null;
+  search_options?: AttackPathSearchOptions;
+}
+
 export interface AttackSimulationRequest {
   model: InfraModel;
   entry_component_ids: string[];
@@ -1370,6 +1653,16 @@ export interface AttackSimulationRequest {
   outage_hours?: number | null;
   max_hops?: number;
   cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  include_path_analysis?: boolean;
+  twin_id?: string | null;
+  assessment_id?: string | null;
+  snapshot_id?: string | null;
+  target_component_ids?: string[];
+  criteria?: string[];
+  top_k?: number;
+  custom_weights?: CustomWeightConfigInput | null;
+  search_options?: AttackPathSearchOptions;
 }
 
 export interface AttackEntryPointReport {
@@ -1482,6 +1775,7 @@ export interface AttackSimulationResult {
     estimated_risk_reduction_pln: number;
   }[];
   parent_rollups?: Record<string, ParentRollup>;
+  attack_path_analysis?: AttackPathAnalysisResult | null;
   graph_overlay: {
     entry_ids: string[];
     breached_entry_ids: string[];
@@ -1592,6 +1886,7 @@ export interface FailureSimulationResult {
     detail: string;
   }[];
   parent_rollups?: Record<string, ParentRollup>;
+  attack_path_analysis?: AttackPathAnalysisResult | null;
   graph_overlay: {
     failed_direct_ids: string[];
     failed_cascade_ids: string[];
@@ -2058,6 +2353,7 @@ export interface ThreatAttackPath {
   hop_count: number;
   finding_codes: string[];
   path_risk_score: number;
+  validation_status?: PathValidationStatus | string;
 }
 
 export interface ThreatDiagramPayload {
@@ -2068,6 +2364,7 @@ export interface ThreatDiagramPayload {
   edges: ThreatDiagramEdge[];
   boundaries: TrustBoundaryItem[];
   attack_paths: ThreatAttackPath[];
+  attack_path_analysis?: AttackPathAnalysisResult | null;
   mermaid: string;
 }
 

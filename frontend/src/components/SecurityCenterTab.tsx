@@ -1295,6 +1295,16 @@ export function SecurityCenterTab({
               setSubTab('findings');
             }}
             onFocusComponentInEditor={onFocusComponent}
+            onReanalyzeAttackPaths={async (params) => {
+              if (!twinId || !activeAssessmentId) return null;
+              return api.analyzeThreatAssessmentAttackPaths(twinId, activeAssessmentId, {
+                include_internal_resources: diagramIncludeInternal,
+                criteria: params.criteria,
+                top_k: params.top_k,
+                custom_weights: params.custom_weights,
+                search_options: params.search_options,
+              });
+            }}
           />
         )}
 

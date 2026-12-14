@@ -634,6 +634,7 @@ export function GraphCanvas({
       vulnMatch: vulnMatch ?? simCacheBucket?.vulnMatch ?? null,
       securityAssessment: simCacheBucket?.securityAssessment ?? null,
       attackResult: simCacheBucket?.attackResult ?? null,
+      selectedAttackPathId: simCacheBucket?.selectedAttackPathId ?? null,
       failureResult: simCacheBucket?.failureResult ?? null,
       baselineAttackResult: simCacheBucket?.baselineAttackResult ?? null,
       baselineFailureResult: simCacheBucket?.baselineFailureResult ?? null,
@@ -1980,6 +1981,7 @@ export function GraphCanvas({
                   vulnMatch={vulnMatch ?? simCacheBucket?.vulnMatch ?? null}
                   securityAssessment={simCacheBucket?.securityAssessment ?? null}
                   attackResult={simCacheBucket?.attackResult ?? null}
+                  selectedAttackPathId={simCacheBucket?.selectedAttackPathId ?? null}
                   failureResult={simCacheBucket?.failureResult ?? null}
                   activeImpact={activeImpact ?? simCacheBucket?.activeImpact ?? null}
                   hasLatestSim={Boolean(activeSimOutput)}

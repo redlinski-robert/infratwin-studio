@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Crosshair,
@@ -16,7 +16,9 @@ import {
   Swords,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { useI18n } from '../i18n';
 import type {
+  AttackPathAnalysisResult,
   AttackProfile,
   AttackSimulationResult,
   AttackerSkill,
@@ -35,6 +37,11 @@ import {
   type ConfidenceLevel,
   type DurationUnit,
 } from '../utils/format';
+import {
+  AttackPathExplorer,
+  computePathHeatmapWeights,
+  type AttackPathQueryParams,
+} from './AttackPathExplorer';
 import { CostLedgerModal, type LedgerFilterKey } from './CostLedgerModal';
 import { CostModelSelector } from './CostModelSelector';
 import { DurationControl } from './DurationControl';
@@ -56,6 +63,7 @@ interface AttackSimulatorTabProps {
   preselectedCve?: string | null;
   preselectedEntry?: string | null;
   onFocusComponent: (componentId: string) => void;
+  onSelectAttackPath?: (pathId: string | null) => void;
   onResultReady?: (
     result: AttackSimulationResult,
     meta: { model: InfraModel; twinId: string; revision: number }
@@ -95,8 +103,10 @@ export function AttackSimulatorTab({
   preselectedCve,
   preselectedEntry,
   onFocusComponent,
+  onSelectAttackPath,
   onResultReady,
 }: AttackSimulatorTabProps) {
+  const { t } = useI18n();
   const [profile, setProfile] = useState<AttackProfile>('apt_data_exfiltration');
   const [skill, setSkill] = useState<AttackerSkill>('high');
   const [costModel, setCostModel] = useState<CostModelKey>('ponemon_ibm');
@@ -122,6 +132,17 @@ export function AttackSimulatorTab({
   const [playStep, setPlayStep] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playSpeed, setPlaySpeed] = useState<number>(1);
+  // Multi-Criteria Attack Path Explorer state
+  const [pathAnalysis, setPathAnalysis] = useState<AttackPathAnalysisResult | null>(null);
+  const [pathAnalysisLoading, setPathAnalysisLoading] = useState(false);
+  const [selectedPathId, setSelectedPathId] = useState<string>('');
+  const [graphViewMode, setGraphViewMode] = useState<'aggregate' | 'selected_path'>('aggregate');
+  const [heatmapEnabled, setHeatmapEnabled] = useState(false);
+  const pathQuerySeqRef = useRef(0);
+  const latestModelRef = useRef(model);
+  const latestTwinIdRef = useRef(twinId);
+  latestModelRef.current = model;
+  latestTwinIdRef.current = twinId;
 
   useEffect(() => {
     if (preselectedCve) {
@@ -134,7 +155,12 @@ export function AttackSimulatorTab({
 
   // Clear stale result when model changes
   useEffect(() => {
+    pathQuerySeqRef.current += 1;
     setResult(null);
+    setPathAnalysis(null);
+    setSelectedPathId('');
+    setGraphViewMode('aggregate');
+    setHeatmapEnabled(false);
     setPlayStep(null);
     setIsPlaying(false);
   }, [model]);
@@ -214,8 +240,13 @@ export function AttackSimulatorTab({
         outage_hours: outHours,
         max_hops: maxHops,
         cost_model: costModel,
+        include_path_analysis: true,
+        twin_id: startTwinId || undefined,
       });
       setResult(res);
+      setPathAnalysis(res.attack_path_analysis ?? null);
+      setSelectedPathId('');
+      setGraphViewMode('aggregate');
       onResultReady?.(res, { model: startModel, twinId: startTwinId, revision: startRevision });
       setPlayStep(null);
       setIsPlaying(false);
@@ -223,6 +254,61 @@ export function AttackSimulatorTab({
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const runPathAnalysisQuery = async (params: AttackPathQueryParams) => {
+    const seq = ++pathQuerySeqRef.current;
+    const startModel = model;
+    const startTwinId = twinId;
+    const startRevision = revision;
+    setPathAnalysisLoading(true);
+    setErr('');
+    try {
+      const detHours = detectionAuto
+        ? null
+        : Math.max(
+            0.01,
+            Math.min(8760, Number((detectionValue * getDurationUnitSpec(detectionUnit).hoursPerUnit).toFixed(4)))
+          );
+      const outHours = outageAuto
+        ? null
+        : Math.max(
+            0,
+            Math.min(8760, Number((outageValue * getDurationUnitSpec(outageUnit).hoursPerUnit).toFixed(4)))
+          );
+      const updated = await api.runAttackPathAnalysis({
+        model: startModel,
+        twin_id: startTwinId || undefined,
+        entry_component_ids: entryIds,
+        selected_cve_ids: selectedCves,
+        include_misconfigurations: includeMisconfigs,
+        attack_profile: profile,
+        attacker_skill: skill,
+        detection_hours: detHours,
+        outage_hours: outHours,
+        cost_model: costModel,
+        criteria: params.criteria,
+        top_k: params.top_k,
+        custom_weights: params.custom_weights,
+        search_options: params.search_options,
+      });
+      if (seq !== pathQuerySeqRef.current || latestModelRef.current !== startModel || latestTwinIdRef.current !== startTwinId) {
+        return;
+      }
+      setPathAnalysis(updated);
+      if (result) {
+        const merged = { ...result, attack_path_analysis: updated };
+        setResult(merged);
+        onResultReady?.(merged, { model: startModel, twinId: startTwinId, revision: startRevision });
+      }
+    } catch (e) {
+      if (seq !== pathQuerySeqRef.current) return;
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === pathQuerySeqRef.current) {
+        setPathAnalysisLoading(false);
+      }
     }
   };
 
@@ -239,9 +325,77 @@ export function AttackSimulatorTab({
       ? result.kill_chain[playStep - 1]
       : null;
 
+  const selectedPathObj = useMemo(
+    () => (pathAnalysis && selectedPathId ? pathAnalysis.paths[selectedPathId] ?? null : null),
+    [pathAnalysis, selectedPathId]
+  );
+
+  const heatmapWeights = useMemo(
+    () => (heatmapEnabled ? computePathHeatmapWeights(pathAnalysis) : new Map<string, number>()),
+    [heatmapEnabled, pathAnalysis]
+  );
+
   const graphOverlays = useMemo(() => {
     const map: Record<string, SimNodeOverlay> = {};
     if (!result) return map;
+
+    if (heatmapEnabled && heatmapWeights.size > 0 && graphViewMode !== 'selected_path') {
+      for (const c of model.components) {
+        const w = heatmapWeights.get(c.id) ?? 0;
+        if (w >= 0.7) {
+          map[c.id] = { tone: 'crit', badge: `HEAT ${Math.round(w * 100)}%`, subtitle: 'Węzeł krytyczny na ścieżkach' };
+        } else if (w >= 0.35) {
+          map[c.id] = { tone: 'warn', badge: `HEAT ${Math.round(w * 100)}%`, subtitle: 'Częsty na ścieżkach ataku' };
+        } else if (w > 0) {
+          map[c.id] = { tone: 'info', badge: `HEAT ${Math.round(w * 100)}%`, subtitle: 'Udział w ścieżkach' };
+        } else {
+          map[c.id] = { tone: 'dim' };
+        }
+      }
+      return map;
+    }
+
+    if (graphViewMode === 'selected_path' && selectedPathObj) {
+      const pathIdx = new Map(selectedPathObj.node_ids.map((nid, idx) => [nid, idx]));
+      const consSet = new Set(selectedPathObj.consequences?.consequence_node_ids ?? []);
+      const breachSet = new Set(selectedPathObj.consequences?.data_breach_node_ids ?? []);
+      const resilSet = new Set(selectedPathObj.consequences?.protected_by_resilience_ids ?? []);
+      const isBlockedPath = selectedPathObj.validation_status === 'blocked';
+
+      for (const c of model.components) {
+        const idx = pathIdx.get(c.id);
+        if (idx === 0) {
+          map[c.id] = {
+            tone: isBlockedPath ? 'ok' : 'entry',
+            badge: isBlockedPath ? 'START · ZABLOKOWANO' : 'ŚCIEŻKA · START',
+            subtitle: `Krok 0 (${selectedPathObj.id})`,
+          };
+        } else if (idx !== undefined) {
+          const isTarget = c.id === selectedPathObj.target_component_id;
+          map[c.id] = {
+            tone: breachSet.has(c.id) ? 'breach' : 'crit',
+            badge: isTarget ? `CEL · KROK ${idx}` : `ŚCIEŻKA #${idx}`,
+            subtitle: breachSet.has(c.id) ? 'Cel + ekspozycja danych' : 'Węzeł na ścieżce ataku',
+          };
+        } else if (consSet.has(c.id)) {
+          map[c.id] = {
+            tone: 'warn',
+            badge: 'KONSEKWENCJE',
+            subtitle: 'Obszar wpływu (Blast Radius)',
+          };
+        } else if (resilSet.has(c.id)) {
+          map[c.id] = {
+            tone: 'ok',
+            badge: 'HA / FAILOVER',
+            subtitle: 'Ochronione odpornością',
+          };
+        } else {
+          map[c.id] = { tone: 'dim' };
+        }
+      }
+      return map;
+    }
+
     const breachedEntrySet = new Set(result.graph_overlay.breached_entry_ids);
     const blockedEntrySet = new Set(result.graph_overlay.blocked_entry_ids);
     const breachSet = new Set(result.graph_overlay.data_breach_ids);
@@ -330,10 +484,40 @@ export function AttackSimulatorTab({
       }
     }
     return map;
-  }, [result, model.components, visibleSteps, activeStep, effectiveStepCount]);
+  }, [result, model.components, visibleSteps, activeStep, effectiveStepCount, graphViewMode, selectedPathObj, heatmapEnabled, heatmapWeights]);
 
   const animatedFlows: AnimatedAttackFlowEdgeSpec[] = useMemo(() => {
     if (!result) return [];
+    if (graphViewMode === 'selected_path' && selectedPathObj) {
+      const flows: AnimatedAttackFlowEdgeSpec[] = [
+        {
+          id: `path-entry-${selectedPathObj.entry_component_id}`,
+          source: ATTACKER_NODE_ID,
+          target: selectedPathObj.entry_component_id,
+          outcome: selectedPathObj.validation_status === 'blocked' ? 'blocked' : 'breached',
+          active: true,
+          label: 'START',
+        },
+      ];
+      const stepByEdge = new Map(
+        selectedPathObj.steps
+          .filter((s) => s.edge_id)
+          .map((s) => [s.edge_id as string, s])
+      );
+      for (let i = 0; i < selectedPathObj.edge_ids.length; i += 1) {
+        const eid = selectedPathObj.edge_ids[i];
+        const step = stepByEdge.get(eid) ?? selectedPathObj.steps.find((s) => s.step_index === i + 1);
+        flows.push({
+          id: `path-hop-${i}-${eid}`,
+          source: selectedPathObj.node_ids[i],
+          target: selectedPathObj.node_ids[i + 1],
+          outcome: step?.step_status === 'blocked' ? 'blocked' : 'breached',
+          active: true,
+          label: `#${i + 1} ${selectedPathObj.edge_types[i] ?? ''}`,
+        });
+      }
+      return flows;
+    }
     return visibleSteps.map((s) => {
       const isCurrent = activeStep?.step === s.step;
       const via = s.via_cves[0] || s.via_misconfigs[0] || s.edge_type;
@@ -352,11 +536,14 @@ export function AttackSimulatorTab({
         label: lbl,
       };
     });
-  }, [result, visibleSteps, activeStep]);
+  }, [result, visibleSteps, activeStep, graphViewMode, selectedPathObj]);
 
   const highlightEdges = useMemo(
-    () => new Set<string>(),
-    []
+    () =>
+      graphViewMode === 'selected_path' && selectedPathObj
+        ? new Set<string>(selectedPathObj.edge_ids)
+        : new Set<string>(),
+    [graphViewMode, selectedPathObj]
   );
   const blockedEdges = useMemo(
     () => new Set<string>(),
@@ -919,8 +1106,34 @@ export function AttackSimulatorTab({
               highlightEdgeColor="var(--crit-strong)"
               onNodeClick={onFocusComponent}
               toolbarSlot={
-                result.kill_chain.length > 0 ? (
-                  <div className="playback-bar">
+                <div className="playback-bar">
+                  {pathAnalysis && (
+                    <div className="ap-graph-mode-row">
+                      <button
+                        type="button"
+                        className={`btn-xs${graphViewMode === 'aggregate' ? ' btn-active' : ''}`}
+                        onClick={() => {
+                          setGraphViewMode('aggregate');
+                          onSelectAttackPath?.(null);
+                        }}
+                      >
+                        {t('attackPaths.viewAggregate')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-xs${graphViewMode === 'selected_path' ? ' btn-active' : ''}`}
+                        disabled={!selectedPathObj}
+                        onClick={() => {
+                          setGraphViewMode('selected_path');
+                          if (selectedPathObj) onSelectAttackPath?.(selectedPathObj.id);
+                        }}
+                      >
+                        {t('attackPaths.viewSelectedPath')}{selectedPathObj ? ` (${selectedPathObj.id})` : ''}
+                      </button>
+                    </div>
+                  )}
+                  {graphViewMode === 'aggregate' && result.kill_chain.length > 0 && (
+                    <>
                     <div className="playback-controls">
                       <button
                         type="button"
@@ -1064,17 +1277,39 @@ export function AttackSimulatorTab({
                         <span className="playback-live-text">{activeStep.explanation}</span>
                       </div>
                     )}
-                  </div>
-                ) : null
+                    </>
+                  )}
+                </div>
               }
               legend={[
                 { tone: 'entry', label: 'Punkt startowy (przełamany)' },
-                { tone: 'ok', label: 'Zablokowany / Obrona skuteczna' },
-                { tone: 'crit', label: 'Skompromitowany' },
+                { tone: 'ok', label: 'Zablokowany / HA / Obrona' },
+                { tone: 'crit', label: 'Ścieżka / Skompromitowany' },
                 { tone: 'breach', label: 'Wyciek danych' },
-                { tone: 'warn', label: 'Zakłócony proces' },
+                { tone: 'warn', label: 'Obszar konsekwencji (Blast Radius)' },
                 { tone: 'dim', label: 'Nienaruszony' },
               ]}
+            />
+
+            {/* Multi-Criteria Attack Path Explorer */}
+            <AttackPathExplorer
+              analysis={pathAnalysis}
+              loading={pathAnalysisLoading}
+              selectedPathId={selectedPathId}
+              onSelectPath={(pid, userInitiated) => {
+                setSelectedPathId(pid);
+                if (userInitiated) {
+                  setGraphViewMode('selected_path');
+                  onSelectAttackPath?.(pid || null);
+                }
+              }}
+              onRunQuery={runPathAnalysisQuery}
+              onFocusComponent={onFocusComponent}
+              heatmapEnabled={heatmapEnabled}
+              onToggleHeatmap={(en) => {
+                setHeatmapEnabled(en);
+                if (en) setGraphViewMode('aggregate');
+              }}
             />
 
             {/* Kill Chain & Compromised Components */}

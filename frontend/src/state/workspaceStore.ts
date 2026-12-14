@@ -73,6 +73,7 @@ export interface SimulationCacheBucket {
   activeImpact: ImpactResult | null;
   vulnMatch: ModelVulnerabilityMatchResponse | null;
   attackResult: AttackSimulationResult | null;
+  selectedAttackPathId?: string | null;
   failureResult: FailureSimulationResult | null;
   baselineAttackResult?: AttackSimulationResult | null;
   baselineFailureResult?: FailureSimulationResult | null;
@@ -1786,6 +1787,7 @@ class WorkspaceStore {
       activeImpact: null,
       vulnMatch: null,
       attackResult: null,
+      selectedAttackPathId: null,
       failureResult: null,
       baselineAttackResult: null,
       baselineFailureResult: null,

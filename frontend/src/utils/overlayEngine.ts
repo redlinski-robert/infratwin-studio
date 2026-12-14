@@ -43,6 +43,7 @@ export interface OverlayEvalContext {
   vulnMatch?: ModelVulnerabilityMatchResponse | null;
   securityAssessment?: ThreatAssessmentDetail | null;
   attackResult?: AttackSimulationResult | null;
+  selectedAttackPathId?: string | null;
   failureResult?: FailureSimulationResult | null;
   baselineAttackResult?: AttackSimulationResult | null;
   baselineFailureResult?: FailureSimulationResult | null;
@@ -842,6 +843,58 @@ export function evaluateBuiltinOverlay(
         unknownCount,
       };
     }
+    const selectedPath =
+      ctx.selectedAttackPathId && atk.attack_path_analysis?.paths
+        ? atk.attack_path_analysis.paths[ctx.selectedAttackPathId] ?? null
+        : null;
+
+    if (selectedPath) {
+      const pathNodeSet = new Set(selectedPath.node_ids);
+      const pathEdgeSet = new Set(selectedPath.edge_ids);
+      const consSet = new Set(selectedPath.consequences?.consequence_node_ids ?? []);
+      const breachSet = new Set(selectedPath.consequences?.data_breach_node_ids ?? []);
+      const resilSet = new Set(selectedPath.consequences?.protected_by_resilience_ids ?? []);
+      for (const c of ctx.components) {
+        if (c.id === selectedPath.entry_component_id) {
+          nodes.set(c.id, makeNodeEval('crit', 'ENTRY', 'Start ścieżki', 'simulated', `${c.name}: punkt wejścia ścieżki ${selectedPath.id}.`, { isUnknown: false }));
+        } else if (breachSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('crit', 'BREACH', 'Cel / Wyciek', 'simulated', `${c.name}: komponent na ścieżce ${selectedPath.id} z ekspozycją danych.`, { isUnknown: false }));
+        } else if (pathNodeSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('high', 'PATH', 'Ścieżka ataku', 'simulated', `${c.name}: węzeł na wybranej ścieżce ${selectedPath.id}.`, { isUnknown: false }));
+        } else if (consSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('warn', 'CONS', 'Konsekwencje', 'simulated', `${c.name}: komponent w obszarze konsekwencji (Blast Radius) ścieżki ${selectedPath.id}.`, { isUnknown: false }));
+        } else if (resilSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('ok', 'HA-OK', 'Ochroniony HA', 'simulated', `${c.name}: ochroniony przez HA/Failover w scenariuszu ${selectedPath.id}.`, { isUnknown: false }));
+        } else {
+          nodes.set(c.id, makeNodeEval('unknown', 'OUT', 'Poza ścieżką', 'simulated', `${c.name}: poza wybraną ścieżką ataku.`, { isUnknown: false }));
+        }
+      }
+      for (const e of ctx.relationships) {
+        if (pathEdgeSet.has(e.id)) {
+          edges.set(e.id, {
+            stroke: SEVERITY_COLORS.crit.border,
+            strokeWidth: 3.2,
+            strokeDasharray: allowAnimation ? undefined : '6 3',
+            label: 'ŚCIEŻKA ->',
+            animated: allowAnimation,
+          });
+        }
+      }
+      return {
+        overlay,
+        status: 'active',
+        statusMessage: `Wybrana ścieżka ${selectedPath.id} (${selectedPath.hop_count} skoków · status: ${selectedPath.validation_status}).`,
+        summaryMetrics: [
+          { label: 'Ścieżka', value: String(selectedPath.node_ids.length), tone: 'crit' },
+          { label: 'Konsekwencje', value: String(consSet.size), tone: consSet.size > 0 ? 'warn' : 'ok' },
+          { label: 'Przejścia', value: String(selectedPath.hop_count), tone: 'info' },
+        ],
+        nodes,
+        edges,
+        unknownCount: 0,
+      };
+    }
+
     const ov = atk.graph_overlay;
     const entrySet = new Set(ov.breached_entry_ids);
     const compSet = new Set(ov.compromised_ids);
