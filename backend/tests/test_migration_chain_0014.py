@@ -49,13 +49,13 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_alembic_single_linear_head_0014():
-    """Verify zero colliding revision IDs, single head == 0019, and strict linear chain 0011..0019."""
+    """Verify zero colliding revision IDs, single head == 0020, and strict linear chain 0011..0020."""
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0019"], f"Expected single Alembic head ['0019'], got {heads}"
+    assert heads == ["0020"], f"Expected single Alembic head ['0020'], got {heads}"
 
     revisions = list(script.walk_revisions(base="base", head="heads"))
     rev_ids = [r.revision for r in revisions]
@@ -70,6 +70,7 @@ def test_alembic_single_linear_head_0014():
     assert rev_map["0017"].down_revision == "0016"
     assert rev_map["0018"].down_revision == "0017"
     assert rev_map["0019"].down_revision == "0018"
+    assert rev_map["0020"].down_revision == "0019"
     assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
     assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
     assert "0014_sim_sem" in Path(rev_map["0014"].path).name
@@ -78,10 +79,11 @@ def test_alembic_single_linear_head_0014():
     assert "0017_sim_runtime_executions" in Path(rev_map["0017"].path).name
     assert "0018_ui_workspaces_settings_and_layer_cleanup" in Path(rev_map["0018"].path).name
     assert "0019_graph_revisions_p07" in Path(rev_map["0019"].path).name
+    assert "0020_adr012_drop_legacy_neo4j_outbox" in Path(rev_map["0020"].path).name
 
 
 def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
-    """Verify 0014..0019 upgrade cleanly on top of 0013, downgrade cleanly back to 0013, and re-upgrade on SQLite."""
+    """Verify 0014..0020 upgrade cleanly on top of 0013, downgrade cleanly back to 0013, and re-upgrade on SQLite."""
     db_file = tmp_path / "migration_0014_sqlite.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
 
@@ -94,11 +96,10 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         "vulnerability_instances",
         "infrastructure_observations",
     ]
-    perf_indexes_0016 = [
+    surviving_perf_indexes_0016 = [
         ("components", "ix_components_twin_parent"),
         ("relationships", "ix_relationships_twin_target"),
         ("relationships", "ix_relationships_twin_type"),
-        ("outbox_events", "ix_outbox_twin_revision"),
     ]
     engine = sa.create_engine(db_url)
     try:
@@ -107,8 +108,36 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         with engine.begin() as conn:
             for tbl in sim_sem_tables:
                 conn.execute(sa.text(f"DROP TABLE {tbl}"))
-            for _tbl, idx_name in perf_indexes_0016:
+            for _tbl, idx_name in surviving_perf_indexes_0016:
                 conn.execute(sa.text(f"DROP INDEX IF EXISTS {idx_name}"))
+            # Restore pre-0020 legacy schema elements present at revision 0013
+            conn.execute(
+                sa.text("ALTER TABLE digital_twins ADD COLUMN graph_revision INTEGER NOT NULL DEFAULT -1")
+            )
+            conn.execute(
+                sa.text(
+                    """
+                    CREATE TABLE outbox_events (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        twin_id VARCHAR(36) NOT NULL,
+                        revision INTEGER NOT NULL,
+                        correlation_id VARCHAR(64),
+                        parent_event_id VARCHAR(36),
+                        trace_id VARCHAR(32),
+                        span_id VARCHAR(16),
+                        operation_id VARCHAR(64),
+                        actor_id VARCHAR(80),
+                        actor_type VARCHAR(24),
+                        job_id VARCHAR(80),
+                        created_at DATETIME NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(sa.text("CREATE INDEX ix_outbox_events_twin_id ON outbox_events (twin_id)"))
+            conn.execute(
+                sa.text("CREATE INDEX ix_outbox_events_correlation_id ON outbox_events (correlation_id)")
+            )
     finally:
         engine.dispose()
 
@@ -127,7 +156,10 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         tables_at_0013 = set(insp_0013.get_table_names())
         for tbl in sim_sem_tables:
             assert tbl not in tables_at_0013
-        for tbl, idx_name in perf_indexes_0016:
+        assert "outbox_events" in tables_at_0013
+        twin_cols_0013 = {c["name"] for c in insp_0013.get_columns("digital_twins")}
+        assert "graph_revision" in twin_cols_0013
+        for tbl, idx_name in surviving_perf_indexes_0016 + [("outbox_events", "ix_outbox_twin_revision")]:
             idx_names = {i["name"] for i in insp_0013.get_indexes(tbl)}
             assert idx_name not in idx_names, f"0016 index {idx_name} still present after downgrade 0013"
     finally:
@@ -142,12 +174,15 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         tables = set(insp_head.get_table_names())
         missing = set(Base.metadata.tables.keys()) - tables
         assert not missing, f"Tables missing after alembic upgrade head: {sorted(missing)}"
-        for tbl, idx_name in perf_indexes_0016:
+        assert "outbox_events" not in tables, "Legacy outbox_events table should be dropped by 0020"
+        twin_cols_head = {c["name"] for c in insp_head.get_columns("digital_twins")}
+        assert "graph_revision" not in twin_cols_head, "Legacy graph_revision column should be dropped by 0020"
+        for tbl, idx_name in surviving_perf_indexes_0016:
             idx_names = {i["name"] for i in insp_head.get_indexes(tbl)}
             assert idx_name in idx_names, f"0016 index {idx_name} missing after upgrade head"
         with engine.connect() as conn:
             ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0019"
+            assert ver == "0020"
     finally:
         engine.dispose()
 
@@ -333,7 +368,7 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
         snap_id = str(uuid4())
         exec_id = str(uuid4())
         with Session(engine) as sess:
-            sess.add(Twin(id=twin_id, project_id=proj_id, name="Twin0017", revision=1, graph_revision=0))
+            sess.add(Twin(id=twin_id, project_id=proj_id, name="Twin0017", revision=1))
             sess.flush()
             sess.add(Snapshot(id=snap_id, twin_id=twin_id, name="Snap0017", revision=1, model={}, created_at=now))
             sess.flush()
@@ -440,8 +475,11 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
         assert "simulation_executions" in tables_after_reup
         with engine.connect() as conn:
             version_num = str(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one())
-            assert version_num.isdigit() and int(version_num) >= 19, f"Unexpected Alembic head: {version_num}"
+            assert version_num.isdigit() and int(version_num) >= 20, f"Unexpected Alembic head: {version_num}"
             assert "graph_revisions" in tables_after_reup
+            assert "outbox_events" not in tables_after_reup
+            twin_cols_reup = {c["name"] for c in sa.inspect(engine).get_columns("digital_twins")}
+            assert "graph_revision" not in twin_cols_reup
             gr_cols = {c["name"]: c for c in sa.inspect(engine).get_columns("graph_revisions")}
             assert "BYTEA" in str(gr_cols["payload"]["type"]).upper()
             cols = {c["name"]: c for c in sa.inspect(engine).get_columns("vulnerabilities")}
@@ -449,7 +487,7 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
         # Verify 0019 graph_revisions CHECK constraints on PG 17
         gr_twin_id = str(uuid4())
         with Session(engine) as sess:
-            sess.add(Twin(id=gr_twin_id, project_id=proj_id, name="Twin0019", revision=1, graph_revision=1))
+            sess.add(Twin(id=gr_twin_id, project_id=proj_id, name="Twin0019", revision=1))
             sess.commit()
         with pytest.raises(IntegrityError):
             with Session(engine) as sess:

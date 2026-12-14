@@ -25,9 +25,9 @@ infratwin/
 │   │   ├── api/v1/          # Routery REST (hierarchy, registry, models, analysis, graph, templates, health)
 │   │   ├── core/            # Konfiguracja
 │   │   ├── domain/          # Schematy Pydantic, walidacja, analiza, diff, serializacja YAML, repozytorium
-│   │   ├── persistence/     # SQLAlchemy (PostgreSQL) + driver/zapytania Neo4j
+│   │   ├── persistence/     # SQLAlchemy (PostgreSQL)
 │   │   ├── registry/        # Loader katalogu komponentów i relacji (YAML + builtin)
-│   │   ├── workers/         # Transactional Outbox worker + rebuild_graph
+│   │   ├── workers/         # Narzędzia wsadowe (backfill_graph_revisions)
 │   │   └── main.py
 │   ├── registry/components/ # Zewnętrzne definicje typów YAML
 │   ├── templates/           # Gotowe szablony architektur

@@ -6,7 +6,7 @@ Covers:
    per-owner private auto-suffixing (anti-leak), AuditLog, and RBAC matrix.
 3. Read-only server-side overlay evaluation (FinOps deduplication by component_uid + 0 PLN vs Unknown,
    Data Quality missing fields, SPOF, Utilization, Security CVE/Misconfig, Model Validation DETECTION_ONLY,
-   planned_unavailable with zero fake metrics) + View Independence Invariants (0 twin.revision bump, 0 outbox).
+   planned_unavailable with zero fake metrics) + View Independence Invariants (0 twin.revision bump, 0 GraphRevision rows).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from app.domain.builtin_overlays import (
 )
 from app.domain.schemas import Model
 from app.persistence.db import SessionLocal
-from app.persistence.models import AuditLog, Outbox, OverlayDefinition, ProjectMembership, Twin, User
+from app.persistence.models import AuditLog, GraphRevision, OverlayDefinition, ProjectMembership, Twin, User
 
 P = "/api/v1"
 
@@ -288,7 +288,7 @@ def test_builtin_overlays_server_evaluation_and_view_independence_invariants(cli
     assert put.status_code == 200, put.text
     rev_before = put.json()["revision"]
     with SessionLocal() as db:
-        outbox_before = db.scalar(select(func.count(Outbox.id)).where(Outbox.twin_id == tid))
+        revs_before = db.scalar(select(func.count(GraphRevision.revision)).where(GraphRevision.twin_id == tid))
 
     # 1. FinOps Cost: explicit 0 PLN != Unknown, total_monthly_pln == 2500
     r_cost = client.post(f"{P}/projects/{pid}/twins/{tid}/overlays/evaluate", json={"overlay_key": "finops_cost"})
@@ -348,7 +348,7 @@ def test_builtin_overlays_server_evaluation_and_view_independence_invariants(cli
     assert "INFRA-113" in r_plan.json()["status_message"]
     assert r_plan.json()["components"] == {}
 
-    # 8. View Independence Invariants: 0 twin.revision bump, 0 new Outbox rows
+    # 8. View Independence Invariants: 0 twin.revision bump, 0 new GraphRevision rows
     with SessionLocal() as db:
         assert db.get(Twin, tid).revision == rev_before
-        assert db.scalar(select(func.count(Outbox.id)).where(Outbox.twin_id == tid)) == outbox_before
+        assert db.scalar(select(func.count(GraphRevision.revision)).where(GraphRevision.twin_id == tid)) == revs_before

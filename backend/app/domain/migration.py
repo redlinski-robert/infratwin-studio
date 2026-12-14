@@ -1,4 +1,4 @@
-"""DOM-05: Project migration dry-run, idempotent backfill, and PostgreSQL/Neo4j consistency audit."""
+"""DOM-05: Project migration dry-run, idempotent backfill, and PostgreSQL consistency audit."""
 from __future__ import annotations
 
 from typing import Any
@@ -6,7 +6,6 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_graph_engine
 from app.domain.identity import _allocate_canonical_key, refresh_project_shared_flags
 from app.persistence.models import (
     Component,
@@ -134,20 +133,7 @@ def run_project_migration_dry_run(db: Session, project_id: str) -> dict[str, Any
         if len(group) > 1
     ]
 
-    stale_graph_twins = (
-        []
-        if get_graph_engine() == "pg_native"
-        else [
-            {
-                "twin_id": t.id,
-                "name": t.name,
-                "revision": t.revision,
-                "graph_revision": t.graph_revision,
-            }
-            for t in twins
-            if t.graph_revision != t.revision
-        ]
-    )
+    stale_graph_twins: list[dict[str, Any]] = []
 
     blocking_reasons: list[str] = []
     if unmapped_components:

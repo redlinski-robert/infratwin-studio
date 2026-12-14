@@ -2,8 +2,6 @@
 from uuid import uuid4
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
-from app.core.config import get_graph_engine
-from app.core.correlation import build_outbox_correlation_fields
 from app.domain.identity import (
     ensure_project_identities_for_write,
     ensure_project_relationship_identities_for_write,
@@ -11,7 +9,7 @@ from app.domain.identity import (
 )
 from app.domain.schemas import Model
 from app.domain.validation import json_values_strictly_equal, validate_model
-from app.persistence.models import Component, Outbox, Relationship, Twin
+from app.persistence.models import Component, Relationship, Twin
 
 _DELETE_BATCH_SIZE = 500
 
@@ -81,7 +79,7 @@ def update_twin_layout_in_place(
     twin_id: str,
     positions: dict[str, dict[str, float]],
 ) -> int:
-    """VIEW-ARCH-04: Update presentation layout coordinates without changing domain revision or emitting Outbox."""
+    """VIEW-ARCH-04: Update presentation layout coordinates without changing domain revision or graph history."""
     if not positions:
         return 0
     from sqlalchemy import or_
@@ -391,10 +389,6 @@ def write_model(
         prev_model=prev_model_dict,
     )
 
-    if get_graph_engine() == "pg_native":
-        twin.graph_revision = twin.revision
-        from app.domain.graph_engine import schedule_graph_cache_invalidation
+    from app.domain.graph_engine import schedule_graph_cache_invalidation
 
-        schedule_graph_cache_invalidation(db, twin.id)
-    else:
-        db.add(Outbox(twin_id=twin.id, revision=twin.revision, **build_outbox_correlation_fields()))
+    schedule_graph_cache_invalidation(db, twin.id)

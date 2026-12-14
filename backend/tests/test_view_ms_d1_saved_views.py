@@ -11,7 +11,7 @@ from app.core.auth import hash_password
 from app.persistence.db import SessionLocal
 from app.persistence.models import (
     AuditLog,
-    Outbox,
+    GraphRevision,
     ProjectMembership,
     Twin,
     User,
@@ -113,7 +113,7 @@ def test_saved_view_full_lifecycle_export_import_roundtrip_and_zero_domain_mutat
     pid, tid = proj["id"], twin["id"]
     rev_before = twin["revision"]
     with SessionLocal() as db:
-        outbox_before = db.scalar(select(func.count(Outbox.id)))
+        revs_before = db.scalar(select(func.count(GraphRevision.revision)))
 
     full_config = {
         "schema_version": "1.0",
@@ -265,7 +265,7 @@ def test_saved_view_full_lifecycle_export_import_roundtrip_and_zero_domain_mutat
     assert len(twin_after["model"]["relationships"]) == 1
 
     with SessionLocal() as db:
-        assert db.scalar(select(func.count(Outbox.id))) == outbox_before
+        assert db.scalar(select(func.count(GraphRevision.revision))) == revs_before
         pref_rows = db.scalars(select(UserViewPreference).where(UserViewPreference.project_id == pid)).all()
         assert all(p.default_view_id != vid for p in pref_rows)
 

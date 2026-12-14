@@ -5,7 +5,7 @@ Covers:
 2. Read-only protection of built-in layer keys & safe template cloning with AuditLog.
 3. Hypothesis property test for strict permutation invariance over layer order and precedence hierarchy.
 4. Server-side Visibility/Lock/Explain/Cross-Layer Edge resolver API, all 6 edge modes, hidden dependency indicators,
-   cross-project isolation, and View Independence Invariants (0 twin.revision bump, 0 outbox, identical simulation).
+   cross-project isolation, and View Independence Invariants (0 twin.revision bump, 0 GraphRevision rows, identical simulation).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from app.domain.visibility import (
     resolve_component_visibility,
 )
 from app.persistence.db import SessionLocal
-from app.persistence.models import AuditLog, ComponentType, LayerDefinition, Outbox, ProjectMembership, Twin, User
+from app.persistence.models import AuditLog, ComponentType, GraphRevision, LayerDefinition, ProjectMembership, Twin, User
 
 P = "/api/v1"
 
@@ -241,7 +241,7 @@ def test_visibility_resolve_api_multilayer_explain_edges_and_invariants(client):
     rev_before = put.json()["revision"]
 
     with SessionLocal() as db:
-        outbox_before = db.scalar(select(func.count(Outbox.id)).where(Outbox.twin_id == tid))
+        revs_before = db.scalar(select(func.count(GraphRevision.revision)).where(GraphRevision.twin_id == tid))
 
     base_model = client.get(f"{P}/twins/{tid}/model").json()["model"]
     fail_before = client.post(
@@ -328,12 +328,12 @@ def test_visibility_resolve_api_multilayer_explain_edges_and_invariants(client):
     )
     assert wrong_proj.status_code == 404
 
-    # 4. View Independence Invariants: 0 twin.revision bump, 0 outbox, identical simulation results
+    # 4. View Independence Invariants: 0 twin.revision bump, 0 GraphRevision rows, identical simulation results
     with SessionLocal() as db:
         twin_after = db.get(Twin, tid)
-        outbox_after = db.scalar(select(func.count(Outbox.id)).where(Outbox.twin_id == tid))
+        revs_after = db.scalar(select(func.count(GraphRevision.revision)).where(GraphRevision.twin_id == tid))
         assert twin_after.revision == rev_before
-        assert outbox_after == outbox_before
+        assert revs_after == revs_before
 
     after_model = client.get(f"{P}/twins/{tid}/model").json()["model"]
     assert after_model == base_model

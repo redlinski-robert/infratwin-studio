@@ -2,7 +2,6 @@
 from contextlib import asynccontextmanager
 import math
 import re
-import sys
 import time
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request
@@ -85,9 +84,6 @@ async def lifespan(_app: FastAPI):
         },
     )
     yield
-    neo4j_mod = sys.modules.get("app.persistence.neo4j_graph")
-    if neo4j_mod is not None and hasattr(neo4j_mod, "close_shared_driver"):
-        neo4j_mod.close_shared_driver()
     emit_event_safe(
         module="infratwin.api",
         source="api",
@@ -110,7 +106,7 @@ app = FastAPI(
     title="InfraTwin Studio API",
     description=(
         "Design-first digital infrastructure modelling platform. "
-        "PostgreSQL source of truth + PostgreSQL-native Python graph engine (optional legacy Neo4j profile)."
+        "PostgreSQL source of truth + PostgreSQL-native Python graph engine (ADR-012)."
     ),
     version=APP_VERSION,
     lifespan=lifespan,

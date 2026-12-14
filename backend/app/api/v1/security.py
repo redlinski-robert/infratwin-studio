@@ -1,7 +1,6 @@
 """Security & Threat Modeling REST API router."""
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -60,7 +59,6 @@ from app.domain.threat_engine import (
     build_threat_diagram_payload,
     compute_effective_control_state,
     diff_threat_assessments,
-    effective_control_projection_items,
     ensure_diagram_code,
     evaluate_with_control_overrides,
     get_assessment_detail,
@@ -84,27 +82,9 @@ from app.persistence.models import (
     TrustBoundary,
     utcnow,
 )
-from app.core.config import get_graph_engine
 from app.registry.security_loader import get_active_catalog_meta, seed_security_catalog
 
-log = logging.getLogger("infratwin.security_api")
 router = APIRouter(prefix="/api/v1", tags=["security"])
-
-
-def _try_project_security_to_neo4j(db: Session, twin_id: str, assessment_id: str) -> None:
-    """Best-effort read-projection sync into legacy Neo4j; skipped in ADR-012 pg_native mode."""
-    if get_graph_engine() == "pg_native":
-        return
-    try:
-        from app.persistence.neo4j_graph import project_security_safe
-
-        boundaries = list(db.scalars(select(TrustBoundary).where(TrustBoundary.twin_id == twin_id)))
-        findings = list(db.scalars(select(ThreatFinding).where(ThreatFinding.assessment_id == assessment_id)))
-        controls_raw = list(db.scalars(select(SecurityControlInstance).where(SecurityControlInstance.twin_id == twin_id)))
-        controls = effective_control_projection_items(db, twin_id, controls_raw)
-        project_security_safe(twin_id, boundaries, findings, controls)
-    except Exception:
-        log.debug("Optional Neo4j security projection skipped for twin=%s", twin_id)
 
 
 def _effective_actor_name(actor: Actor, requested_label: str) -> str:
@@ -505,7 +485,6 @@ def run_assessment_endpoint(
         },
     )
     commit(db)
-    _try_project_security_to_neo4j(db, twin.id, result["assessment"]["id"])
     return result
 
 
@@ -760,7 +739,6 @@ def create_manual_finding(
         details={"twin_id": twin.id, "code": frow.code, "threat_id": threat.id, "status": frow.status},
     )
     commit(db)
-    _try_project_security_to_neo4j(db, twin.id, assessment.id)
     return {"id": frow.id, "code": frow.code, "assessment_id": assessment.id, "status": frow.status}
 
 
@@ -813,7 +791,6 @@ def triage_finding(
         },
     )
     commit(db)
-    _try_project_security_to_neo4j(db, twin_id, frow.assessment_id)
     return {
         "id": frow.id,
         "code": frow.code,
