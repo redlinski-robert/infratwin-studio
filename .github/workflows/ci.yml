@@ -229,7 +229,7 @@ jobs:
             --config p/python --config p/typescript --config p/react --config p/security-audit \
             --config .github/security/semgrep/infratwin-rules.yaml \
             --exclude __tests__ --severity ERROR \
-            --sarif --sarif-output /reports/semgrep.sarif \
+            --sarif-output /reports/semgrep.sarif \
             backend/app frontend/src
 
       - name: Run Trivy filesystem SCA, misconfig and license scan

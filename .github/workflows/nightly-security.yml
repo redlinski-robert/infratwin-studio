@@ -264,7 +264,7 @@ jobs:
             --config p/python --config p/typescript --config p/react --config p/security-audit \
             --config .github/security/semgrep/infratwin-rules.yaml \
             --exclude __tests__ \
-            --sarif --sarif-output /reports/semgrep-deep.sarif \
+            --sarif-output /reports/semgrep-deep.sarif \
             backend/app frontend/src
 
       - name: Upload deep Semgrep SARIF artifact

@@ -54,6 +54,7 @@ import type {
   ImpactResult,
   InfraModel,
   LayerDefinitionItem,
+  LayoutAlgorithm,
   LocationItem,
   ManualHealthCheckResponse,
   ManualListResponse,
@@ -75,6 +76,7 @@ import type {
   ProxmoxObservation,
   RelationshipTypeDef,
   ResourceGroupItem,
+  RuntimeStackItem,
   SecretMeta,
   SecurityCatalogResponse,
   SecurityControlInstanceItem,
@@ -98,6 +100,7 @@ import type {
   UserViewPreferenceItem,
   ViewDefinitionItem,
   ViewLayoutEntryItem,
+  ViewLayoutResponse,
   VulnerabilityCreatePayload,
   VulnerabilityItem,
   VulnerabilityListResponse,
@@ -272,7 +275,7 @@ export const api = {
       profile_status: 'complete' | 'incomplete';
       incomplete_reason?: string | null;
       catalog_version: number;
-      items: import('../types/infratwin').RuntimeStackItem[];
+      items: RuntimeStackItem[];
       conditional_notes: string[];
       capabilities: string[];
       additional_child_types: string[];
@@ -838,11 +841,11 @@ export const api = {
       views_created: number;
     }>(`/projects/${projectId}/views/import`, 'POST', payload),
   getViewLayout: (projectId: string, viewId: string) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`
     ),
   saveViewLayout: (projectId: string, viewId: string, entries: ViewLayoutEntryItem[]) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`,
       'PUT',
       { entries }
@@ -863,10 +866,10 @@ export const api = {
       }[];
       remove_component_uids?: string[];
       camera?: { x: number; y: number; zoom: number };
-      layout_algorithm?: import('../types/infratwin').LayoutAlgorithm;
+      layout_algorithm?: LayoutAlgorithm;
     }
   ) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`,
       'PATCH',
       payload
