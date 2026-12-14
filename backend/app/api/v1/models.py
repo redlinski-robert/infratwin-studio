@@ -24,6 +24,7 @@ from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
 from app.domain.analysis import analyze
 from app.domain.diff import diff_environments, diff_models
+from app.domain.graph_revisions import record_graph_revision
 from app.domain.hierarchy import bridge_legacy_logical_blueprints, build_component_subtree
 from app.domain.repository import read_model
 from app.domain.schemas import DiffModelsRequest, Model, Named, SaveModel, YamlTextPayload
@@ -442,13 +443,16 @@ def create_snapshot(
     access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
     actor, t, project_id = access
+    current_model = read_model(db, twin_id)
     s = Snapshot(
         twin_id=twin_id,
         name=body.name,
         revision=t.revision,
-        model=read_model(db, twin_id).model_dump(),
+        model=current_model.model_dump(),
     )
     db.add(s)
+    # ADR-012 Stage 2 dual-write: ensure current revision is also captured in P07 graph_revisions (idempotent).
+    record_graph_revision(db, twin_id, t.revision, current_model)
     db.flush()
     update_correlation_context(project_id=project_id, snapshot_id=s.id)
     audit_action(

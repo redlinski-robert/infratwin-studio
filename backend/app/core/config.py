@@ -42,6 +42,8 @@ VALID_GRAPH_ENGINES = frozenset({"pg_native", "neo4j"})
 GRAPH_ENGINE = os.getenv("GRAPH_ENGINE", "pg_native").strip().lower()
 GRAPH_CACHE_MAX_ENTRIES = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_ENTRIES", 64, 1)
 GRAPH_CACHE_MAX_MB = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", 64, 1)
+# ADR-012 Stage 2 (P07): Checkpoint interval k=25 from GRAPH-BENCH-02 Pareto knee.
+GRAPH_REVISION_CHECKPOINT_INTERVAL = _read_env_int("INFRATWIN_GRAPH_CHECKPOINT_INTERVAL", 25, 1)
 
 # INFRA-386: Bounded request body size guard (16 MiB default -> HTTP 413 Payload Too Large)
 MAX_REQUEST_BODY_BYTES = max(
@@ -112,6 +114,13 @@ def get_graph_cache_max_entries() -> int:
 def get_graph_cache_max_bytes() -> int:
     """Return approximate memory ceiling (in bytes) for process-local graph snapshot cache."""
     return _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", GRAPH_CACHE_MAX_MB, 1) * 1024 * 1024
+
+
+def get_graph_checkpoint_interval() -> int:
+    """Return periodic full-checkpoint interval `k` for P07 graph_revisions (ADR-012 Stage 2)."""
+    return _read_env_int(
+        "INFRATWIN_GRAPH_CHECKPOINT_INTERVAL", GRAPH_REVISION_CHECKPOINT_INTERVAL, 1
+    )
 
 
 def get_max_request_body_bytes() -> int:
