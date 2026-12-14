@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections import defaultdict, deque
+from collections import defaultdict
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Callable, Iterable, Literal
@@ -38,7 +38,6 @@ from app.domain.semantics.relationship_contracts import (
     EdgePropagationDecision,
     EventClass,
     PropagationOutcome,
-    RelationshipContractError,
     evaluate_edge_propagation,
     get_relationship_contract,
     propagates_availability_failure_for_edge,
@@ -998,70 +997,36 @@ def extract_bounded_attack_paths(
     max_expansions: int = 2000,
     max_slack_hops: int = 1,
 ) -> list[tuple[list[str], list[str]]]:
-    """Bounded, pruned, contract-respecting BFS attack-path finder replacing exponential enumeration (SIM-ENG-16).
+    """Bounded, fair, contract-respecting BFS attack-path finder (backward-compatible wrapper over attack_paths.search).
 
     Adjacency maps source_uid -> list[(target_uid, edge_id, rel_type_key, edge_properties)].
-    Filters edges through RelationshipContract (LATERAL_MOVEMENT) so non-propagating edges
-    (MONITORED_BY, LOCATED_IN, BELONGS_TO_ZONE, air-gapped BACKED_UP_BY, block_prevention PROTECTED_BY)
-    are never traversed, and enforces hard caps on depth, total paths, total expansions, and per-node slack.
+    Delegates directly to `search_attack_path_candidates` so there is a single shared search engine
+    with round-robin entry fairness, parallel-edge preservation, and RelationshipContract filtering.
     """
     if max_depth <= 0 or max_paths <= 0 or max_expansions <= 0:
         return []
 
-    filtered_adj: dict[str, list[tuple[str, str, str]]] = {}
-    for src, edges in adjacency.items():
-        allowed: list[tuple[str, str, str]] = []
-        for tgt, eid, rtype, eprops in edges:
-            if rtype == "ESCALATES_TO_PARENT":
-                allowed.append((tgt, eid, rtype))
-                continue
-            try:
-                dec = evaluate_edge_propagation(rtype, EventClass.LATERAL_MOVEMENT, eprops)
-            except RelationshipContractError:
-                continue
-            if dec.outcome in (PropagationOutcome.PROPAGATES, PropagationOutcome.DEGRADES_ONLY, PropagationOutcome.INDETERMINATE):
-                allowed.append((tgt, eid, rtype))
-        allowed.sort(key=lambda item: (item[0], item[1], item[2]))
-        if allowed:
-            filtered_adj[src] = allowed
+    from app.domain.sim_engine.attack_paths.models import CandidateSearchOptions
+    from app.domain.sim_engine.attack_paths.search import search_attack_path_candidates
 
-    results: list[tuple[list[str], list[str]]] = []
-    seen_sigs: set[tuple[str, ...]] = set()
-    expansions = 0
-
-    for start in sorted(dict.fromkeys(entries)):
-        if len(results) >= max_paths or expansions >= max_expansions:
-            break
-        best_dist: dict[str, int] = {start: 0}
-        queue: deque[tuple[str, list[str], list[str]]] = deque([(start, [start], [])])
-        while queue and len(results) < max_paths and expansions < max_expansions:
-            cur, node_path, edge_path = queue.popleft()
-            expansions += 1
-            cur_hops = len(node_path) - 1
-
-            if cur in crown_jewels and (len(node_path) > 1 or cur == start):
-                sig = tuple(node_path)
-                if sig not in seen_sigs:
-                    seen_sigs.add(sig)
-                    results.append((node_path, edge_path))
-                if len(results) >= max_paths:
-                    break
-
-            if cur_hops >= max_depth:
-                continue
-
-            for nxt, eid, _rtype in filtered_adj.get(cur, ()):
-                if nxt in node_path:
-                    continue
-                nxt_hops = cur_hops + 1
-                prev_best = best_dist.get(nxt)
-                if prev_best is None:
-                    best_dist[nxt] = nxt_hops
-                elif nxt_hops > prev_best + max_slack_hops:
-                    continue
-                queue.append((nxt, [*node_path, nxt], [*edge_path, eid]))
-
-    return results
+    opts = CandidateSearchOptions(
+        max_depth=min(15, max(1, int(max_depth))),
+        max_expansions=min(50_000, max(10, int(max_expansions))),
+        max_candidates=min(2_000, max(1, int(max_paths))),
+        max_slack_hops=min(6, max(0, int(max_slack_hops))),
+        max_wall_time_ms=None,
+        max_memory_mb=None,
+        include_blocked=False,
+        include_conditional=True,
+    )
+    res = search_attack_path_candidates(
+        entries=entries,
+        targets=crown_jewels,
+        adjacency=adjacency,
+        options=opts,
+        event_class=EventClass.LATERAL_MOVEMENT,
+    )
+    return [(list(c.node_ids), list(c.edge_ids)) for c in res.candidates]
 
 
 __all__ = [
