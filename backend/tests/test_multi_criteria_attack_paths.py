@@ -1194,3 +1194,251 @@ def test_benchmark_write_json_report_confines_paths(tmp_path, monkeypatch):
     ]:
         with pytest.raises(ValueError):
             _write_json_report(bad, {"bad": True})
+
+
+def test_search_metadata_options_blocked_node_separation_and_single_path_evaluation() -> None:
+    """Verify real executed search_options in metadata, blocked-step node isolation, and single-path evaluation."""
+    from app.domain.sim_engine.attack_paths import evaluate_single_attack_path
+
+    model, types, findings_by_comp = _build_rich_reference_model()
+    custom_opts = CandidateSearchOptions(
+        max_depth=5,
+        max_expansions=777,
+        max_candidates=88,
+        max_slack_hops=1,
+        max_visits_per_node=6,
+        max_wall_time_ms=3200,
+        max_memory_mb=128,
+        include_blocked=True,
+        include_conditional=True,
+        diversity_enabled=True,
+        diversity_max_similarity=0.65,
+    )
+    lazy = analyze_attack_paths(
+        model=model,
+        types=types,
+        criteria=["shortest_path"],
+        search_options=custom_opts,
+        has_threat_assessment=False,
+        include_structural_attack_hops=False,
+    )
+    # 1. Real executed search_options preserved in SearchMetadata (not hardcoded defaults)
+    assert lazy.metadata.search_options.max_depth == 5
+    assert lazy.metadata.search_options.max_expansions == 777
+    assert lazy.metadata.search_options.max_candidates == 88
+    assert lazy.metadata.search_options.max_wall_time_ms == 3200
+    assert lazy.metadata.search_options.max_memory_mb == 128
+    assert lazy.metadata.search_options.diversity_enabled is True
+
+    # 2. Single-path additional evaluation fills consequences & economics for ONE path without re-running search
+    target_path = next(
+        p for p in lazy.paths.values() if p.node_ids == ("gw-pub", "core-hub", "db-pii")
+    )
+    assert target_path.consequences is None
+    assert "worst_case_financial_loss" not in target_path.metrics
+
+    baseline_dump = copy.deepcopy(model.model_dump())
+    ref_vuln_scan = {
+        "components": [],
+        "misconfigurations": [
+            {"component_id": "gw-pub", "code": "MISCONF-NO-AUTH", "severity": "HIGH", "impact_types": ["auth_bypass"]},
+            {"component_id": "core-hub", "code": "MISCONF-NO-AUTH", "severity": "HIGH", "impact_types": ["auth_bypass"]},
+            {"component_id": "db-pii", "code": "MISCONF-NO-AUTH", "severity": "HIGH", "impact_types": ["auth_bypass"]},
+        ],
+    }
+    single_res = evaluate_single_attack_path(
+        model=model,
+        types=types,
+        node_ids=target_path.node_ids,
+        edge_ids=target_path.edge_ids,
+        edge_types=target_path.edge_types,
+        expected_path_id=target_path.id,
+        scenario=target_path.scenario_context,
+        snapshot_id="snap-test-01",
+        vuln_scan=ref_vuln_scan,
+        has_threat_assessment=True,
+        findings_by_comp=findings_by_comp,
+        include_structural_attack_hops=False,
+    )
+    assert model.model_dump() == baseline_dump
+    enriched = single_res.path
+    assert enriched.id == target_path.id
+    assert enriched.snapshot_id == "snap-test-01"
+    assert enriched.consequences is not None
+    assert enriched.consequences.estimated_scenario_loss_pln is not None
+    assert enriched.consequences.scenario_loss_pln is not None
+    assert enriched.consequences.downtime_cost_pln is not None
+    assert enriched.consequences.recovery_cost_pln is not None
+    assert enriched.consequences.data_breach_cost_pln is not None
+    assert enriched.consequences.potential_regulatory_penalty_max_pln is not None
+    assert len(enriched.consequences.data_breaches_detail) >= 1
+    assert len(enriched.consequences.regulatory_regimes_detail) >= 1
+    # Expected financial loss remains honestly UNAVAILABLE (never fabricated!)
+    assert enriched.metrics["expected_financial_loss"].presence.value == "unavailable"
+    assert enriched.metrics["expected_financial_loss"].value is None
+
+    # 3. Mismatched path ID, cycle, or non-existent edge rejected cleanly
+    with pytest.raises(ValueError, match="Path identity mismatch"):
+        evaluate_single_attack_path(
+            model=model,
+            types=types,
+            node_ids=target_path.node_ids,
+            edge_ids=target_path.edge_ids,
+            expected_path_id="ap_wrong_id",
+            include_structural_attack_hops=False,
+        )
+    with pytest.raises(ValueError, match="repeated components"):
+        evaluate_single_attack_path(
+            model=model,
+            types=types,
+            node_ids=("gw-pub", "core-hub", "gw-pub"),
+            edge_ids=("e-gw-hub", "e-hub-pii"),
+        )
+    with pytest.raises(ValueError, match="does not exist"):
+        evaluate_single_attack_path(
+            model=model,
+            types=types,
+            node_ids=("gw-pub", "db-pii"),
+            edge_ids=("nonexistent-edge",),
+        )
+
+    # 4. Blocked step strictly separates path_node_ids vs compromised_node_ids vs blocked_node_ids
+    blk_model = Model(
+        components=[
+            Node(id="entry", name="Public-Web", type_key="nginx", properties={"exposed_public": True, "auth_required": False}),
+            Node(id="waf-app", name="WAF-App", type_key="fastapi", properties={"tls_enabled": True, "auth_required": True, "patch_level": "up_to_date"}),
+            Node(id="waf", name="WAF", type_key="waf", properties={}),
+            Node(id="pii-db", name="PII-DB", type_key="postgresql", properties={"data_classification": "pii_rodo", "records_count": 40000}),
+        ],
+        relationships=[
+            Edge(id="e1", source="entry", target="waf-app", type_key="CALLS_API", properties={}),
+            Edge(id="p1", source="waf-app", target="waf", type_key="PROTECTED_BY", properties={"inspection_mode": "block_prevention"}),
+            Edge(id="e2", source="waf-app", target="pii-db", type_key="READS_WRITES", properties={"auth_mechanism": "none"}),
+        ],
+    )
+    blk_types = {
+        ("nginx", 1): _ctype("nginx", "Network"),
+        ("fastapi", 1): _ctype("fastapi", "Application"),
+        ("waf", 1): _ctype("waf", "Security"),
+        ("postgresql", 1): _ctype("postgresql", "Database"),
+    }
+    blk_scan = {
+        "components": [],
+        "misconfigurations": [
+            {"component_id": "entry", "code": "MISCONF-NO-AUTH", "severity": "HIGH", "impact_types": ["auth_bypass"]},
+        ],
+    }
+    blk_eval = evaluate_single_attack_path(
+        model=blk_model,
+        types=blk_types,
+        node_ids=("entry", "waf-app", "pii-db"),
+        edge_ids=("e1", "e2"),
+        vuln_scan=blk_scan,
+        include_structural_attack_hops=False,
+    )
+    assert blk_eval.path.validation_status == PathValidationStatus.BLOCKED
+    assert blk_eval.path.consequences is not None
+    assert blk_eval.path.consequences.path_node_ids == ("entry", "waf-app", "pii-db")
+    assert blk_eval.path.consequences.compromised_node_ids == ("entry",)
+    assert "waf-app" in blk_eval.path.consequences.blocked_node_ids
+    assert "pii-db" in blk_eval.path.consequences.blocked_node_ids
+    assert "pii-db" not in blk_eval.path.consequences.compromised_node_ids
+    assert "pii-db" not in blk_eval.path.consequences.data_breach_node_ids
+
+
+@pytest.mark.integration
+def test_api_single_path_evaluate_and_global_methodology_metadata(client) -> None:
+    """Verify POST /simulations/attack methodology block and POST /simulations/attack-paths/evaluate endpoint."""
+    _p, _e, twin = create_twin(client, "ResultScopeAPI")
+    model_dict = {
+        "schema_version": "0.1",
+        "components": [
+            {
+                "id": "gw-1",
+                "name": "Edge-NGINX",
+                "type_key": "nginx",
+                "type_version": 1,
+                "properties": {"exposed_public": True, "network_zone": "public_dmz", "tls_enabled": False, "waf_protected": False, "mttr_hours": 2.0},
+                "layout": {"x": 80, "y": 100},
+            },
+            {
+                "id": "db-1",
+                "name": "Vault-DB",
+                "type_key": "postgresql",
+                "type_version": 1,
+                "properties": {
+                    "network_zone": "data_restricted",
+                    "data_classification": "pii_rodo",
+                    "regulatory_regime": "rodo_gdpr",
+                    "records_count": 12000,
+                    "encryption_at_rest": False,
+                    "auth_required": False,
+                    "tls_enabled": False,
+                    "mttr_hours": 6.0,
+                    "downtime_cost_per_hour_pln": 8000.0,
+                    "replacement_cost_pln": 40000.0,
+                },
+                "layout": {"x": 380, "y": 100},
+            },
+        ],
+        "relationships": [
+            {"id": "r-gw-db", "source": "gw-1", "target": "db-1", "type_key": "READS_WRITES", "properties": {"auth_mechanism": "none"}},
+        ],
+    }
+    client.put(f"/api/v1/twins/{twin['id']}/model", json={"expected_revision": 0, **model_dict})
+
+    # 1. Global simulation returns backward-compatible fields + additive methodology metadata
+    sim_r = client.post(
+        "/api/v1/simulations/attack",
+        json={
+            "model": model_dict,
+            "twin_id": twin["id"],
+            "include_path_analysis": True,
+            "criteria": ["shortest_path"],
+            "search_options": {"max_depth": 7, "max_expansions": 950, "max_candidates": 60},
+        },
+    )
+    assert sim_r.status_code == 200, sim_r.text
+    sim_json = sim_r.json()
+    assert sim_json["methodology"]["scope"] == "global_propagation"
+    assert sim_json["methodology"]["is_calibrated_probability"] is False
+    assert sim_json["attack_path_analysis"]["metadata"]["search_options"]["max_depth"] == 7
+    assert sim_json["attack_path_analysis"]["metadata"]["search_options"]["max_expansions"] == 950
+    assert sim_json["attack_path_analysis"]["metadata"]["search_options"]["max_candidates"] == 60
+
+    path_item = next(iter(sim_json["attack_path_analysis"]["paths"].values()))
+    assert path_item["consequences"] is None
+
+    # 2. Evaluate additional consequences on ONLY that single path
+    eval_r = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={
+            "model": model_dict,
+            "twin_id": twin["id"],
+            "node_ids": path_item["node_ids"],
+            "edge_ids": path_item["edge_ids"],
+            "edge_types": path_item["edge_types"],
+            "expected_path_id": path_item["id"],
+            "attack_profile": "apt_data_exfiltration",
+            "attacker_skill": "high",
+        },
+    )
+    assert eval_r.status_code == 200, eval_r.text
+    eval_json = eval_r.json()
+    assert eval_json["path"]["id"] == path_item["id"]
+    assert eval_json["path"]["consequences"] is not None
+    assert eval_json["path"]["consequences"]["downtime_cost_pln"] > 0
+    assert eval_json["path"]["consequences"]["recovery_cost_pln"] > 0
+    assert eval_json["path"]["metrics"]["expected_financial_loss"]["presence"] == "unavailable"
+
+    # 3. Invalid path / mismatched ID returns 422 cleanly
+    bad_eval = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={
+            "model": model_dict,
+            "node_ids": path_item["node_ids"],
+            "edge_ids": path_item["edge_ids"],
+            "expected_path_id": "ap_tampered",
+        },
+    )
+    assert bad_eval.status_code == 422

@@ -18,20 +18,24 @@ from app.core.config import APP_VERSION
 from app.domain.hierarchy import get_blueprint_domain
 from app.domain.schemas import Model
 from app.domain.semantics.relationship_contracts import EventClass
+from app.domain.sim_engine.attack_paths.constraints import evaluate_hop_contract
 from app.domain.sim_engine.attack_paths.evaluation import (
     EXPECTED_FINANCIAL_LOSS_UNAVAILABLE_REASON,
     NO_THREAT_ASSESSMENT_REASON,
     PathEvaluationContext,
     evaluate_candidate_path,
 )
+from app.domain.sim_engine.attack_paths.identity import compute_attack_path_id
 from app.domain.sim_engine.attack_paths.models import (
     METHODOLOGY_VERSION,
     AttackPath,
     AttackPathAnalysisResult,
+    CandidatePath,
     CandidateSearchOptions,
     PathValidationStatus,
     ScenarioContext,
     SearchMetadata,
+    SinglePathEvaluationResult,
 )
 from app.domain.sim_engine.attack_paths.search import search_attack_path_candidates
 from app.domain.sim_engine.ranking.criteria import DEFAULT_ATTACK_PATH_CRITERIA
@@ -432,6 +436,7 @@ def analyze_attack_paths(
         engine_version=APP_VERSION,
         simulation_mode=scen.simulation_mode,
         evaluated_stages=tuple(sorted(required_stages)),
+        search_options=opts,
         assumptions=tuple(assumptions),
         warnings=tuple(dict.fromkeys(meta_warnings)),
     )
@@ -442,4 +447,168 @@ def analyze_attack_paths(
         criteria_catalog=ranking_out.criteria_catalog,
         custom_weight_summary=ranking_out.custom_weight_summary,
         metadata=metadata,
+    )
+
+
+def evaluate_single_attack_path(
+    *,
+    model: Model,
+    types: Mapping[tuple[str, int], Any],
+    node_ids: Iterable[str],
+    edge_ids: Iterable[str],
+    edge_types: Iterable[str] | None = None,
+    expected_path_id: str | None = None,
+    criteria: Iterable[str] | None = None,
+    scenario: ScenarioContext | None = None,
+    snapshot_id: str | None = None,
+    vuln_scan: dict[str, Any] | None = None,
+    has_threat_assessment: bool = False,
+    findings_by_comp: Mapping[str, list[dict[str, Any]]] | None = None,
+    findings_by_rel: Mapping[str, list[dict[str, Any]]] | None = None,
+    controls_by_target: Mapping[str, list[dict[str, Any]]] | None = None,
+    comp_codes: Mapping[str, str] | None = None,
+    boundary_by_comp: Mapping[str, str] | None = None,
+    evidence_refs_by_comp: Mapping[str, list[str]] | None = None,
+    registry: CriterionRegistry = DEFAULT_CRITERION_REGISTRY,
+    include_structural_attack_hops: bool = True,
+) -> SinglePathEvaluationResult:
+    """Evaluate additional metrics/consequences for ONE specific AttackPath without re-running candidate search."""
+    t0 = time.perf_counter()
+    scen = scenario or ScenarioContext()
+    node_tuple = tuple(node_ids)
+    edge_tuple = tuple(edge_ids)
+    edge_type_hint = tuple(edge_types) if edge_types is not None else ()
+
+    if not node_tuple:
+        raise ValueError("node_ids must contain at least one component ID.")
+    if len(set(node_tuple)) != len(node_tuple):
+        raise ValueError("node_ids must represent a simple path without repeated components.")
+    if len(edge_tuple) != len(node_tuple) - 1:
+        raise ValueError("edge_ids length must equal len(node_ids) - 1.")
+    if edge_type_hint and len(edge_type_hint) != len(edge_tuple):
+        raise ValueError("edge_types length must match edge_ids length when supplied.")
+
+    nodes_by_id = {c.id: c for c in model.components}
+    missing_nodes = [nid for nid in node_tuple if nid not in nodes_by_id]
+    if missing_nodes:
+        raise ValueError(f"Components not found in current model/snapshot: {', '.join(missing_nodes)}.")
+
+    # Determine criteria & stages to evaluate (default: all non-composite criteria in domain)
+    if criteria is not None:
+        req_criteria = list(criteria)
+    else:
+        req_criteria = [
+            c.id for c in registry.list_all(domain="attack_path") if not c.is_composite
+        ]
+    validated_criteria = registry.validate_ids(req_criteria, domain="attack_path")
+    required_stages = registry.required_eval_stages(validated_criteria)
+
+    event_class = (
+        EventClass.RANSOMWARE_PROPAGATION
+        if scen.attack_profile == "ransomware"
+        else EventClass.LATERAL_MOVEMENT
+    )
+    adj, node_type_keys, protected_by_map = build_attack_adjacency(
+        model,
+        types,
+        attack_profile=scen.attack_profile,
+        attacker_skill=scen.attacker_skill,
+        include_structural_attack_hops=include_structural_attack_hops,
+    )
+
+    resolved_edge_types: list[str] = []
+    resolved_statuses: list[str] = []
+    resolved_missings: list[tuple[str, ...]] = []
+    resolved_blockers: list[tuple[str, ...]] = []
+    resolved_rationales: list[str] = []
+
+    for hop_idx, eid in enumerate(edge_tuple):
+        src = node_tuple[hop_idx]
+        tgt = node_tuple[hop_idx + 1]
+        hint_type = edge_type_hint[hop_idx] if hop_idx < len(edge_type_hint) else None
+        matches = [
+            item
+            for item in adj.get(src, ())
+            if item[0] == tgt and item[1] == eid and (hint_type is None or item[2] == hint_type)
+        ]
+        if not matches and hint_type is not None:
+            matches = [item for item in adj.get(src, ()) if item[0] == tgt and item[1] == eid]
+        if not matches:
+            raise ValueError(
+                f"Hop {hop_idx + 1} ({src} -> {tgt} via edge '{eid}') does not exist in current model/snapshot."
+            )
+        _tgt, _eid, rtype, eprops = matches[0]
+        dec = evaluate_hop_contract(
+            edge_id=eid,
+            edge_type=rtype,
+            edge_properties=eprops,
+            event_class=event_class,
+            target_id=tgt,
+            target_type_key=node_type_keys.get(tgt),
+            target_protected_by=protected_by_map.get(tgt),
+            attack_profile=scen.attack_profile,
+        )
+        hop_status = "blocked" if dec.status == "non_propagating" else dec.status
+        resolved_edge_types.append(rtype)
+        resolved_statuses.append(hop_status)
+        resolved_missings.append(dec.missing_inputs)
+        resolved_blockers.append(dec.blocking_controls)
+        resolved_rationales.append(dec.rationale)
+
+    edge_type_tuple = tuple(resolved_edge_types)
+    path_id = compute_attack_path_id(
+        node_tuple,
+        edge_tuple,
+        edge_type_tuple,
+        scenario_identity=scen.identity_payload(),
+    )
+    if expected_path_id and expected_path_id != path_id:
+        raise ValueError(
+            f"Path identity mismatch for current model/scenario: expected '{expected_path_id}', computed '{path_id}'."
+        )
+
+    cand = CandidatePath(
+        id=path_id,
+        entry_component_id=node_tuple[0],
+        target_component_id=node_tuple[-1],
+        node_ids=node_tuple,
+        edge_ids=edge_tuple,
+        edge_types=edge_type_tuple,
+        hop_count=len(edge_tuple),
+        edge_statuses=tuple(resolved_statuses),  # type: ignore[arg-type]
+        edge_missing_inputs=tuple(resolved_missings),
+        edge_blocking_controls=tuple(resolved_blockers),
+        edge_rationales=tuple(resolved_rationales),
+    )
+
+    eval_ctx = PathEvaluationContext(
+        model=model,
+        types=types,
+        scenario=scen,
+        snapshot_id=snapshot_id,
+        vuln_scan=vuln_scan,
+        has_threat_assessment=has_threat_assessment,
+        findings_by_comp=findings_by_comp or {},
+        findings_by_rel=findings_by_rel or {},
+        controls_by_target=controls_by_target or {},
+        comp_codes=comp_codes or {},
+        boundary_by_comp=boundary_by_comp or {},
+        evidence_refs_by_comp=evidence_refs_by_comp or {},
+    )
+
+    evaluated_path = evaluate_candidate_path(
+        eval_ctx,
+        cand,
+        required_stages=required_stages,
+        selected_criteria=frozenset(validated_criteria),
+    )
+    eval_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+
+    return SinglePathEvaluationResult(
+        path=evaluated_path,
+        evaluated_stages=tuple(sorted(required_stages)),
+        evaluation_ms=eval_ms,
+        snapshot_id=snapshot_id,
+        methodology_version=METHODOLOGY_VERSION,
+        warnings=evaluated_path.warnings,
     )

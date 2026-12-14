@@ -2,6 +2,7 @@
 from app.domain.sim_engine.attack_paths.analyzer import (
     analyze_attack_paths,
     build_attack_adjacency,
+    evaluate_single_attack_path,
     resolve_entry_component_ids,
     resolve_target_component_ids,
 )
@@ -37,6 +38,7 @@ from app.domain.sim_engine.attack_paths.models import (
     PathValidationStatus,
     ScenarioContext,
     SearchMetadata,
+    SinglePathEvaluationResult,
     TerminationReason,
 )
 from app.domain.sim_engine.attack_paths.search import (
@@ -66,6 +68,7 @@ __all__ = [
     "PathValidationStatus",
     "ScenarioContext",
     "SearchMetadata",
+    "SinglePathEvaluationResult",
     "TerminationReason",
     "analyze_attack_paths",
     "build_attack_adjacency",
@@ -74,6 +77,7 @@ __all__ = [
     "evaluate_candidate_path",
     "evaluate_hop_contract",
     "evaluate_protection_controls_for_target",
+    "evaluate_single_attack_path",
     "resolve_entry_component_ids",
     "resolve_target_component_ids",
     "search_attack_path_candidates",

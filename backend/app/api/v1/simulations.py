@@ -22,7 +22,11 @@ from app.core.auth import (
 )
 from app.core.config import get_sim_exec_max_persisted_bytes, get_sim_sync_limit_caps
 from app.core.correlation import get_correlation_context, update_correlation_context
-from app.domain.attack_sim import run_multi_criteria_attack_paths, simulate_attack
+from app.domain.attack_sim import (
+    run_multi_criteria_attack_paths,
+    run_single_attack_path_evaluation,
+    simulate_attack,
+)
 from app.domain.failure_sim import simulate_failure
 from app.domain.repository import read_model
 from app.domain.schemas import (
@@ -30,6 +34,7 @@ from app.domain.schemas import (
     AttackSimulationRequest,
     FailureSimulationRequest,
     Model,
+    SingleAttackPathEvaluateRequest,
 )
 from app.domain.sim_engine.ranking import (
     DEFAULT_CRITERION_REGISTRY,
@@ -423,6 +428,39 @@ def run_attack_path_analysis(
             "criteria_count": len(body.criteria or []),
             "top_k": body.top_k,
             "candidate_count": result["metadata"]["candidate_count"],
+        },
+    )
+    db.commit()
+    return result
+
+
+@router.post("/attack-paths/evaluate")
+def evaluate_single_attack_path_endpoint(
+    body: SingleAttackPathEvaluateRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Evaluate additional metrics/consequences for ONE Individual Attack Scenario without re-running candidate search."""
+    role = require_any_project_permission(
+        db, actor, "security:simulate", resource_type="simulation", resource_id="attack_paths_evaluate"
+    )
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id)
+    try:
+        result = run_single_attack_path_evaluation(db, body)
+    except (UnknownCriterionError, InvalidWeightConfigError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_action(
+        db,
+        actor,
+        action="simulation.attack_paths.evaluate_single",
+        resource_type="simulation",
+        resource_id=result["path"]["id"],
+        actor_role=role,
+        details={
+            "path_id": result["path"]["id"],
+            "hop_count": result["path"]["hop_count"],
+            "evaluated_stages": result["evaluated_stages"],
+            "snapshot_id": body.snapshot_id,
         },
     )
     db.commit()
