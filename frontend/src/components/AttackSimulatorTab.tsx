@@ -1795,6 +1795,29 @@ export function AttackSimulatorTab({
                   <div className="heatmap-toolbar-row" data-testid="heatmap-mode-bar">
                     <span className="muted-text" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Flame size={12} /> {isEn ? 'Heatmap layer:' : 'Warstwa heatmapy:'}
+                      <ModelHelpPopover
+                        title={isEn ? 'What do Attack Heatmaps show?' : 'Co pokazują warstwy heatmapy?'}
+                        summary={
+                          isEn
+                            ? 'Heatmaps add an intensity or coverage badge to nodes directly on the graph above without re-running the simulation. Uninvolved components stay dimmed — they are NOT deleted.'
+                            : 'Heatmapy nakładają na graf powyżej dodatkowe oznaczenia intensywności lub pokrycia bez ponownego uruchamiania symulacji. Komponenty nieobjęte wybraną warstwą są tylko przygaszone (nie są usuwane).'
+                        }
+                        modelMechanics={
+                          isEn
+                            ? [
+                                'Global Propagation Heatmap: Highlights compromise/disruption intensity from the multi-source Global Propagation run.',
+                                'Individual Scenario Impact Heatmap: Highlights nodes impacted solely by the currently selected Individual Attack Scenario.',
+                                'Ranked Scenarios Coverage Heatmap: Shows in what percentage of found Top-N scenarios each component appears (ranking frequency, NOT probability).',
+                                'Why might some components look hidden? If "Active flow only" is checked in the graph bar below, unaffected background nodes are filtered out — uncheck it to see the entire infrastructure.',
+                              ]
+                            : [
+                                'Heatmapa globalnej propagacji: Wyróżnia intensywność kompromitacji i zakłóceń z Globalnej propagacji ataku.',
+                                'Heatmapa wpływu scenariusza: Wyróżnia węzły dotknięte wyłącznie przez aktualnie wybrany Indywidualny scenariusz ataku.',
+                                'Heatmapa pokrycia scenariuszy: Pokazuje, w jakim odsetku znalezionych ścieżek (Top N) pojawia się dany komponent (częstość w rankingu, NIE prawdopodobieństwo).',
+                                'Dlaczego niektóre komponenty znikają? Jeśli na pasku grafu poniżej zaznaczono „Tylko aktywny przebieg”, węzły spoza aktywnego przebiegu/heatmapy są ukrywane — odznacz tę opcję, aby widzieć całą infrastrukturę.',
+                              ]
+                        }
+                      />
                     </span>
                     <button
                       type="button"

@@ -33,14 +33,17 @@ import type {
 import {
   buildScenarioComparisonMatrix,
   extractPathNodeClassification,
+  formatEvaluationMethodDescription,
   formatEvaluationMethodLabel,
   formatMetricStateDescription,
   formatMetricStateLabel,
+  formatValidationStatusDescription,
   hasUnevaluatedConsequenceStages,
   resolveMetricDisplayState,
 } from '../utils/attackResultScope';
 import { formatInt, formatPln } from '../utils/format';
 import { MetricStatusLegendSection } from './MetricStatusLegend';
+import { ModelHelpPopover } from './ModelHelpPopover';
 
 export interface AttackPathQueryParams {
   criteria: string[];
@@ -413,7 +416,11 @@ export function AttackPathExplorer({
               type="button"
               className={`btn-xs${heatmapEnabled ? ' btn-active' : ''}`}
               onClick={() => onToggleHeatmap(!heatmapEnabled)}
-              title={t('attackPaths.heatmapLayer')}
+              title={
+                isEn
+                  ? 'Highlights components on the graph by how frequently they appear across the found Top-N scenarios (ranking frequency, not probability). Other nodes are dimmed for clarity.'
+                  : 'Podświetla na grafie komponenty według tego, w ilu znalezionych scenariuszach występują (częstość w rankingu, nie prawdopodobieństwo). Pozostałe komponenty są przygaszone dla czytelności.'
+              }
             >
               <Flame size={12} /> {t('attackPaths.heatmapLayer')}
             </button>
@@ -437,10 +444,16 @@ export function AttackPathExplorer({
               <button
                 type="button"
                 className={`btn-xs${showAdvanced ? ' btn-active' : ''}`}
+                data-testid="ap-options-toggle-btn"
+                title={
+                  isEn
+                    ? 'Search & ranking options: number of top scenarios per criterion (Top N), max hop depth, search budget, diversity (Jaccard), and blocked paths.'
+                    : 'Opcje wyszukiwania i rankingu: liczba najlepszych ścieżek na kryterium (Top N), maksymalna głębokość, budżet przeszukiwania, różnorodność (Jaccard) oraz zablokowane ścieżki.'
+                }
                 onClick={() => setShowAdvanced((v) => !v)}
               >
                 {showAdvanced ? <ChevronUp size={12} /> : <ChevronDown size={12} />}{' '}
-                {t('attackPaths.topK')}: {topK}
+                {t('attackPaths.topKButton')} {topK}
               </button>
               <button
                 type="button"
@@ -483,14 +496,27 @@ export function AttackPathExplorer({
                             disabled={isUnavail}
                             onChange={() => toggleCriterion(item.criterion_id)}
                           />
-                          <span>{label}</span>
-                          <span className="ap-dir-tag">
-                            {item.direction === 'minimize' ? 'MIN' : 'MAX'}
+                          <span className="ap-crit-option-label">{label}</span>
+                          <span className="ap-crit-option-tags">
+                            <span
+                              className="ap-dir-tag"
+                              title={
+                                item.direction === 'minimize'
+                                  ? isEn
+                                    ? 'Lower value ranks higher'
+                                    : 'Niższa wartość = wyższa pozycja'
+                                  : isEn
+                                    ? 'Higher value ranks higher'
+                                    : 'Wyższa wartość = wyższa pozycja'
+                              }
+                            >
+                              {item.direction === 'minimize' ? 'MIN' : 'MAX'}
+                            </span>
+                            {isUnavail && <span className="sec-chip sec-chip-muted">N/A</span>}
+                            {isNotEval && (
+                              <span className="sec-chip sec-chip-info">{t('attackPaths.notEvaluatedBadge')}</span>
+                            )}
                           </span>
-                          {isUnavail && <span className="sec-chip sec-chip-muted">N/A</span>}
-                          {isNotEval && (
-                            <span className="sec-chip sec-chip-info">{t('attackPaths.notEvaluatedBadge')}</span>
-                          )}
                         </label>
                       );
                     })}
@@ -511,7 +537,7 @@ export function AttackPathExplorer({
       {showAdvanced && onRunQuery && (
         <div className="ap-drawer-box ap-advanced-grid" data-testid="ap-advanced-options">
           <label className="ap-field">
-            <span>{t('attackPaths.topK')} (1–20)</span>
+            <span>{t('attackPaths.topKField')}</span>
             <input
               type="number"
               min={1}
@@ -519,6 +545,7 @@ export function AttackPathExplorer({
               value={topK}
               onChange={(e) => setTopK(Math.max(1, Math.min(20, Number(e.target.value) || 5)))}
             />
+            <small className="field-hint">{t('attackPaths.topKHint')}</small>
           </label>
           <label className="ap-field">
             <span>{t('attackPaths.maxDepth')}</span>
@@ -529,6 +556,11 @@ export function AttackPathExplorer({
               value={maxDepth}
               onChange={(e) => setMaxDepth(Math.max(1, Math.min(15, Number(e.target.value) || 6)))}
             />
+            <small className="field-hint">
+              {isEn
+                ? 'Maximum hops from entry point to target.'
+                : 'Maksymalna liczba przejść (kroków) od wejścia do celu.'}
+            </small>
           </label>
           <label className="ap-field">
             <span>{t('attackPaths.maxExpansions')}</span>
@@ -540,8 +572,20 @@ export function AttackPathExplorer({
               value={maxExpansions}
               onChange={(e) => setMaxExpansions(Math.max(50, Math.min(50000, Number(e.target.value) || 2000)))}
             />
+            <small className="field-hint">
+              {isEn
+                ? 'Search budget limiting explored graph states.'
+                : 'Budżet kroków przeszukiwania grafu (chroni przed eksplozją kombinatoryczną).'}
+            </small>
           </label>
-          <label className="ap-check-inline">
+          <label
+            className="ap-check-inline"
+            title={
+              isEn
+                ? 'Avoids near-duplicate scenarios in the Top-N list by filtering paths with high Jaccard overlap.'
+                : 'Ogranicza niemal identyczne ścieżki w rankingu Top N na podstawie podobieństwa zbiorów węzłów/relacji (Jaccard).'
+            }
+          >
             <input
               type="checkbox"
               checked={diversityEnabled}
@@ -562,7 +606,14 @@ export function AttackPathExplorer({
               />
             </label>
           )}
-          <label className="ap-check-inline">
+          <label
+            className="ap-check-inline"
+            title={
+              isEn
+                ? 'Also display scenarios stopped by configured controls so you can verify where defenses intervened.'
+                : 'Dołącza do listy scenariusze zatrzymane przez zabezpieczenia, aby zweryfikować skuteczność obrony.'
+            }
+          >
             <input
               type="checkbox"
               checked={includeBlocked}
@@ -830,10 +881,32 @@ export function AttackPathExplorer({
                     </div>
                   </div>
                   <div className="ap-detail-badges">
-                    <span className={statusPillClass(selectedPath.validation_status)}>
+                    <span
+                      className={statusPillClass(selectedPath.validation_status)}
+                      data-testid="path-validation-status-badge"
+                      title={formatValidationStatusDescription(selectedPath.validation_status, locale)}
+                    >
                       {validationStatusLabel(selectedPath.validation_status)}
                     </span>
-                    <span className="sec-chip sec-chip-muted">{selectedPath.evaluation_method}</span>
+                    <span
+                      className="sec-chip sec-chip-muted"
+                      data-testid="path-eval-method-badge"
+                      title={formatEvaluationMethodDescription(selectedPath.evaluation_method, locale)}
+                    >
+                      {formatEvaluationMethodLabel(selectedPath.evaluation_method, locale)}
+                    </span>
+                    <ModelHelpPopover
+                      title={isEn ? 'Path Validation & Evaluation Method' : 'Status walidacji i metoda oceny ścieżki'}
+                      summary={
+                        isEn
+                          ? 'Explains whether this scenario is permitted by the model rules and how its score was derived.'
+                          : 'Wyjaśnia, czy ten scenariusz jest dopuszczony przez reguły modelu oraz w jaki sposób wyznaczono jego ocenę.'
+                      }
+                      modelMechanics={[
+                        `${validationStatusLabel(selectedPath.validation_status)}: ${formatValidationStatusDescription(selectedPath.validation_status, locale)}`,
+                        `${formatEvaluationMethodLabel(selectedPath.evaluation_method, locale)}: ${formatEvaluationMethodDescription(selectedPath.evaluation_method, locale)}`,
+                      ]}
+                    />
                     {globalResult && (
                       <button
                         type="button"

@@ -312,7 +312,8 @@ export function formatEvaluationMethodLabel(method: string, locale: AppLocale): 
   const isEn = locale === 'en';
   const map: Record<string, { pl: string; en: string }> = {
     exact: { pl: 'Dokładna (z modelu / katalogu)', en: 'Exact (from model / catalog)' },
-    deterministic_contract: { pl: 'Kontrakt deterministyczny', en: 'Deterministic contract' },
+    deterministic_contract: { pl: 'Reguły deterministyczne modelu', en: 'Deterministic model rules' },
+    legacy_heuristic: { pl: 'Heurystyka (tryb Legacy)', en: 'Legacy heuristic' },
     modelled_score: { pl: 'Ocena modelowa (nie prawdopod.)', en: 'Modelled score (not probability)' },
     heuristic_score: { pl: 'Ocena heurystyczna (Legacy)', en: 'Heuristic score (Legacy)' },
     conditional_scenario_estimate: { pl: 'Szacunek warunkowy scenariusza', en: 'Conditional scenario estimate' },
@@ -323,6 +324,73 @@ export function formatEvaluationMethodLabel(method: string, locale: AppLocale): 
   const hit = map[method];
   if (hit) return isEn ? hit.en : hit.pl;
   return method.replace(/_/g, ' ');
+}
+
+export function formatEvaluationMethodDescription(method: string, locale: AppLocale): string {
+  const isEn = locale === 'en';
+  const map: Record<string, { pl: string; en: string }> = {
+    deterministic_contract: {
+      pl: 'Scenariusz oceniany deterministycznie na podstawie formalnych kontraktów relacji, podatności CVE, błędów konfiguracji i zabezpieczeń — bez losowości.',
+      en: 'Scenario evaluated deterministically from formal relationship contracts, CVE findings, misconfigurations, and controls — no randomness.',
+    },
+    legacy_heuristic: {
+      pl: 'Uproszczona ocena heurystyczna bez formalnych kontraktów relacji — wynik orientacyjny, nie skalibrowane prawdopodobieństwo.',
+      en: 'Simplified heuristic evaluation without formal relationship contracts — indicative score, not calibrated probability.',
+    },
+    heuristic_score: {
+      pl: 'Uproszczona ocena heurystyczna bez formalnych kontraktów relacji — wynik orientacyjny, nie skalibrowane prawdopodobieństwo.',
+      en: 'Simplified heuristic evaluation without formal relationship contracts — indicative score, not calibrated probability.',
+    },
+    modelled_score: {
+      pl: 'Ocena modelowa wyliczona z parametrów architektury — służy porównaniu scenariuszy, nie oznacza statystycznej szansy udanego ataku.',
+      en: 'Modelled score derived from architecture parameters — useful for comparing scenarios, not statistical probability.',
+    },
+    exact: {
+      pl: 'Wartość wyliczona bezpośrednio z topologii grafu lub parametrów katalogowych modelu.',
+      en: 'Value computed directly from graph topology or model catalog parameters.',
+    },
+  };
+  const hit = map[method];
+  if (hit) return isEn ? hit.en : hit.pl;
+  return isEn
+    ? 'Evaluation method reported by the simulation engine.'
+    : 'Metoda ewaluacji zgłoszona przez silnik symulacyjny.';
+}
+
+export function formatValidationStatusLabel(status: string, locale: AppLocale): string {
+  const isEn = locale === 'en';
+  if (status === 'model_allowed') {
+    return isEn ? 'Allowed by model rules' : 'Zgodna z regułami modelu';
+  }
+  if (status === 'conditional') {
+    return isEn ? 'Conditional (needs assumptions)' : 'Warunkowa (wymaga założeń)';
+  }
+  if (status === 'blocked') {
+    return isEn ? 'Blocked by controls' : 'Zablokowana przez zabezpieczenia';
+  }
+  return isEn ? 'Topological reachability only' : 'Tylko osiągalność topologiczna';
+}
+
+export function formatValidationStatusDescription(status: string, locale: AppLocale): string {
+  const isEn = locale === 'en';
+  if (status === 'model_allowed') {
+    return isEn
+      ? 'Every step on this path satisfies the model relationship contracts and thresholds without being stopped by configured controls.'
+      : 'Wszystkie kroki na tej ścieżce spełniają kontrakty relacji i progi modelu oraz nie zostały zatrzymane przez skonfigurowane zabezpieczenia.';
+  }
+  if (status === 'conditional') {
+    return isEn
+      ? 'At least one step requires additional assumptions or is missing model inputs to confirm exploitability.'
+      : 'Co najmniej jeden krok wymaga spełnienia dodatkowych założeń lub uzupełnienia brakujących danych w modelu.';
+  }
+  if (status === 'blocked') {
+    return isEn
+      ? 'At least one step is stopped by a configured security control — downstream nodes are NOT treated as compromised.'
+      : 'Co najmniej jeden krok jest zatrzymywany przez skonfigurowane zabezpieczenie — dalsze komponenty NIE są traktowane jako skompromitowane.';
+  }
+  return isEn
+    ? 'A connection path exists in the graph topology, but the model does not confirm compromise along it.'
+    : 'W grafie istnieje połączenie topologiczne, ale reguły modelu nie potwierdzają możliwości kompromitacji.';
 }
 
 export function resolveMetricDisplayState(
@@ -1442,7 +1510,7 @@ export function buildScenarioComparisonMatrix(
       id: p.id,
       kind: 'individual_scenario',
       label: buildIndividualScenarioTitle(p),
-      sublabel: `${p.hop_count} ${isEn ? 'hops' : 'przejść'} · ${p.validation_status}`,
+      sublabel: `${p.hop_count} ${isEn ? 'hops' : 'przejść'} · ${formatValidationStatusLabel(p.validation_status, locale)}`,
       validationStatus: p.validation_status,
     });
   }

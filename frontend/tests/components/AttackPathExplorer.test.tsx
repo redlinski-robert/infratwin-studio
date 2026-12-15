@@ -503,6 +503,20 @@ describe('AttackPathExplorer & 2D/3D Overlay Integration', () => {
     expect(onRunQuery).toHaveBeenCalled();
     expect(onRunQuery.mock.calls[0][0].criteria).toContain('control_coverage_gap');
 
+    // Path details badges show plain-language validation status and evaluation method (never raw deterministic_contract)
+    const valBadge = screen.getByTestId('path-validation-status-badge');
+    const methodBadge = screen.getByTestId('path-eval-method-badge');
+    expect(valBadge.textContent).toMatch(/Zgodna z regułami modelu|Warunkowa \(wymaga założeń\)|Allowed by model rules|Conditional \(needs assumptions\)/i);
+    expect(valBadge.getAttribute('title')).toBeTruthy();
+    expect(methodBadge.textContent).not.toContain('deterministic_contract');
+    expect(methodBadge.textContent).toMatch(/Reguły deterministyczne modelu|Deterministic model rules/i);
+    expect(methodBadge.getAttribute('title')).toBeTruthy();
+
+    // Options / Top-N drawer explains Top-N clearly
+    fireEvent.click(screen.getByTestId('ap-options-toggle-btn'));
+    const advDrawer = screen.getByTestId('ap-advanced-options');
+    expect(advDrawer.textContent).toMatch(/Liczba najlepszych ścieżek na kryterium|Top paths per criterion/i);
+
     // Keyboard accessibility (L1) & userInitiated flag (M1) on path cards
     const pathCards = screen.getAllByRole('button').filter((el) => el.classList.contains('ap-path-card'));
     expect(pathCards.length).toBeGreaterThanOrEqual(2);
