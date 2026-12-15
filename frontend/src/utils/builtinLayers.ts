@@ -586,7 +586,8 @@ export function resolveComponentBuiltinLayers(
 export function computeBuiltinLayerCounts(
   components: ComponentNode[],
   typeMap: Map<string, ComponentTypeDef>,
-  registry?: BuiltinLayersRegistryResponse | null
+  registry?: BuiltinLayersRegistryResponse | null,
+  primaryOnly = false
 ): Map<string, number> {
   const counts = new Map<string, number>();
   const layers =
@@ -597,7 +598,13 @@ export function computeBuiltinLayerCounts(
   for (const comp of components) {
     const t = typeMap.get(`${comp.type_key}@${comp.type_version}`);
     const assigned = resolveComponentBuiltinLayers(comp.type_key, t?.category, comp.properties, registry);
-    for (const item of assigned) {
+    const items = primaryOnly
+      ? (() => {
+          const primary = assigned.find((a) => a.role === 'primary') ?? assigned[0];
+          return primary ? [primary] : [];
+        })()
+      : assigned;
+    for (const item of items) {
       counts.set(item.layer_key, (counts.get(item.layer_key) ?? 0) + 1);
     }
   }
@@ -609,8 +616,10 @@ export function computeLayerCounts(
   typeMap: Map<string, ComponentTypeDef>,
   registry: BuiltinLayersRegistryResponse | null,
   customMemberships: Record<string, CustomLayerMembershipInput[]>,
+  primaryOnly = false
 ): Map<string, number> {
-  const counts = computeBuiltinLayerCounts(components, typeMap, registry);
+  const counts = computeBuiltinLayerCounts(components, typeMap, registry, primaryOnly);
+  if (primaryOnly) return counts;
   for (const component of components) {
     if (!component.component_uid) continue;
     for (const membership of customMemberships[component.component_uid] ?? []) {

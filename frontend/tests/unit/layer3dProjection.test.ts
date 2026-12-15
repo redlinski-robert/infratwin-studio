@@ -401,6 +401,51 @@ describe('Layer 3D Projection, Math, Overlay Adapter & WebGL2 Engine', () => {
     expect(withoutExternal.nodes.some((n) => n.isExternalAnchor)).toBe(false);
     expect(withExternal.edges.some((e) => e.isExternalDependency)).toBe(true);
     expect(withoutExternal.edges.some((e) => e.isExternalDependency)).toBe(false);
+
+    // Non-isolated visible layers remain softly dimmed ghost planes instead of being removed
+    const nonIsoLayersWithoutExt = withoutExternal.layers.filter((l) => !l.isIsolated);
+    expect(nonIsoLayersWithoutExt.length).toBeGreaterThan(0);
+    for (const l of nonIsoLayersWithoutExt) {
+      expect(l.visibility).toBe('ghost');
+      expect(l.opacity).toBeGreaterThan(0);
+      expect(l.opacity).toBeLessThanOrEqual(0.2);
+    }
+
+    // Horizontal plane footprint stays 100% stable across exploded and isolated modes (no horizontal jump)
+    const exploded = projectGraphTo3D({
+      components: model.components,
+      relationships: model.relationships,
+      typeMap: TYPE_MAP,
+      visibilityByNode: vis,
+      layerVisibility: {},
+      layerOpacity: {},
+      soloLayerKeys: [],
+      showEmptyLayers: false,
+      layer3d: { ...createDefaultLayer3DState(), viewMode: 'exploded' },
+      selectedComponentId: null,
+    });
+    expect(withoutExternal.bounds.centerX).toBeCloseTo(exploded.bounds.centerX, 4);
+    expect(withoutExternal.bounds.centerZ).toBeCloseTo(exploded.bounds.centerZ, 4);
+    expect(withoutExternal.bounds.planeHalfWidth).toBeCloseTo(exploded.bounds.planeHalfWidth, 4);
+    expect(withoutExternal.bounds.planeHalfDepth).toBeCloseTo(exploded.bounds.planeHalfDepth, 4);
+
+    // primaryLayerOnly projects every component strictly on its primary layer with zero secondary instances or tethers
+    const primaryOnly = projectGraphTo3D({
+      components: model.components,
+      relationships: model.relationships,
+      typeMap: TYPE_MAP,
+      visibilityByNode: vis,
+      layerVisibility: {},
+      layerOpacity: {},
+      soloLayerKeys: [],
+      showEmptyLayers: false,
+      primaryLayerOnly: true,
+      layer3d: { ...createDefaultLayer3DState(), viewMode: 'exploded' },
+      selectedComponentId: null,
+    });
+    expect(primaryOnly.tethers).toHaveLength(0);
+    expect(primaryOnly.nodes.every((n) => n.membershipRole === 'primary' && n.representationCount === 1)).toBe(true);
+    expect(primaryOnly.nodes.length).toBe(model.components.length);
   });
 
   it('respects layer reordering, visibility, opacity, master filter, focusScope isolation, and edge visibility/type filters', () => {

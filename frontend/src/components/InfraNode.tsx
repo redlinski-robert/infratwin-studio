@@ -95,8 +95,8 @@ export function NodeLayerStrip({
           ind.mode === 'hidden'
             ? 0
             : ind.mode === 'ghost'
-              ? Math.max(0.12, Math.min(0.4, clampedOp * 0.3))
-              : Math.max(0.14, Math.min(0.68, clampedOp * 0.56));
+              ? Math.max(0.18, Math.min(0.45, clampedOp * 0.36))
+              : Math.max(0.24, Math.min(0.95, clampedOp * 0.92));
         const tooltip =
           ind.mode === 'hidden'
             ? undefined
@@ -112,12 +112,15 @@ export function NodeLayerStrip({
             data-layer-opacity={clampedOp.toFixed(2)}
             aria-hidden={ind.mode === 'hidden'}
             title={tooltip}
-            style={{
-              color: ind.color,
-              opacity: effectiveSlotOpacity,
-            }}
+            style={
+              {
+                color: ind.color,
+                opacity: effectiveSlotOpacity,
+                '--slot-accent': ind.color,
+              } as React.CSSProperties
+            }
           >
-            <LayerIcon name={ind.icon} size={10} />
+            <LayerIcon name={ind.icon} size={11} />
           </span>
         );
       })}

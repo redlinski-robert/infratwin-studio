@@ -55,7 +55,6 @@ import {
   sanitizeLabelText,
 } from './math3d';
 import {
-  buildOverlay3DCatalog,
   resolveOverlay3DEvaluation,
   type Overlay3DDataContext,
 } from './overlay3dAdapter';
@@ -83,7 +82,7 @@ export interface Layer3DViewportProps {
   relationships: RelationshipEdge[];
   resolvedEdges: ResolvedEdgeDisplay[];
   typeMap: Map<string, ComponentTypeDef>;
-  rtypes: RelationshipTypeDef[];
+  rtypes?: RelationshipTypeDef[];
   visibilityByNode: Map<string, ResolvedComponentVisibility>;
   liveLayoutById: Map<string, Position>;
   customLayers?: CustomLayerMeta3D[];
@@ -137,7 +136,6 @@ export function Layer3DViewport({
   relationships,
   resolvedEdges,
   typeMap,
-  rtypes,
   visibilityByNode,
   liveLayoutById,
   customLayers,
@@ -258,8 +256,6 @@ export function Layer3DViewport({
     ]
   );
 
-  const overlayCatalog = useMemo(() => buildOverlay3DCatalog(overlayDataCtx), [overlayDataCtx]);
-
   const effectiveOverlayEval = useMemo(
     () => resolveOverlay3DEvaluation(viewState.activeOverlayKey, activeOverlayEval, overlayDataCtx),
     [viewState.activeOverlayKey, activeOverlayEval, overlayDataCtx]
@@ -312,6 +308,7 @@ export function Layer3DViewport({
       layerOpacity: latestSharedOpacityRef.current,
       soloLayerKeys: viewState.soloLayerKeys,
       showEmptyLayers: viewState.showEmptyLayers,
+      primaryLayerOnly: viewState.showOnlyPrimaryLayer,
       layer3d: {
         viewMode: layer3d.viewMode,
         explodeFactor: latestExplodeRef.current,
@@ -324,7 +321,8 @@ export function Layer3DViewport({
         layerShowGrid: layer3d.layerShowGrid,
         layerShowBorder: layer3d.layerShowBorder,
         selectedLayerKey: latestSelectedLayerRef.current,
-        hiddenEdgeTypes: layer3d.hiddenEdgeTypes,
+        hiddenEdgeTypes:
+          viewState.edgeVisibilityMode === 'selected_types' ? [] : layer3d.hiddenEdgeTypes,
       },
       selectedComponentId: latestSelectedCompRef.current,
       selectedEdgeId,
@@ -347,6 +345,7 @@ export function Layer3DViewport({
     viewState.layerVisibility,
     viewState.soloLayerKeys,
     viewState.showEmptyLayers,
+    viewState.showOnlyPrimaryLayer,
     layer3d.viewMode,
     layer3d.isolatedLayerKey,
     layer3d.showExternalDepsInIsolated,
@@ -355,12 +354,24 @@ export function Layer3DViewport({
     layer3d.layerShowGrid,
     layer3d.layerShowBorder,
     layer3d.hiddenEdgeTypes,
+    viewState.edgeVisibilityMode,
     selectedEdgeId,
     highlightedEdgeIds,
     isolatedAllowedIds,
     overlayEdgeEval,
     locale,
   ]);
+
+  const selectedComponentLayerKey = useMemo(() => {
+    if (!selectedComponentId) return null;
+    const indices = projectedScene.instanceIndicesByComponentId.get(selectedComponentId);
+    if (!indices || indices.length === 0) return null;
+    const primary =
+      indices
+        .map((idx) => projectedScene.nodes[idx])
+        .find((n) => n && n.membershipRole === 'primary') ?? projectedScene.nodes[indices[0]];
+    return primary?.layerKey ?? null;
+  }, [selectedComponentId, projectedScene]);
 
   const resolvedIsolatedKey = useMemo(() => {
     if (layer3d.viewMode !== 'isolated') return layer3d.isolatedLayerKey;
@@ -374,12 +385,6 @@ export function Layer3DViewport({
     if (!elevations) return projectedScene.bounds;
     return computeDynamicBounds3D(projectedScene.bounds, projectedScene.layers, elevations);
   }, [projectedScene.bounds, projectedScene.layers]);
-
-  const presentEdgeTypes = useMemo(() => {
-    const set = new Set<string>();
-    for (const rel of relationships) set.add(rel.type_key);
-    return Array.from(set).sort();
-  }, [relationships]);
 
   const commitCamera = useCallback((nextCam: CameraState3D, preset?: CameraPreset3D) => {
     liveCameraRef.current = nextCam;
@@ -1105,12 +1110,6 @@ export function Layer3DViewport({
       })()
     : undefined;
 
-  const activeOverlayLabel = effectiveOverlayEval
-    ? locale === 'pl'
-      ? effectiveOverlayEval.overlay.name_pl || effectiveOverlayEval.overlay.name
-      : effectiveOverlayEval.overlay.name
-    : null;
-
   return (
     <div
       ref={containerRef}
@@ -1186,11 +1185,8 @@ export function Layer3DViewport({
       {!webglError && (
         <Layer3DControlPanel
           layers={projectedScene.layers}
-          rtypes={rtypes}
-          presentEdgeTypes={presentEdgeTypes}
-          overlayCatalog={overlayCatalog}
-          activeOverlayLabel={activeOverlayLabel}
           hasSelectedComponent={Boolean(selectedComponentId)}
+          selectedComponentLayerKey={selectedComponentLayerKey}
           onChangeCameraProjection={handleChangeCameraProjection}
           onSelectCameraPreset={handleSelectCameraPreset}
           onFitScene={handleFitScene}

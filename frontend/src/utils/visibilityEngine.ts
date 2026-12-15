@@ -60,6 +60,7 @@ export interface VisibilityEngineInput {
   cveNodeIds: Set<string>;
   registry?: BuiltinLayersRegistryResponse | null;
   customMembershipsByUid?: Record<string, CustomLayerMembershipInput[]>;
+  primaryLayerOnly?: boolean;
 }
 
 const UNION_RANK: Record<LayerVisMode, number> = { visible: 3, ghost: 2, hidden: 1 };
@@ -179,7 +180,15 @@ export function resolveComponentVisibility(
     }
   >();
 
-  for (const item of assigned) {
+  const primaryOnly = Boolean(input.primaryLayerOnly);
+  const builtinEntries = primaryOnly
+    ? (() => {
+        const primary = assigned.find((a) => a.role === 'primary') ?? assigned[0];
+        return primary ? [primary] : [];
+      })()
+    : assigned;
+
+  for (const item of builtinEntries) {
     byRef.set(`builtin:${item.layer_key}`, {
       layer_id: null,
       layer_ref: `builtin:${item.layer_key}`,
@@ -187,47 +196,49 @@ export function resolveComponentVisibility(
     });
   }
 
-  const uidExtras =
-    comp.component_uid && input.customMembershipsByUid
-      ? input.customMembershipsByUid[comp.component_uid] ?? []
-      : [];
-  const allExtras = uidExtras.length > 0 ? [...uidExtras, ...extraLayerMemberships] : extraLayerMemberships;
+  if (!primaryOnly) {
+    const uidExtras =
+      comp.component_uid && input.customMembershipsByUid
+        ? input.customMembershipsByUid[comp.component_uid] ?? []
+        : [];
+    const allExtras = uidExtras.length > 0 ? [...uidExtras, ...extraLayerMemberships] : extraLayerMemberships;
 
-  // Deterministic custom resolution: exclude ALWAYS wins over include for the same layer_id
-  const excludedCustomIds = new Set<string>();
-  const includedCustom = new Map<
-    string,
-    {
-      layer_id: string;
-      layer_ref: string;
-      layer_key: string;
-      layer_name: string;
-      layer_name_pl: string;
-      role: 'custom';
-      match_source: string;
+    // Deterministic custom resolution: exclude ALWAYS wins over include for the same layer_id
+    const excludedCustomIds = new Set<string>();
+    const includedCustom = new Map<
+      string,
+      {
+        layer_id: string;
+        layer_ref: string;
+        layer_key: string;
+        layer_name: string;
+        layer_name_pl: string;
+        role: 'custom';
+        match_source: string;
+      }
+    >();
+
+    for (const extra of allExtras) {
+      const lid = extra.layer_id || extra.layer_key;
+      if (extra.mode === 'exclude') {
+        excludedCustomIds.add(lid);
+      } else {
+        includedCustom.set(lid, {
+          layer_id: lid,
+          layer_ref: `custom:${lid}`,
+          layer_key: extra.layer_key,
+          layer_name: extra.layer_name || extra.layer_key,
+          layer_name_pl: extra.layer_name || extra.layer_key,
+          role: 'custom',
+          match_source: extra.match_source ?? `project_membership:${extra.layer_key}`,
+        });
+      }
     }
-  >();
 
-  for (const extra of allExtras) {
-    const lid = extra.layer_id || extra.layer_key;
-    if (extra.mode === 'exclude') {
-      excludedCustomIds.add(lid);
-    } else {
-      includedCustom.set(lid, {
-        layer_id: lid,
-        layer_ref: `custom:${lid}`,
-        layer_key: extra.layer_key,
-        layer_name: extra.layer_name || extra.layer_key,
-        layer_name_pl: extra.layer_name || extra.layer_key,
-        role: 'custom',
-        match_source: extra.match_source ?? `project_membership:${extra.layer_key}`,
-      });
-    }
-  }
-
-  for (const [lid, entry] of includedCustom.entries()) {
-    if (!excludedCustomIds.has(lid)) {
-      byRef.set(`custom:${lid}`, entry);
+    for (const [lid, entry] of includedCustom.entries()) {
+      if (!excludedCustomIds.has(lid)) {
+        byRef.set(`custom:${lid}`, entry);
+      }
     }
   }
 

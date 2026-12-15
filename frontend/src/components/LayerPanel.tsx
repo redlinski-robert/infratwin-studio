@@ -1,7 +1,7 @@
 /**
  * Simplified Infrastructure Layers Panel:
  * - 11 built-in layers with direct Visible / Ghost / Hidden / Solo toggles
- * - 3 connection visibility modes (All / Selected types / None)
+ * - 3D-specific per-layer order, opacity, spacing, color, grid, border, isolate, and fit controls
  * - Strictly presentation-only: never modifies domain model or simulation results
  */
 import { useMemo, useState, type CSSProperties } from 'react';
@@ -14,36 +14,28 @@ import {
   Focus,
   Ghost,
   Layers,
-  Link2,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type {
-  EdgeVisibilityMode,
   LayerVisMode,
   RelationshipTypeDef,
 } from '../types/infratwin';
 import type { CustomLayerMeta3D } from '../features/layer3d/types3d';
 import { getWorkspaceLayerSetting, useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK, DEFAULT_LAYER_COLOR, NEUTRAL_CATEGORY_COLOR } from '../utils/builtinLayers';
-import { type I18nKey, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import { LayerIcon } from './LayerIcon';
-import { normalizeSimpleEdgeMode } from '../utils/viewConfig';
 
 export interface LayerPanelProps {
   layerCounts: Map<string, number>;
-  rtypes: RelationshipTypeDef[];
+  /** Kept optional for backward compatibility; relationship visibility moved to RelationshipsPanel. */
+  rtypes?: RelationshipTypeDef[];
   onClose: () => void;
   is3DMode?: boolean;
   customLayers?: CustomLayerMeta3D[];
   onFitLayer3D?: (layerKey: string) => void;
 }
-
-const EDGE_MODE_LABELS: { value: 'all' | 'selected_types' | 'none'; labelKey: I18nKey }[] = [
-  { value: 'all', labelKey: 'layers.edgeAll' },
-  { value: 'selected_types', labelKey: 'layers.edgeSelectedTypes' },
-  { value: 'none', labelKey: 'layers.edgeNone' },
-];
 
 function normalizeColorInputHex(color: string | null | undefined, fallback = NEUTRAL_CATEGORY_COLOR): string {
   if (!color || typeof color !== 'string') return fallback;
@@ -68,7 +60,6 @@ function normalizeColorInputHex(color: string | null | undefined, fallback = NEU
 
 export function LayerPanel({
   layerCounts,
-  rtypes,
   onClose,
   is3DMode = false,
   customLayers = [],
@@ -182,7 +173,6 @@ export function LayerPanel({
 
   const hasSolo = view.soloLayerKeys.length > 0;
   const soloKeys = new Set(view.soloLayerKeys);
-  const simpleEdgeMode = normalizeSimpleEdgeMode(view.edgeVisibilityMode);
 
   return (
     <aside
@@ -224,6 +214,20 @@ export function LayerPanel({
           />
           <span>{t('layers.showEmpty')}</span>
         </label>
+        <div className="compact-layer-option-group">
+          <label className="layer-checkbox-inline">
+            <input
+              type="checkbox"
+              data-testid="layers-primary-only-toggle"
+              checked={view.showOnlyPrimaryLayer}
+              onChange={(event) => workspaceStore.setShowOnlyPrimaryLayer(event.target.checked)}
+            />
+            <span>{t('layers.primaryOnly')}</span>
+          </label>
+          <p className="compact-layer-option-hint" data-testid="layers-primary-only-hint">
+            {t('layers.primaryOnlyHint')}
+          </p>
+        </div>
       </div>
 
       {hasSolo && (
@@ -532,8 +536,9 @@ export function LayerPanel({
                               if (mode === 'hidden') {
                                 workspaceStore.setLayerVisibility(layer.key, 'visible');
                               }
+                              workspaceStore.setSelectedLayer3DKey(layer.key);
                               workspaceStore.setIsolatedLayerKey(layer.key);
-                              workspaceStore.setLayer3DViewMode('isolated');
+                              workspaceStore.setLayer3DViewMode('isolated', layer.key);
                             }}
                           >
                             <Focus size={11} /> {t('layer3d.isolateLayer')}
@@ -562,43 +567,6 @@ export function LayerPanel({
             </ul>
           )}
         </div>
-
-        <details className="layer-section compact-layer-settings" open>
-          <summary className="layer-section-head">
-            <span>
-              <Link2 size={12} /> {t('layers.connectionsHeading')}
-            </span>
-          </summary>
-          <select
-            className="layer-select-full"
-            aria-label={t('layers.edgeVisibilityAria')}
-            value={simpleEdgeMode}
-            onChange={(e) =>
-              workspaceStore.setEdgeVisibilityMode(e.target.value as EdgeVisibilityMode)
-            }
-          >
-            {EDGE_MODE_LABELS.map((item) => (
-              <option key={item.value} value={item.value}>
-                {t(item.labelKey)}
-              </option>
-            ))}
-          </select>
-
-          {simpleEdgeMode === 'selected_types' && (
-            <div className="layer-edge-types">
-              {rtypes.map((rt) => (
-                <label key={rt.key} className="layer-type-chip">
-                  <input
-                    type="checkbox"
-                    checked={view.selectedEdgeTypes.includes(rt.key)}
-                    onChange={() => workspaceStore.toggleSelectedEdgeType(rt.key)}
-                  />
-                  <span>{rt.key}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </details>
       </div>
     </aside>
   );

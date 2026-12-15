@@ -243,18 +243,26 @@ describe('Experimental 3D Exploded Layer View - Integration & Regression Suite',
     fireEvent.click(screen.getByTestId('layer3d-preset-top'));
     expect(viewport.getAttribute('data-camera-preset')).toBe('top');
 
-    // Edge visibility mode & per-type hide
-    fireEvent.change(screen.getByTestId('layer3d-edge-mode-select'), { target: { value: 'cross_layer' } });
+    // Floating 3D panel stays focused on 3D View Mode + Camera (Layers, Relationships & Overlays live in left-rail docks)
+    expect(screen.queryByTestId('layer3d-open-layers-btn')).toBeNull();
+    expect(screen.queryByTestId('layer3d-edge-mode-select')).toBeNull();
+    expect(screen.queryByTestId('layer3d-edge-type-HOSTED_ON')).toBeNull();
+    expect(screen.queryByTestId('layer3d-overlay-select')).toBeNull();
+
+    // Edge visibility mode & per-type hide live in the unified RelationshipsPanel dock
+    fireEvent.click(screen.getByTestId('toggle-relationships-panel-btn'));
+    expect(screen.getByTestId('relationships-panel')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('relationships-edge-mode-select'), { target: { value: 'cross_layer' } });
     expect(workspaceStore.getState().view.edgeVisibilityMode).toBe('cross_layer');
-    fireEvent.click(screen.getByTestId('layer3d-edge-type-HOSTED_ON'));
+    fireEvent.click(screen.getByTestId('relationships-type-toggle-HOSTED_ON'));
     expect(workspaceStore.getState().view.layer3d.hiddenEdgeTypes).toContain('HOSTED_ON');
 
-    // Overlay selection (available works, unavailable option is disabled)
-    const overlaySelect = screen.getByTestId('layer3d-overlay-select') as HTMLSelectElement;
-    const blastOpt = Array.from(overlaySelect.options).find((o) => o.value === 'sim_blast_radius');
-    expect(blastOpt?.disabled).toBe(true);
-    fireEvent.change(overlaySelect, { target: { value: 'finops_cost' } });
-    expect(workspaceStore.getState().view.activeOverlayKey).toBe('finops_cost');
+    // Overlay selection lives in the unified OverlayPanel dock
+    fireEvent.click(screen.getByTestId('toggle-overlay-panel-btn'));
+    expect(screen.getByTestId('overlay-panel')).toBeTruthy();
+    expect(screen.queryByTestId('relationships-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('overlay-item-sec_vulnerabilities'));
+    expect(workspaceStore.getState().view.activeOverlayKey).toBe('sec_vulnerabilities');
 
     // Picking a component on WebGL canvas synchronizes selection to studio shell
     mockEnginePick.mockReturnValue({
@@ -817,5 +825,32 @@ describe('Experimental 3D Exploded Layer View - Integration & Regression Suite',
     const lxcNode = lastCapturedRfNodes.find((n) => n.id === 'lxc-zero');
     expect(vmNode?.position).toEqual({ x: 260, y: -140 });
     expect(lxcNode?.position).toEqual({ x: -80, y: 0 });
+  });
+
+  it('syncs Isolated mode with the currently selected layer or selected component layer', async () => {
+    renderGraphCanvas({ selection: { kind: 'node', id: 'db-core' } });
+    fireEvent.click(screen.getByTestId('renderer-mode-3d'));
+    await waitFor(() => screen.getByTestId('layer3d-viewport'));
+
+    // 1. With component 'db-core' selected (primary layer: data_storage), clicking Isolated isolates data_storage
+    fireEvent.click(screen.getByTestId('layer3d-mode-isolated'));
+    expect(workspaceStore.getState().view.layer3d.isolatedLayerKey).toBe('data_storage');
+    expect((screen.getByTestId('layer3d-isolated-select') as HTMLSelectElement).value).toBe('data_storage');
+
+    // 2. Switching selected layer while already in Isolated mode immediately updates isolatedLayerKey
+    act(() => {
+      workspaceStore.setSelectedLayer3DKey('network');
+    });
+    expect(workspaceStore.getState().view.layer3d.isolatedLayerKey).toBe('network');
+    expect((screen.getByTestId('layer3d-isolated-select') as HTMLSelectElement).value).toBe('network');
+
+    // 3. Returning to Exploded, selecting a different layer, and clicking Isolated again uses the newly selected layer
+    fireEvent.click(screen.getByTestId('layer3d-mode-exploded'));
+    act(() => {
+      workspaceStore.setSelectedLayer3DKey('applications_services');
+    });
+    fireEvent.click(screen.getByTestId('layer3d-mode-isolated'));
+    expect(workspaceStore.getState().view.layer3d.isolatedLayerKey).toBe('applications_services');
+    expect((screen.getByTestId('layer3d-isolated-select') as HTMLSelectElement).value).toBe('applications_services');
   });
 });
