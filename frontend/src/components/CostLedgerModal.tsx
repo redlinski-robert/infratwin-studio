@@ -2,8 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Calculator, Receipt, Scale, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { CostLedgerEntry, LegalPenaltiesSummary } from '../types/infratwin';
-import type { IndividualScenarioCostSummary } from '../utils/attackResultScope';
+import {
+  formatMetricStateDescription,
+  type IndividualScenarioCostSummary,
+} from '../utils/attackResultScope';
 import { formatPln } from '../utils/format';
+import { MetricStatusLegendSection } from './MetricStatusLegend';
 
 export type LedgerFilterKey = 'all' | 'data_breach' | 'data_loss' | 'legal' | 'downtime_sla' | 'other';
 
@@ -65,9 +69,13 @@ export function CostLedgerModal({
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const [filter, setFilter] = useState<LedgerFilterKey>(initialFilter);
+  const [showStatusGuide, setShowStatusGuide] = useState(false);
 
   useEffect(() => {
-    if (open) setFilter(initialFilter);
+    if (open) {
+      setFilter(initialFilter);
+      setShowStatusGuide(false);
+    }
   }, [open, initialFilter]);
 
   const isIndividualScope = scopeKind === 'individual_scenario';
@@ -219,6 +227,19 @@ export function CostLedgerModal({
                     </div>
                   )}
 
+                  <MetricStatusLegendSection
+                    open={showStatusGuide}
+                    onToggle={() => setShowStatusGuide((prev) => !prev)}
+                    marginBottom={6}
+                    headerLeft={
+                      <small className="muted-text">
+                        {isEn
+                          ? 'Hover any status badge or open the guide to see what each metric reliability state means.'
+                          : 'Najedź na dowolny status lub otwórz legendę, aby zobaczyć znaczenie poszczególnych stanów metryk.'}
+                      </small>
+                    }
+                  />
+
                   <div className="ledger-list">
                     <div className="ledger-row ledger-head">
                       <span>{isEn ? 'State' : 'Status'}</span>
@@ -229,7 +250,10 @@ export function CostLedgerModal({
                     {scenarioSummary.lines.map((line) => (
                       <div key={line.key} className="ledger-row" data-testid={`individual-cost-line-${line.key}`}>
                         <div>
-                          <span className={`metric-state-badge is-${line.state}`}>
+                          <span
+                            className={`metric-state-badge is-${line.state}`}
+                            title={formatMetricStateDescription(line.state, locale)}
+                          >
                             {line.stateLabel}
                           </span>
                         </div>

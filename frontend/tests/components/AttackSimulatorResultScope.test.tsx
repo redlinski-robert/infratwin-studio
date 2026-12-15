@@ -1448,4 +1448,51 @@ describe('Attack Simulation Methodology & Unified Result Scope Refactoring', () 
     expect(screen.getByTestId('attack-result-scope-bar').getAttribute('data-active-scope')).toBe('global_propagation');
     expect(screen.getByTestId('playback-counter').textContent).toContain('Final view');
   });
+
+  it('UX clarity: explains all 7 metric statuses via inline guide + hover tooltips and renders human-readable metric names and methods', async () => {
+    const globalResult = makeDistinctGlobalResult();
+    mockRunAttackSimulation.mockResolvedValue(globalResult);
+
+    render(
+      <AttackSimulatorTab
+        hasTwin={true}
+        twinId="twin-1"
+        revision={1}
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        modelMatch={null}
+        onFocusComponent={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByText(/Uruchom domyślną symulację/i));
+    await waitFor(() => expect(screen.getByTestId('attack-result-scope-bar')).toBeTruthy());
+
+    fireEvent.click(screen.getAllByText('ap_eval_path_a')[0]);
+    const detailPane = screen.getByTestId('ap-detail-pane');
+
+    // Human-readable criterion name & evaluation method (not raw snake_case conditional_scenario_estimate!)
+    expect(detailPane.textContent).toContain('Najmniejsza liczba przejść');
+    expect(detailPane.textContent).toContain('Szacunek warunkowy scenariusza');
+    expect(detailPane.textContent).not.toContain('conditional_scenario_estimate');
+
+    // Every metric-state-badge has a descriptive title tooltip
+    const badges = detailPane.querySelectorAll('.metric-state-badge');
+    expect(badges.length).toBeGreaterThan(0);
+    for (const b of Array.from(badges)) {
+      expect((b.getAttribute('title') ?? '').length).toBeGreaterThan(20);
+    }
+
+    // Collapsible inline metric status guide opens and explains all 7 states
+    expect(screen.queryByTestId('metric-status-legend')).toBeNull();
+    fireEvent.click(screen.getByTestId('metric-status-guide-toggle'));
+    const legend = screen.getByTestId('metric-status-legend');
+    expect(legend.textContent).toContain('Dostępna');
+    expect(legend.textContent).toContain('Oszacowana');
+    expect(legend.textContent).toContain('Warunkowa');
+    expect(legend.textContent).toContain('Nieobliczona');
+    expect(legend.textContent).toContain('Niedostępna');
+    expect(legend.textContent).toContain('Nie dotyczy');
+    expect(legend.textContent).toContain('Błąd');
+  });
 });

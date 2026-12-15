@@ -40,6 +40,7 @@ import {
   buildIndividualScenarioGraphOverlay,
   buildIndividualScenarioTitle,
   extractPathNodeClassification,
+  formatMetricStateDescription,
   formatMetricStateLabel,
   formatScoreSemanticLabel,
   hasUnevaluatedConsequenceStages,
@@ -1534,7 +1535,10 @@ export function AttackSimulatorTab({
                       <span className="kpi-head-row">
                         {isEn ? 'Path vs Model-Compromised' : 'Ścieżka vs Skompromitowane'}
                         {cls.isTopologicalOnly && (
-                          <span className="metric-state-badge is-not_evaluated">
+                          <span
+                            className="metric-state-badge is-not_evaluated"
+                            title={formatMetricStateDescription('not_evaluated', locale)}
+                          >
                             {formatMetricStateLabel('not_evaluated', locale)}
                           </span>
                         )}
@@ -1566,7 +1570,10 @@ export function AttackSimulatorTab({
                     <div className="kpi-card" data-testid="ind-kpi-blast">
                       <span className="kpi-head-row">
                         {isEn ? 'Scenario Blast Radius' : 'Zasięg konsekwencji (Blast Radius)'}
-                        <span className={`metric-state-badge is-${blastState}`}>
+                        <span
+                          className={`metric-state-badge is-${blastState}`}
+                          title={formatMetricStateDescription(blastState, locale)}
+                        >
                           {formatMetricStateLabel(blastState, locale)}
                         </span>
                       </span>
@@ -1588,7 +1595,10 @@ export function AttackSimulatorTab({
                     <div className="kpi-card" data-testid="ind-kpi-data">
                       <span className="kpi-head-row">
                         {isEn ? 'Scenario Data Exposure & CIA' : 'Ekspozycja danych i CIA scenariusza'}
-                        <span className={`metric-state-badge is-${dataState}`}>
+                        <span
+                          className={`metric-state-badge is-${dataState}`}
+                          title={formatMetricStateDescription(dataState, locale)}
+                        >
                           {formatMetricStateLabel(dataState, locale)}
                         </span>
                       </span>
@@ -1670,7 +1680,10 @@ export function AttackSimulatorTab({
                     <div className="kpi-card" data-testid="ind-kpi-score">
                       <span className="kpi-head-row">
                         {pathScoreLabel}
-                        <span className={`metric-state-badge is-${scoreState}`}>
+                        <span
+                          className={`metric-state-badge is-${scoreState}`}
+                          title={formatMetricStateDescription(scoreState, locale)}
+                        >
                           {formatMetricStateLabel(scoreState, locale)}
                         </span>
                       </span>

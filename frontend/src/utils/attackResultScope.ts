@@ -252,6 +252,79 @@ export function formatMetricStateLabel(state: MetricDisplayState, locale: AppLoc
   return (locale === 'en' ? en : pl)[state];
 }
 
+export function formatMetricStateDescription(state: MetricDisplayState, locale: AppLocale): string {
+  const pl: Record<MetricDisplayState, string> = {
+    available:
+      'Wartość dokładna lub wyznaczona deterministycznie z topologii i formalnych kontraktów modelu (np. liczba przejść, Blast Radius).',
+    estimated:
+      'Wynik modelowy lub heurystyczny (np. ocena skuteczności 0–1, wynik ważony). Nie jest skalibrowanym prawdopodobieństwem statystycznym.',
+    conditional:
+      'Szacunek warunkowy zależny od założeń scenariusza (modelu kosztów, zakładanego czasu przestoju lub niepotwierdzonych parametrów ochrony).',
+    not_evaluated:
+      'Etap pominięty podczas leniwej ewaluacji (nie był wymagany przez wybrane kryteria). Użyj „Oceń dodatkowe konsekwencje”, aby go policzyć.',
+    unavailable:
+      'Brak wymaganych danych wejściowych w komponentach (np. stawek kosztu, rekordów, oceny Threat Modeling) lub brak skalibrowanej metodologii (np. E[L]). Nie jest zastępowana zerem.',
+    not_applicable:
+      'Metryka nie ma zastosowania dla tego scenariusza (np. brak wrażliwych danych albo brak komponentów objętych regulacjami).',
+    error:
+      'Obliczenie metryki zakończyło się błędem ewaluacji — wyniku nie należy wykorzystywać.',
+  };
+  const en: Record<MetricDisplayState, string> = {
+    available:
+      'Exact value or deterministically derived from topology and formal relationship contracts (e.g., hop count, Blast Radius).',
+    estimated:
+      'Modelled or heuristic score (e.g., 0–1 compromise score, composite weighted score). Not a calibrated statistical probability.',
+    conditional:
+      'Conditional scenario estimate depending on scenario assumptions (cost model, outage horizon, or unverified protection settings).',
+    not_evaluated:
+      'Stage skipped during lazy evaluation because selected criteria did not require it. Click "Evaluate Additional Consequences" to compute it.',
+    unavailable:
+      'Missing required component inputs (e.g., cost rates, record counts, Threat Assessment) or no calibrated methodology (e.g., E[L]). Never replaced with 0.',
+    not_applicable:
+      'Metric does not apply to this scenario (e.g., no sensitive data or no regulated components impacted).',
+    error:
+      'Metric calculation failed with an evaluation error — value cannot be relied upon.',
+  };
+  return (locale === 'en' ? en : pl)[state];
+}
+
+const METRIC_STATE_ORDER: MetricDisplayState[] = [
+  'available',
+  'estimated',
+  'conditional',
+  'not_evaluated',
+  'unavailable',
+  'not_applicable',
+  'error',
+];
+
+export function getMetricStateLegend(
+  locale: AppLocale
+): Array<{ state: MetricDisplayState; label: string; description: string }> {
+  return METRIC_STATE_ORDER.map((state) => ({
+    state,
+    label: formatMetricStateLabel(state, locale),
+    description: formatMetricStateDescription(state, locale),
+  }));
+}
+
+export function formatEvaluationMethodLabel(method: string, locale: AppLocale): string {
+  const isEn = locale === 'en';
+  const map: Record<string, { pl: string; en: string }> = {
+    exact: { pl: 'Dokładna (z modelu / katalogu)', en: 'Exact (from model / catalog)' },
+    deterministic_contract: { pl: 'Kontrakt deterministyczny', en: 'Deterministic contract' },
+    modelled_score: { pl: 'Ocena modelowa (nie prawdopod.)', en: 'Modelled score (not probability)' },
+    heuristic_score: { pl: 'Ocena heurystyczna (Legacy)', en: 'Heuristic score (Legacy)' },
+    conditional_scenario_estimate: { pl: 'Szacunek warunkowy scenariusza', en: 'Conditional scenario estimate' },
+    composite_weighted: { pl: 'Wynik złożony (ważony)', en: 'Composite weighted score' },
+    threat_modeling_finding: { pl: 'Ustalenia Threat Modeling', en: 'Threat Modeling findings' },
+    unavailable: { pl: 'Brak danych / metodologii', en: 'Unavailable data / methodology' },
+  };
+  const hit = map[method];
+  if (hit) return isEn ? hit.en : hit.pl;
+  return method.replace(/_/g, ' ');
+}
+
 export function resolveMetricDisplayState(
   metric: AttackPathMetricValue | undefined,
   validationStatus?: PathValidationStatus

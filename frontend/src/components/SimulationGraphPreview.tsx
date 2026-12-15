@@ -17,12 +17,14 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { Globe } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { ComponentTypeDef, InfraModel } from '../types/infratwin';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { getComponentLayerColor } from '../utils/builtinLayers';
 import { getDescendants, getMainGraphComponents, getMainGraphRepresentativeId } from '../utils/hierarchy';
 import { autoLayoutModel } from '../utils/layout';
 import { CategoryIcon } from './CategoryIcon';
+import { ModelHelpPopover } from './ModelHelpPopover';
 
 export const ATTACKER_NODE_ID = '__attacker_origin__';
 const HANDLE_DIRECTIONS: Record<Position, [number, number]> = {
@@ -239,6 +241,8 @@ function SimulationGraphInner({
   toolbarSlot,
   onNodeClick,
 }: SimulationGraphPreviewProps) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const flow = useReactFlow();
   const layersRegistry = useWorkspaceStore((s) => s.view.builtinLayersRegistry);
   const [useSavedLayout, setUseSavedLayout] = useState(false);
@@ -446,20 +450,53 @@ function SimulationGraphInner({
     <div className="sim-graph-box">
       {toolbarSlot}
       <div className="sim-graph-legend">
-        <label className="sec-toggle">
+        <label
+          className="sec-toggle"
+          title={
+            isEn
+              ? 'By default the graph auto-arranges nodes into a clean simulation flow. Enable to use exact component positions saved on the Architecture Editor canvas.'
+              : 'Domyślnie graf układa węzły automatycznie w czytelny przepływ symulacji. Zaznacz, aby wyświetlić komponenty w dokładnych pozycjach zapisanych w Edytorze architektury.'
+          }
+        >
           <input type="checkbox" checked={useSavedLayout} onChange={(event) => {
             setUseSavedLayout(event.target.checked);
             rebuildViewport();
           }} />
-          Układ z architektury
+          {isEn ? 'Editor positions' : 'Pozycje z Edytora'}
         </label>
-        <label className="sec-toggle">
+        <label
+          className="sec-toggle"
+          title={
+            isEn
+              ? 'Hides unaffected background components and shows only nodes and relationships involved in the active simulation flow or its consequences.'
+              : 'Ukrywa nienaruszone komponenty tła i wyświetla wyłącznie węzły oraz relacje objęte przebiegiem symulacji lub jej konsekwencjami.'
+          }
+        >
           <input type="checkbox" checked={focusOnly} onChange={(event) => {
             setFocusOnly(event.target.checked);
             rebuildViewport();
           }} />
-          Tylko przebieg
+          {isEn ? 'Active flow only' : 'Tylko aktywny przebieg'}
         </label>
+        <ModelHelpPopover
+          title={isEn ? 'Simulation Graph View Controls' : 'Sterowanie widokiem grafu symulacji'}
+          summary={
+            isEn
+              ? 'These switches change only how nodes are arranged and filtered in this preview — they never modify the infrastructure model or simulation results.'
+              : 'Te przełączniki zmieniają wyłącznie układ i filtrowanie podglądu grafu — nie modyfikują modelu infrastruktury ani wyników symulacji.'
+          }
+          modelMechanics={
+            isEn
+              ? [
+                  'Editor positions (off = auto-layout): By default nodes are laid out automatically by propagation flow for readability. Enabling this option restores the exact (x, y) layout saved in the Architecture Editor.',
+                  'Active flow only: Hides unaffected grey nodes so you can focus strictly on source nodes, impacted steps, and downstream consequences.',
+                ]
+              : [
+                  'Pozycje z Edytora (wyłączone = autoukład): Domyślnie graf układa komponenty automatycznie warstwami wzdłuż przepływu symulacji dla czytelności. Zaznaczenie przywraca dokładne pozycje (x, y) ułożone ręcznie w Edytorze architektury.',
+                  'Tylko aktywny przebieg: Ukrywa nienaruszone węzły tła i zostawia wyłącznie węzły źródłowe, dotknięte kroki oraz komponenty objęte konsekwencjami.',
+                ]
+          }
+        />
         {legend.map((item) => (
           <span key={item.label} className="sim-legend-item">
             <span className={`sim-dot sim-dot-${item.tone}`} />
@@ -467,7 +504,9 @@ function SimulationGraphInner({
           </span>
         ))}
         <span className="muted-text" style={{ marginLeft: 'auto', fontSize: 11 }}>
-          Kliknij węzeł, aby przejść do jego parametrów w Edytorze
+          {isEn
+            ? 'Click a node to inspect its parameters in the Editor'
+            : 'Kliknij węzeł, aby przejść do jego parametrów w Edytorze'}
         </span>
       </div>
       <div className="sim-graph-canvas">

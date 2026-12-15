@@ -33,11 +33,14 @@ import type {
 import {
   buildScenarioComparisonMatrix,
   extractPathNodeClassification,
+  formatEvaluationMethodLabel,
+  formatMetricStateDescription,
   formatMetricStateLabel,
   hasUnevaluatedConsequenceStages,
   resolveMetricDisplayState,
 } from '../utils/attackResultScope';
 import { formatInt, formatPln } from '../utils/format';
+import { MetricStatusLegendSection } from './MetricStatusLegend';
 
 export interface AttackPathQueryParams {
   criteria: string[];
@@ -185,6 +188,7 @@ export function AttackPathExplorer({
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [showCustomWeights, setShowCustomWeights] = useState<boolean>(false);
   const [showUnavailable, setShowUnavailable] = useState<boolean>(false);
+  const [showMetricStatusGuide, setShowMetricStatusGuide] = useState<boolean>(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
   // Custom weighted score editor state
@@ -258,6 +262,14 @@ export function AttackPathExplorer({
       grouped.set(item.category, list);
     }
     return grouped;
+  }, [analysis]);
+
+  const catalogById = useMemo(() => {
+    const map = new Map<string, CriterionAvailabilityReport>();
+    for (const item of analysis?.criteria_catalog ?? []) {
+      map.set(item.criterion_id, item);
+    }
+    return map;
   }, [analysis]);
 
   const unavailableItems = useMemo(
@@ -858,9 +870,14 @@ export function AttackPathExplorer({
                   <div className="ap-section">
                     <h5>{t('attackPaths.contributions')}</h5>
                     <div className="ap-contrib-list">
-                      {selectedEntry.contributions.map((c) => (
+                      {selectedEntry.contributions.map((c) => {
+                        const catItem = catalogById.get(c.criterion_id);
+                        const contribLabel = catItem
+                          ? isEn ? catItem.name_en : catItem.name
+                          : c.criterion_id.replace(/_/g, ' ');
+                        return (
                         <div key={c.criterion_id} className="ap-contrib-row">
-                          <span className="ap-contrib-name">{c.criterion_id}</span>
+                          <span className="ap-contrib-name" title={c.criterion_id}>{contribLabel}</span>
                           <span className="ap-contrib-w">{Math.round(c.effective_weight * 100)}%</span>
                           {c.missing ? (
                             <span className="sec-chip sec-chip-muted" title={c.missing_reason ?? ''}>
@@ -878,7 +895,8 @@ export function AttackPathExplorer({
                             </>
                           )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1062,31 +1080,51 @@ export function AttackPathExplorer({
 
                 {/* Evaluated Metrics Table */}
                 <div className="ap-section">
-                  <h5>{t('attackPaths.metrics')}</h5>
+                  <MetricStatusLegendSection
+                    open={showMetricStatusGuide}
+                    onToggle={() => setShowMetricStatusGuide((prev) => !prev)}
+                    toggleTestId="metric-status-guide-toggle"
+                    legendTestId="metric-status-legend"
+                    headerLeft={<h5>{t('attackPaths.metrics')}</h5>}
+                  />
                   <div className="ap-metrics-grid">
                     {Object.values(selectedPath.metrics).map((mv) => {
                       const state = resolveMetricDisplayState(mv, selectedPath.validation_status);
                       const stateLabel = formatMetricStateLabel(state, locale);
+                      const stateDescription = formatMetricStateDescription(state, locale);
+                      const catItem = catalogById.get(mv.criterion_id);
+                      const displayName = catItem
+                        ? isEn ? catItem.name_en : catItem.name
+                        : mv.criterion_id.replace(/_/g, ' ');
+                      const methodLabel = formatEvaluationMethodLabel(mv.evaluation_method, locale);
                       return (
                         <div
                           key={mv.criterion_id}
                           className={`ap-metric-tile${mv.presence !== 'available' ? ' is-unavailable' : ''}`}
                           title={
                             mv.presence === 'available'
-                              ? `${mv.provider_module} (${mv.evaluation_method}) | ${mv.provenance.join('; ')}`
-                              : mv.unavailable_reason ?? mv.presence
+                              ? `${displayName} (${mv.criterion_id}) — ${stateDescription} | ${mv.provider_module}: ${mv.provenance.join('; ')}`
+                              : `${displayName} (${mv.criterion_id}) — ${mv.unavailable_reason ?? stateDescription}`
                           }
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                            <span className="ap-metric-key">{mv.criterion_id}</span>
-                            <span className={`metric-state-badge is-${state}`}>{stateLabel}</span>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                            <span className="ap-metric-key" title={mv.criterion_id}>{displayName}</span>
+                            <span
+                              className={`metric-state-badge is-${state}`}
+                              title={stateDescription}
+                            >
+                              {stateLabel}
+                            </span>
                           </div>
                           <strong>
                             {mv.presence === 'available' && mv.value !== null
                               ? formatMetricVal(mv.value, mv.unit, isEn)
                               : stateLabel}
                           </strong>
-                          <small className="muted-text">{mv.evaluation_method}</small>
+                          <small className="muted-text">{methodLabel}</small>
+                          {mv.presence !== 'available' && mv.unavailable_reason && (
+                            <small className="ap-metric-reason">{mv.unavailable_reason}</small>
+                          )}
                         </div>
                       );
                     })}
@@ -1192,7 +1230,10 @@ export function AttackPathExplorer({
                             </div>
                             {cell && (
                               <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', marginTop: 2 }}>
-                                <span className={`metric-state-badge is-${cell.state}`}>
+                                <span
+                                  className={`metric-state-badge is-${cell.state}`}
+                                  title={formatMetricStateDescription(cell.state, locale)}
+                                >
                                   {cell.stateLabel}
                                 </span>
                                 {cell.note && (

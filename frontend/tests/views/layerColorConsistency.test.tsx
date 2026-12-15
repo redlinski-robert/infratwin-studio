@@ -648,4 +648,34 @@ describe('Unified built-in layer colors (single source of truth)', () => {
     expect(tokensCss).toContain('--layer-accent-mix: 86%;');
     expect(studioCss).toContain('color-mix(in srgb, var(--layer-accent, var(--accent)) var(--layer-accent-mix), var(--layer-accent-mix-base))');
   });
+
+  it('renders clear domain-neutral simulation graph layout controls in PL and EN', () => {
+    workspaceStore.setLocale('pl');
+    const { container, rerender } = render(
+      <SimulationGraphPreview
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        overlays={{}}
+        highlightEdgeIds={new Set()}
+        legend={[{ tone: 'crit', label: 'Dotknięty' }]}
+      />
+    );
+    expect(container.textContent).toContain('Pozycje z Edytora');
+    expect(container.textContent).toContain('Tylko aktywny przebieg');
+    expect(container.textContent).not.toContain('Układ z architektury');
+
+    workspaceStore.setLocale('en');
+    rerender(
+      <SimulationGraphPreview
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        overlays={{}}
+        highlightEdgeIds={new Set()}
+        legend={[{ tone: 'crit', label: 'Impacted' }]}
+      />
+    );
+    expect(container.textContent).toContain('Editor positions');
+    expect(container.textContent).toContain('Active flow only');
+    workspaceStore.setLocale('pl');
+  });
 });
