@@ -1370,7 +1370,7 @@ export type AttackPathCriterionCategory =
 
 export type OptimizationDirection = 'minimize' | 'maximize';
 export type CriterionAvailabilityStatus = 'available' | 'partially_available' | 'not_evaluated' | 'unavailable';
-export type MetricPresence = 'available' | 'unavailable' | 'not_applicable' | 'unknown' | 'not_computed';
+export type MetricPresence = 'available' | 'unavailable' | 'not_applicable' | 'unknown' | 'not_computed' | 'error';
 export type PathValidationStatus = 'model_allowed' | 'conditional' | 'blocked' | 'topological_only';
 export type MissingDataPolicy = 'renormalize_available' | 'exclude_incomplete' | 'penalize_missing';
 
@@ -1501,8 +1501,36 @@ export interface AttackPathStepDetail {
   rationale: string;
 }
 
+export interface AttackPathRegulatoryRegimeDetail {
+  regime: string;
+  name: string;
+  affected_components: string[];
+  potential_penalty_pln: number;
+  max_penalty_pln: number;
+  basis: string;
+  rationale: string;
+  formula?: string;
+}
+
+export interface AttackPathDataBreachDetail {
+  component_id: string;
+  component_name: string;
+  data_classification: string;
+  data_classification_label: string;
+  total_records: number;
+  exposed_records: number;
+  records_source: string;
+  cost_per_record_pln: number;
+  cost_source: string;
+  encryption_at_rest: boolean;
+  breach_cost_pln: number;
+}
+
 export interface AttackPathConsequenceSummary {
   path_node_ids: string[];
+  compromised_node_ids?: string[];
+  conditional_node_ids?: string[];
+  blocked_node_ids?: string[];
   consequence_node_ids: string[];
   disrupted_business_ids: string[];
   data_breach_node_ids: string[];
@@ -1511,9 +1539,17 @@ export interface AttackPathConsequenceSummary {
   exposed_records?: number | null;
   estimated_recovery_hours?: number | null;
   scenario_loss_pln?: number | null;
+  estimated_scenario_loss_pln?: number | null;
   downtime_cost_pln?: number | null;
   recovery_cost_pln?: number | null;
+  data_breach_cost_pln?: number | null;
+  reputational_loss_pln?: number | null;
+  potential_regulatory_penalty_pln?: number | null;
+  potential_regulatory_penalty_max_pln?: number | null;
+  cost_model_key?: string | null;
   affected_regimes: string[];
+  regulatory_regimes_detail?: AttackPathRegulatoryRegimeDetail[];
+  data_breaches_detail?: AttackPathDataBreachDetail[];
 }
 
 export interface AttackPathItem {
@@ -1568,6 +1604,7 @@ export interface AttackPathSearchMetadata {
   engine_version: string;
   simulation_mode: string;
   evaluated_stages: string[];
+  search_options?: AttackPathSearchOptions;
   assumptions: string[];
   warnings: string[];
 }
@@ -1594,10 +1631,41 @@ export interface AttackPathSearchOptions {
   max_candidates?: number;
   max_slack_hops?: number;
   max_visits_per_node?: number;
+  max_wall_time_ms?: number | null;
+  max_memory_mb?: number | null;
   include_blocked?: boolean;
   include_conditional?: boolean;
   diversity_enabled?: boolean;
   diversity_max_similarity?: number;
+}
+
+export interface SingleAttackPathEvaluateRequest {
+  model: InfraModel;
+  node_ids: string[];
+  edge_ids: string[];
+  edge_types?: string[];
+  expected_path_id?: string;
+  twin_id?: string | null;
+  assessment_id?: string | null;
+  snapshot_id?: string | null;
+  selected_cve_ids?: string[];
+  include_misconfigurations?: boolean;
+  attack_profile?: AttackProfile;
+  attacker_skill?: AttackerSkill;
+  detection_hours?: number | null;
+  outage_hours?: number | null;
+  cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  criteria?: string[];
+}
+
+export interface SinglePathEvaluationResult {
+  path: AttackPathItem;
+  evaluated_stages: string[];
+  evaluation_ms: number;
+  snapshot_id?: string | null;
+  methodology_version: string;
+  warnings: string[];
 }
 
 export interface CustomWeightConfigInput {
@@ -1726,12 +1794,54 @@ export interface AttackCompromisedComponent {
   direct_loss_pln: number;
 }
 
+export interface AttackSimulationMethodology {
+  scope: string;
+  algorithm_name: string;
+  simulation_mode: string;
+  classification: string;
+  methodology_version: string;
+  max_hops: number;
+  entry_selection_mode: string;
+  entry_threshold: number;
+  lateral_threshold: number;
+  cost_model_key: string;
+  score_semantics: string;
+  is_calibrated_probability: boolean;
+  kill_chain_order_note: string;
+}
+
 export interface AttackSimulationResult {
   outcome: 'blocked' | 'partial' | 'compromised';
   outcome_label: string;
   attack_profile: AttackProfile;
   attack_profile_label: string;
   attacker_skill: AttackerSkill;
+  simulation_semantics?: {
+    mode: string;
+    classification: string;
+    cvss_used_as_probability: boolean;
+    compromise_floor_eliminated: boolean;
+    dos_separated_from_compromise: boolean;
+    heuristic_warning?: string | null;
+  };
+  methodology?: AttackSimulationMethodology;
+  availability_impacts?: {
+    component_id: string;
+    component_name: string;
+    cve_id: string;
+    title: string;
+    effect_classes?: string[];
+    affected_dimensions?: string[];
+    security_compromised?: boolean;
+    data_exfiltration_triggered?: boolean;
+  }[];
+  detection_only_skipped?: {
+    component_id: string;
+    component_name: string;
+    cve_id: string;
+    simulation_support: string;
+    reason?: string | null;
+  }[];
   cost_model?: CostModelMeta;
   summary: {
     entry_count: number;

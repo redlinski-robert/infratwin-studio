@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Flame,
   HardDrive,
   Play,
@@ -177,6 +178,25 @@ export function FailureSimulatorTab({
     setFailedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const quickDefaultScenario = useMemo<{ label: string; ids: string[]; mode: FailureMode } | null>(() => {
+    if (presets.length > 0) return presets[0];
+    if (model.components.length > 0) {
+      return {
+        label: `Awaria ${model.components[0].name}`,
+        ids: [model.components[0].id],
+        mode: 'crash_outage',
+      };
+    }
+    return null;
+  }, [presets, model.components]);
+
+  const runQuickDefaultSim = () => {
+    if (!quickDefaultScenario) return;
+    setFailedIds(quickDefaultScenario.ids);
+    setMode(quickDefaultScenario.mode);
+    void runSim(quickDefaultScenario.ids, quickDefaultScenario.mode);
+  };
+
   const runSim = async (overrideIds?: string[], overrideMode?: FailureMode) => {
     const targetIds = overrideIds ?? failedIds;
     const targetMode = overrideMode ?? mode;
@@ -265,6 +285,20 @@ export function FailureSimulatorTab({
             <Zap size={15} /> Symulacja uszkodzeń
           </h2>
         </div>
+
+        {quickDefaultScenario && (
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ width: '100%' }}
+            data-testid="failure-quick-sim-sidebar-btn"
+            disabled={running}
+            title={`Uruchamia od razu pierwszy gotowy scenariusz katastrofy: ${quickDefaultScenario.label}`}
+            onClick={runQuickDefaultSim}
+          >
+            <Play size={14} /> {running ? 'Symulowanie...' : `Szybka symulacja: ${quickDefaultScenario.label}`}
+          </button>
+        )}
 
         {presets.length > 0 && (
           <div className="sim-group">
@@ -573,8 +607,22 @@ export function FailureSimulatorTab({
             <h3>Symulator uszkodzeń infrastruktury i ciągłości działania (DR)</h3>
             <p className="muted-text">
               Wybierz jeden lub więcej komponentów po lewej (albo użyj szybkiego scenariusza katastrofy), ustaw rodzaj uszkodzenia oraz czas trwania awarii.
-              Silnik wyznaczy propagację awarii (host → usługi → procesy biznesowe), zweryfikuje skuteczność HA/Failover oraz backupów (RPO), i wyliczy straty finansowe, kary SLA oraz ryzyko sankcji regulacyjnych.
+              Silnik uruchomi deterministyczną propagację kaskadową na grafie zależności (host → usługi → procesy biznesowe), zweryfikuje skuteczność HA/Failover oraz backupów (RPO), i wyliczy straty finansowe, kary SLA oraz orientacyjne ryzyko regulacyjne.
             </p>
+            {quickDefaultScenario && (
+              <button
+                type="button"
+                className="btn-primary"
+                data-testid="failure-quick-sim-btn"
+                disabled={running}
+                onClick={runQuickDefaultSim}
+              >
+                <Play size={14} />{' '}
+                {running
+                  ? 'Symulowanie...'
+                  : `Uruchom szybką symulację (${quickDefaultScenario.label})`}
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -586,6 +634,43 @@ export function FailureSimulatorTab({
                 <code>{result.cost_model.formula_summary}</code>
               </div>
             )}
+
+            {/* Collapsible Failure Graph Propagation Methodology Panel (collapsed by default) */}
+            <details className="panel-card methodology-panel" data-testid="failure-methodology-panel">
+              <summary className="methodology-summary">
+                <span className="methodology-summary-title">
+                  <BookOpen size={14} />
+                  <strong>Metodologia i algorytm propagacji awarii na grafie</strong>
+                  <span className="sec-chip sec-chip-muted">
+                    {result.failure_mode_label} · {formatDurationHours(result.duration_hours)}
+                  </span>
+                </span>
+              </summary>
+              <div className="methodology-body">
+                <p className="methodology-desc">
+                  Symulacja wykonuje deterministyczne przeszukiwanie kaskadowe (BFS) na skierowanym grafie zależności Digital Twin. Zaczyna od wybranych komponentów źródłowych i propaguje skutki w górę łańcucha dostaw usług, uwzględniając skonfigurowane mechanizmy odporności (HA, Failover, Replikacja, Backup).
+                </p>
+                <div className="methodology-grid">
+                  <div>
+                    <h5>Reguły przejść grafu</h5>
+                    <ul className="methodology-list">
+                      <li><code>HOSTED_ON</code> — awaria hosta/VM automatycznie zatrzymuje wszystkie komponenty na nim hostowane (HA na tym samym hoście nie chroni).</li>
+                      <li><code>REQUIRES</code>, <code>READS_WRITES</code>, <code>ROUTES_TO</code>, <code>CALLS_API</code>, <code>CONNECTS_TO</code>, <code>AUTHENTICATES_VIA</code> — utrata zależności krytycznej propaguje <strong>Awarię kaskadową</strong>.</li>
+                      <li><code>OPTIONAL</code> — utrata zależności opcjonalnej obniża stan do <strong>Degradacji</strong> ({degradedImpactPct}% stawki przestoju, bez kar SLA).</li>
+                      <li><code>HA (replica_count ≥ 2)</code>, <code>FAILOVER_TO</code>, <code>REPLICATES_TO</code> — przerywają kaskadę (status <strong>HA / Failover</strong>, narzut przełączenia 2–8%), o ile dany mechanizm jest włączony i węzeł zapasowy pozostaje sprawny.</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <h5>Co oznaczają sekcje i ograniczenia</h5>
+                    <ul className="methodology-list">
+                      <li><strong>Karty KPI (klikalne):</strong> otwierają pełny wyciąg pozycji kosztowych (przestój, SLA, CAPEX/odtworzenie, utrata danych RPO, orientacyjne kary regulacyjne).</li>
+                      <li><strong>Wykres eskalacji (1h → 72h):</strong> pokazuje jak kumulują się straty wraz z wydłużaniem czasu niedostępności przy tych samych komponentach dotkniętych awarią.</li>
+                      <li><strong>Ograniczenia:</strong> to deterministyczny model scenariuszowy (nie symulacja Monte Carlo ani pomiar SLA w czasie rzeczywistym); kary regulacyjne mają charakter orientacyjny, nie są pewnym zobowiązaniem.</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </details>
             {/* KPIs (clickable -> bank-statement modal) */}
             <div className="kpi-grid">
               <button
@@ -632,7 +717,18 @@ export function FailureSimulatorTab({
                 </small>
               </button>
               <div className="kpi-card">
-                <span>Zasięg awarii</span>
+                <span className="label-with-help">
+                  <span>Zasięg awarii</span>
+                  <ModelHelpPopover
+                    title="Zasięg awarii (Blast Radius)"
+                    summary="Łączna liczba komponentów dotkniętych awarią w grafie zależności: suma bezpośrednich źródeł awarii oraz usług zatrzymanych kaskadowo."
+                    modelMechanics={[
+                      'Niedostępni = Uszkodzone źródłowo + Awaria kaskadowa (100% przestoju).',
+                      'Degradacja = komponenty działające z ograniczoną wydajnością (np. zależność OPTIONAL).',
+                      'HA uratowało = komponenty, dla których zadziałał klaster HA, Failover (FAILOVER_TO) lub promocja repliki (REPLICATES_TO).',
+                    ]}
+                  />
+                </span>
                 <strong>
                   {result.summary.direct_failed_count + result.summary.cascade_failed_count} niedostępnych
                 </strong>
@@ -689,14 +785,24 @@ export function FailureSimulatorTab({
             {/* Timeline Escalation & Legal Penalties */}
             <div className="two-col-grid">
               <div className="panel-card">
-                <h3>
-                  Eskalacja strat w czasie przestoju (
-                  {result.timeline.length > 0
-                    ? `${formatDurationHours(result.timeline[0].hours)} → ${formatDurationHours(
-                        result.timeline[result.timeline.length - 1].hours
-                      )}`
-                    : '1 h → 72 h'}
-                  )
+                <h3 className="label-with-help">
+                  <span>
+                    Eskalacja strat w czasie przestoju (
+                    {result.timeline.length > 0
+                      ? `${formatDurationHours(result.timeline[0].hours)} → ${formatDurationHours(
+                          result.timeline[result.timeline.length - 1].hours
+                        )}`
+                      : '1 h → 72 h'}
+                    )
+                  </span>
+                  <ModelHelpPopover
+                    title="Eskalacja strat w czasie przestoju"
+                    summary="Pokazuje, jak rośnie łączna szacowana strata finansowa w zależności od czasu trwania awarii — wyróżniony pasek odpowiada wybranemu czasowi trwania po lewej."
+                    modelMechanics={[
+                      'Koszty przestoju i kar SLA rosną proporcjonalnie do liczby godzin niedostępności.',
+                      'Koszty jednorazowe (CAPEX wymiany sprzętu, utrata danych RPO) pojawiają się już od pierwszej godziny.',
+                    ]}
+                  />
                 </h3>
                 <div className="timeline-bars">
                   {result.timeline.map((pt) => {
@@ -716,8 +822,18 @@ export function FailureSimulatorTab({
               </div>
 
               <div className="panel-card">
-                <h3>
-                  <Scale size={14} /> Ryzyko kar regulacyjnych (ciągłość działania / Art. 32 RODO)
+                <h3 className="label-with-help">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Scale size={14} /> Ryzyko kar regulacyjnych (ciągłość działania / Art. 32 RODO)
+                  </span>
+                  <ModelHelpPopover
+                    title="Orientacyjne ryzyko kar regulacyjnych"
+                    summary="Szacuje potencjalną ekspozycję regulacyjną (NIS2, DORA, RODO, KSC) wyłącznie na podstawie reżimów przypisanych do dotkniętych komponentów."
+                    modelMechanics={[
+                      'Wartości mają charakter orientacyjny i NIE stanowią automatycznego ani pewnego zobowiązania finansowego.',
+                      'Pułap maks. odzwierciedla ustawowe limity kar dla danego reżimu prawnego.',
+                    ]}
+                  />
                 </h3>
                 {result.legal_penalties.regimes.length === 0 ? (
                   <p className="muted-text">
@@ -755,7 +871,17 @@ export function FailureSimulatorTab({
 
             {/* Affected Components Table */}
             <div className="panel-card">
-              <h3>Dotknięte komponenty i procesy biznesowe ({result.affected_components.length})</h3>
+              <h3 className="label-with-help">
+                <span>Dotknięte komponenty i procesy biznesowe ({result.affected_components.length})</span>
+                <ModelHelpPopover
+                  title="Tabela dotkniętych komponentów"
+                  summary="Szczegółowa lista wszystkich węzłów objętych propagacją awarii wraz z jej przyczyną w grafie, stanem backupu/RPO oraz rozbiciem kosztów."
+                  modelMechanics={[
+                    'Kliknięcie nazwy komponentu przenosi bezpośrednio do niego w Edytorze architektury.',
+                    'Kolumna „Przyczyna / Kaskada” wyjaśnia, która relacja grafu (np. HOSTED_ON, REQUIRES) przeniosła awarię lub który mechanizm HA/Failover ją zatrzymał.',
+                  ]}
+                />
+              </h3>
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
@@ -842,6 +968,7 @@ export function FailureSimulatorTab({
         <CostLedgerModal
           open={ledgerModal.open}
           title={ledgerModal.title}
+          scopeKind="failure"
           subtitle={`${result.failure_mode_label} · czas trwania ${formatDurationHours(result.duration_hours)} · HA: ${(result.ha_works ?? result.failover_works) ? 'tak' : 'nie'} · Failover: ${result.failover_works ? 'tak' : 'nie'} · Repliki: ${(result.replication_works ?? result.failover_works) ? 'tak' : 'nie'}`}
           initialFilter={ledgerModal.filter}
           entries={result.cost_ledger ?? []}

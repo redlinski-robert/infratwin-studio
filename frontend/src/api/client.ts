@@ -14,6 +14,8 @@ import type {
   AttackSimulationRequest,
   AttackSimulationResult,
   CriterionDefinitionItem,
+  SingleAttackPathEvaluateRequest,
+  SinglePathEvaluationResult,
   ThreatAssessmentAttackPathsRequest,
   AuditChainVerifyReport,
   AuditLogEntry,
@@ -373,6 +375,8 @@ export const api = {
     ),
   runAttackPathAnalysis: (payload: AttackPathAnalysisRequest) =>
     request<AttackPathAnalysisResult>('/simulations/attack-paths', 'POST', payload),
+  evaluateSingleAttackPath: (payload: SingleAttackPathEvaluateRequest) =>
+    request<SinglePathEvaluationResult>('/simulations/attack-paths/evaluate', 'POST', payload),
   runFailureSimulation: (payload: FailureSimulationRequest) =>
     request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
 
