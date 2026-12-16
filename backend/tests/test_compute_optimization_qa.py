@@ -2151,3 +2151,16 @@ def test_final_review_p2_p3_strict_affected_lossless_input_digest_and_tuple_free
     assert isinstance(rel_view["properties"]["items"], tuple)
     with pytest.raises(TypeError):
         rel_view["properties"]["items"][0]["nested"] = "TAMPERED"
+
+
+@pytest.mark.regression
+def test_get_process_rss_bytes_concurrent_platform_safety():
+    """H3 regression: _get_process_rss_bytes uses 64-bit safe Win32 ctypes handles and works concurrently."""
+    import sys
+    from app.domain.sim_engine.runtime import _get_process_rss_bytes
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _i: _get_process_rss_bytes(), range(32)))
+
+    if sys.platform.startswith("linux") or sys.platform == "win32":
+        assert all(isinstance(r, int) and r > 0 for r in results), f"Expected positive RSS ints, got {results[:4]}"

@@ -43,10 +43,10 @@ def downgrade() -> None:
                 server_default=sa.text("-1"),
             ),
         )
-        if not ctx.as_sql:
-            op.execute(sa.text("UPDATE digital_twins SET graph_revision = revision"))
-            if op.get_bind().dialect.name == "postgresql":
-                op.alter_column("digital_twins", "graph_revision", server_default=None)
+        op.execute(sa.text("UPDATE digital_twins SET graph_revision = revision"))
+        dialect_name = ctx.dialect.name if ctx.dialect is not None else op.get_bind().dialect.name
+        if dialect_name == "postgresql":
+            op.alter_column("digital_twins", "graph_revision", server_default=None)
 
     if ctx.as_sql or not _table_exists("outbox_events"):
         op.create_table(

@@ -537,3 +537,26 @@ def test_architecture_adr_numbering_is_unique_and_sequential():
     assert "## ADR-009:" in arch_text
     assert "ADR-009-cicd-security-pipeline.md" in arch_text
     assert "## ADR-010: Rozdzielenie modelu infrastruktury od modelu wdrożenia" in arch_text
+
+
+@pytest.mark.regression
+def test_alembic_0020_offline_sql_downgrade_emits_backfill_and_drop_default():
+    """H2 regression: offline `alembic downgrade 0020:0019 --sql` must emit UPDATE backfill and PG DROP DEFAULT."""
+    pg_down = _run_alembic(
+        "postgresql+psycopg://user:pass@localhost:5432/infratwin",
+        "downgrade",
+        "0020:0019",
+        "--sql",
+    )
+    assert pg_down.returncode == 0, pg_down.stderr + pg_down.stdout
+    assert "UPDATE digital_twins SET graph_revision = revision" in pg_down.stdout
+    assert "ALTER TABLE digital_twins ALTER COLUMN graph_revision DROP DEFAULT" in pg_down.stdout
+
+    sqlite_down = _run_alembic(
+        "sqlite:///:memory:",
+        "downgrade",
+        "0020:0019",
+        "--sql",
+    )
+    assert sqlite_down.returncode == 0, sqlite_down.stderr + sqlite_down.stdout
+    assert "UPDATE digital_twins SET graph_revision = revision" in sqlite_down.stdout
