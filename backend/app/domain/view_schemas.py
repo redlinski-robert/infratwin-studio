@@ -15,6 +15,12 @@ except ImportError:  # pragma: no cover
 from app.core.secrets import _SECRET_KEY_SUBSTRINGS, _SECRET_VALUE_PATTERNS
 from app.core.security import validate_safe_multiline_text, validate_safe_single_line_text
 from app.domain.schemas import Name, SafeText2000, SafeText4000, Strict
+from app.domain.failure_propagation_schemas import (
+    CompatibilityMode,
+    DependencyGroupRuleInput,
+    FailurePropagationParamsInput,
+    PropagationModelId,
+)
 
 ViewKey = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-z0-9][a-z0-9_.:-]{0,79}$")]
 LayoutComponentKey = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$")]
@@ -557,11 +563,20 @@ class SimulationVisualizeRequest(Strict):
         "degradation_50pct",
         "network_partition",
         "data_corruption",
+        "disk_exhaustion",
+        "dns_failure",
+        "iam_outage",
+        "certificate_expiration",
     ] = "crash_outage"
     duration_hours: float | None = Field(default=None, ge=0.01, le=8760)
     ha_works: bool | None = None
     failover_works: bool = True
     replication_works: bool | None = None
+    propagation_model: PropagationModelId = "deterministic_bfs"
+    propagation_params: FailurePropagationParamsInput | None = None
+    dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
+    source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
+    compatibility_mode: CompatibilityMode = "standard"
 
 
 class LayerLockInput(Strict):

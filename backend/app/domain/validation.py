@@ -345,6 +345,92 @@ def _validate_component_internals(properties: dict, where: str) -> None:
     if dep_spec is not None:
         _validate_deployment_spec(dep_spec, where)
 
+    failure_domains = properties.get("failure_domains")
+    if failure_domains is not None:
+        if not isinstance(failure_domains, list) or len(failure_domains) > 32:
+            raise InvalidModel(f"{where}: failure_domains must be a list of at most 32 strings")
+        for idx, fd in enumerate(failure_domains):
+            if not isinstance(fd, str) or not fd.strip() or len(fd) > 80 or _CTRL_OR_NEWLINE_RE.search(fd):
+                raise InvalidModel(f"{where}: failure_domains[{idx}] must be a non-empty safe string (max 80 chars)")
+
+    dep_groups = properties.get("dependency_groups")
+    if dep_groups is not None:
+        _validate_dependency_groups_prop(dep_groups, where)
+
+
+_ALLOWED_DEPENDENCY_GROUP_OPERATORS = frozenset({"AND", "OR", "K_OF_N", "QUORUM", "ACTIVE_STANDBY"})
+_ALLOWED_DEPENDENCY_GROUP_KEYS = frozenset(
+    {
+        "group_id",
+        "operator",
+        "member_ids",
+        "minimum_required",
+        "quorum_size",
+        "standby_ids",
+        "required",
+        "allow_degraded_member",
+        "weight",
+    }
+)
+
+
+def _validate_dependency_groups_prop(dep_groups: Any, where: str) -> None:
+    if not isinstance(dep_groups, list) or len(dep_groups) > 50:
+        raise InvalidModel(f"{where}: dependency_groups must be a list of at most 50 rules")
+    seen_group_ids: set[str] = set()
+    for idx, grp in enumerate(dep_groups):
+        loc = f"{where}: dependency_groups[{idx}]"
+        if not isinstance(grp, dict):
+            raise InvalidModel(f"{loc} must be an object")
+        extra = set(grp.keys()) - _ALLOWED_DEPENDENCY_GROUP_KEYS
+        if extra:
+            raise InvalidModel(f"{loc} contains unsupported keys: {', '.join(sorted(extra))}")
+        gid = grp.get("group_id")
+        if not isinstance(gid, str) or not gid.strip() or len(gid) > 80 or _CTRL_OR_NEWLINE_RE.search(gid):
+            raise InvalidModel(f"{loc}.group_id must be a non-empty safe string (max 80 chars)")
+        if gid in seen_group_ids:
+            raise InvalidModel(f"{loc}.group_id '{gid}' is duplicated")
+        seen_group_ids.add(gid)
+        op = grp.get("operator", "AND")
+        if not isinstance(op, str) or op.upper() not in _ALLOWED_DEPENDENCY_GROUP_OPERATORS:
+            raise InvalidModel(f"{loc}.operator '{op}' is not an allowed dependency operator")
+        op_upper = op.upper()
+        members = grp.get("member_ids")
+        if not isinstance(members, list) or not members or len(members) > 100:
+            raise InvalidModel(f"{loc}.member_ids must be a non-empty list of at most 100 component IDs")
+        for m_idx, mid in enumerate(members):
+            if not isinstance(mid, str) or not mid.strip() or len(mid) > 120 or _CTRL_OR_NEWLINE_RE.search(mid):
+                raise InvalidModel(f"{loc}.member_ids[{m_idx}] must be a non-empty safe string")
+        standby_ids = grp.get("standby_ids")
+        if standby_ids is not None:
+            if not isinstance(standby_ids, list) or len(standby_ids) > 100:
+                raise InvalidModel(f"{loc}.standby_ids must be a list of at most 100 component IDs")
+            for s_idx, sid in enumerate(standby_ids):
+                if not isinstance(sid, str) or not sid.strip() or len(sid) > 120 or _CTRL_OR_NEWLINE_RE.search(sid):
+                    raise InvalidModel(f"{loc}.standby_ids[{s_idx}] must be a non-empty safe string")
+        min_req = grp.get("minimum_required")
+        if min_req is not None:
+            if isinstance(min_req, bool) or not isinstance(min_req, int) or min_req < 1:
+                raise InvalidModel(f"{loc}.minimum_required must be an integer >= 1")
+            if min_req > len(members):
+                raise InvalidModel(f"{loc}.minimum_required ({min_req}) cannot exceed member_ids count ({len(members)})")
+        elif op_upper == "K_OF_N":
+            raise InvalidModel(f"{loc}.minimum_required is required when operator is K_OF_N")
+        q_size = grp.get("quorum_size")
+        if q_size is not None:
+            if isinstance(q_size, bool) or not isinstance(q_size, int) or q_size < 1:
+                raise InvalidModel(f"{loc}.quorum_size must be an integer >= 1")
+            if q_size > len(members):
+                raise InvalidModel(f"{loc}.quorum_size ({q_size}) cannot exceed member_ids count ({len(members)})")
+        for bk in ("required", "allow_degraded_member"):
+            bv = grp.get(bk)
+            if bv is not None and not isinstance(bv, bool):
+                raise InvalidModel(f"{loc}.{bk} must be a boolean")
+        wt = grp.get("weight")
+        if wt is not None:
+            if isinstance(wt, bool) or not isinstance(wt, (int, float)) or not isfinite(float(wt)) or not (0.0 <= float(wt) <= 1.0):
+                raise InvalidModel(f"{loc}.weight must be a finite number in [0.0, 1.0]")
+
 
 ALLOWED_DEPLOYMENT_MODES: tuple[str, ...] = (
     "container",
@@ -658,6 +744,8 @@ _INTERNAL_PROPERTY_KEYS: frozenset[str] = frozenset(
         "source_handle",
         "target_handle",
         "deployment_spec",
+        "failure_domains",
+        "dependency_groups",
     }
 )
 
@@ -769,6 +857,20 @@ def validate_properties(
     )
     if errors:
         raise InvalidModel(f"{where}: {errors[0].message}")
+    deg_thr = flat_props.get("degradation_threshold")
+    fail_thr = flat_props.get("failure_threshold")
+    if (
+        deg_thr is not None
+        and fail_thr is not None
+        and not isinstance(deg_thr, bool)
+        and not isinstance(fail_thr, bool)
+        and isinstance(deg_thr, (int, float))
+        and isinstance(fail_thr, (int, float))
+        and float(deg_thr) > float(fail_thr)
+    ):
+        raise InvalidModel(
+            f"{where}: degradation_threshold ({deg_thr}) cannot exceed failure_threshold ({fail_thr})"
+        )
 
 
 def validate_custom_type(body: TypeInput) -> None:

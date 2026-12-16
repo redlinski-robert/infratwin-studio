@@ -4,6 +4,12 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, AliasChoices, Field, StringConstraints
 from app.core.security import validate_safe_multiline_text, validate_safe_single_line_text
 from app.domain.base_schemas import StrictModel
+from app.domain.failure_propagation_schemas import (
+    CompatibilityMode,
+    DependencyGroupRuleInput,
+    FailurePropagationParamsInput,
+    PropagationModelId,
+)
 
 _SAFE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]+$"
 
@@ -370,12 +376,50 @@ class FailureSimulationRequest(Strict):
         "iam_outage",
         "certificate_expiration",
     ] = "crash_outage"
-    duration_hours: float | None = Field(default=None, ge=0.01, le=8760)
+    duration_hours: float | None = Field(default=None, ge=0.01, le=8760, allow_inf_nan=False)
     ha_works: bool | None = None
     failover_works: bool = True
     replication_works: bool | None = None
     degraded_impact_pct: int = Field(default=35, ge=5, le=95)
     cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    # Extensible failure propagation model selection & parameters (backward-compatible defaults)
+    propagation_model: PropagationModelId = "deterministic_bfs"
+    propagation_params: FailurePropagationParamsInput | None = None
+    dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
+    source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
+    compatibility_mode: CompatibilityMode = "standard"
+
+
+class FailureModelCompareSpec(Strict):
+    model_id: PropagationModelId
+    label: SafeShortLabel | None = None
+    params: FailurePropagationParamsInput | None = None
+    compatibility_mode: CompatibilityMode = "standard"
+
+
+class FailureSimulationCompareRequest(Strict):
+    model: Model
+    failed_component_ids: list[str] = Field(min_length=1, max_length=200)
+    failure_mode: Literal[
+        "crash_outage",
+        "hardware_destruction",
+        "degradation_50pct",
+        "network_partition",
+        "data_corruption",
+        "disk_exhaustion",
+        "dns_failure",
+        "iam_outage",
+        "certificate_expiration",
+    ] = "crash_outage"
+    duration_hours: float | None = Field(default=None, ge=0.01, le=8760, allow_inf_nan=False)
+    ha_works: bool | None = None
+    failover_works: bool = True
+    replication_works: bool | None = None
+    degraded_impact_pct: int = Field(default=35, ge=5, le=95)
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
+    source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
+    models: list[FailureModelCompareSpec] = Field(min_length=2, max_length=6)
 
 
 class IacImportRequest(Strict):

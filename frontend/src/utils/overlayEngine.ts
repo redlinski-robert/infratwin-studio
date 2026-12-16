@@ -972,30 +972,45 @@ export function evaluateBuiltinOverlay(
     const cascadeSet = new Set(ov.failed_cascade_ids);
     const degradedSet = new Set(ov.degraded_ids);
     const protectedSet = new Set(ov.protected_ids);
+    const indetSet = new Set(ov.indeterminate_ids ?? []);
+    const degById = ov.degradation_by_id ?? {};
+    const weightById = ov.edge_weights_by_id ?? {};
+    const protKindById = ov.protection_kind_by_id ?? {};
     const cascEdgeSet = new Set(ov.cascade_edge_ids);
     const detailByCid = new Map(fail.affected_components.map((a) => [a.component_id, a]));
+    const propModelName = fail.propagation_model?.name ?? 'Deterministic Cascade (BFS)';
 
     for (const c of ctx.components) {
       const det = detailByCid.get(c.id);
+      const degVal = typeof degById[c.id] === 'number' ? degById[c.id] : det?.degradation;
+      const degPct = typeof degVal === 'number' && degVal > 0 ? Math.round(degVal * 100) : null;
       if (directSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('crit', 'FAIL', 'Zrodlo awarii', 'simulated', det?.reason ?? 'Bezposrednie uszkodzenie.', { isUnknown: false }));
+        nodes.set(c.id, makeNodeEval('crit', 'FAIL', degPct !== null && degPct < 100 ? `Źródło (${degPct}%)` : 'Zrodlo awarii', 'simulated', det?.reason ?? 'Bezposrednie uszkodzenie.', { isUnknown: false }));
       } else if (cascadeSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('high', 'CASC', 'Kaskada', 'simulated', det?.reason ?? 'Awaria kaskadowa.', { isUnknown: false }));
+        nodes.set(c.id, makeNodeEval('high', 'CASC', degPct !== null ? `Kaskada (${degPct}%)` : 'Kaskada', 'simulated', det?.reason ?? 'Awaria kaskadowa.', { isUnknown: false }));
+      } else if (indetSet.has(c.id)) {
+        unknownCount += 1;
+        nodes.set(c.id, makeNodeEval('unknown', 'INDET', 'Nieustalony', 'unknown', det?.reason ?? 'Brak zbieżności modelu propagacji — wynik niepełny.', { isUnknown: true }));
       } else if (degradedSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('warn', 'DEG', 'Zdegradowany', 'simulated', det?.reason ?? 'Degradacja uslugi.', { isUnknown: false }));
+        nodes.set(c.id, makeNodeEval('warn', degPct !== null ? `${degPct}%` : 'DEG', degPct !== null ? `Degradacja ${degPct}%` : 'Zdegradowany', 'simulated', det?.reason ?? 'Degradacja uslugi.', { isUnknown: false }));
       } else if (protectedSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('ok', 'HA-OK', 'Uratowany (HA)', 'simulated', det?.reason ?? 'Ochroniony przez HA/Failover.', { isUnknown: false }));
+        const pk = protKindById[c.id] ?? det?.protection_kind;
+        const tag = pk === 'failover' ? 'FAILOVER' : pk === 'replication' ? 'REPLICA' : 'HA-OK';
+        const lbl = pk === 'failover' ? 'Skuteczny Failover' : pk === 'replication' ? 'Promocja repliki' : 'Ochroniony (HA)';
+        nodes.set(c.id, makeNodeEval('ok', tag, lbl, 'simulated', det?.reason ?? 'Ochroniony przez HA/Failover.', { isUnknown: false }));
       } else {
         nodes.set(c.id, makeNodeEval('ok', 'OK', 'Sprawny', 'simulated', `${c.name}: brak wplywu awarii.`, { isUnknown: false }));
       }
     }
     for (const e of ctx.relationships) {
       if (cascEdgeSet.has(e.id)) {
+        const w = weightById[e.id];
+        const wLabel = typeof w === 'number' ? `KASKADA (w=${w.toFixed(2)})` : 'KASKADA ->';
         edges.set(e.id, {
-          stroke: '#ea580c',
+          stroke: SEVERITY_COLORS.high.border,
           strokeWidth: 3,
           strokeDasharray: allowAnimation ? undefined : '6 3',
-          label: 'KASKADA ->',
+          label: wLabel,
           animated: allowAnimation,
         });
       }
@@ -1003,15 +1018,16 @@ export function evaluateBuiltinOverlay(
     return {
       overlay,
       status: 'active',
-      statusMessage: `Wynik z cache: ${fail.failure_mode_label} (${fail.duration_hours}h).`,
+      statusMessage: `Wynik z cache [${propModelName}]: ${fail.failure_mode_label} (${fail.duration_hours}h).`,
       summaryMetrics: [
         { label: 'Bezposrednie', value: String(fail.summary.direct_failed_count), tone: 'crit' },
         { label: 'Kaskadowe', value: String(fail.summary.cascade_failed_count), tone: fail.summary.cascade_failed_count > 0 ? 'warn' : 'ok' },
+        { label: 'Degradacja', value: String(fail.summary.degraded_count), tone: fail.summary.degraded_count > 0 ? 'warn' : 'ok' },
         { label: 'Uratowane HA', value: String(fail.summary.protected_failover_count), tone: 'ok' },
       ],
       nodes,
       edges,
-      unknownCount: 0,
+      unknownCount,
     };
   }
 

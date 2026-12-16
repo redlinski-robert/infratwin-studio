@@ -40,7 +40,7 @@ Silnik grafowy (`GRAPH_ENGINE=pg_native`, ADR-012): buduje i keszuje indeksowany
 - `replica_count` jest deklaracją; silnik nie mnoży zasobów ani kosztów automatycznie. Instancje z osobnymi zasobami modeluj jako oddzielne węzły.
 - Brak pola: wartość nieznana. 0: jawne zero. Nieznane wartości są liczone osobno w analizie.
 - `HOSTED_ON`: zasób korzystający → bezpośredni dostawca zasobów. `CONTAINS`: rodzic → dziecko. `PART_OF`: dziecko → rodzic. `REQUIRES`: zależny → wymagany.
-- `failure_impact` i parametry ruchu są na razie wyłącznie deklaracjami, nie symulacją.
+- `failure_impact` i parametry ruchu są deklaracjami modelu; dla modeli propagacji awarii (`weighted_cascade`, `linear_threshold`, `deterministic_bfs`) obsługiwane są opcjonalne pola na komponentach (`failure_domain`, `failure_domains`, `degradation_threshold`, `failure_threshold`, `quorum_size`, `min_healthy_targets`, `dependency_groups`) oraz na relacjach (`dependency_weight` w `[0, 1]`, `dependency_group`, `dependency_operator` ∈ `AND|OR|K_OF_N|QUORUM|ACTIVE_STANDBY`, `minimum_required`, `replication_lag_ms`, `max_rpo_ms`, `replication_state`) — z jawną walidacją wartości skończonych (odrzucanie `NaN`/`Infinity`) oraz regułą `degradation_threshold <= failure_threshold`.
 
 ## API
 
@@ -90,5 +90,8 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | GET /api/v1/simulations/attack-paths/criteria | katalog zarejestrowanych kryteriów wielokryterialnego rankingu ścieżek (jednostki, kierunek, metodologia, ograniczenia) |
 | POST /api/v1/simulations/attack-paths | wielokryterialna analiza ścieżek ataku (wspólna kolekcja `paths`, niezależne rankingi Top-K `1–20`, custom weights, strict/diverse, metadane kompletności) |
 | POST /api/v1/twins/{id}/security/assessments/{aid}/attack-paths | wielokryterialna analiza ścieżek wzbogacona o ustalenia i kontrole aktywnego `ThreatAssessment` (RBAC per projekt) |
+| GET /api/v1/simulations/failure/models | katalog zarejestrowanych modeli propagacji awarii (`deterministic_bfs`, `weighted_cascade`, `linear_threshold`), ich schematów parametrów, domyślnych wag relacji i ograniczeń |
+| POST /api/v1/simulations/failure | symulacja awarii i propagacji dla wybranego modelu (`propagation_model`, `propagation_params`, `dependency_groups`, `compatibility_mode`) ze wspólnym kontraktem wynikowym i wyjaśnialnością |
+| POST /api/v1/simulations/failure/compare | porównanie wielu modeli propagacji na jednej współdzielonej niemodyfikowalnej topologii i identycznym stanie początkowym (tabela metryk + różnice per komponent + overlay grafu) |
 
 Wymiana modeli: zobacz `examples/modular-web-app.json`. Plik przenosi instancje i relacje, nie własne definicje typów; przed importem trzeba zarejestrować wymagane typy i wersje. Przenoszenie całego workspace i katalogu jest osobnym przyszłym formatem archiwum.

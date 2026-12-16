@@ -1712,6 +1712,11 @@ def visualize_twin_simulation_endpoint(
                 ha_works=body.ha_works,
                 failover_works=body.failover_works,
                 replication_works=body.replication_works,
+                propagation_model=body.propagation_model,
+                propagation_params=body.propagation_params,
+                dependency_groups=body.dependency_groups,
+                source_degradation=body.source_degradation,
+                compatibility_mode=body.compatibility_mode,
             )
             raw_res = simulate_failure(db, sim_req_fail)
             sim_output = build_simulation_visualization_from_failure(
@@ -1725,7 +1730,7 @@ def visualize_twin_simulation_endpoint(
                 boundary_policy=body.boundary_policy,
                 scope_warnings=scope_warnings,
             )
-    except InvalidModel as exc:
+    except (InvalidModel, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     freshness = evaluate_simulation_freshness(
