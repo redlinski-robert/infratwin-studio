@@ -656,13 +656,17 @@ describe('Experimental 3D Exploded Layer View - Integration & Regression Suite',
     });
     expect(workspaceStore.getState().view.layer3d.renderMode).toBe('2d');
 
-    // H10: Project switch invalidates stale layer3d overrides & cameraByContext
+    // H10: Project switch invalidates stale layer3d overrides, primary-only flag, edge filters & cameraByContext
     act(() => {
       workspaceStore.setIsolatedLayerKey('network');
+      workspaceStore.setShowOnlyPrimaryLayer(true);
+      workspaceStore.setEdgeVisibilityMode('cross_layer');
       workspaceStore.invalidateWorkspacePreferences();
     });
     expect(workspaceStore.getState().view.layer3d.isolatedLayerKey).toBeNull();
     expect(workspaceStore.getState().view.layer3d.cameraByContext).toEqual({});
+    expect(workspaceStore.getState().view.showOnlyPrimaryLayer).toBe(false);
+    expect(workspaceStore.getState().view.edgeVisibilityMode).toBe('all');
   });
 
   it('Live UX fixes: instant camera preset clear on drag, 3D joystick, no stuck-pressed layer, compact overlay legend, fixed-slot layer icons & Proxmox negative Y movement', async () => {
