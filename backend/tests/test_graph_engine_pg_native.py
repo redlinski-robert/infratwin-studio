@@ -1,4 +1,4 @@
-"""ADR-012 tests: PgNativeGraphEngine contract parity, single-flight LRU cache, zero-Neo4j boot, and legacy rollback."""
+"""ADR-012 tests: PgNativeGraphEngine contract parity, single-flight LRU cache, and zero-Neo4j boot."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -7,8 +7,8 @@ import threading
 import time
 
 import pytest
-from sqlalchemy import select
 
+from app.core.config import get_graph_engine
 from app.core.structured_logging import sanitize_details
 from app.domain.graph_engine import (
     PreparedGraphSnapshot,
@@ -23,7 +23,7 @@ from app.domain.graph_engine import (
 from app.domain.repository import read_model
 from app.domain.validation import compute_impact_from_model
 from app.persistence.db import SessionLocal, engine
-from app.persistence.models import ComponentType, Outbox, Twin
+from app.persistence.models import ComponentType
 from sqlalchemy.orm import Session
 from tests.conftest import create_twin
 
@@ -117,10 +117,6 @@ def test_pg_native_graph_contract_ordering_containment_and_adr011_blueprint_scop
 
     assert [e["id"] for e in g["edges"]] == ["e-01", "e-02", "e-03"]
     assert g["containment"] == [{"parent_id": "art-1", "child_id": "repo-child"}]
-
-    # Zero Outbox rows emitted in pg_native mode
-    with SessionLocal() as db:
-        assert list(db.scalars(select(Outbox))) == []
 
 
 @pytest.mark.contract
@@ -403,17 +399,18 @@ def test_pg_native_zero_neo4j_dependency_and_health_ready(client, monkeypatch):
 
 
 @pytest.mark.regression
-def test_legacy_neo4j_rollback_flag_restores_outbox_and_409_pending(client, monkeypatch):
-    """Setting GRAPH_ENGINE=neo4j restores legacy asynchronous Outbox + 409 /graph + PG /impact fallback."""
+def test_legacy_graph_engine_env_value_falls_back_cleanly_to_pg_native(client, monkeypatch):
+    """ADR-012 Stage 3: Legacy GRAPH_ENGINE=neo4j env values are safely ignored in favor of pg_native."""
     monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
+    assert get_graph_engine() == "pg_native"
 
     ready = client.get("/health/ready")
     assert ready.status_code == 200
-    assert ready.json()["graph"] == "asynchronous"
-    assert ready.json()["graph_engine"] == "neo4j"
+    assert ready.json()["graph"] == "pg_native"
+    assert ready.json()["graph_engine"] == "pg_native"
 
-    _, _, twin = create_twin(client, "RollbackTwin")
-    assert twin["graph_revision"] == -1
+    _, _, twin = create_twin(client, "Stage3Twin")
+    assert twin["graph_revision"] == 0
 
     res = client.put(
         f"{P}/twins/{twin['id']}/model",
@@ -426,33 +423,14 @@ def test_legacy_neo4j_rollback_flag_restores_outbox_and_409_pending(client, monk
     )
     assert res.status_code == 200
     assert res.json()["revision"] == 1
-    assert res.json()["graph_revision"] == -1
+    assert res.json()["graph_revision"] == 1
 
-    with SessionLocal() as db:
-        outbox_rows = list(db.scalars(select(Outbox).where(Outbox.twin_id == twin["id"])))
-        assert len(outbox_rows) == 2  # twin.create (rev 0) + model.save (rev 1)
+    g_res = client.get(f"{P}/twins/{twin['id']}/graph")
+    assert g_res.status_code == 200
+    assert g_res.json()["revision"] == 1
+    assert g_res.json()["projected_revision"] == 1
 
-    assert client.get(f"{P}/twins/{twin['id']}/graph").status_code == 409
     imp = client.get(f"{P}/twins/{twin['id']}/components/b/impact")
     assert imp.status_code == 200
-    assert imp.json()["projection_stale"] is True
+    assert imp.json()["projection_stale"] is False
     assert imp.json()["source"] == "postgresql"
-
-
-@pytest.mark.regression
-def test_pg_native_handles_legacy_preexisting_twin_with_lagging_graph_revision(client):
-    """Twins persisted prior to ADR-012 (graph_revision=-1) must work immediately in pg_native without DB migration."""
-    _, _, twin = create_twin(client, "PreADR012Twin")
-    with SessionLocal.begin() as db:
-        row = db.get(Twin, twin["id"])
-        assert row is not None
-        row.graph_revision = -1
-
-    model_res = client.get(f"{P}/twins/{twin['id']}/model")
-    assert model_res.status_code == 200
-    assert model_res.json()["graph_revision"] == model_res.json()["revision"]
-
-    graph_res = client.get(f"{P}/twins/{twin['id']}/graph")
-    assert graph_res.status_code == 200
-    assert graph_res.json()["revision"] == 0
-    assert graph_res.json()["projected_revision"] == 0

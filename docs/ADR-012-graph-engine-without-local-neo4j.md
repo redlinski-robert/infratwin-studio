@@ -1,6 +1,6 @@
 # ADR-012: Usunięcie obowiązkowego lokalnego Neo4j i przejście na natywny silnik grafowy nad PostgreSQL (`pg_native`)
 
-Status: Implemented (Stage 1 + Stage 2 `P07` Checkpoint+Delta - `GRAPH_ENGINE=pg_native`, optional legacy `neo4j` rollback profile)  
+Status: Implemented (Stage 1 + Stage 2 `P07` Checkpoint+Delta + Stage 3 complete Neo4j removal — `GRAPH_ENGINE=pg_native`, Alembic `0020`)  
 Data: 2026-12-13  
 Powiązane decyzje i badania: ADR-002 (nadrzędność PostgreSQL — zastąpiona w zakresie projekcji grafowej przez ADR-012), ADR-007 (niezależność warstw/widoków), ADR-009 (pipeline CI/CD), ADR-011 (zunifikowany model produktów i stosów technologicznych), `infratwin-compute-lab` Eksperyment 04 (`GRAPH-BENCH-01`) oraz Eksperyment 05 (`GRAPH-BENCH-02`).
 
@@ -64,9 +64,10 @@ flowchart LR
    - `prune_graph_revisions_before()` promuje najstarszą zachowywaną rewizję do samodzielnego checkpointu i przepina `checkpoint_revision` przed usunięciem starszych wierszy.
    - Idempotentny backfill `python -m app.workers.backfill_graph_revisions` uzupełnia `graph_revisions` z historycznych wierszy `snapshots` i bieżącego stanu twinów z pełną weryfikacją SHA-256.
 
-### Kolejne etapy (poza niniejszym PR)
+### Zakres Etapu 3 (wdrożony — trwałe usunięcie legacy Neo4j)
 
-- **Etap 3 (po 1 cyklu wydawniczym karencji):** trwałe usunięcie kodu `neo4j_graph.py`, `graph_worker.py`, `rebuild_graph.py`, profili `neo4j` z Compose, pakietu `neo4j` z lockfile'ów oraz migracja Alembic usuwająca nieużywane kolumny/tabele projekcji.
+- **Etap 3a (Compose, CI i dokumentacja):** usunięto usługi `neo4j*` i `graph-worker*`, wolumeny `neodata*` oraz zmienne `NEO4J_*` z `compose.yaml`, `compose.local.yaml`, `compose.test.yml`, `compose.fuzz.yml`, a także przełącznik `-WithLegacyNeo4j` ze `scripts/local-environment.ps1`, wpisy `--profile neo4j` / `graph-worker` z workflow CI/CD (`.github/workflows/ci.yml`, `.github/workflows/release-cd.yml`) oraz sekcję rollbacku z `.env.example` i `README.md`.
+- **Etap 3b (backend, lockfile'y, migracja `0020` i testy):** usunięto moduły `app/persistence/neo4j_graph.py`, `app/workers/graph_worker.py`, `app/workers/rebuild_graph.py`, `app/worker.py`, `app/rebuild_graph.py`, adapter `Neo4jLegacyGraphEngine`, model ORM `Outbox`, kolumnę `Twin.graph_revision`, pakiet `neo4j` (oraz zależne wyłącznie od niego `pytz`) z `requirements.txt` i lockfile'ów, testy `@pytest.mark.neo4j_legacy`, a także dodano migrację Alembic `0020_adr012_drop_legacy_neo4j_outbox.py` usuwającą tabelę `outbox_events` i kolumnę `digital_twins.graph_revision` (kontrakt odpowiedzi JSON `twin_view()["graph_revision"] == twin.revision` zachowany dla kompatybilności wstecznej UI). Produkt katalogowy `neo4j` pozostaje nietknięty.
 
 ## Konsekwencje
 

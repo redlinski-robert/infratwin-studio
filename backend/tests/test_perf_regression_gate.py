@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event
 
 from app.domain.failure_sim import simulate_failure
 from app.domain.repository import read_model, write_model
@@ -44,10 +44,8 @@ from app.domain.sim_engine import (
 from app.domain.threat_engine import assign_component_codes
 from app.domain.validation import validate_model
 from app.domain.vulnerabilities import detect_misconfigurations_with_unknowns
-from app.persistence import neo4j_graph
 from app.persistence.db import SessionLocal, engine
 from app.persistence.models import Environment, Project, Twin
-from app.workers import graph_worker
 
 
 def _make_world(n_nodes: int) -> tuple[
@@ -643,195 +641,6 @@ def test_perf_gate_request_body_limit_413(client, monkeypatch) -> None:
     asyncio.run(mw(scope, _recv, _send))
     assert downstream_called is False, "Middleware dispatched truncated request after http.disconnect"
     assert sent_messages == []
-
-
-@pytest.mark.perf_gate
-def test_perf_gate_neo4j_incremental_cypher_and_decoupled_worker(client, monkeypatch) -> None:
-    """Verify incremental Neo4j Cypher projection, revision monotonicity guard (REV-04), and live _TYPE_META_CACHE (REV-14)."""
-    executed_queries: list[str] = []
-    fake_prev_rev: dict[str, int | None] = {"value": None}
-
-    class _FakeResult:
-        def __init__(self, prev_rev: int | None = None) -> None:
-            self._prev_rev = prev_rev
-
-        def consume(self) -> None:
-            return None
-
-        def single(self):
-            return {"prev_rev": self._prev_rev}
-
-    class _FakeTx:
-        def run(self, query: str, **_params: Any) -> _FakeResult:
-            executed_queries.append(query)
-            return _FakeResult(fake_prev_rev["value"])
-
-    class _FakeSession:
-        def __enter__(self) -> "_FakeSession":
-            return self
-
-        def __exit__(self, *_exc: Any) -> None:
-            return None
-
-        def execute_write(self, fn) -> Any:
-            return fn(_FakeTx())
-
-    class _FakeDriver:
-        def session(self) -> _FakeSession:
-            return _FakeSession()
-
-    model = Model(
-        components=[
-            Node(id="n1", name="Web", type_key="fastapi", type_version=1, properties={}, layout=Position(x=0, y=0)),
-            Node(id="n2", name="DB", type_key="postgresql", type_version=1, properties={}, layout=Position(x=10, y=0)),
-        ],
-        relationships=[
-            Edge(id="r1", source="n1", target="n2", type_key="REQUIRES", properties={}),
-        ],
-    )
-    applied_ok = neo4j_graph.project(_FakeDriver(), "twin-inc-1", model, project_id="proj-1", revision=6)
-    assert applied_ok is True
-    assert any("MERGE (n:Component {twin_id: $twin, component_id: row.id})" in q for q in executed_queries)
-    assert any("WHERE NOT n.component_id IN $active_ids" in q for q in executed_queries)
-    assert not any(q.strip() == "MATCH (n:Component {twin_id: $twin}) DETACH DELETE n" for q in executed_queries)
-
-    # REV-04: Out-of-order stale revision (rev 5 after rev 6) MUST be skipped without overwriting components
-    executed_queries.clear()
-    fake_prev_rev["value"] = 6
-    applied_stale = neo4j_graph.project(_FakeDriver(), "twin-inc-1", model, project_id="proj-1", revision=5)
-    assert applied_stale is False
-    assert not any("MERGE (n:Component" in q for q in executed_queries)
-
-    # NEW-04: project_security() MUST acquire write-lock (MERGE + SET p._lock) on TwinProjection & reject stale revisions
-    executed_queries.clear()
-    sec_stale = neo4j_graph.project_security(_FakeDriver(), "twin-inc-1", [], [], [], revision=5)
-    assert sec_stale is False
-    assert any("MERGE (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker" in q for q in executed_queries)
-    assert any("REMOVE p._lock" in q for q in executed_queries)
-    assert not any("TrustBoundary" in q for q in executed_queries)
-
-    executed_queries.clear()
-    fake_prev_rev["value"] = 6
-    sec_ok = neo4j_graph.project_security(_FakeDriver(), "twin-inc-1", [], [], [], revision=6)
-    assert sec_ok is True
-    assert any("MERGE (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker" in q for q in executed_queries)
-    assert any("REMOVE p._lock" in q for q in executed_queries)
-
-    # Deletion cleanup path (revision=None, empty security lists) uses MATCH (no orphan TwinProjection MERGE)
-    executed_queries.clear()
-    sec_del = neo4j_graph.project_security(_FakeDriver(), "twin-inc-1", [], [], [], revision=None)
-    assert sec_del is True
-    assert not any("MERGE (p:TwinProjection" in q for q in executed_queries)
-    assert any("MATCH (p:TwinProjection {twin_id: $twin}) SET p._lock = $sync_marker" in q for q in executed_queries)
-    fake_prev_rev["value"] = None
-
-    # Verify decoupled graph_worker does not hold PG row locks across Neo4j writes and invalidates _TYPE_META_CACHE on edits
-    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
-    proj = client.post("/api/v1/projects", json={"name": "WorkerDecoupledProj"}).json()
-    env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
-    twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "WorkerTwin"}).json()
-    assert (
-        client.put(
-            f"/api/v1/twins/{twin['id']}/model",
-            json={
-                "schema_version": "0.1",
-                "components": [{"id": "c1", "name": "API", "type_key": "fastapi", "properties": {}}],
-                "relationships": [],
-                "expected_revision": 0,
-            },
-        ).status_code
-        == 200
-    )
-
-    graph_worker.clear_type_meta_cache()
-    concurrent_db_ok = False
-
-    def _project_hook(drv, tid, mod, **kwargs) -> bool:
-        nonlocal concurrent_db_ok
-        # Opening an independent PG transaction during Neo4j projection must succeed without blocking
-        with SessionLocal() as other_db:
-            t_row = other_db.scalar(select(Twin).where(Twin.id == tid))
-            concurrent_db_ok = t_row is not None and t_row.revision == kwargs.get("revision")
-        return True
-
-    monkeypatch.setattr(graph_worker, "project", _project_hook)
-    monkeypatch.setattr(graph_worker, "project_security", lambda *_a, **_kw: True)
-
-    assert graph_worker.process_one(_FakeDriver()) is True
-    assert concurrent_db_ok is True
-    assert graph_worker._TYPE_META_CACHE is not None
-    with SessionLocal() as db:
-        t_after = db.get(Twin, twin["id"])
-        assert t_after is not None and t_after.graph_revision == 1
-
-        # REV-14: In-place edit of ComponentType.presentation_scope must invalidate _TYPE_META_CACHE immediately
-        from app.persistence.models import ComponentType
-
-        ct = db.get(ComponentType, ("fastapi", 1))
-        assert ct is not None
-        orig_scope = ct.presentation_scope
-        try:
-            ct.presentation_scope = "logical_only"
-            db.commit()
-            refreshed_meta = graph_worker._get_type_meta(db)
-            assert refreshed_meta[("fastapi", 1)]["presentation_scope"] == "logical_only"
-        finally:
-            ct.presentation_scope = orig_scope
-            db.commit()
-            graph_worker.clear_type_meta_cache()
-
-    # NEW-10: Failed pg_advisory_unlock MUST invalidate pg_lock_conn so session lock never leaks into pool
-    invalidated = {"called": False, "closed": False}
-
-    class _FakePgLockConn:
-        def execution_options(self, **_kw):
-            return self
-
-        def execute(self, stmt, _params=None):
-            if "pg_advisory_unlock" in str(stmt):
-                raise RuntimeError("simulated unlock drop")
-
-            class _Res:
-                def scalar(self):
-                    return True
-
-            return _Res()
-
-        def invalidate(self) -> None:
-            invalidated["called"] = True
-
-        def close(self) -> None:
-            invalidated["closed"] = True
-
-    class _FakePgBind:
-        class dialect:
-            name = "postgresql"
-
-        def connect(self):
-            return _FakePgLockConn()
-
-    class _FakeSessionCtx:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return None
-
-        def get_bind(self):
-            return _FakePgBind()
-
-        def scalars(self, _stmt):
-            return [twin["id"]]
-
-        def connection(self, **_kw):
-            return None
-
-        def scalar(self, _stmt):
-            return None
-
-    monkeypatch.setattr(graph_worker, "SessionLocal", lambda: _FakeSessionCtx())
-    assert graph_worker.process_one(_FakeDriver()) is False
-    assert invalidated["called"] is True and invalidated["closed"] is True
 
 
 @pytest.mark.perf_gate

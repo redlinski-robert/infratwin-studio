@@ -2,15 +2,8 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from app.api.v1.helpers import found
 from app.core.auth import Actor, get_current_actor, require_twin_permission
-from app.core.config import get_graph_engine
-from app.domain.graph_engine import (
-    GraphBackendUnavailableError,
-    GraphHistoricalRevisionUnsupportedError,
-    GraphProjectionPendingError,
-    get_graph_engine_adapter,
-)
+from app.domain.graph_engine import get_graph_engine_adapter
 from app.domain.graph_revisions import (
     GraphRevisionIntegrityError,
     GraphRevisionNotFoundError,
@@ -21,7 +14,6 @@ from app.domain.graph_revisions import (
 )
 from app.domain.validation import InvalidModel
 from app.persistence.db import get_db
-from app.persistence.models import Twin
 
 log = logging.getLogger("infratwin.graph")
 router = APIRouter(prefix="/api/v1", tags=["graph"])
@@ -37,19 +29,11 @@ def get_projected_graph(
     actor: Actor = Depends(get_current_actor),
 ):
     t, _ = require_twin_permission(db, actor, twin_id, "graph:read")
-    if get_graph_engine() == "neo4j" and (revision is None or revision == t.revision):
-        t = found(db, Twin, twin_id, lock=True)
     adapter = get_graph_engine_adapter()
     try:
         return adapter.read_graph(db, t, revision=revision)
     except GraphRevisionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except GraphHistoricalRevisionUnsupportedError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except GraphProjectionPendingError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except GraphBackendUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except GraphRevisionIntegrityError as exc:
         log.error("Graph revision integrity failure on /graph twin=%s rev=%s: %s", twin_id, revision, exc)
         raise HTTPException(status_code=500, detail=_INTEGRITY_ERROR_DETAIL) from exc
@@ -73,8 +57,6 @@ def get_component_impact(
         )
     except (InvalidModel, GraphRevisionNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except GraphHistoricalRevisionUnsupportedError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphRevisionIntegrityError as exc:
         log.error(
             "Graph revision integrity failure on /impact twin=%s comp=%s rev=%s: %s",

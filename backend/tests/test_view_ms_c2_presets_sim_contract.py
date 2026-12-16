@@ -22,7 +22,7 @@ from app.domain.simulation_contract import (
 )
 from app.domain.schemas import Model
 from app.persistence.db import SessionLocal
-from app.persistence.models import AuditLog, Outbox, ProjectMembership, Snapshot, Twin, User, ViewDefinition
+from app.persistence.models import AuditLog, GraphRevision, ProjectMembership, Snapshot, Twin, User, ViewDefinition
 
 P = "/api/v1"
 
@@ -283,7 +283,7 @@ def test_simulation_contract_multidim_stale_scope_optin_offview_and_invariants(c
     rev_before = put.json()["revision"]
 
     with SessionLocal() as db:
-        outbox_before = db.scalar(select(func.count(Outbox.id)))
+        revs_before = db.scalar(select(func.count(GraphRevision.revision)))
 
     # 1. Attack simulation visualization: compromised component keeps availability='operational' + durable UIDs
     atk_resp = client.post(
@@ -415,12 +415,12 @@ def test_simulation_contract_multidim_stale_scope_optin_offview_and_invariants(c
     assert "foreign-secret-node" not in sanitized["hidden_root_cause_ids"]
     assert sanitized["off_view_affected_count"] == 1
 
-    # 8. View Independence Invariant: 0 revision bump, 0 outbox events
+    # 8. View Independence Invariant: 0 revision bump, 0 GraphRevision rows
     with SessionLocal() as db:
         twin_row = db.get(Twin, tid)
         assert twin_row is not None
         assert twin_row.revision == rev_before
-        assert db.scalar(select(func.count(Outbox.id))) == outbox_before
+        assert db.scalar(select(func.count(GraphRevision.revision))) == revs_before
 
 
 @pytest.mark.regression

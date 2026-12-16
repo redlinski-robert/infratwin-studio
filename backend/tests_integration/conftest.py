@@ -1,4 +1,4 @@
-"""Session fixtures for real PostgreSQL 17 integration tests (and optional legacy Neo4j 5.26 rollback).
+"""Session fixtures for real PostgreSQL 17 integration tests (ADR-012 pg_native).
 
 Creates an isolated ephemeral PostgreSQL database before importing app modules so
 `AUTO_CREATE_SCHEMA=0` and Alembic migrations 0001..head are exercised end-to-end
@@ -31,17 +31,6 @@ def _require_pg_admin_url() -> str:
     raise RuntimeError(
         "PostgreSQL integration tests require INTEGRATION_PG_ADMIN_URL or a postgresql DATABASE_URL."
     )
-
-
-def _has_neo4j_env() -> bool:
-    return bool(os.environ.get("NEO4J_URI") and os.environ.get("NEO4J_PASSWORD"))
-
-
-def _require_neo4j_env() -> None:
-    if not _has_neo4j_env():
-        raise RuntimeError(
-            "Legacy Neo4j integration tests require NEO4J_URI and NEO4J_PASSWORD environment variables."
-        )
 
 
 _PG_ADMIN_URL = _require_pg_admin_url()
@@ -130,28 +119,9 @@ def run_alembic():
 
 
 @pytest.fixture(scope="session")
-def neo4j_drv():
-    _require_neo4j_env()
-    from app.persistence.neo4j_graph import driver as neo4j_driver, init_graph
-
-    with neo4j_driver() as drv:
-        init_graph(drv)
-        yield drv
-
-
-@pytest.fixture(scope="session")
 def tracked_twin_ids():
     twin_ids: list[str] = []
     yield twin_ids
-    if twin_ids and _has_neo4j_env():
-        from app.persistence.neo4j_graph import driver as neo4j_driver
-
-        with neo4j_driver() as drv:
-            for tid in twin_ids:
-                drv.execute_query(
-                    "MATCH (n) WHERE n.twin_id = $twin DETACH DELETE n",
-                    twin=tid,
-                )
 
 
 @pytest.fixture

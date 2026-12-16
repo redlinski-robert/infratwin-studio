@@ -7,7 +7,7 @@ from conftest import create_twin
 from sqlalchemy import select
 
 from app.persistence.db import SessionLocal
-from app.persistence.models import Outbox, ProxmoxObservation
+from app.persistence.models import GraphRevision, ProxmoxObservation
 
 P = "/api/v1"
 
@@ -320,9 +320,9 @@ def test_proxmox_observations_keep_desired_revision_and_history(client, monkeypa
     saved = client.put(model_path, json={**desired, "expected_revision": 0})
     assert saved.status_code == 200, saved.text
     baseline = client.get(model_path).json()
-    outbox_revisions = select(Outbox.revision).where(Outbox.twin_id == twin["id"]).order_by(Outbox.revision)
+    graph_revisions = select(GraphRevision.revision).where(GraphRevision.twin_id == twin["id"]).order_by(GraphRevision.revision)
     with SessionLocal() as db:
-        baseline_outbox = list(db.scalars(outbox_revisions))
+        baseline_revisions = list(db.scalars(graph_revisions))
 
     path = f"{P}/discovery/twins/{twin['id']}/proxmox/cluster/observations"
     other_path = path.replace("/cluster/", "/other-cluster/")
@@ -381,7 +381,7 @@ def test_proxmox_observations_keep_desired_revision_and_history(client, monkeypa
     assert [x["status"] for x in comparison["history"]] == ["failed", "partial", "ok", "ok"]
     assert client.get(model_path).json() == baseline
     with SessionLocal() as db:
-        assert list(db.scalars(outbox_revisions)) == baseline_outbox
+        assert list(db.scalars(graph_revisions)) == baseline_revisions
         stored = db.scalars(select(ProxmoxObservation).where(ProxmoxObservation.twin_id == twin["id"])).all()
         assert len(stored) == 4
         for item in stored:
