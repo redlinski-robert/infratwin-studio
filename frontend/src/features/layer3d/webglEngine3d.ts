@@ -341,11 +341,14 @@ void main() {
       }
     }
   } else if (isSecondaryRep > 0.5) {
-    // Secondary-layer representation in normal view: shaded monochrome/desaturated echo without vivid layer color
+    // Secondary-layer representation in normal view: translucent monochrome/desaturated echo with crisp neutral edges
+    vec3 neutralBody = uThemeLight > 0.5
+      ? mix(uNodeBodyColor, vec3(0.56, 0.62, 0.70), 0.30)
+      : mix(uNodeBodyColor, vec3(0.42, 0.48, 0.56), 0.34);
     vec3 neutralTrim = uThemeLight > 0.5
-      ? mix(uNodeBodyColor, vec3(0.45), 0.35)
-      : mix(uNodeBodyColor, vec3(0.62), 0.28);
-    surface = mix(uNodeBodyColor * (uThemeLight > 0.5 ? 0.92 : 0.88), neutralTrim, clamp(topBorder * 0.55 + frontAccentStrip * 0.35 + multiRing * 0.45, 0.0, 1.0));
+      ? vec3(0.36, 0.42, 0.50)
+      : vec3(0.68, 0.74, 0.82);
+    surface = mix(neutralBody, neutralTrim, clamp(topBorder * 0.72 + frontAccentStrip * 0.42 + multiRing * 0.55, 0.0, 1.0));
   } else {
     vec3 bodyBase = mix(uNodeBodyColor, vAccent, uThemeLight > 0.5 ? 0.14 : 0.22);
     surface = mix(bodyBase, vAccent, clamp(topBorder * 0.85 + frontAccentStrip * 0.95 + multiRing * 0.9, 0.0, 1.0));
@@ -359,9 +362,9 @@ void main() {
   // Subtle side edge crispness (neutral for secondary-layer representations in normal view)
   float sideBevel = (1.0 - isTop) * smoothstep(0.42, 0.495, max(abs(vLocalPos.x), max(abs(vLocalPos.y), abs(vLocalPos.z))));
   vec3 bevelColor = (uOverlayActive <= 0.5 && isSecondaryRep > 0.5)
-    ? (uThemeLight > 0.5 ? vec3(0.55) : vec3(0.48))
+    ? (uThemeLight > 0.5 ? vec3(0.40, 0.46, 0.54) : vec3(0.68, 0.74, 0.82))
     : vAccent;
-  lit = mix(lit, bevelColor, sideBevel * (uOverlayActive > 0.5 ? 0.55 : isSecondaryRep > 0.5 ? 0.22 : 0.35));
+  lit = mix(lit, bevelColor, sideBevel * (uOverlayActive > 0.5 ? 0.55 : isSecondaryRep > 0.5 ? 0.40 : 0.35));
 
   if (vFlags.y > 0.5) {
     // Selected highlight across all representations of the same component
@@ -1037,8 +1040,12 @@ export class Layer3DWebGLEngine {
         n.layerIndex >= 0 && n.layerIndex < LAYER3D_LIMITS.MAX_LAYERS
           ? this.layerOpacities[n.layerIndex]
           : 1;
-      const isSelected = n.isSelected || n.componentId === this.selectedComponentId;
-      const eff = clamp(n.opacity * Math.max(layerAlpha, isSelected ? 0.95 : 0), 0, 1);
+      const hasVisualSlice = this.nodeVisualData.length >= (i + 1) * 7;
+      const baseAlpha = hasVisualSlice ? this.nodeVisualData[i * 7 + 3] : n.opacity;
+      const isSelected = hasVisualSlice
+        ? this.nodeVisualData[i * 7 + 4] > 0.5
+        : n.isSelected || n.componentId === this.selectedComponentId;
+      const eff = clamp(baseAlpha * Math.max(layerAlpha, isSelected ? 0.95 : 0), 0, 1);
       if (eff > 0.02 && eff < 0.98) {
         this.hasTranslucentNodes = true;
         return;
@@ -1293,8 +1300,13 @@ export class Layer3DWebGLEngine {
     this.nodeVisualData[vOff] = rgb[0];
     this.nodeVisualData[vOff + 1] = rgb[1];
     this.nodeVisualData[vOff + 2] = rgb[2];
-    this.nodeVisualData[vOff + 3] =
-      isSecondaryRep && !isSelected && !isHovered ? Math.min(node.opacity, 0.76) : node.opacity;
+    this.nodeVisualData[vOff + 3] = isSecondaryRep
+      ? isSelected
+        ? 1.0
+        : isHovered
+          ? Math.max(node.opacity, 0.82)
+          : Math.min(node.opacity, 0.54)
+      : node.opacity;
     this.nodeVisualData[vOff + 4] = isSelected ? 1 : 0;
     this.nodeVisualData[vOff + 5] = isHovered || isHighlighted ? 1 : 0;
     this.nodeVisualData[vOff + 6] =
@@ -1427,6 +1439,7 @@ export class Layer3DWebGLEngine {
     const { gl } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeVisualBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeVisualData);
+    this.recomputeHasTranslucentNodes();
     this.requestRender();
   }
 
@@ -1953,6 +1966,13 @@ export class Layer3DWebGLEngine {
       if (!isSelected && overlaps(bx, by, bw, bh)) continue;
       occupiedRects.push({ x: bx, y: by, w: bw, h: bh });
 
+      const isHovered = node.componentId === this.hoveredComponentId;
+      const isSecondaryLabel = node.membershipRole === 'secondary' && !node.isExternalAnchor;
+      ctx.save();
+      if (isSecondaryLabel && !isSelected && !isHovered) {
+        ctx.globalAlpha = 0.78;
+      }
+
       ctx.fillStyle = this.theme.hudGlass;
       ctx.strokeStyle = isSelected ? this.theme.accentCss : showOverlayBadge ? runtimeColor : this.theme.hudBorder;
       ctx.lineWidth = isSelected ? 1.6 : showOverlayBadge ? 1.25 : 0.9;
@@ -1976,6 +1996,7 @@ export class Layer3DWebGLEngine {
         ctx.fillStyle = badgeLum > 0.54 ? this.theme.hudOnLight : this.theme.hudOnDark;
         ctx.fillText(runtimeBadge!, pillX + badgePad * 0.5, by + bh * 0.5);
       }
+      ctx.restore();
 
       compLabelsDrawn += 1;
       drawnLabels += 1;

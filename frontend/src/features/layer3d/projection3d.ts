@@ -745,7 +745,7 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
       }
       const layer = layerByRef.get(tm.layerRef)!;
       // Per-layer opacity is applied ONCE in GPU shader via uLayerOpacity[layerIndex];
-      // node.opacity carries ONLY non-layer attenuation (external anchor / component-level ghost).
+      // node.opacity carries ONLY non-layer attenuation (external anchor / component-level ghost / secondary-layer echo).
       const isGhost =
         tm.externalAnchor ||
         vis?.effective_visibility === 'ghost' ||
@@ -754,7 +754,9 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
         ? 0.72
         : vis?.effective_visibility === 'ghost' && layer.visibility !== 'ghost'
           ? 0.35
-          : 1.0;
+          : tm.role === 'secondary'
+            ? 0.54
+            : 1.0;
 
       const accentColor = overlayNode?.borderColor ?? layer.color ?? DEFAULT_LAYER_COLOR;
 

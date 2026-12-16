@@ -702,7 +702,7 @@ describe('Layer 3D Projection, Math, Overlay Adapter & WebGL2 Engine', () => {
       engine.uploadScene(scene);
       const tel = engine.renderFrameNow();
 
-      expect(tel.drawCalls).toBe(4); // nodes + planes + tethers + edges (instanced/batched!)
+      expect(tel.drawCalls).toBe(5); // opaque nodes + planes + tethers + edges + translucent secondary nodes (instanced/batched!)
       expect(tel.renderedInstances).toBe(scene.nodes.length);
       expect(tel.renderedEdges).toBe(scene.edges.length);
       expect(mock.stats().liveBuffers).toBeGreaterThan(0);
@@ -1052,5 +1052,93 @@ describe('Layer 3D Projection, Math, Overlay Adapter & WebGL2 Engine', () => {
     });
     expect(cappedLayersScene.layers.length).toBe(32);
     expect(cappedLayersScene.truncatedLayers).toBeGreaterThan(0);
+  });
+
+  it('renders secondary-layer 3D blocks semi-transparently and runs the translucent WebGL pass even when all layers have 100% opacity', () => {
+    const model = createEnterpriseDemoModel3D();
+    const baseScene = projectGraphTo3D({
+      components: model.components,
+      relationships: model.relationships,
+      typeMap: TYPE_MAP,
+      visibilityByNode: createDefaultVisibility(model),
+      layerVisibility: {},
+      layerOpacity: {},
+      soloLayerKeys: [],
+      showEmptyLayers: false,
+      layer3d: createDefaultLayer3DState(),
+      selectedComponentId: null,
+    });
+
+    const secondaryNodes = baseScene.nodes.filter(
+      (n) => n.membershipRole === 'secondary' && !n.isExternalAnchor
+    );
+    const primaryNodes = baseScene.nodes.filter((n) => n.membershipRole === 'primary');
+    expect(secondaryNodes.length).toBeGreaterThan(0);
+    expect(primaryNodes.length).toBeGreaterThan(0);
+    for (const sn of secondaryNodes) {
+      expect(sn.opacity).toBeGreaterThan(0.35);
+      expect(sn.opacity).toBeLessThan(0.75);
+    }
+    for (const pn of primaryNodes) {
+      expect(pn.opacity).toBe(1.0);
+    }
+
+    const mock = createMockWebGL2Context();
+    const glCanvas = document.createElement('canvas');
+    vi.spyOn(glCanvas, 'getContext').mockReturnValue(mock.gl as unknown as RenderingContext);
+    const hudCanvas = document.createElement('canvas');
+    vi.spyOn(hudCanvas, 'getContext').mockReturnValue(null);
+
+    const engine = new Layer3DWebGLEngine(glCanvas, hudCanvas);
+    engine.resize(800, 600, 1);
+
+    // 1. Default exploded scene with secondary-layer instances MUST invoke both opaque (0) and translucent (1) node passes
+    engine.uploadScene(baseScene);
+    engine.renderFrameNow();
+    const uniform1fMock = mock.gl.uniform1f as ReturnType<typeof vi.fn>;
+    const alphaPasses = uniform1fMock.mock.calls
+      .filter(([loc]) => loc && (loc as { name?: string }).name === 'uAlphaPass')
+      .map(([, val]) => val);
+    expect(alphaPasses).toContain(0);
+    expect(alphaPasses).toContain(1);
+
+    // 2. Even if a scene's secondary node carried opacity=1.0, writeNodeVisualSlice attenuates GPU alpha and recomputeHasTranslucentNodes MUST still enable pass 1
+    uniform1fMock.mockClear();
+    const opaqueSecondaryScene = {
+      ...baseScene,
+      nodes: baseScene.nodes.map((n) => ({ ...n, opacity: 1.0 })),
+    };
+    engine.uploadScene(opaqueSecondaryScene);
+    engine.renderFrameNow();
+    const forcedAlphaPasses = uniform1fMock.mock.calls
+      .filter(([loc]) => loc && (loc as { name?: string }).name === 'uAlphaPass')
+      .map(([, val]) => val);
+    expect(forcedAlphaPasses).toContain(0);
+    expect(forcedAlphaPasses).toContain(1);
+
+    // 3. When primaryLayerOnly=true (all nodes opaque & all layers opaque), translucent pass 1 is skipped
+    uniform1fMock.mockClear();
+    const primaryOnlyScene = projectGraphTo3D({
+      components: model.components,
+      relationships: model.relationships,
+      typeMap: TYPE_MAP,
+      visibilityByNode: createDefaultVisibility(model),
+      layerVisibility: {},
+      layerOpacity: {},
+      soloLayerKeys: [],
+      showEmptyLayers: false,
+      primaryLayerOnly: true,
+      layer3d: createDefaultLayer3DState(),
+      selectedComponentId: null,
+    });
+    engine.uploadScene(primaryOnlyScene);
+    engine.renderFrameNow();
+    const primaryOnlyAlphaPasses = uniform1fMock.mock.calls
+      .filter(([loc]) => loc && (loc as { name?: string }).name === 'uAlphaPass')
+      .map(([, val]) => val);
+    expect(primaryOnlyAlphaPasses).toContain(0);
+    expect(primaryOnlyAlphaPasses).not.toContain(1);
+
+    engine.dispose();
   });
 });
