@@ -6,8 +6,10 @@ import {
   Info,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type {
   ComponentTypeDef,
   FailureComponentExplainability,
@@ -45,7 +47,7 @@ interface ExplainPanelProps {
   modelName: string;
   modelId: string;
   onClose: () => void;
-  onFocusComponent: (componentId: string) => void;
+  onFocusComponent: (componentId: string, fieldKey?: string, profile?: string) => void;
 }
 
 export function FailureComponentExplainabilityPanel({
@@ -55,6 +57,7 @@ export function FailureComponentExplainabilityPanel({
   onClose,
   onFocusComponent,
 }: ExplainPanelProps) {
+  const { t } = useI18n();
   const statusInfo = FAILURE_STATUS_META[detail.status] ?? FAILURE_STATUS_META.healthy;
   const degPct = Math.round(detail.degradation * 100);
   const thr = detail.threshold_evaluation;
@@ -78,7 +81,15 @@ export function FailureComponentExplainabilityPanel({
             {detail.state_changed_iteration !== null ? detail.state_changed_iteration : 'brak zmian'}
           </small>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn-xs"
+            data-testid="explain-configure-propagation-btn"
+            onClick={() => onFocusComponent(detail.component_id, 'dependency_groups', 'propagation')}
+          >
+            <SlidersHorizontal size={11} /> {t('inspector.relPropagation.openInInspector')}
+          </button>
           <button
             type="button"
             className="btn-xs"

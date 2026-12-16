@@ -51,6 +51,7 @@ import {
 } from './FailurePropagationExplainPanel';
 import { ModelHelpPopover } from './ModelHelpPopover';
 import { SimulationGraphPreview, type SimNodeOverlay } from './SimulationGraphPreview';
+import { DEFAULT_RELATION_TYPE_WEIGHTS } from '../utils/dependencyGroups';
 
 interface FailureSimulatorTabProps {
   hasTwin: boolean;
@@ -58,7 +59,7 @@ interface FailureSimulatorTabProps {
   revision?: number;
   model: InfraModel;
   types: ComponentTypeDef[];
-  onFocusComponent: (componentId: string) => void;
+  onFocusComponent: (componentId: string, fieldKey?: string, profile?: string) => void;
   onResultReady?: (
     result: FailureSimulationResult,
     meta: { model: InfraModel; twinId: string; revision: number }
@@ -214,15 +215,7 @@ const EDITABLE_REL_WEIGHT_KEYS = [
   'OPTIONAL',
 ];
 
-const DEFAULT_REL_WEIGHTS_FALLBACK: Record<string, number> = {
-  REQUIRES: 1.0,
-  READS_WRITES: 1.0,
-  CALLS_API: 0.8,
-  ROUTES_TO: 0.8,
-  CONNECTS_TO: 0.7,
-  AUTHENTICATES_VIA: 0.85,
-  OPTIONAL: 0.3,
-};
+const DEFAULT_REL_WEIGHTS_FALLBACK: Record<string, number> = { ...DEFAULT_RELATION_TYPE_WEIGHTS };
 
 type StatusFilterKey = 'all' | FailureNodeStatus;
 

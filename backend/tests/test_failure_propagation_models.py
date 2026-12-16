@@ -1256,3 +1256,83 @@ def test_registry_validates_new_component_and_relationship_properties(client):
     # Sanity check registry catalog metadata
     catalog = list_failure_propagation_models()
     assert catalog["count"] == 3
+
+
+def test_35_visual_editor_ui_payload_roundtrip_and_propagation(client):
+    """UI-normalized payloads from DependencyGroupBuilder / PropagationProfileEditor / RelationshipPropagationEditor
+    pass `validate_model` and evaluate deterministically across all 3 propagation strategies."""
+    ui_model = Model(
+        components=[
+            _node(
+                "app",
+                "backend",
+                {
+                    "degradation_threshold": 0.25,
+                    "failure_threshold": 0.65,
+                    "failure_domain": "az-eu-1",
+                    "failure_domains": ["rack-a", "pdu-1"],
+                    "dependency_groups": [
+                        {
+                            "group_id": "db-pool",
+                            "operator": "OR",
+                            "member_ids": ["pg1", "pg2"],
+                        },
+                        {
+                            "group_id": "cache-quorum",
+                            "operator": "K_OF_N",
+                            "member_ids": ["r1", "r2", "r3"],
+                            "minimum_required": 2,
+                            "weight": 0.5,
+                        },
+                        {
+                            "group_id": "auth-fo",
+                            "operator": "ACTIVE_STANDBY",
+                            "member_ids": ["idp1"],
+                            "standby_ids": ["idp2"],
+                        },
+                    ],
+                },
+            ),
+            _node("pg1", "postgresql", {"failure_domain": "az-eu-1"}),
+            _node("pg2", "postgresql", {"failure_domain": "az-eu-2"}),
+            _node("r1", "redis", {"failure_domain": "az-eu-1"}),
+            _node("r2", "redis", {"failure_domain": "az-eu-2"}),
+            _node("r3", "redis", {"failure_domain": "az-eu-3"}),
+            _node("idp1", "backend", {"failure_domain": "az-eu-1"}),
+            _node("idp2", "backend", {"failure_domain": "az-eu-2"}),
+        ],
+        relationships=[
+            _edge("e1", "app", "pg1", "READS_WRITES", {"dependency_weight": 0.9}),
+            _edge("e2", "app", "pg2", "READS_WRITES", {"dependency_weight": 0.9}),
+            _edge("e3", "app", "r1", "CALLS_API", {"dependency_weight": 0.4}),
+            _edge("e4", "app", "r2", "CALLS_API", {"dependency_weight": 0.4}),
+            _edge("e5", "app", "r3", "CALLS_API", {"dependency_weight": 0.4}),
+            _edge("e6", "app", "idp1", "AUTHENTICATES_VIA"),
+            _edge(
+                "e7",
+                "idp1",
+                "idp2",
+                "FAILOVER_TO",
+                {"replication_state": "in_sync", "replication_lag_ms": 50, "max_rpo_ms": 500},
+            ),
+        ],
+    )
+    with SessionLocal() as db:
+        validate_model(db, ui_model)
+
+    # Single DB primary failure is tolerated by OR(pg1, pg2) across all 3 models
+    for mid in ("deterministic_bfs", "weighted_cascade", "linear_threshold"):
+        res = _run(ui_model, ["pg1"], propagation_model=mid)
+        app_detail = res["component_states"]["app"]
+        assert app_detail["status"] in ("healthy", "degraded", "protected_failover")
+        db_eval = next(g for g in app_detail["dependency_groups"] if g["group_id"] == "db-pool")
+        assert db_eval["satisfied"] is True
+
+    # Failing 2 of 3 Redis nodes breaks K_OF_N(2/3) hard group -> app fails even with weight=0.5
+    for mid in ("deterministic_bfs", "weighted_cascade", "linear_threshold"):
+        res = _run(ui_model, ["r1", "r2"], propagation_model=mid)
+        app_detail = res["component_states"]["app"]
+        assert app_detail["status"] == "failed_cascade"
+        q_eval = next(g for g in app_detail["dependency_groups"] if g["group_id"] == "cache-quorum")
+        assert q_eval["satisfied"] is False
+

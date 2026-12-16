@@ -27,11 +27,13 @@ import {
 } from 'lucide-react';
 import type {
   BlueprintEditorTab,
+  ComponentDependencyGroupProp,
   ComponentNode,
   ComponentPropValue,
   ComponentTypeDef,
   ComponentVersionSpec,
   CustomPortConfig,
+  DependencyGroupHighlightScope,
   EdgePropValue,
   EventExplorerPreset,
   ImpactResult,
@@ -65,9 +67,16 @@ import {
 } from '../utils/ports';
 import { getComponentIacProfile } from '../utils/componentIacProfile';
 import { ComponentEventsPanel } from './ComponentEventsPanel';
+import { DependencyGroupBuilder } from './DependencyGroupBuilder';
 import { ManualLinkControl } from './ManualLinkControl';
+import { PropagationProfileEditor } from './PropagationProfileEditor';
+import { RelationshipPropagationEditor } from './RelationshipPropagationEditor';
 import { useI18n, type I18nKey } from '../i18n';
 import '../styles/workspace-chrome.css';
+import {
+  NON_PROPAGATING_REL_TYPES,
+  collectComponentDependencyGroups,
+} from '../utils/dependencyGroups';
 import {
   REL_FUNC_CATEGORY_META,
   RELATIONSHIP_FUNCTION_CATALOG,
@@ -91,16 +100,36 @@ const PROFILE_LABELS: Record<string, I18nKey> = {
   other: 'inspector.profile.other',
 };
 
+const COMPONENT_PROPAGATION_DEDICATED_KEYS = new Set<string>([
+  'degradation_threshold',
+  'failure_threshold',
+  'failure_domain',
+  'quorum_size',
+  'min_healthy_targets',
+]);
+
+const EDGE_PROPAGATION_DEDICATED_KEYS = new Set<string>([
+  'dependency_weight',
+  'dependency_group',
+  'dependency_operator',
+  'minimum_required',
+  'replication_lag_ms',
+  'max_rpo_ms',
+  'replication_state',
+]);
+
 function DynamicFields<T extends Record<string, ComponentPropValue | EdgePropValue>>({
   schema,
   values,
   onChange,
   focusField,
+  excludeKeys,
 }: {
   schema: JsonSchema;
   values: T;
   onChange: (next: T) => void;
   focusField?: { fieldKey?: string; profile?: string; nonce: number } | null;
+  excludeKeys?: ReadonlySet<string>;
 }) {
   const { t } = useI18n();
   const [collapsedProfiles, setCollapsedProfiles] = useState<Record<string, boolean>>({});
@@ -141,7 +170,9 @@ function DynamicFields<T extends Record<string, ComponentPropValue | EdgePropVal
   };
 
   // Group fields by x-profile
-  const entries = Object.entries(schema.properties).filter(([, field]) => field.type !== 'array');
+  const entries = Object.entries(schema.properties).filter(
+    ([k, field]) => field.type !== 'array' && !excludeKeys?.has(k)
+  );
   const grouped = new Map<string, typeof entries>();
   for (const entry of entries) {
     const profile = entry[1]['x-profile'] || 'other';
@@ -256,21 +287,37 @@ function InspectorSection({
   title,
   children,
   count,
+  defaultOpen = false,
+  forceOpenNonce,
 }: {
   title: string;
   children: ReactNode;
   count?: number;
+  defaultOpen?: boolean;
+  forceOpenNonce?: number;
 }) {
-  const [hasOpened, setHasOpened] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const [hasOpened, setHasOpened] = useState(defaultOpen);
+
+  useEffect(() => {
+    if (forceOpenNonce !== undefined && forceOpenNonce > 0) {
+      setOpen(true);
+      setHasOpened(true);
+    }
+  }, [forceOpenNonce]);
 
   return (
-    <details
-      className="inspector-disclosure"
-      onToggle={(event) => {
-        if (event.currentTarget.open) setHasOpened(true);
-      }}
-    >
-      <summary>
+    <details className="inspector-disclosure" open={open}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          setOpen((prev) => {
+            const next = !prev;
+            if (next) setHasOpened(true);
+            return next;
+          });
+        }}
+      >
         <ChevronRight className="inspector-disclosure-chevron" size={13} aria-hidden="true" />
         {title}
         {count !== undefined && <span className="count-pill">{count}</span>}
@@ -338,6 +385,13 @@ interface PropertiesPanelProps {
   onSelect: (sel: Selection) => void;
   onPatchNode: (patch: Partial<ComponentNode>) => void;
   onPatchEdge: (patch: Partial<RelationshipEdge>) => void;
+  onPatchEdgesBatch?: (updates: Array<{ id: string; patch: Partial<RelationshipEdge> }>) => void;
+  onPatchNodeAndEdges?: (
+    nodeId: string,
+    nodePatch: Partial<ComponentNode>,
+    edgeUpdates: Array<{ id: string; patch: Partial<RelationshipEdge> }>
+  ) => void;
+  onHoverDependencyGroup?: (scope: DependencyGroupHighlightScope | null) => void;
   onDeleteSelected: () => void;
   onHighlightImpact: (componentId: string) => void;
   onClearImpact: () => void;
@@ -373,6 +427,9 @@ export function PropertiesPanel({
   onSelect,
   onPatchNode,
   onPatchEdge,
+  onPatchEdgesBatch,
+  onPatchNodeAndEdges,
+  onHoverDependencyGroup,
   onDeleteSelected,
   onHighlightImpact,
   onClearImpact,
@@ -406,6 +463,30 @@ export function PropertiesPanel({
   const safePatchEdge = (patch: Partial<RelationshipEdge>) => {
     if (viewEditLocked) return;
     onPatchEdge(patch);
+  };
+  const safePatchEdgesBatch = (updates: Array<{ id: string; patch: Partial<RelationshipEdge> }>) => {
+    if (viewEditLocked) return;
+    if (onPatchEdgesBatch) {
+      onPatchEdgesBatch(updates);
+      return;
+    }
+    const selfUpdate = selection?.kind === 'edge' ? updates.find((u) => u.id === selection.id) : undefined;
+    if (selfUpdate) onPatchEdge(selfUpdate.patch);
+  };
+  const safePatchNodeAndEdges = (
+    nodeId: string,
+    nodePatch: Partial<ComponentNode>,
+    edgeUpdates: Array<{ id: string; patch: Partial<RelationshipEdge> }>
+  ) => {
+    if (viewEditLocked) return;
+    if (onPatchNodeAndEdges) {
+      onPatchNodeAndEdges(nodeId, nodePatch, edgeUpdates);
+      return;
+    }
+    onPatchNode(nodePatch);
+    if (edgeUpdates.length > 0 && onPatchEdgesBatch) {
+      onPatchEdgesBatch(edgeUpdates);
+    }
   };
   const safeDeleteSelected = () => {
     if ((selection?.kind === 'node' || selection?.kind === 'edge') && viewEditLocked) return;
@@ -444,6 +525,26 @@ export function PropertiesPanel({
   const selectedNodeRelationships = selectedNode
     ? model.relationships.filter(({ source, target }) => source === selectedNode.id || target === selectedNode.id)
     : [];
+  const selectedNodeDepGroupsCount = useMemo(
+    () => (selectedNode ? collectComponentDependencyGroups(selectedNode, model).length : 0),
+    [selectedNode, model]
+  );
+  const propagationFocusNonce =
+    selectedNode &&
+    focusField &&
+    focusField.componentId === selectedNode.id &&
+    (focusField.profile === 'propagation' ||
+      (focusField.fieldKey !== undefined &&
+        COMPONENT_PROPAGATION_DEDICATED_KEYS.has(focusField.fieldKey)))
+      ? focusField.nonce
+      : undefined;
+  const depGroupsFocusNonce =
+    selectedNode &&
+    focusField &&
+    focusField.componentId === selectedNode.id &&
+    (focusField.fieldKey === 'dependency_groups' || focusField.profile === 'propagation')
+      ? focusField.nonce
+      : undefined;
   const memberIds = new Set(
     groupByHost && selectedNode
       ? selectedNodeRelationships
@@ -634,12 +735,63 @@ export function PropertiesPanel({
                 key={selectedNode.id}
                 schema={selectedType.schema}
                 values={selectedNode.properties}
+                excludeKeys={COMPONENT_PROPAGATION_DEDICATED_KEYS}
                 onChange={(properties) => safePatchNode({ properties })}
                 focusField={
                   focusField && focusField.componentId === selectedNode.id ? focusField : null
                 }
               />
             )}
+
+            <InspectorSection
+              title={t('inspector.propagation.sectionTitle')}
+              forceOpenNonce={propagationFocusNonce}
+            >
+              <PropagationProfileEditor
+                component={selectedNode}
+                model={model}
+                schema={selectedType?.schema}
+                disabled={busy || viewEditLocked}
+                onPatchProperties={(properties) => safePatchNode({ properties })}
+              />
+            </InspectorSection>
+
+            <InspectorSection
+              title={t('inspector.depGroups.sectionTitle')}
+              count={selectedNodeDepGroupsCount}
+              forceOpenNonce={depGroupsFocusNonce}
+            >
+              <DependencyGroupBuilder
+                component={selectedNode}
+                model={model}
+                disabled={busy || viewEditLocked}
+                onUpdateGroups={(nextGroups: ComponentDependencyGroupProp[]) => {
+                  const nextProps = { ...selectedNode.properties };
+                  if (nextGroups.length > 0) nextProps.dependency_groups = nextGroups;
+                  else delete nextProps.dependency_groups;
+                  safePatchNode({ properties: nextProps });
+                }}
+                onConvertEdgeGroup={(edgeGroup, nextComponentGroups) => {
+                  const nextProps = {
+                    ...selectedNode.properties,
+                    dependency_groups: nextComponentGroups,
+                  };
+                  const edgeUpdates = edgeGroup.edge_ids
+                    .map((eid) => model.relationships.find((r) => r.id === eid))
+                    .filter((rel): rel is RelationshipEdge => Boolean(rel))
+                    .map((rel) => {
+                      const cleanedEdgeProps: Record<string, EdgePropValue> = { ...rel.properties };
+                      delete cleanedEdgeProps.dependency_group;
+                      delete cleanedEdgeProps.dependency_operator;
+                      delete cleanedEdgeProps.minimum_required;
+                      return { id: rel.id, patch: { properties: cleanedEdgeProps } };
+                    });
+                  safePatchNodeAndEdges(selectedNode.id, { properties: nextProps }, edgeUpdates);
+                }}
+                onHoverGroup={onHoverDependencyGroup}
+                onSelectComponent={(cid) => onSelect({ kind: 'node', id: cid })}
+              />
+            </InspectorSection>
 
             {availableVersions.length > 0 && (
               <InspectorSection title={t('inspector.versionRequirements')}>
@@ -1159,9 +1311,27 @@ export function PropertiesPanel({
               </div>
               <select
                 value={selectedEdge.type_key}
-                onChange={(e) =>
-                  safePatchEdge({ type_key: e.target.value, properties: {} })
-                }
+                onChange={(e) => {
+                  const nextTypeKey = e.target.value;
+                  const nextRtype = rtypes.find((r) => r.key === nextTypeKey);
+                  const allowed = new Set(Object.keys(nextRtype?.schema.properties ?? {}));
+                  const preserved: Record<string, EdgePropValue> = {};
+                  for (const [k, v] of Object.entries(selectedEdge.properties)) {
+                    if (
+                      NON_PROPAGATING_REL_TYPES.has(nextTypeKey) &&
+                      (k === 'dependency_weight' ||
+                        k === 'dependency_group' ||
+                        k === 'dependency_operator' ||
+                        k === 'minimum_required')
+                    ) {
+                      continue;
+                    }
+                    if (allowed.has(k) || k === 'functions' || k === 'source_handle' || k === 'target_handle') {
+                      preserved[k] = v;
+                    }
+                  }
+                  safePatchEdge({ type_key: nextTypeKey, properties: preserved });
+                }}
               >
                 {rtypes.map((r) => (
                   <option key={r.key} value={r.key}>
@@ -1171,11 +1341,23 @@ export function PropertiesPanel({
               </select>
             </label>
 
+            <InspectorSection title={t('inspector.relPropagation.sectionTitle')} defaultOpen>
+              <RelationshipPropagationEditor
+                edge={selectedEdge}
+                model={model}
+                schema={selectedRtype?.schema}
+                disabled={busy || viewEditLocked}
+                onPatchEdge={safePatchEdge}
+                onPatchEdgesBatch={safePatchEdgesBatch}
+              />
+            </InspectorSection>
+
             {selectedRtype && (
               <DynamicFields
                 key={`${selectedEdge.id}:${selectedEdge.type_key}`}
                 schema={selectedRtype.schema}
                 values={selectedEdge.properties}
+                excludeKeys={EDGE_PROPAGATION_DEDICATED_KEYS}
                 onChange={(properties) => safePatchEdge({ properties })}
               />
             )}

@@ -359,3 +359,24 @@ Architektura została przygotowana pod rozbudowę bez przepisywania `Simulation 
 Monte Carlo oraz Discrete Event Simulation (DES) należy implementować jako **zewnętrzne strategie wykonania (Execution Drivers)** owijające dowolną `FailurePropagationStrategy`:
 - **Monte Carlo Driver**: buduje raz `SharedFailureTopology`, losuje ze stałym seedem zestaw źródeł awarii/parametrów (`N` prób), wywołuje `strategy.propagate(topology, ctx_k)` w każdej próbie i agreguje rozkłady (percentyle P50/P90/P99, częstość niedostępności per komponent).
 - **Discrete Event Simulation (DES) Driver**: steruje kolejką zdarzeń czasowych (awaria → detekcja → przełączenie failover → naprawa/recovery zgodnie z MTTR/RTO), wywołując wybraną strategię propagacji przy każdej zmianie stanu zasobów na osi `simulated_time_ms` (wówczas `simulated_time_ms` zastępuje obecne `null`).
+
+---
+
+## 10. Konfiguracja wizualna w Inspektorze grafu
+
+Aby nie wymagać ręcznej edycji surowych właściwości JSON ani identyfikatorów UUID, Inspektor właściwości (`PropertiesPanel`) udostępnia trzy dedykowane edytory sprzężone ze wspólną biblioteką walidacji (`frontend/src/utils/dependencyGroups.ts`):
+
+1. **Grupy zależności logicznych (`DependencyGroupBuilder`)** — sekcja komponentu:
+   - Pozwala tworzyć, edytować i usuwać strukturalne grupy `AND`, `OR`, `K_OF_N`, `QUORUM` oraz `ACTIVE_STANDBY` poprzez wybór członków z rzeczywistych relacji komponentu (z poszanowaniem kierunku przyczynowego krawędzi i wykluczeniem `BACKED_UP_BY` z zależności operacyjnych).
+   - Wyświetla na żywo czytelną formułę logiczną (np. `(PG Primary OR PG Replica) AND (2-of-3: Redis-1, Redis-2, Redis-3)`), podświetla członków i krawędzie grupy na kanwie 2D po najechaniu oraz ostrzega o ryzyku SPOF (wspólna domena awarii / wspólny host `HOSTED_ON` dla członków grupy redundantnej) oraz kolizjach nazw z grupami krawędziowymi.
+   - Umożliwia jednym kliknięciem atomową promocję grupy krawędziowej (`edge.properties.dependency_group`) do strukturalnej grupy komponentu bez duplikacji i podwójnego naliczania.
+2. **Propagacja awarii i odporność (`PropagationProfileEditor`)** — sekcja komponentu:
+   - Powiązana edycja `degradation_threshold` i `failure_threshold` z paskiem stref (`Sprawny` / `Degradacja` / `Awaria`) oraz walidacją inline `degradation_threshold <= failure_threshold`.
+   - Edycja głównej domeny awarii (`failure_domain` z autouzupełnianiem domen modelu), dodatkowych domen (`failure_domains[]`), podgląd domen dziedziczonych z `HOSTED_ON` oraz pól `quorum_size` / `min_healthy_targets`.
+   - Jawne domeny awarii są bezpośrednio odczytywane przez nakładkę `avail_failure_domains` w widokach 2D i 3D.
+3. **Propagacja awarii i grupowanie na relacji (`RelationshipPropagationEditor`)** — sekcja krawędzi:
+   - Suwak i presety dla `dependency_weight` (`0.00–1.00`) z wyraźnym rozróżnieniem domyślnej wagi typu relacji (`DEFAULT_RELATION_TYPE_WEIGHTS`) i jawnego nadpisania, oraz notą semantyczną dla typów niepropagujących (`FAILOVER_TO`, `REPLICATES_TO`, `BACKED_UP_BY`).
+   - Przypisanie krawędzi do grupy z atomową synchronizacją `dependency_operator` i `minimum_required` między wszystkimi krawędziami tej grupy (jeden krok Undo/Redo) oraz podglądem gotowości RPO (`replication_lag_ms <= max_rpo_ms`) dla relacji replikacyjnych/failover.
+   - Krawędzie z jawną grupą lub nadpisaną wagą wyświetlają na kanwie 2D zwięzłe znaczniki (np. `[OR: db-pool]`, `w=0.60`).
+4. **Integralność referencyjna przy usuwaniu**: usunięcie komponentu w edytorze automatycznie sprząta jego odwołania z `properties.dependency_groups` (`member_ids`, `standby_ids`) pozostałych komponentów, dostosowując `minimum_required` / `quorum_size` lub usuwając opustoszałe grupy w ramach jednego atomowego kroku Undo/Redo.
+

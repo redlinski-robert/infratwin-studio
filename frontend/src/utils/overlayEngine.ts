@@ -697,36 +697,97 @@ export function evaluateBuiltinOverlay(
     }
     const compNameById = new Map(ctx.components.map((c) => [c.id, c.name]));
     let multiAz = 0;
+    let explicitFdCount = 0;
     for (const c of ctx.components) {
       const p = c.properties || {};
-      const az = asNonEmptyString(p.availability_zone) ?? asNonEmptyString(p.region) ?? asNonEmptyString(p.rack);
-      const isMulti = p.multi_az === true || Boolean(asFiniteNumber(p.quorum_size));
+      const explicitPrimary = asNonEmptyString(p.failure_domain);
+      const explicitExtra = Array.isArray(p.failure_domains)
+        ? p.failure_domains
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((x) => x.trim())
+        : [];
+      const allExplicitFds = Array.from(
+        new Set([...(explicitPrimary ? [explicitPrimary] : []), ...explicitExtra])
+      );
+      const az =
+        allExplicitFds[0] ??
+        asNonEmptyString(p.availability_zone) ??
+        asNonEmptyString(p.region) ??
+        asNonEmptyString(p.rack);
+      const isMulti =
+        p.multi_az === true ||
+        Boolean(asFiniteNumber(p.quorum_size)) ||
+        allExplicitFds.length >= 2;
       const hostId = hostByChild.get(c.id);
+      if (allExplicitFds.length > 0) {
+        explicitFdCount += 1;
+      }
       if (isMulti) {
         multiAz += 1;
-        nodes.set(c.id, makeNodeEval('ok', 'MAZ', az ? `Multi-AZ (${az})` : 'Multi-AZ', 'declared', `${c.name}: wielostrefowa domena awarii / quorum.`, { isUnknown: false }));
+        const fdSummary =
+          allExplicitFds.length > 0
+            ? allExplicitFds.join(', ')
+            : az
+              ? `Multi-AZ (${az})`
+              : 'Multi-AZ';
+        nodes.set(
+          c.id,
+          makeNodeEval(
+            'ok',
+            allExplicitFds.length >= 2 ? `${allExplicitFds.length}FD` : 'MAZ',
+            fdSummary,
+            'declared',
+            `${c.name}: wielodomenowa / wielostrefowa konfiguracja odporności (${fdSummary}).`,
+            { isUnknown: false }
+          )
+        );
       } else if (az) {
-        nodes.set(c.id, makeNodeEval('info', 'FD', az, 'declared', `${c.name}: przypisana domena awarii '${az}'.`, { isUnknown: false }));
+        nodes.set(
+          c.id,
+          makeNodeEval(
+            'info',
+            'FD',
+            az,
+            'declared',
+            `${c.name}: przypisana domena awarii '${az}'.`,
+            { isUnknown: false }
+          )
+        );
       } else if (hostId) {
         const hostName = compNameById.get(hostId) ?? hostId;
         const shared = (childrenPerHost.get(hostId) ?? 0) > 1;
         nodes.set(
           c.id,
-          makeNodeEval(shared ? 'warn' : 'info', shared ? '1FD' : 'FD', `Host: ${hostName}`, 'calculated', `${c.name}: wspoldzieli domene awarii z hostem '${hostName}'.`, {
-            isUnknown: false,
-          })
+          makeNodeEval(
+            shared ? 'warn' : 'info',
+            shared ? '1FD' : 'FD',
+            `Host: ${hostName}`,
+            'calculated',
+            `${c.name}: wspoldzieli domene awarii z hostem '${hostName}'.`,
+            { isUnknown: false }
+          )
         );
       } else {
         unknownCount += 1;
-        nodes.set(c.id, makeNodeEval('unknown', 'UNK', 'Domena nieznana', 'unknown', `${c.name}: brak availability_zone/region/rack ani HOSTED_ON.`));
+        nodes.set(
+          c.id,
+          makeNodeEval(
+            'unknown',
+            'UNK',
+            'Domena nieznana',
+            'unknown',
+            `${c.name}: brak failure_domain / availability_zone / region / rack ani HOSTED_ON.`
+          )
+        );
       }
     }
     return {
       overlay,
       status: 'active',
-      statusMessage: 'Domeny awarii (AZ/Region/Host) i konfiguracja Multi-AZ / Quorum.',
+      statusMessage: 'Domeny awarii (failure_domain / AZ / Region / Host) i konfiguracja Multi-AZ / Quorum.',
       summaryMetrics: [
-        { label: 'Multi-AZ', value: String(multiAz), tone: 'ok' },
+        { label: 'Multi-AZ/FD', value: String(multiAz), tone: 'ok' },
+        { label: 'Jawne FD', value: String(explicitFdCount), tone: 'info' },
         { label: 'Unknown', value: String(unknownCount), tone: 'muted' },
       ],
       nodes,
