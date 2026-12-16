@@ -66,6 +66,7 @@ export interface ProjectGraphTo3DInput {
   layerOpacity: Record<string, number>;
   soloLayerKeys: string[];
   showEmptyLayers: boolean;
+  primaryLayerOnly?: boolean;
   layer3d: Pick<
     Layer3DState,
     | 'viewMode'
@@ -255,8 +256,9 @@ export function computeLayerElevations(params: {
     if (isoIdx < 0) isoIdx = 0;
     const count = Math.min(layers.length, LAYER3D_LIMITS.MAX_LAYERS);
     const isoScale = clamp(layers[isoIdx]?.spacingScale ?? 1.0, 0.25, 3.0);
-    const baseExtOffset = 2.2 + factor01 * 3.6;
-    const baseStepIso = 0.95 + factor01 * 1.1;
+    // Keep vertical spacing harmonious with Exploded mode so entering/switching Isolated feels steady
+    const baseExtOffset = 1.65 + factor01 * 2.55;
+    const baseStepIso = 1.15 + factor01 * 2.25;
     elevations[isoIdx] = 0;
 
     // Step upward from isolated layer respecting each layer's spacingScale with block clearance floor
@@ -510,13 +512,19 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
   for (const comp of visibleComponents) {
     const ct = input.typeMap.get(`${comp.type_key}@${comp.type_version}`);
     const vis = input.visibilityByNode.get(comp.id);
-    const members = resolveMemberLayerRefs(
+    const rawMembers = resolveMemberLayerRefs(
       comp,
       ct,
       vis,
       input.builtinLayersRegistry,
       input.customMembershipsByUid
     );
+    const members = input.primaryLayerOnly
+      ? (() => {
+          const primary = rawMembers.find((m) => m.role === 'primary') ?? rawMembers[0];
+          return primary ? [primary] : [];
+        })()
+      : rawMembers;
     componentMemberships.set(comp.id, members);
     for (const m of members) {
       countByLayerRef.set(m.layerRef, (countByLayerRef.get(m.layerRef) ?? 0) + 1);
@@ -583,8 +591,22 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
   let effectiveIsolatedKey = layer3d.isolatedLayerKey;
   if (layer3d.viewMode === 'isolated') {
     if (!effectiveIsolatedKey || !candidateLayers.some((l) => l.key === effectiveIsolatedKey)) {
+      const selectedCompPrimaryLayer = input.selectedComponentId
+        ? (() => {
+            const members = componentMemberships.get(input.selectedComponentId) ?? [];
+            const primary = members.find((m) => m.role === 'primary') ?? members[0];
+            return primary && candidateLayers.some((l) => l.key === primary.layerKey)
+              ? primary.layerKey
+              : null;
+          })()
+        : null;
       effectiveIsolatedKey =
+        (layer3d.selectedLayerKey && candidateLayers.some((l) => l.key === layer3d.selectedLayerKey)
+          ? layer3d.selectedLayerKey
+          : null) ??
+        selectedCompPrimaryLayer ??
         input.soloLayerKeys.find((k) => candidateLayers.some((l) => l.key === k)) ??
+        candidateLayers.find((l) => l.visibility === 'visible')?.key ??
         candidateLayers[0]?.key ??
         null;
     }
@@ -644,10 +666,22 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
   const tethers: ProjectedTether3D[] = [];
   let truncatedNodes = 0;
 
+  // Compute stable horizontal footprint across ALL visible components so switching Isolated layers
+  // never shrinks or teleports the layer planes horizontally.
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
+  for (const comp of visibleComponents) {
+    const c = sanitizedCoords.get(comp.id);
+    if (!c) continue;
+    const cx = c.x - centroidX;
+    const cz = c.z - centroidZ;
+    if (cx < minX) minX = cx;
+    if (cx > maxX) maxX = cx;
+    if (cz < minZ) minZ = cz;
+    if (cz > maxZ) maxZ = cz;
+  }
 
   for (const comp of visibleComponents) {
     const ct = input.typeMap.get(`${comp.type_key}@${comp.type_version}`);
@@ -711,7 +745,7 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
       }
       const layer = layerByRef.get(tm.layerRef)!;
       // Per-layer opacity is applied ONCE in GPU shader via uLayerOpacity[layerIndex];
-      // node.opacity carries ONLY non-layer attenuation (external anchor / component-level ghost).
+      // node.opacity carries ONLY non-layer attenuation (external anchor / component-level ghost / secondary-layer echo).
       const isGhost =
         tm.externalAnchor ||
         vis?.effective_visibility === 'ghost' ||
@@ -720,7 +754,9 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
         ? 0.72
         : vis?.effective_visibility === 'ghost' && layer.visibility !== 'ghost'
           ? 0.35
-          : 1.0;
+          : tm.role === 'secondary'
+            ? 0.54
+            : 1.0;
 
       const accentColor = overlayNode?.borderColor ?? layer.color ?? DEFAULT_LAYER_COLOR;
 
@@ -796,7 +832,8 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
     }
   }
 
-  // In isolated mode, reveal the isolated plane cleanly, soften external anchor planes, and hide empty planes
+  // In isolated mode, reveal the isolated plane cleanly, soften external anchor planes,
+  // and keep remaining stack layers softly dimmed instead of removing them (unless explicitly hidden by user)
   if (layer3d.viewMode === 'isolated' && effectiveIsolatedRef) {
     const activeExternalLayers = new Set<number>();
     for (const n of nodes) {
@@ -808,11 +845,15 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
         layer.opacity = Math.max(layer.opacity, 0.92);
       } else if (activeExternalLayers.has(layer.layerIndex)) {
         layer.visibility = 'ghost';
-        layer.opacity = Math.min(layer.opacity, 0.42);
+        layer.opacity = Math.min(layer.opacity, 0.38);
         layer.showGrid = false;
-      } else {
+      } else if (input.layerVisibility[layer.key] === 'hidden') {
         layer.visibility = 'hidden';
         layer.opacity = 0;
+      } else {
+        layer.visibility = 'ghost';
+        layer.opacity = Math.min(layer.opacity, 0.18);
+        layer.showGrid = false;
       }
     }
   }
@@ -885,12 +926,12 @@ export function projectGraphTo3D(input: ProjectGraphTo3DInput): ProjectedScene3D
     });
   }
 
-  // Step 6: Compute overall scene bounds
-  const hasNodes = nodes.length > 0;
-  const safeMinX = hasNodes ? minX : -6;
-  const safeMaxX = hasNodes ? maxX : 6;
-  const safeMinZ = hasNodes ? minZ : -4;
-  const safeMaxZ = hasNodes ? maxZ : 4;
+  // Step 6: Compute overall scene bounds (preserve stable XZ footprint across modes)
+  const hasFootprint = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ);
+  const safeMinX = hasFootprint ? minX : -6;
+  const safeMaxX = hasFootprint ? maxX : 6;
+  const safeMinZ = hasFootprint ? minZ : -4;
+  const safeMaxZ = hasFootprint ? maxZ : 4;
 
   let minY = Infinity;
   let maxY = -Infinity;

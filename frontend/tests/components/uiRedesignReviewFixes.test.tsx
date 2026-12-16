@@ -6,6 +6,7 @@ import { LayerPanel } from '../../src/components/LayerPanel';
 import { LazyErrorBoundary } from '../../src/components/LazyErrorBoundary';
 import { OverlayPanel } from '../../src/components/OverlayPanel';
 import { ProjectExplorer } from '../../src/components/ProjectExplorer';
+import { RelationshipsPanel } from '../../src/components/RelationshipsPanel';
 import { SettingsModal } from '../../src/components/SettingsModal';
 import { VirtualList } from '../../src/components/VirtualList';
 import { WorkspaceContextBar } from '../../src/components/WorkspaceContextBar';
@@ -595,6 +596,13 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
           rtypes={[]}
           onClose={vi.fn()}
         />
+        <RelationshipsPanel
+          rtypes={[]}
+          edgeCountsByType={new Map()}
+          visibleEdgeCount={0}
+          totalEdgeCount={0}
+          onClose={vi.fn()}
+        />
         <OverlayPanel
           activeOverlayEval={null}
           onClose={vi.fn()}
@@ -602,11 +610,14 @@ describe('UI Redesign Technical Review #2 - CSS Tokenization & UX Regression Sui
       </>
     );
 
-    // LayerPanel & OverlayPanel render clean English titles
+    // LayerPanel, RelationshipsPanel & OverlayPanel render clean English titles
     const layerPanelEl = screen.getByTestId('layer-panel');
+    const relationshipsPanelEl = screen.getByTestId('relationships-panel');
     const overlayPanelEl = screen.getByTestId('overlay-panel');
     expect(layerPanelEl.textContent).toContain('Infrastructure Layers');
-    expect(layerPanelEl.textContent).toContain('Connections & dependencies');
+    expect(layerPanelEl.textContent).not.toContain('Connections & dependencies');
+    expect(relationshipsPanelEl.textContent).toContain('Relationships & Dependencies');
+    expect(relationshipsPanelEl.textContent).toContain('Visibility mode');
     expect(overlayPanelEl.textContent).toContain('Analytical Overlays');
     expect(overlayPanelEl.textContent).toContain('Availability & Resilience');
 

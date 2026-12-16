@@ -201,22 +201,33 @@ void main() {
     gridFactor = 1.0 - min(line, 1.0);
   }
 
-  // Crisp perimeter border frame
+  // Crisp perimeter border frame; subtle luminous inner rim glow ONLY on the selected/isolated layer
+  float isHighlightedLayer = step(0.5, vFlags.z);
   float borderFactor = 0.0;
+  float borderGlow = 0.0;
   if (vFlags.y > 0.5) {
     vec2 distFromEdge = (vec2(1.0) - abs(vUv)) * vHalfExtent;
     float minEdge = min(distFromEdge.x, distFromEdge.y);
-    float borderThickness = vFlags.z > 0.5 ? 0.20 : 0.11;
-    borderFactor = 1.0 - smoothstep(borderThickness * 0.4, borderThickness, minEdge);
+    float borderThickness = isHighlightedLayer > 0.5 ? 0.18 : 0.11;
+    borderFactor = 1.0 - smoothstep(borderThickness * 0.38, borderThickness, minEdge);
+    if (isHighlightedLayer > 0.5) {
+      borderGlow = pow(1.0 - smoothstep(0.0, 0.80, minEdge), 2.2);
+    }
   }
 
-  vec3 tintMix = mix(uPlaneBaseColor, vColor, vFlags.z > 0.5 ? 0.22 : 0.12);
+  vec3 tintMix = mix(uPlaneBaseColor, vColor, isHighlightedLayer > 0.5 ? 0.19 : 0.12);
   vec3 gridColor = mix(vColor, vec3(1.0), 0.25);
+  vec3 borderColor = isHighlightedLayer > 0.5
+    ? mix(vColor, vec3(1.0), uThemeLight > 0.5 ? 0.06 : 0.20)
+    : vColor;
   vec3 color = mix(tintMix, gridColor, gridFactor * (uThemeLight > 0.5 ? 0.22 : 0.26));
-  color = mix(color, vColor, borderFactor * 0.92);
+  color = mix(color, borderColor, borderGlow * 0.24);
+  color = mix(color, borderColor, borderFactor * (isHighlightedLayer > 0.5 ? 0.94 : 0.92));
 
-  float baseAlpha = (uThemeLight > 0.5 ? 0.20 : 0.22) + (vFlags.z > 0.5 ? 0.08 : 0.0);
-  float alpha = clamp(baseAlpha + gridFactor * 0.12 + borderFactor * 0.62, 0.0, 0.92) * opacity;
+  float baseAlpha = (uThemeLight > 0.5 ? 0.20 : 0.22) + (isHighlightedLayer > 0.5 ? 0.06 : 0.0);
+  float glowAlpha = borderGlow * (uThemeLight > 0.5 ? 0.11 : 0.16);
+  float borderAlpha = borderFactor * (isHighlightedLayer > 0.5 ? 0.66 : 0.62);
+  float alpha = clamp(baseAlpha + gridFactor * 0.12 + glowAlpha + borderAlpha, 0.0, 0.94) * opacity;
   outColor = vec4(color, alpha);
 }
 `;
@@ -309,6 +320,7 @@ void main() {
   float multiRing = (vFlags.w > 1.5 && isTop > 0.5)
     ? smoothstep(0.24, 0.28, maxEdge) * (1.0 - smoothstep(0.31, 0.35, maxEdge))
     : 0.0;
+  float isSecondaryRep = step(2.5, vFlags.w);
 
   vec3 surface;
   if (uOverlayActive > 0.5) {
@@ -323,7 +335,20 @@ void main() {
         : (uThemeLight > 0.5 ? 0.52 : 0.46);
       vec3 ovBase = mix(uNodeBodyColor, vAccent, fillMix);
       surface = mix(ovBase, vAccent, clamp(topBorder * 0.92 + frontAccentStrip * 0.95 + multiRing * 0.85, 0.0, 1.0));
+      if (isSecondaryRep > 0.5) {
+        float luma = dot(surface, vec3(0.299, 0.587, 0.114));
+        surface = mix(surface, mix(uNodeBodyColor, vec3(luma), 0.55), 0.42);
+      }
     }
+  } else if (isSecondaryRep > 0.5) {
+    // Secondary-layer representation in normal view: translucent monochrome/desaturated echo with crisp neutral edges
+    vec3 neutralBody = uThemeLight > 0.5
+      ? mix(uNodeBodyColor, vec3(0.56, 0.62, 0.70), 0.30)
+      : mix(uNodeBodyColor, vec3(0.42, 0.48, 0.56), 0.34);
+    vec3 neutralTrim = uThemeLight > 0.5
+      ? vec3(0.36, 0.42, 0.50)
+      : vec3(0.68, 0.74, 0.82);
+    surface = mix(neutralBody, neutralTrim, clamp(topBorder * 0.72 + frontAccentStrip * 0.42 + multiRing * 0.55, 0.0, 1.0));
   } else {
     vec3 bodyBase = mix(uNodeBodyColor, vAccent, uThemeLight > 0.5 ? 0.14 : 0.22);
     surface = mix(bodyBase, vAccent, clamp(topBorder * 0.85 + frontAccentStrip * 0.95 + multiRing * 0.9, 0.0, 1.0));
@@ -334,9 +359,12 @@ void main() {
   float lightIntensity = (uOverlayActive > 0.5 && uThemeLight > 0.5) ? min(rawLight, 1.04) : rawLight;
   vec3 lit = surface * lightIntensity;
 
-  // Subtle side edge crispness
+  // Subtle side edge crispness (neutral for secondary-layer representations in normal view)
   float sideBevel = (1.0 - isTop) * smoothstep(0.42, 0.495, max(abs(vLocalPos.x), max(abs(vLocalPos.y), abs(vLocalPos.z))));
-  lit = mix(lit, vAccent, sideBevel * (uOverlayActive > 0.5 ? 0.55 : 0.35));
+  vec3 bevelColor = (uOverlayActive <= 0.5 && isSecondaryRep > 0.5)
+    ? (uThemeLight > 0.5 ? vec3(0.40, 0.46, 0.54) : vec3(0.68, 0.74, 0.82))
+    : vAccent;
+  lit = mix(lit, bevelColor, sideBevel * (uOverlayActive > 0.5 ? 0.55 : isSecondaryRep > 0.5 ? 0.40 : 0.35));
 
   if (vFlags.y > 0.5) {
     // Selected highlight across all representations of the same component
@@ -1012,8 +1040,12 @@ export class Layer3DWebGLEngine {
         n.layerIndex >= 0 && n.layerIndex < LAYER3D_LIMITS.MAX_LAYERS
           ? this.layerOpacities[n.layerIndex]
           : 1;
-      const isSelected = n.isSelected || n.componentId === this.selectedComponentId;
-      const eff = clamp(n.opacity * Math.max(layerAlpha, isSelected ? 0.95 : 0), 0, 1);
+      const hasVisualSlice = this.nodeVisualData.length >= (i + 1) * 7;
+      const baseAlpha = hasVisualSlice ? this.nodeVisualData[i * 7 + 3] : n.opacity;
+      const isSelected = hasVisualSlice
+        ? this.nodeVisualData[i * 7 + 4] > 0.5
+        : n.isSelected || n.componentId === this.selectedComponentId;
+      const eff = clamp(baseAlpha * Math.max(layerAlpha, isSelected ? 0.95 : 0), 0, 1);
       if (eff > 0.02 && eff < 0.98) {
         this.hasTranslucentNodes = true;
         return;
@@ -1264,20 +1296,29 @@ export class Layer3DWebGLEngine {
     const isSelected = node.componentId === this.selectedComponentId;
     const isHovered = node.componentId === this.hoveredComponentId;
     const isHighlighted = this.nodeRuntimeHighlighted[index] ?? node.isHighlighted;
+    const isSecondaryRep = node.membershipRole === 'secondary' && !node.isExternalAnchor;
     this.nodeVisualData[vOff] = rgb[0];
     this.nodeVisualData[vOff + 1] = rgb[1];
     this.nodeVisualData[vOff + 2] = rgb[2];
-    this.nodeVisualData[vOff + 3] = node.opacity;
+    this.nodeVisualData[vOff + 3] = isSecondaryRep
+      ? isSelected
+        ? 1.0
+        : isHovered
+          ? Math.max(node.opacity, 0.82)
+          : Math.min(node.opacity, 0.54)
+      : node.opacity;
     this.nodeVisualData[vOff + 4] = isSelected ? 1 : 0;
     this.nodeVisualData[vOff + 5] = isHovered || isHighlighted ? 1 : 0;
     this.nodeVisualData[vOff + 6] =
       this.overlayActive && this.nodeRuntimeUnknown[index]
         ? -1
-        : node.representationCount > 1
-          ? 2
-          : node.isGhost
-            ? 0.5
-            : 1;
+        : isSecondaryRep
+          ? 3
+          : node.representationCount > 1
+            ? 2
+            : node.isGhost
+              ? 0.5
+              : 1;
   }
 
   /**
@@ -1341,7 +1382,7 @@ export class Layer3DWebGLEngine {
         if (layer.isIsolated) {
           next = Math.max(next, 0.92);
         } else {
-          next = Math.min(next, 0.42);
+          next = Math.min(next, layer.opacity);
         }
       }
       this.layerOpacities[layer.layerIndex] = next;
@@ -1398,6 +1439,7 @@ export class Layer3DWebGLEngine {
     const { gl } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeVisualBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeVisualData);
+    this.recomputeHasTranslucentNodes();
     this.requestRender();
   }
 
@@ -1728,30 +1770,103 @@ export class Layer3DWebGLEngine {
         const sp = projectWorldToScreen(plateX, y + 0.1, plateZ, matrices.viewProj, this.width, this.height);
         if (!sp.visible) continue;
 
+        const isSelected = layer.key === this.selectedLayerKey || layer.isSelected || layer.isIsolated;
+        ctx.font = isSelected
+          ? '700 11.5px Inter, system-ui, sans-serif'
+          : '600 11px Inter, system-ui, sans-serif';
         const text = `${layer.name} (${layer.componentCount})`;
         const textW = ctx.measureText(text).width;
-        const boxW = textW + 24;
-        const boxH = 20;
+        const boxW = textW + (isSelected ? 28 : 24);
+        const boxH = isSelected ? 22 : 20;
         const bx = Math.max(6, Math.min(this.width - boxW - 6, sp.x));
-        const by = Math.max(6, Math.min(this.height - boxH - 6, sp.y - boxH * 0.5));
-        if (overlaps(bx, by, boxW, boxH)) continue;
+        let by = Math.max(6, Math.min(this.height - boxH - 6, sp.y - boxH * 0.5));
+        // Gentle vertical nudge so closely stacked layer nameplates stay visible instead of vanishing
+        if (overlaps(bx, by, boxW, boxH)) {
+          const nudges = [-boxH - 2, boxH + 2, -(boxH + 2) * 2, (boxH + 2) * 2];
+          let placed = false;
+          for (const dy of nudges) {
+            const candidateY = Math.max(6, Math.min(this.height - boxH - 6, by + dy));
+            if (!overlaps(bx, candidateY, boxW, boxH)) {
+              by = candidateY;
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) continue;
+        }
         occupiedRects.push({ x: bx, y: by, w: boxW, h: boxH });
 
-        const isSelected = layer.key === this.selectedLayerKey || layer.isSelected || layer.isIsolated;
-        ctx.fillStyle = this.theme.hudGlass;
-        ctx.strokeStyle = isSelected ? this.theme.accentCss : this.theme.hudBorder;
-        ctx.lineWidth = isSelected ? 1.5 : 1;
-        this.drawRoundedBox(ctx, bx, by, boxW, boxH, 4);
-        ctx.fill();
-        ctx.stroke();
+        if (isSelected) {
+          const glowColor = layer.color || this.theme.accentCss;
 
-        ctx.fillStyle = layer.color;
-        ctx.beginPath();
-        ctx.arc(bx + 9, by + boxH * 0.5, 3.5, 0, Math.PI * 2);
-        ctx.fill();
+          // Highlight selected / isolated layer with a gentle, crisp glow
+          ctx.save();
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = this.theme.isLight ? 4 : 9;
+          ctx.fillStyle = this.theme.hudGlass;
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = 1.5;
+          this.drawRoundedBox(ctx, bx, by, boxW, boxH, 5);
+          ctx.fill();
 
-        ctx.fillStyle = this.theme.hudTextStrong;
-        ctx.fillText(text, bx + 17, by + boxH * 0.5);
+          ctx.shadowBlur = 0;
+          ctx.globalAlpha = this.theme.isLight ? 0.09 : 0.13;
+          ctx.fillStyle = glowColor;
+          ctx.fill();
+
+          ctx.globalAlpha = 1;
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = this.theme.isLight ? 3 : 6;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.save();
+          ctx.globalAlpha = 0.24;
+          ctx.fillStyle = glowColor;
+          ctx.beginPath();
+          ctx.arc(bx + 10, by + boxH * 0.5, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = 1;
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = this.theme.isLight ? 2.5 : 5;
+          ctx.beginPath();
+          ctx.arc(bx + 10, by + boxH * 0.5, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.save();
+          if (!this.theme.isLight) {
+            ctx.shadowColor = glowColor;
+            ctx.shadowBlur = 2.5;
+          }
+          ctx.fillStyle = this.theme.hudTextStrong;
+          ctx.fillText(text, bx + 19, by + boxH * 0.5);
+          ctx.restore();
+        } else {
+          // Normal understated nameplate for non-selected layers (softly dimmed in isolated ghost context)
+          const dimmedAlpha =
+            this.scene.viewMode === 'isolated' && layer.visibility === 'ghost'
+              ? Math.max(0.45, Math.min(0.75, layer.opacity + 0.32))
+              : 1;
+          ctx.save();
+          ctx.globalAlpha = dimmedAlpha;
+          ctx.fillStyle = this.theme.hudGlass;
+          ctx.strokeStyle = this.theme.hudBorder;
+          ctx.lineWidth = 1;
+          this.drawRoundedBox(ctx, bx, by, boxW, boxH, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = layer.color;
+          ctx.beginPath();
+          ctx.arc(bx + 9, by + boxH * 0.5, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = this.theme.hudTextStrong;
+          ctx.fillText(text, bx + 17, by + boxH * 0.5);
+          ctx.restore();
+        }
         drawnLabels += 1;
       }
     }
@@ -1851,6 +1966,13 @@ export class Layer3DWebGLEngine {
       if (!isSelected && overlaps(bx, by, bw, bh)) continue;
       occupiedRects.push({ x: bx, y: by, w: bw, h: bh });
 
+      const isHovered = node.componentId === this.hoveredComponentId;
+      const isSecondaryLabel = node.membershipRole === 'secondary' && !node.isExternalAnchor;
+      ctx.save();
+      if (isSecondaryLabel && !isSelected && !isHovered) {
+        ctx.globalAlpha = 0.78;
+      }
+
       ctx.fillStyle = this.theme.hudGlass;
       ctx.strokeStyle = isSelected ? this.theme.accentCss : showOverlayBadge ? runtimeColor : this.theme.hudBorder;
       ctx.lineWidth = isSelected ? 1.6 : showOverlayBadge ? 1.25 : 0.9;
@@ -1874,6 +1996,7 @@ export class Layer3DWebGLEngine {
         ctx.fillStyle = badgeLum > 0.54 ? this.theme.hudOnLight : this.theme.hudOnDark;
         ctx.fillText(runtimeBadge!, pillX + badgePad * 0.5, by + bh * 0.5);
       }
+      ctx.restore();
 
       compLabelsDrawn += 1;
       drawnLabels += 1;

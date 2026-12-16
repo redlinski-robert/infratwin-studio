@@ -1,13 +1,9 @@
 /**
- * Experimental 3D Exploded Layer View - Compact Floating Control Panel (Section 11).
+ * Experimental 3D Exploded Layer View - Compact Floating Control Panel.
  *
- * Exposes:
- * - View Mode (Stacked / Exploded / Isolated / Flattened)
- * - Explode Factor (0-100%)
- * - Layer Visibility integration (opens existing LayerPanel + selected layer quick controls)
- * - Edge Visibility (All / Inter-layer / Intra-layer / Selected component / Selected types / None + per-type hide)
- * - Camera (Isometric / Top / Front / Side / Free Orbit, Perspective / Orthographic, Fit Scene / Selected / Layer, Reset)
- * - Active Overlay (integrates existing analytical overlays, greying out unavailable analyses)
+ * Strictly 3D-native controls (Layers, Relationships, and Overlays live in their dedicated left-rail docks):
+ * - View Mode (Stacked / Exploded / Isolated / Flattened) & Explode Factor (0-100%)
+ * - Camera (Isometric / Top / Front / Side / Free Orbit, Perspective / Orthographic, Joystick, Fit, Reset)
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
@@ -16,26 +12,18 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
-  Eye,
   Focus,
-  Layers,
-  Link2,
   Maximize2,
   Minus,
   Move,
   Orbit,
   Plus,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
-import type {
-  EdgeVisibilityMode,
-  RelationshipTypeDef,
-} from '../../types/infratwin';
 import { useI18n } from '../../i18n';
 import { useWorkspaceStore, workspaceStore } from '../../state/workspaceStore';
-import type { Overlay3DCatalogItem } from './overlay3dAdapter';
 import type {
+  CameraNavMode3D,
   CameraPreset3D,
   CameraProjection3D,
   ProjectedLayer3D,
@@ -44,11 +32,8 @@ import type {
 
 export interface Layer3DControlPanelProps {
   layers: ProjectedLayer3D[];
-  rtypes: RelationshipTypeDef[];
-  presentEdgeTypes: string[];
-  overlayCatalog: Overlay3DCatalogItem[];
-  activeOverlayLabel?: string | null;
   hasSelectedComponent: boolean;
+  selectedComponentLayerKey?: string | null;
   onChangeCameraProjection: (proj: CameraProjection3D) => void;
   onSelectCameraPreset: (preset: Exclude<CameraPreset3D, 'free'>) => void;
   onFitScene: () => void;
@@ -56,7 +41,7 @@ export interface Layer3DControlPanelProps {
   onFitSelectedLayer: () => void;
   onResetCamera: () => void;
   onJoystickStart?: () => void;
-  onJoystickStep?: (nx: number, ny: number, mode: 'orbit' | 'pan', dtSec: number) => void;
+  onJoystickStep?: (nx: number, ny: number, mode: CameraNavMode3D, dtSec: number) => void;
   onJoystickEnd?: () => void;
   onJoystickZoom?: (direction: -1 | 1) => void;
 }
@@ -77,11 +62,8 @@ const CAMERA_PRESETS: { value: Exclude<CameraPreset3D, 'free'>; labelKey: 'layer
 
 export function Layer3DControlPanel({
   layers,
-  rtypes,
-  presentEdgeTypes,
-  overlayCatalog,
-  activeOverlayLabel,
   hasSelectedComponent,
+  selectedComponentLayerKey = null,
   onChangeCameraProjection,
   onSelectCameraPreset,
   onFitScene,
@@ -93,11 +75,10 @@ export function Layer3DControlPanel({
   onJoystickEnd,
   onJoystickZoom,
 }: Layer3DControlPanelProps) {
-  const { locale, t } = useI18n();
-  const view = useWorkspaceStore((s) => s.view);
-  const layer3d = view.layer3d;
+  const { t } = useI18n();
+  const layer3d = useWorkspaceStore((s) => s.view.layer3d);
   const [collapsed, setCollapsed] = useState(false);
-  const [joystickMode, setJoystickMode] = useState<'orbit' | 'pan'>('orbit');
+  const navMode = layer3d.cameraNavMode;
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [stickDragging, setStickDragging] = useState(false);
 
@@ -106,7 +87,7 @@ export function Layer3DControlPanel({
     pointerId: number;
     nx: number;
     ny: number;
-    shiftPan: boolean;
+    shiftInvert: boolean;
     rafId: number | null;
     lastTime: number;
   }>({
@@ -114,13 +95,13 @@ export function Layer3DControlPanel({
     pointerId: -1,
     nx: 0,
     ny: 0,
-    shiftPan: false,
+    shiftInvert: false,
     rafId: null,
     lastTime: 0,
   });
 
-  const joystickModeRef = useRef(joystickMode);
-  joystickModeRef.current = joystickMode;
+  const navModeRef = useRef(navMode);
+  navModeRef.current = navMode;
   const onJoystickStepRef = useRef(onJoystickStep);
   onJoystickStepRef.current = onJoystickStep;
   const onJoystickEndRef = useRef(onJoystickEnd);
@@ -191,8 +172,14 @@ export function Layer3DControlPanel({
       stickRef.current.nx = Math.cos(angle) * curved;
       stickRef.current.ny = Math.sin(angle) * curved;
     }
-    stickRef.current.shiftPan = e.shiftKey;
+    stickRef.current.shiftInvert = e.shiftKey;
   }, []);
+
+  const resolveEffectiveNavMode = (shiftInvert: boolean): CameraNavMode3D => {
+    const base = navModeRef.current;
+    if (!shiftInvert) return base;
+    return base === 'orbit' ? 'pan' : 'orbit';
+  };
 
   const handleStickPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== undefined && e.button !== 0) return;
@@ -214,7 +201,7 @@ export function Layer3DControlPanel({
       onJoystickStepRef.current?.(
         st.nx,
         st.ny,
-        st.shiftPan ? 'pan' : joystickModeRef.current,
+        resolveEffectiveNavMode(st.shiftInvert),
         0.016
       );
     }
@@ -227,7 +214,7 @@ export function Layer3DControlPanel({
         onJoystickStepRef.current?.(
           stickRef.current.nx,
           stickRef.current.ny,
-          stickRef.current.shiftPan ? 'pan' : joystickModeRef.current,
+          resolveEffectiveNavMode(stickRef.current.shiftInvert),
           dtSec
         );
       }
@@ -245,7 +232,7 @@ export function Layer3DControlPanel({
       onJoystickStepRef.current?.(
         stickRef.current.nx,
         stickRef.current.ny,
-        stickRef.current.shiftPan ? 'pan' : joystickModeRef.current,
+        resolveEffectiveNavMode(stickRef.current.shiftInvert),
         0.016
       );
     }
@@ -256,22 +243,22 @@ export function Layer3DControlPanel({
       ? layer3d.isolatedLayerKey
       : null) ??
     layers.find((l) => l.isIsolated)?.key ??
+    (layer3d.selectedLayerKey && layers.some((l) => l.key === layer3d.selectedLayerKey)
+      ? layer3d.selectedLayerKey
+      : null) ??
+    (selectedComponentLayerKey && layers.some((l) => l.key === selectedComponentLayerKey)
+      ? selectedComponentLayerKey
+      : null) ??
     layers[0]?.key ??
     '';
+
+  const isolatedSelectLayers = [...layers].reverse();
 
   const selectedLayer =
     layers.find((l) => l.key === layer3d.selectedLayerKey) ??
     (layer3d.viewMode === 'isolated' ? layers.find((l) => l.isIsolated) ?? null : null);
 
-  const edgeTypeChoices =
-    presentEdgeTypes.length > 0
-      ? presentEdgeTypes
-      : rtypes.map((rt) => rt.key);
-
   const displayedExplode = layer3d.viewMode === 'flattened' ? 0 : layer3d.explodeFactor;
-  const activeOverlayInCatalog = Boolean(
-    view.activeOverlayKey && overlayCatalog.some((item) => item.key === view.activeOverlayKey)
-  );
 
   return (
     <aside
@@ -313,7 +300,12 @@ export function Layer3DControlPanel({
                   className={`layer3d-seg-btn${layer3d.viewMode === m.value ? ' is-active' : ''}`}
                   data-testid={`layer3d-mode-${m.value}`}
                   aria-pressed={layer3d.viewMode === m.value}
-                  onClick={() => workspaceStore.setLayer3DViewMode(m.value)}
+                  onClick={() =>
+                    workspaceStore.setLayer3DViewMode(
+                      m.value,
+                      m.value === 'isolated' ? selectedComponentLayerKey : undefined
+                    )
+                  }
                 >
                   {t(m.labelKey)}
                 </button>
@@ -345,9 +337,12 @@ export function Layer3DControlPanel({
                   data-testid="layer3d-isolated-select"
                   aria-label={t('layer3d.isolatedLayerLabel')}
                   value={resolvedIsolatedKey}
-                  onChange={(e) => workspaceStore.setIsolatedLayerKey(e.target.value)}
+                  onChange={(e) => {
+                    workspaceStore.setIsolatedLayerKey(e.target.value);
+                    workspaceStore.setSelectedLayer3DKey(e.target.value);
+                  }}
                 >
-                  {layers.map((l) => (
+                  {isolatedSelectLayers.map((l) => (
                     <option key={l.key} value={l.key}>
                       {l.name} ({l.componentCount})
                     </option>
@@ -366,103 +361,7 @@ export function Layer3DControlPanel({
             )}
           </div>
 
-          {/* 2. Layer Visibility & Quick Selected Layer Action */}
-          <div className="layer3d-section">
-            <div className="layer3d-section-head">
-              <span>
-                <Layers size={11} aria-hidden="true" /> {t('layer3d.layersHeading')} ({layers.length})
-              </span>
-              <button
-                type="button"
-                className="btn-xs"
-                data-testid="layer3d-open-layers-btn"
-                onClick={() => workspaceStore.setLayerPanelOpen(true)}
-              >
-                <Eye size={11} /> {t('layer3d.manageLayersBtn')}
-              </button>
-            </div>
-            {selectedLayer && (
-              <div className="layer-3d-details" data-testid="layer3d-selected-layer-card">
-                <div className="layer-3d-details-row">
-                  <strong>{selectedLayer.name}</strong>
-                  <span>{selectedLayer.componentCount}</span>
-                </div>
-                <div className="layer-3d-details-row">
-                  <label className="layer3d-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={selectedLayer.showGrid}
-                      onChange={(e) => workspaceStore.setLayer3DShowGrid(selectedLayer.key, e.target.checked)}
-                    />
-                    <span>{t('layer3d.layerGrid')}</span>
-                  </label>
-                  <label className="layer3d-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={selectedLayer.showBorder}
-                      onChange={(e) => workspaceStore.setLayer3DShowBorder(selectedLayer.key, e.target.checked)}
-                    />
-                    <span>{t('layer3d.layerBorder')}</span>
-                  </label>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3. Edge Visibility */}
-          <div className="layer3d-section">
-            <div className="layer3d-section-head">
-              <span>
-                <Link2 size={11} aria-hidden="true" /> {t('layer3d.edgesHeading')}
-              </span>
-            </div>
-            <select
-              className="layer3d-select"
-              data-testid="layer3d-edge-mode-select"
-              aria-label={t('layer3d.edgesHeading')}
-              value={view.edgeVisibilityMode}
-              onChange={(e) => workspaceStore.setEdgeVisibilityMode(e.target.value as EdgeVisibilityMode)}
-            >
-              <option value="all">{t('layer3d.edgeAll')}</option>
-              <option value="cross_layer">{t('layer3d.edgeInterLayer')}</option>
-              <option value="internal">{t('layer3d.edgeIntraLayer')}</option>
-              <option value="selected_components">{t('layer3d.edgeSelectedComp')}</option>
-              <option value="selected_types">{t('layer3d.edgeSelectedTypes')}</option>
-              <option value="none">{t('layer3d.edgeNone')}</option>
-            </select>
-
-            {view.edgeVisibilityMode !== 'none' && edgeTypeChoices.length > 0 && (
-              <div className="layer3d-edge-chips" aria-label={t('layer3d.hideEdgeTypesHint')}>
-                {edgeTypeChoices.map((tk) => {
-                  const isSelectedTypesMode = view.edgeVisibilityMode === 'selected_types';
-                  const isActive = isSelectedTypesMode
-                    ? view.selectedEdgeTypes.length === 0 || view.selectedEdgeTypes.includes(tk)
-                    : !layer3d.hiddenEdgeTypes.includes(tk);
-                  return (
-                    <button
-                      key={tk}
-                      type="button"
-                      className={`layer3d-edge-chip${!isActive ? ' is-hidden-type' : ''}`}
-                      data-testid={`layer3d-edge-type-${tk}`}
-                      aria-pressed={isActive}
-                      onClick={() => {
-                        if (isSelectedTypesMode) {
-                          workspaceStore.toggleSelectedEdgeType(tk);
-                        } else {
-                          workspaceStore.toggleHiddenEdgeType3D(tk);
-                        }
-                      }}
-                      title={t('layer3d.hideEdgeTypesHint')}
-                    >
-                      {tk}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 4. Camera Controls */}
+          {/* 2. Camera Controls */}
           <div className="layer3d-section">
             <div className="layer3d-section-head">
               <span>
@@ -530,19 +429,21 @@ export function Layer3DControlPanel({
                   <div className="layer3d-joystick-modes" role="group" aria-label={t('layer3d.joystickAria')}>
                     <button
                       type="button"
-                      className={`layer3d-seg-btn${joystickMode === 'orbit' ? ' is-active' : ''}`}
+                      className={`layer3d-seg-btn${navMode === 'orbit' ? ' is-active' : ''}`}
                       data-testid="layer3d-joystick-mode-orbit"
-                      aria-pressed={joystickMode === 'orbit'}
-                      onClick={() => setJoystickMode('orbit')}
+                      aria-pressed={navMode === 'orbit'}
+                      title={t('layer3d.joystickOrbitHint')}
+                      onClick={() => workspaceStore.setCamera3DNavMode('orbit')}
                     >
                       <Orbit size={11} /> {t('layer3d.joystickOrbit')}
                     </button>
                     <button
                       type="button"
-                      className={`layer3d-seg-btn${joystickMode === 'pan' ? ' is-active' : ''}`}
+                      className={`layer3d-seg-btn${navMode === 'pan' ? ' is-active' : ''}`}
                       data-testid="layer3d-joystick-mode-pan"
-                      aria-pressed={joystickMode === 'pan'}
-                      onClick={() => setJoystickMode('pan')}
+                      aria-pressed={navMode === 'pan'}
+                      title={t('layer3d.joystickPanHint')}
+                      onClick={() => workspaceStore.setCamera3DNavMode('pan')}
                     >
                       <Move size={11} /> {t('layer3d.joystickPan')}
                     </button>
@@ -611,46 +512,6 @@ export function Layer3DControlPanel({
                 <RotateCcw size={11} /> {t('layer3d.resetCamera')}
               </button>
             </div>
-          </div>
-
-          {/* 5. Active Analytical Overlay */}
-          <div className="layer3d-section">
-            <div className="layer3d-section-head">
-              <span>
-                <Sparkles size={11} aria-hidden="true" /> {t('layer3d.overlayHeading')}
-              </span>
-            </div>
-            <select
-              className="layer3d-select"
-              data-testid="layer3d-overlay-select"
-              aria-label={t('layer3d.overlayHeading')}
-              value={view.activeOverlayKey ?? ''}
-              onChange={(e) => {
-                const next = e.target.value || null;
-                workspaceStore.setActiveOverlayKey(next);
-              }}
-            >
-              <option value="">{t('layer3d.overlayNone')}</option>
-              {view.activeOverlayKey && !activeOverlayInCatalog && (
-                <option value={view.activeOverlayKey}>
-                  {activeOverlayLabel || view.activeOverlayKey}
-                </option>
-              )}
-              {overlayCatalog.map((item) => {
-                const label = locale === 'pl' ? item.labelPl : item.labelEn;
-                const reason = locale === 'pl' ? item.unavailableReasonPl : item.unavailableReasonEn;
-                return (
-                  <option
-                    key={item.key}
-                    value={item.key}
-                    disabled={!item.available}
-                    title={item.available ? label : reason}
-                  >
-                    {item.available ? label : `${label} (${t('layer3d.overlayUnavailableTag')})`}
-                  </option>
-                );
-              })}
-            </select>
           </div>
         </div>
       )}

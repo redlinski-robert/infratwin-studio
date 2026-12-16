@@ -58,14 +58,21 @@ function edgePassesMode(params: {
   source: string;
   target: string;
   selectedEdgeTypes: Set<string>;
+  hiddenEdgeTypes?: Set<string>;
   selectedComponentIds: Set<string>;
 }): boolean {
-  const { edgeMode, isCrossLayer, typeKeys, source, target, selectedEdgeTypes, selectedComponentIds } = params;
+  const { edgeMode, isCrossLayer, typeKeys, source, target, selectedEdgeTypes, hiddenEdgeTypes, selectedComponentIds } = params;
   if (edgeMode === 'none') return false;
   if (edgeMode === 'internal' && isCrossLayer) return false;
   if (edgeMode === 'cross_layer' && !isCrossLayer) return false;
-  if (edgeMode === 'selected_types' && selectedEdgeTypes.size > 0) {
-    if (!typeKeys.some((tk) => selectedEdgeTypes.has(tk))) return false;
+  if (edgeMode === 'selected_types') {
+    if (selectedEdgeTypes.size > 0 && !typeKeys.some((tk) => selectedEdgeTypes.has(tk))) {
+      return false;
+    }
+  } else if (hiddenEdgeTypes && hiddenEdgeTypes.size > 0) {
+    if (typeKeys.length > 0 && typeKeys.every((tk) => hiddenEdgeTypes.has(tk))) {
+      return false;
+    }
   }
   if (
     edgeMode === 'selected_components' &&
@@ -88,6 +95,8 @@ export function resolveCrossLayerEdges(params: {
   visibilityByNode: Map<string, ResolvedComponentVisibility>;
   edgeMode: EdgeVisibilityMode;
   selectedEdgeTypes: Set<string>;
+  /** Optional per-type deny-list applied in all non-`selected_types` modes (unified across 2D and 3D). */
+  hiddenEdgeTypes?: Set<string>;
   selectedComponentIds: Set<string>;
   edgeOpacity: number;
   labelOpacity: number;
@@ -101,6 +110,7 @@ export function resolveCrossLayerEdges(params: {
     visibilityByNode,
     edgeMode,
     selectedEdgeTypes,
+    hiddenEdgeTypes,
     selectedComponentIds,
     edgeOpacity,
     labelOpacity,
@@ -203,6 +213,7 @@ export function resolveCrossLayerEdges(params: {
         source: rel.source,
         target: rel.target,
         selectedEdgeTypes,
+        hiddenEdgeTypes,
         selectedComponentIds,
       })
     ) {
@@ -283,6 +294,7 @@ export function resolveCrossLayerEdges(params: {
         source: ve.source,
         target: ve.target,
         selectedEdgeTypes,
+        hiddenEdgeTypes,
         selectedComponentIds,
       })
     ) {

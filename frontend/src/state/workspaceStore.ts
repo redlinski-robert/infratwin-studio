@@ -50,6 +50,7 @@ import {
   clampCameraState3D,
   createDefaultLayer3DState,
   DATA_GROWTH_OVERLAY_KEY,
+  type CameraNavMode3D,
   type CameraPreset3D,
   type CameraProjection3D,
   type CameraState3D,
@@ -107,6 +108,7 @@ export interface WorkspaceViewState {
   builtinOverlaysRegistry: BuiltinOverlaysRegistryResponse | null;
   builtinPresetsRegistry: BuiltinPresetsRegistryResponse | null;
   layerPanelOpen: boolean;
+  relationshipsPanelOpen: boolean;
   overlayPanelOpen: boolean;
   activeOverlayKey: string | null;
   activeSimDimension: SimulationDimension | null;
@@ -114,6 +116,7 @@ export interface WorkspaceViewState {
   simTimeline: SimTimelineState;
   overlayReducedMotion: boolean;
   showEmptyLayers: boolean;
+  showOnlyPrimaryLayer: boolean;
   layerVisibility: Record<string, LayerVisMode>;
   layerOpacity: Record<string, number>;
   soloLayerKeys: string[];
@@ -339,6 +342,7 @@ function initialViewState(): WorkspaceViewState {
     builtinOverlaysRegistry: null,
     builtinPresetsRegistry: null,
     layerPanelOpen: false,
+    relationshipsPanelOpen: false,
     overlayPanelOpen: false,
     activeOverlayKey: null,
     activeSimDimension: null,
@@ -346,6 +350,7 @@ function initialViewState(): WorkspaceViewState {
     simTimeline: defaultSimTimeline(),
     overlayReducedMotion: detectPrefersReducedMotion(),
     showEmptyLayers: false,
+    showOnlyPrimaryLayer: false,
     layerVisibility: {},
     layerOpacity: {},
     soloLayerKeys: [],
@@ -412,7 +417,7 @@ function clamp01(val: number): number {
 }
 
 type DockPreferences = Pick<WorkspaceViewState,
-  'leftSidebarMode' | 'layerPanelOpen' | 'overlayPanelOpen' | 'analysisDrawerOpen' |
+  'leftSidebarMode' | 'layerPanelOpen' | 'relationshipsPanelOpen' | 'overlayPanelOpen' | 'analysisDrawerOpen' |
   'dockSizes' | 'inspectorPinned' | 'semanticZoomMode'>;
 
 type StoredDockPreferences = Partial<DockPreferences> & { showMiniMap?: boolean };
@@ -454,6 +459,7 @@ function dockPreferences(view: WorkspaceViewState): DockPreferences {
   return {
     leftSidebarMode: view.leftSidebarMode,
     layerPanelOpen: view.layerPanelOpen,
+    relationshipsPanelOpen: view.relationshipsPanelOpen,
     overlayPanelOpen: view.overlayPanelOpen,
     analysisDrawerOpen: view.analysisDrawerOpen,
     dockSizes: view.dockSizes,
@@ -499,7 +505,7 @@ function loadDockPreferences(key: string | null): StoredDockPreferences {
     const left = saved.leftSidebarMode;
     const mode = saved.semanticZoomMode;
     const result: StoredDockPreferences = {};
-    for (const field of ['layerPanelOpen', 'overlayPanelOpen', 'analysisDrawerOpen', 'inspectorPinned', 'showMiniMap'] as const) {
+    for (const field of ['layerPanelOpen', 'relationshipsPanelOpen', 'overlayPanelOpen', 'analysisDrawerOpen', 'inspectorPinned', 'showMiniMap'] as const) {
       if (typeof saved[field] === 'boolean') result[field] = saved[field];
     }
     if (left === null || left === 'catalog' || left === 'explorer') result.leftSidebarMode = left;
@@ -629,8 +635,11 @@ class WorkspaceStore {
       showMiniMap: base.showMiniMap,
       activeViewId: null,
       activePresetKey: null,
+      showOnlyPrimaryLayer: base.showOnlyPrimaryLayer,
       layerVisibility: base.layerVisibility,
       layerOpacity: base.layerOpacity,
+      edgeVisibilityMode: base.edgeVisibilityMode,
+      selectedEdgeTypes: base.selectedEdgeTypes,
       customMembershipsByUid: {},
       strictExcludeLayers: base.strictExcludeLayers,
       layerLocks: base.layerLocks,
@@ -758,12 +767,27 @@ class WorkspaceStore {
   }
 
   setLayerPanelOpen(open: boolean): void {
-    this.patchView({ layerPanelOpen: open, ...(open && { leftSidebarMode: null, overlayPanelOpen: false }) });
+    this.patchView({
+      layerPanelOpen: open,
+      ...(open && { leftSidebarMode: null, relationshipsPanelOpen: false, overlayPanelOpen: false }),
+    });
     this.saveDockPreferences();
   }
 
   toggleLayerPanel(): void {
     this.setLayerPanelOpen(!this.state.view.layerPanelOpen);
+  }
+
+  setRelationshipsPanelOpen(open: boolean): void {
+    this.patchView({
+      relationshipsPanelOpen: open,
+      ...(open && { leftSidebarMode: null, layerPanelOpen: false, overlayPanelOpen: false }),
+    });
+    this.saveDockPreferences();
+  }
+
+  toggleRelationshipsPanel(): void {
+    this.setRelationshipsPanelOpen(!this.state.view.relationshipsPanelOpen);
   }
 
   showAllLayers(): void {
@@ -784,6 +808,10 @@ class WorkspaceStore {
 
   setShowEmptyLayers(show: boolean): void {
     this.patchView({ showEmptyLayers: show });
+  }
+
+  setShowOnlyPrimaryLayer(show: boolean): void {
+    this.patchView({ showOnlyPrimaryLayer: show });
   }
 
   setCustomMembershipsByUid(
@@ -1042,6 +1070,18 @@ class WorkspaceStore {
     this.patchView({ showHiddenDepStubs: show });
   }
 
+  resetEdgeFilters(): void {
+    this.patchView({
+      edgeVisibilityMode: 'all',
+      selectedEdgeTypes: [],
+      showHiddenDepStubs: true,
+      layer3d: {
+        ...this.state.view.layer3d,
+        hiddenEdgeTypes: [],
+      },
+    });
+  }
+
   setNeighborhoodHighlight(rootId: string, hops: 1 | 2 | 3 = 1): void {
     this.patchView({ neighborhoodHighlight: { rootId, hops } });
   }
@@ -1060,6 +1100,7 @@ class WorkspaceStore {
     this.patchView({
       activeViewId: null,
       activePresetKey: null,
+      showOnlyPrimaryLayer: false,
       layerVisibility: {},
       layerOpacity: {},
       soloLayerKeys: [],
@@ -1112,6 +1153,7 @@ class WorkspaceStore {
     this.patchView({
       activeViewId: null,
       activePresetKey: preset.key,
+      showOnlyPrimaryLayer: false,
       layerVisibility: { ...preset.layer_visibility },
       layerOpacity: {},
       soloLayerKeys: [],
@@ -1176,6 +1218,7 @@ class WorkspaceStore {
       builtinPresetsRegistry: curView.builtinPresetsRegistry,
       overlayReducedMotion: curView.overlayReducedMotion,
       layerPanelOpen: curView.layerPanelOpen,
+      relationshipsPanelOpen: curView.relationshipsPanelOpen,
       overlayPanelOpen: curView.overlayPanelOpen,
       layoutPositions: curView.layoutPositions,
       layoutAlgorithm: curView.layoutAlgorithm,
@@ -1365,7 +1408,10 @@ class WorkspaceStore {
   }
 
   setOverlayPanelOpen(open: boolean): void {
-    this.patchView({ overlayPanelOpen: open, ...(open && { leftSidebarMode: null, layerPanelOpen: false }) });
+    this.patchView({
+      overlayPanelOpen: open,
+      ...(open && { leftSidebarMode: null, layerPanelOpen: false, relationshipsPanelOpen: false }),
+    });
     this.saveDockPreferences();
   }
 
@@ -1512,7 +1558,7 @@ class WorkspaceStore {
     });
   }
 
-  setLayer3DViewMode(viewMode: ViewMode3D): void {
+  setLayer3DViewMode(viewMode: ViewMode3D, preferredIsolatedLayerKey?: string | null): void {
     const cur = this.state.view.layer3d;
     const remembered =
       cur.viewMode !== 'flattened' && cur.explodeFactor > 0
@@ -1529,10 +1575,19 @@ class WorkspaceStore {
       // isolated
       nextExplode = cur.viewMode === 'flattened' ? remembered : cur.explodeFactor;
     }
+    const nextIsolatedLayerKey =
+      viewMode === 'isolated'
+        ? (cur.selectedLayerKey ??
+            preferredIsolatedLayerKey ??
+            cur.isolatedLayerKey ??
+            this.state.view.soloLayerKeys[0] ??
+            null)
+        : cur.isolatedLayerKey;
     this.patchLayer3D({
       viewMode,
       explodeFactor: nextExplode,
       lastNonFlatExplodeFactor: remembered,
+      ...(viewMode === 'isolated' ? { isolatedLayerKey: nextIsolatedLayerKey } : {}),
     });
   }
 
@@ -1643,13 +1698,22 @@ class WorkspaceStore {
   }
 
   setSelectedLayer3DKey(selectedLayerKey: string | null): void {
-    this.patchLayer3D({ selectedLayerKey });
+    this.patchLayer3D({
+      selectedLayerKey,
+      ...(this.state.view.layer3d.viewMode === 'isolated' && selectedLayerKey
+        ? { isolatedLayerKey: selectedLayerKey }
+        : {}),
+    });
   }
 
   toggleHiddenEdgeType3D(typeKey: string): void {
     const cur = this.state.view.layer3d.hiddenEdgeTypes;
     const next = cur.includes(typeKey) ? cur.filter((k) => k !== typeKey) : [...cur, typeKey];
     this.patchLayer3D({ hiddenEdgeTypes: next });
+  }
+
+  setHiddenEdgeTypes3D(types: string[]): void {
+    this.patchLayer3D({ hiddenEdgeTypes: Array.from(new Set(types)) });
   }
 
   setCamera3DProjection(cameraProjection: CameraProjection3D, contextKey?: string): void {
@@ -1673,6 +1737,10 @@ class WorkspaceStore {
 
   setCamera3DPreset(cameraPreset: CameraPreset3D): void {
     this.patchLayer3D({ cameraPreset });
+  }
+
+  setCamera3DNavMode(cameraNavMode: CameraNavMode3D): void {
+    this.patchLayer3D({ cameraNavMode });
   }
 
   setCamera3DState(cameraState: CameraState3D, contextKey?: string, preset?: CameraPreset3D): void {
@@ -1735,7 +1803,10 @@ class WorkspaceStore {
   }
 
   setLeftSidebarMode(leftSidebarMode: WorkspaceViewState['leftSidebarMode']): void {
-    this.patchView({ leftSidebarMode, ...(leftSidebarMode && { layerPanelOpen: false, overlayPanelOpen: false }) });
+    this.patchView({
+      leftSidebarMode,
+      ...(leftSidebarMode && { layerPanelOpen: false, relationshipsPanelOpen: false, overlayPanelOpen: false }),
+    });
     this.saveDockPreferences();
   }
 

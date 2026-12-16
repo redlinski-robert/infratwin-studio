@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useReactFlow, type Connection } from '@xyflow/react';
-import { Box, Layers, Maximize, Minimize, PanelRight, Rows3, Sparkles, X } from 'lucide-react';
+import { Box, Layers, Link2, Maximize, Minimize, PanelRight, Rows3, Sparkles, X } from 'lucide-react';
 import { api } from './api/client';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AppModalsHost } from './components/AppModalsHost';
@@ -136,12 +136,16 @@ export function App() {
   const { t } = useI18n();
   const leftSidebarMode = useWorkspaceStore((s) => s.view.leftSidebarMode);
   const layerPanelOpen = useWorkspaceStore((s) => s.view.layerPanelOpen);
+  const relationshipsPanelOpen = useWorkspaceStore((s) => s.view.relationshipsPanelOpen);
   const overlayPanelOpen = useWorkspaceStore((s) => s.view.overlayPanelOpen);
   const inspectorPinned = useWorkspaceStore((s) => s.view.inspectorPinned);
   const dockSizes = useWorkspaceStore((s) => s.view.dockSizes);
   const overlayActive = useWorkspaceStore((s) => s.view.activeOverlayKey !== null);
+  const relationshipsFiltered = useWorkspaceStore(
+    (s) => s.view.edgeVisibilityMode !== 'all' || s.view.layer3d.hiddenEdgeTypes.length > 0
+  );
   const selectionKey = selection ? `${selection.kind}:${selection.id}` : null;
-  const leftDockOpen = !graphFocus && Boolean(leftSidebarMode || (tid && (layerPanelOpen || overlayPanelOpen)));
+  const leftDockOpen = !graphFocus && Boolean(leftSidebarMode || (tid && (layerPanelOpen || relationshipsPanelOpen || overlayPanelOpen)));
   const inspectorOpen = !graphFocus && (inspectorPinned || inspectorRequested || Boolean(selectionKey && selectionKey !== dismissedInspectorSelection));
 
   useEffect(() => {
@@ -877,22 +881,36 @@ export function App() {
                   ['explorer', Rows3, t('context.sidebarExplorer')],
                   ['catalog', Box, t('context.sidebarCatalog')],
                   ['layers', Layers, t('layers.title')],
+                  ['relationships', Link2, t('docks.relationships')],
                   ['overlays', Sparkles, t('docks.overlays')],
                   ['inspector', PanelRight, t('docks.inspector')],
                 ] as const).map(([tool, Icon, label]) => {
-                  const pressed = tool === 'layers' ? layerPanelOpen : tool === 'overlays' ? overlayPanelOpen : tool === 'inspector' ? inspectorOpen : leftSidebarMode === tool;
+                  const pressed =
+                    tool === 'layers'
+                      ? layerPanelOpen
+                      : tool === 'relationships'
+                        ? relationshipsPanelOpen
+                        : tool === 'overlays'
+                          ? overlayPanelOpen
+                          : tool === 'inspector'
+                            ? inspectorOpen
+                            : leftSidebarMode === tool;
+                  const showActiveDot =
+                    (tool === 'overlays' && overlayActive) ||
+                    (tool === 'relationships' && relationshipsFiltered);
                   return (
                     <button
                       key={tool}
                       type="button"
-                      className={`workspace-tool${tool === 'overlays' && overlayActive ? ' tool-overlay-active' : ''}`}
+                      className={`workspace-tool${showActiveDot ? ' tool-overlay-active' : ''}`}
                       data-testid={`workspace-tool-${tool}`}
-                      aria-label={tool === 'overlays' && overlayActive ? `${label} (${t('docks.active')})` : label}
+                      aria-label={showActiveDot ? `${label} (${t('docks.active')})` : label}
                       title={label}
                       aria-pressed={pressed}
-                      disabled={(tool === 'layers' || tool === 'overlays') && !tid}
+                      disabled={(tool === 'layers' || tool === 'relationships' || tool === 'overlays') && !tid}
                       onClick={() => {
                         if (tool === 'layers') workspaceStore.toggleLayerPanel();
+                        else if (tool === 'relationships') workspaceStore.toggleRelationshipsPanel();
                         else if (tool === 'overlays') workspaceStore.toggleOverlayPanel();
                         else if (tool === 'inspector') {
                           if (inspectorOpen) closeInspector();
