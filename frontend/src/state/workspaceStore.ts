@@ -50,6 +50,7 @@ import {
   clampCameraState3D,
   createDefaultLayer3DState,
   DATA_GROWTH_OVERLAY_KEY,
+  type CameraNavMode3D,
   type CameraPreset3D,
   type CameraProjection3D,
   type CameraState3D,
@@ -1732,6 +1733,10 @@ class WorkspaceStore {
 
   setCamera3DPreset(cameraPreset: CameraPreset3D): void {
     this.patchLayer3D({ cameraPreset });
+  }
+
+  setCamera3DNavMode(cameraNavMode: CameraNavMode3D): void {
+    this.patchLayer3D({ cameraNavMode });
   }
 
   setCamera3DState(cameraState: CameraState3D, contextKey?: string, preset?: CameraPreset3D): void {

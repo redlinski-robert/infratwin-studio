@@ -853,4 +853,110 @@ describe('Experimental 3D Exploded Layer View - Integration & Regression Suite',
     expect(workspaceStore.getState().view.layer3d.isolatedLayerKey).toBe('applications_services');
     expect((screen.getByTestId('layer3d-isolated-select') as HTMLSelectElement).value).toBe('applications_services');
   });
+
+  it('inverts 3D mouse Orbit/Pan buttons symmetrically when switching between Orbit and Pan modes', async () => {
+    renderGraphCanvas();
+    fireEvent.click(screen.getByTestId('renderer-mode-3d'));
+    const viewport = await waitFor(() => screen.getByTestId('layer3d-viewport'));
+    const glCanvas = screen.getByTestId('layer3d-webgl-canvas');
+
+    vi.spyOn(glCanvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 520,
+      right: 800,
+      bottom: 520,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const dragCanvas = (button: number, shiftKey = false) => {
+      fireEvent(
+        glCanvas,
+        new MouseEvent('pointerdown', { bubbles: true, button, shiftKey, clientX: 200, clientY: 200 })
+      );
+      fireEvent(
+        glCanvas,
+        new MouseEvent('pointermove', { bubbles: true, button, shiftKey, clientX: 260, clientY: 230 })
+      );
+      fireEvent(
+        glCanvas,
+        new MouseEvent('pointerup', { bubbles: true, button, shiftKey, clientX: 260, clientY: 230 })
+      );
+    };
+
+    // 1. Default Orbit mode: LMB orbits (yaw/pitch change, target unchanged), RMB pans (target changes, yaw/pitch unchanged)
+    expect(viewport.getAttribute('data-camera-nav-mode')).toBe('orbit');
+    expect(glCanvas.className).not.toContain('is-pan-mode');
+
+    const cam0 = {
+      ...workspaceStore.getState().view.layer3d.cameraState,
+      target: [...workspaceStore.getState().view.layer3d.cameraState.target],
+    };
+    dragCanvas(0);
+    const camAfterLmbOrbit = workspaceStore.getState().view.layer3d.cameraState;
+    expect(camAfterLmbOrbit.yaw).not.toBeCloseTo(cam0.yaw, 3);
+    expect(camAfterLmbOrbit.target).toEqual(cam0.target);
+
+    const camBeforeRmbPan = {
+      ...camAfterLmbOrbit,
+      target: [...camAfterLmbOrbit.target],
+    };
+    dragCanvas(2);
+    const camAfterRmbPan = workspaceStore.getState().view.layer3d.cameraState;
+    expect(camAfterRmbPan.yaw).toBeCloseTo(camBeforeRmbPan.yaw, 5);
+    expect(camAfterRmbPan.pitch).toBeCloseTo(camBeforeRmbPan.pitch, 5);
+    expect(camAfterRmbPan.target).not.toEqual(camBeforeRmbPan.target);
+
+    // 2. Switch to Pan mode: LMB pans, RMB & Shift+LMB orbit
+    fireEvent.click(screen.getByTestId('layer3d-joystick-mode-pan'));
+    expect(workspaceStore.getState().view.layer3d.cameraNavMode).toBe('pan');
+    expect(viewport.getAttribute('data-camera-nav-mode')).toBe('pan');
+    expect(glCanvas.className).toContain('is-pan-mode');
+
+    const camBeforeLmbPan = {
+      ...workspaceStore.getState().view.layer3d.cameraState,
+      target: [...workspaceStore.getState().view.layer3d.cameraState.target],
+    };
+    dragCanvas(0);
+    const camAfterLmbPan = workspaceStore.getState().view.layer3d.cameraState;
+    expect(camAfterLmbPan.yaw).toBeCloseTo(camBeforeLmbPan.yaw, 5);
+    expect(camAfterLmbPan.pitch).toBeCloseTo(camBeforeLmbPan.pitch, 5);
+    expect(camAfterLmbPan.target).not.toEqual(camBeforeLmbPan.target);
+
+    const camBeforeRmbOrbit = {
+      ...camAfterLmbPan,
+      target: [...camAfterLmbPan.target],
+    };
+    dragCanvas(2);
+    const camAfterRmbOrbit = workspaceStore.getState().view.layer3d.cameraState;
+    expect(camAfterRmbOrbit.yaw).not.toBeCloseTo(camBeforeRmbOrbit.yaw, 3);
+    expect(camAfterRmbOrbit.target).toEqual(camBeforeRmbOrbit.target);
+
+    const camBeforeShiftLmbOrbit = {
+      ...camAfterRmbOrbit,
+      target: [...camAfterRmbOrbit.target],
+    };
+    dragCanvas(0, true);
+    const camAfterShiftLmbOrbit = workspaceStore.getState().view.layer3d.cameraState;
+    expect(camAfterShiftLmbOrbit.yaw).not.toBeCloseTo(camBeforeShiftLmbOrbit.yaw, 3);
+    expect(camAfterShiftLmbOrbit.target).toEqual(camBeforeShiftLmbOrbit.target);
+
+    // 3. Clicking Orbit restores default LMB = Orbit, RMB = Pan
+    fireEvent.click(screen.getByTestId('layer3d-joystick-mode-orbit'));
+    expect(workspaceStore.getState().view.layer3d.cameraNavMode).toBe('orbit');
+    expect(viewport.getAttribute('data-camera-nav-mode')).toBe('orbit');
+    expect(glCanvas.className).not.toContain('is-pan-mode');
+
+    const camBeforeRestoredOrbit = {
+      ...workspaceStore.getState().view.layer3d.cameraState,
+      target: [...workspaceStore.getState().view.layer3d.cameraState.target],
+    };
+    dragCanvas(0);
+    const camAfterRestoredOrbit = workspaceStore.getState().view.layer3d.cameraState;
+    expect(camAfterRestoredOrbit.yaw).not.toBeCloseTo(camBeforeRestoredOrbit.yaw, 3);
+    expect(camAfterRestoredOrbit.target).toEqual(camBeforeRestoredOrbit.target);
+  });
 });

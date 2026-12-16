@@ -198,6 +198,8 @@ export function Layer3DViewport({
   cameraProjectionRef.current = layer3d.cameraProjection;
   const cameraPresetRef = useRef(layer3d.cameraPreset);
   cameraPresetRef.current = layer3d.cameraPreset;
+  const cameraNavModeRef = useRef(layer3d.cameraNavMode);
+  cameraNavModeRef.current = layer3d.cameraNavMode;
   const contextKeyRef = useRef(contextKey);
   contextKeyRef.current = contextKey;
   const onWebGLFallbackRef = useRef(onWebGLFallback);
@@ -873,7 +875,9 @@ export function Layer3DViewport({
       clearTimeout(wheelCommitTimerRef.current);
       wheelCommitTimerRef.current = null;
     }
-    const mode: 'orbit' | 'pan' = btn === 2 || btn === 1 || e.shiftKey ? 'pan' : 'orbit';
+    const primaryMode: 'orbit' | 'pan' = cameraNavModeRef.current;
+    const secondaryMode: 'orbit' | 'pan' = primaryMode === 'orbit' ? 'pan' : 'orbit';
+    const mode: 'orbit' | 'pan' = btn === 2 || btn === 1 || e.shiftKey ? secondaryMode : primaryMode;
     const rect = e.currentTarget.getBoundingClientRect();
     const startCamera: CameraState3D = {
       ...liveCameraRef.current,
@@ -1071,7 +1075,12 @@ export function Layer3DViewport({
     ) {
       e.preventDefault();
       const cur = liveCameraRef.current;
-      if (e.shiftKey) {
+      const arrowMode: 'orbit' | 'pan' = e.shiftKey
+        ? cameraNavModeRef.current === 'orbit'
+          ? 'pan'
+          : 'orbit'
+        : cameraNavModeRef.current;
+      if (arrowMode === 'pan') {
         const mats = computeCameraMatrices(cur, cameraProjectionRef.current, 800, 520);
         const step = cur.distance * 0.06;
         const dirX = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -1122,6 +1131,7 @@ export function Layer3DViewport({
       data-explode-factor={layer3d.explodeFactor}
       data-camera-preset={layer3d.cameraPreset}
       data-camera-projection={layer3d.cameraProjection}
+      data-camera-nav-mode={layer3d.cameraNavMode}
       data-theme={viewState.theme}
       data-rendered-instances={telemetry?.renderedInstances ?? projectedScene.nodes.length}
       data-rendered-edges={telemetry?.renderedEdges ?? projectedScene.edges.length}
@@ -1130,7 +1140,7 @@ export function Layer3DViewport({
     >
       <canvas
         ref={glCanvasRef}
-        className={`layer3d-webgl-canvas${dragging ? ' is-dragging' : ''}`}
+        className={`layer3d-webgl-canvas${layer3d.cameraNavMode === 'pan' ? ' is-pan-mode' : ''}${dragging ? ' is-dragging' : ''}`}
         data-testid="layer3d-webgl-canvas"
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}

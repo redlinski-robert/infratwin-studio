@@ -14,6 +14,8 @@ export type CameraProjection3D = 'perspective' | 'orthographic';
 
 export type CameraPreset3D = 'isometric' | 'top' | 'front' | 'side' | 'free';
 
+export type CameraNavMode3D = 'orbit' | 'pan';
+
 export interface CameraState3D {
   /** Azimuth angle around Y axis in radians. */
   yaw: number;
@@ -60,6 +62,8 @@ export interface Layer3DState {
   cameraProjection: CameraProjection3D;
   /** Active camera preset indicator. */
   cameraPreset: CameraPreset3D;
+  /** Primary 3D pointer/joystick navigation mode ('orbit' = LMB orbit / RMB pan; 'pan' = LMB pan / RMB orbit). */
+  cameraNavMode: CameraNavMode3D;
   /** Current live camera parameters (never persisted inside InfraModel). */
   cameraState: CameraState3D;
   /** Saved camera bookmarks keyed by workspace/twin context for tab switching. */
@@ -368,6 +372,7 @@ export function createDefaultLayer3DState(): Layer3DState {
     hiddenEdgeTypes: [],
     cameraProjection: 'perspective',
     cameraPreset: 'isometric',
+    cameraNavMode: 'orbit',
     cameraState: {
       ...DEFAULT_CAMERA_STATE_3D,
       target: [...DEFAULT_CAMERA_STATE_3D.target],

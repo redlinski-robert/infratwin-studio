@@ -23,6 +23,7 @@ import {
 import { useI18n } from '../../i18n';
 import { useWorkspaceStore, workspaceStore } from '../../state/workspaceStore';
 import type {
+  CameraNavMode3D,
   CameraPreset3D,
   CameraProjection3D,
   ProjectedLayer3D,
@@ -40,7 +41,7 @@ export interface Layer3DControlPanelProps {
   onFitSelectedLayer: () => void;
   onResetCamera: () => void;
   onJoystickStart?: () => void;
-  onJoystickStep?: (nx: number, ny: number, mode: 'orbit' | 'pan', dtSec: number) => void;
+  onJoystickStep?: (nx: number, ny: number, mode: CameraNavMode3D, dtSec: number) => void;
   onJoystickEnd?: () => void;
   onJoystickZoom?: (direction: -1 | 1) => void;
 }
@@ -77,7 +78,7 @@ export function Layer3DControlPanel({
   const { t } = useI18n();
   const layer3d = useWorkspaceStore((s) => s.view.layer3d);
   const [collapsed, setCollapsed] = useState(false);
-  const [joystickMode, setJoystickMode] = useState<'orbit' | 'pan'>('orbit');
+  const navMode = layer3d.cameraNavMode;
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [stickDragging, setStickDragging] = useState(false);
 
@@ -86,7 +87,7 @@ export function Layer3DControlPanel({
     pointerId: number;
     nx: number;
     ny: number;
-    shiftPan: boolean;
+    shiftInvert: boolean;
     rafId: number | null;
     lastTime: number;
   }>({
@@ -94,13 +95,13 @@ export function Layer3DControlPanel({
     pointerId: -1,
     nx: 0,
     ny: 0,
-    shiftPan: false,
+    shiftInvert: false,
     rafId: null,
     lastTime: 0,
   });
 
-  const joystickModeRef = useRef(joystickMode);
-  joystickModeRef.current = joystickMode;
+  const navModeRef = useRef(navMode);
+  navModeRef.current = navMode;
   const onJoystickStepRef = useRef(onJoystickStep);
   onJoystickStepRef.current = onJoystickStep;
   const onJoystickEndRef = useRef(onJoystickEnd);
@@ -171,8 +172,14 @@ export function Layer3DControlPanel({
       stickRef.current.nx = Math.cos(angle) * curved;
       stickRef.current.ny = Math.sin(angle) * curved;
     }
-    stickRef.current.shiftPan = e.shiftKey;
+    stickRef.current.shiftInvert = e.shiftKey;
   }, []);
+
+  const resolveEffectiveNavMode = (shiftInvert: boolean): CameraNavMode3D => {
+    const base = navModeRef.current;
+    if (!shiftInvert) return base;
+    return base === 'orbit' ? 'pan' : 'orbit';
+  };
 
   const handleStickPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== undefined && e.button !== 0) return;
@@ -194,7 +201,7 @@ export function Layer3DControlPanel({
       onJoystickStepRef.current?.(
         st.nx,
         st.ny,
-        st.shiftPan ? 'pan' : joystickModeRef.current,
+        resolveEffectiveNavMode(st.shiftInvert),
         0.016
       );
     }
@@ -207,7 +214,7 @@ export function Layer3DControlPanel({
         onJoystickStepRef.current?.(
           stickRef.current.nx,
           stickRef.current.ny,
-          stickRef.current.shiftPan ? 'pan' : joystickModeRef.current,
+          resolveEffectiveNavMode(stickRef.current.shiftInvert),
           dtSec
         );
       }
@@ -225,7 +232,7 @@ export function Layer3DControlPanel({
       onJoystickStepRef.current?.(
         stickRef.current.nx,
         stickRef.current.ny,
-        stickRef.current.shiftPan ? 'pan' : joystickModeRef.current,
+        resolveEffectiveNavMode(stickRef.current.shiftInvert),
         0.016
       );
     }
@@ -422,19 +429,21 @@ export function Layer3DControlPanel({
                   <div className="layer3d-joystick-modes" role="group" aria-label={t('layer3d.joystickAria')}>
                     <button
                       type="button"
-                      className={`layer3d-seg-btn${joystickMode === 'orbit' ? ' is-active' : ''}`}
+                      className={`layer3d-seg-btn${navMode === 'orbit' ? ' is-active' : ''}`}
                       data-testid="layer3d-joystick-mode-orbit"
-                      aria-pressed={joystickMode === 'orbit'}
-                      onClick={() => setJoystickMode('orbit')}
+                      aria-pressed={navMode === 'orbit'}
+                      title={t('layer3d.joystickOrbitHint')}
+                      onClick={() => workspaceStore.setCamera3DNavMode('orbit')}
                     >
                       <Orbit size={11} /> {t('layer3d.joystickOrbit')}
                     </button>
                     <button
                       type="button"
-                      className={`layer3d-seg-btn${joystickMode === 'pan' ? ' is-active' : ''}`}
+                      className={`layer3d-seg-btn${navMode === 'pan' ? ' is-active' : ''}`}
                       data-testid="layer3d-joystick-mode-pan"
-                      aria-pressed={joystickMode === 'pan'}
-                      onClick={() => setJoystickMode('pan')}
+                      aria-pressed={navMode === 'pan'}
+                      title={t('layer3d.joystickPanHint')}
+                      onClick={() => workspaceStore.setCamera3DNavMode('pan')}
                     >
                       <Move size={11} /> {t('layer3d.joystickPan')}
                     </button>
