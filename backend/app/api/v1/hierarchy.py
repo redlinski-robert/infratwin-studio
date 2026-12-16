@@ -19,15 +19,13 @@ from app.core.auth import (
     get_current_actor,
     require_admin,
 )
-from app.core.config import get_graph_engine
-from app.core.correlation import build_outbox_correlation_fields
 from app.domain.graph_engine import invalidate_graph_cache
 from app.domain.graph_revisions import record_graph_revision
 from app.domain.identity import check_import_collisions, list_project_identities
 from app.domain.migration import run_project_identity_backfill, run_project_migration_dry_run
 from app.domain.schemas import IdentityCollisionCheckRequest, Named, ProjectInput
 from app.persistence.db import get_db
-from app.persistence.models import Environment, Outbox, Project, Twin
+from app.persistence.models import Environment, Project, Twin
 
 router = APIRouter(prefix="/api/v1", tags=["hierarchy"])
 
@@ -163,7 +161,7 @@ def delete_project(
     twins = db.scalars(
         select(Twin).where(Twin.project_id == project_id)
     ).all()
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="project.delete",
@@ -173,15 +171,6 @@ def delete_project(
         details={"name": proj_name},
     )
     twin_ids = [t.id for t in twins]
-    if get_graph_engine() != "pg_native":
-        for t in twins:
-            db.add(
-                Outbox(
-                    twin_id=t.id,
-                    revision=t.revision + 1,
-                    **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-                )
-            )
     db.delete(p)
     commit(db)
     for tid in twin_ids:
@@ -212,12 +201,10 @@ def create_project_twin(
     db: Session = Depends(get_db),
     actor: Actor = require_project_access("model:write", resource_type="twin"),
 ):
-    use_pg_native = get_graph_engine() == "pg_native"
     t = Twin(
         project_id=project_id,
         environment_id=None,
         name=body.name,
-        graph_revision=0 if use_pg_native else -1,
     )
     db.add(t)
     flush(db, conflict_detail="Name already exists")
@@ -228,7 +215,7 @@ def create_project_twin(
         {"schema_version": "0.1", "components": [], "relationships": []},
         force_checkpoint=True,
     )
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="twin.create",
@@ -238,14 +225,6 @@ def create_project_twin(
         revision=0,
         details={"name": t.name, "project_id": project_id},
     )
-    if not use_pg_native:
-        db.add(
-            Outbox(
-                twin_id=t.id,
-                revision=0,
-                **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-            )
-        )
     commit(db)
     return twin_view(t)
 
@@ -374,7 +353,7 @@ def delete_environment(
     actor, e, project_id = access
     env_name = e.name
     twins = list(db.scalars(select(Twin).where(Twin.environment_id == env_id)))
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="environment.delete",
@@ -384,15 +363,6 @@ def delete_environment(
         details={"name": env_name},
     )
     twin_ids = [t.id for t in twins]
-    if get_graph_engine() != "pg_native":
-        for t in twins:
-            db.add(
-                Outbox(
-                    twin_id=t.id,
-                    revision=t.revision + 1,
-                    **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-                )
-            )
     db.delete(e)
     commit(db)
     for tid in twin_ids:
@@ -422,13 +392,11 @@ def create_twin(
     access: tuple[Actor, Environment, str] = require_env_access("model:write"),
 ):
     actor, env_obj, project_id = access
-    use_pg_native = get_graph_engine() == "pg_native"
     t = Twin(
         project_id=project_id,
         environment_id=env_id,
         legacy_environment_name=env_obj.name,
         name=body.name,
-        graph_revision=0 if use_pg_native else -1,
     )
     db.add(t)
     flush(db, conflict_detail="Name already exists")
@@ -439,7 +407,7 @@ def create_twin(
         {"schema_version": "0.1", "components": [], "relationships": []},
         force_checkpoint=True,
     )
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="twin.create",
@@ -449,14 +417,6 @@ def create_twin(
         revision=0,
         details={"name": t.name, "environment_id": env_id},
     )
-    if not use_pg_native:
-        db.add(
-            Outbox(
-                twin_id=t.id,
-                revision=0,
-                **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-            )
-        )
     commit(db)
     return twin_view(t)
 
@@ -493,7 +453,7 @@ def delete_twin(
     actor, t, project_id = access
     twin_name = t.name
     rev = t.revision
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="twin.delete",
@@ -503,14 +463,6 @@ def delete_twin(
         revision=rev,
         details={"name": twin_name},
     )
-    if get_graph_engine() != "pg_native":
-        db.add(
-            Outbox(
-                twin_id=twin_id,
-                revision=rev + 1,
-                **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-            )
-        )
     db.delete(t)
     commit(db)
     invalidate_graph_cache(twin_id)

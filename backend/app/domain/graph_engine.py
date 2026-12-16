@@ -5,7 +5,7 @@ PostgreSQL as the single source of truth, using:
 - Immutable `(bind_key, twin_id, revision, project_id, type_meta_sig)` cache keys (`stale_reads = 0`)
 - Thread-safe memory-bounded LRU eviction (`memory_bounded_rev`)
 - Single-flight coalescing preventing cold-miss cache stampedes
-- Clean `GraphEngine` protocol preserving `GRAPH_ENGINE=neo4j` as a zero-downtime rollback path
+- Clean `GraphEngine` protocol decoupled from storage implementation
 """
 from __future__ import annotations
 
@@ -22,14 +22,13 @@ from sqlalchemy.orm import Session
 from app.core.config import (
     get_graph_cache_max_bytes,
     get_graph_cache_max_entries,
-    get_graph_engine,
 )
 from app.domain.repository import read_model
 from app.domain.schemas import Model
 from app.domain.semantics.relationship_contracts import (
     propagates_availability_failure_for_edge,
 )
-from app.domain.validation import InvalidModel, compute_impact_from_model
+from app.domain.validation import InvalidModel
 from app.persistence.models import ComponentType, Environment, Twin
 
 log = logging.getLogger("infratwin.graph_engine")
@@ -37,18 +36,6 @@ log = logging.getLogger("infratwin.graph_engine")
 TypeMetaEntry = tuple[str, str | None]
 TypeMetaSig = tuple[tuple[str, int, str, str | None], ...]
 CacheKey = tuple[str, str, int, str | None, TypeMetaSig]
-
-
-class GraphProjectionPendingError(RuntimeError):
-    """Raised in legacy Neo4j mode when projection lags behind PostgreSQL revision (HTTP 409)."""
-
-
-class GraphBackendUnavailableError(RuntimeError):
-    """Raised in legacy Neo4j mode when the external graph database is unavailable (HTTP 503)."""
-
-
-class GraphHistoricalRevisionUnsupportedError(RuntimeError):
-    """Raised in legacy Neo4j mode when a caller requests a historical revision (`revision != twin.revision`)."""
 
 
 class GraphEngine(Protocol):
@@ -627,87 +614,12 @@ class PgNativeGraphEngine:
         return self._cache.invalidate(twin_id)
 
 
-class Neo4jLegacyGraphEngine:
-    """Legacy rollback adapter reading from asynchronous Neo4j projection (`GRAPH_ENGINE=neo4j`)."""
-
-    name = "neo4j"
-
-    def read_graph(
-        self,
-        db: Session,
-        twin: Twin,
-        *,
-        revision: int | None = None,
-    ) -> dict[str, Any]:
-        if revision is not None and int(revision) != int(twin.revision):
-            raise GraphHistoricalRevisionUnsupportedError(
-                "Odczyt historycznych rewizji grafu wymaga silnika GRAPH_ENGINE=pg_native."
-            )
-        if twin.graph_revision != twin.revision:
-            raise GraphProjectionPendingError(
-                f"Graf zależności oczekuje na aktualizację do rewizji {twin.revision}."
-            )
-        from app.persistence.neo4j_graph import StaleProjectionError, read_graph
-
-        try:
-            result = read_graph(twin.id, expected_revision=twin.revision)
-        except StaleProjectionError as exc:
-            raise GraphProjectionPendingError(
-                f"Graf zależności w Neo4j jest nieaktualny dla rewizji {twin.revision}: {exc}"
-            ) from exc
-        except Exception as exc:
-            raise GraphBackendUnavailableError(
-                "Graf zależności jest chwilowo niedostępny."
-            ) from exc
-        return {"revision": twin.graph_revision, **result}
-
-    def query_component_impact(
-        self,
-        db: Session,
-        twin: Twin,
-        component_id: str,
-        *,
-        max_depth: int = 6,
-        revision: int | None = None,
-    ) -> dict[str, Any]:
-        if revision is not None and int(revision) != int(twin.revision):
-            raise GraphHistoricalRevisionUnsupportedError(
-                "Analiza wpływu dla historycznych rewizji wymaga silnika GRAPH_ENGINE=pg_native."
-            )
-        model = read_model(db, twin.id)
-        if not any(c.id == component_id for c in model.components):
-            raise InvalidModel(f"Component not found: {component_id}")
-
-        projection_stale = twin.graph_revision != twin.revision
-        if not projection_stale:
-            try:
-                from app.persistence.neo4j_graph import query_component_impact
-
-                res = query_component_impact(twin.id, component_id, max_depth=max_depth)
-                return {"projection_stale": False, **res}
-            except Exception as exc:
-                log.debug(
-                    "Neo4j impact query failed for twin=%s; falling back to PostgreSQL: %s",
-                    twin.id,
-                    exc,
-                )
-
-        pg_res = compute_impact_from_model(model, component_id, max_depth=max_depth)
-        return {"projection_stale": projection_stale, **pg_res}
-
-    def invalidate(self, twin_id: str) -> int:
-        return 0
-
-
 _GRAPH_CACHE = RevisionGraphCache()
 _PG_NATIVE_ENGINE = PgNativeGraphEngine(_GRAPH_CACHE)
-_NEO4J_LEGACY_ENGINE = Neo4jLegacyGraphEngine()
 
 
 def get_graph_engine_adapter() -> GraphEngine:
-    """Return the active graph engine adapter according to `GRAPH_ENGINE`."""
-    if get_graph_engine() == "neo4j":
-        return _NEO4J_LEGACY_ENGINE
+    """Return the active PostgreSQL-native graph engine adapter (ADR-012)."""
     return _PG_NATIVE_ENGINE
 
 

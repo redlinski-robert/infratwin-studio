@@ -17,7 +17,7 @@ erDiagram
 |---|---|---|
 | projects | id UUID string | Projekt |
 | environments | id UUID string | Opcjonalna historyczna grupa wariantów (DOM-01 / DOM-05) |
-| digital_twins | id UUID string | Wariant modelu przypisany bezpośrednio do projektu (`project_id`), `revision` i `graph_revision` |
+| digital_twins | id UUID string | Wariant modelu przypisany bezpośrednio do projektu (`project_id`) i `revision` |
 | project_components | uid UUID string | Trwała tożsamość zasobu w projekcie (`component_uid`), współdzielona między wariantami |
 | component_types | key, version | Katalog niezmiennych definicji JSON Schema, kategoria, rola zasobowa |
 | components | twin_id, id | Instancja w wariancie, `component_uid`, typ+wersja, JSONB parametrów, layout x/y |
@@ -25,14 +25,13 @@ erDiagram
 | relationships | twin_id, id | Źródło, cel, typ, parametry JSONB |
 | snapshots | id UUID string | Niezmienny nazwany zapis modelu i rewizji (wstecznie kompatybilny) |
 | graph_revisions | twin_id, revision | Skompresowana historia `P07` (checkpoint co `k=25` + przyrostowe delty `json+zlib` + `noop` po SHA-256, ADR-012 Etap 2) |
-| outbox_events | id integer | Zadanie projekcji grafu (używane wyłącznie w opcjonalnym trybie rollbacku `GRAPH_ENGINE=neo4j`, ADR-012) |
 | infrastructure_observations | id UUID string | Obserwacje i dowody w granicach `project_id` (7 atrybutów: źródło, czas, zakres, dowód, aktualność, weryfikacja, niepewność) |
 | vulnerability_instances | id UUID string | Trwałe instancje podatności (`project_id`, `component_uid`, `cve_id`) ze statusem VEX, rozdzielone od stanu komponentu |
 | misconfiguration_instances | id UUID string | Trwałe instancje błędów konfiguracji (`project_id`, `component_uid`, `misconfiguration_code`), rozdzielone od stanu komponentu |
 
 Klucze obce relacji złożone z `twin_id` oraz ID komponentu zapobiegają łączeniu różnych modeli. Model ma maksymalnie 2000 komponentów i 10000 relacji. W każdym modelu nazwa komponentu i trójka (source,target,type_key) są unikalne. Nie ma globalnej unikalności ID instancji między wariantami, co umożliwia łatwe klonowanie.
 
-Domyślny silnik grafowy (`GRAPH_ENGINE=pg_native`, ADR-012): buduje i keszuje indeksowany graf w pamięci Pythona kluczowany parą `(twin_id, revision)` bezpośrednio z tabel PostgreSQL (`components`, `relationships`, `component_types`), zapewniając natychmiastową spójność bez opóźnienia projekcji. Opcjonalny profil legacy Neo4j (`GRAPH_ENGINE=neo4j`, `--profile neo4j`): utrzymuje projekcję `(:Component {twin_id,component_id,name,type_key,type_version,properties_json})-[:RELATES_TO {id,kind,properties_json}]->(:Component)`.
+Silnik grafowy (`GRAPH_ENGINE=pg_native`, ADR-012): buduje i keszuje indeksowany graf w pamięci Pythona kluczowany parą `(twin_id, revision)` bezpośrednio z tabel PostgreSQL (`components`, `relationships`, `component_types`, `graph_revisions`), zapewniając natychmiastową spójność bez zewnętrznej bazy grafowej ani asynchronicznej projekcji.
 
 ## Konwencje parametrów
 

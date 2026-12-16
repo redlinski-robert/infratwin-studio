@@ -19,7 +19,6 @@ from app.core.auth import (
     require_env_permission,
     require_twin_permission,
 )
-from app.core.config import get_graph_engine
 from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
 from app.domain.analysis import analyze
@@ -32,7 +31,7 @@ from app.domain.serialization import model_to_export_dict, model_to_yaml, yaml_t
 from app.domain.validation import InvalidModel, validate_model
 from app.domain.vulnerabilities import match_model_vulnerabilities
 from app.persistence.db import get_db
-from app.persistence.models import ComponentType, Outbox, Project, Snapshot, Twin
+from app.persistence.models import ComponentType, Project, Snapshot, Twin
 
 router = APIRouter(prefix="/api/v1", tags=["models"])
 
@@ -127,20 +126,6 @@ def _select_balanced_component_changes(
     return selected, omitted
 
 
-def _link_outbox_parent(db: Session, twin_id: str, revision: int, event_id: str) -> None:
-    """Link the Outbox row for (twin_id, revision) back to its triggering AuditLog event_id."""
-    if get_graph_engine() == "pg_native":
-        return
-    outbox_row = db.scalar(
-        select(Outbox)
-        .where(Outbox.twin_id == twin_id, Outbox.revision == revision)
-        .order_by(Outbox.id.desc())
-        .limit(1)
-    )
-    if outbox_row is not None:
-        outbox_row.parent_event_id = event_id
-
-
 @router.get("/twins/{twin_id}/model")
 def get_model(
     twin_id: str,
@@ -169,7 +154,7 @@ def save_model(
     safe_write(db, t, new_model, expected_revision=prev_revision)
 
     if domain_diff["has_domain_changes"] or prev_revision == 0:
-        audit_entry = audit_action(
+        audit_action(
             db,
             actor,
             action="model.save",
@@ -197,7 +182,6 @@ def save_model(
                 "relationship_count": len(new_model.relationships),
             },
         )
-        _link_outbox_parent(db, t.id, t.revision, audit_entry.event_id)
         commit(db)
         # Emit bounded per-component change events (round-robin across added/modified/removed)
         # so embedded component log view & Event Explorer track all change kinds fairly.
@@ -305,7 +289,7 @@ def migrate_twin_legacy_blueprints(
     migrated, stats = bridge_legacy_logical_blueprints(current, types)
     if stats["components_created"] > 0 or stats["relationships_created"] > 0:
         safe_write(db, t, migrated)
-        audit_entry = audit_action(
+        audit_action(
             db,
             actor,
             action="model.migrate_blueprints",
@@ -315,7 +299,6 @@ def migrate_twin_legacy_blueprints(
             revision=t.revision,
             details=stats,
         )
-        _link_outbox_parent(db, t.id, t.revision, audit_entry.event_id)
         commit(db)
     return {**twin_view(t), "migration": stats, "model": migrated.model_dump()}
 
@@ -404,7 +387,7 @@ def clone_twin(
     db.add(t)
     flush(db, conflict_detail="Name already exists")
     safe_write(db, t, m)
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="twin.clone",
@@ -414,7 +397,6 @@ def clone_twin(
         revision=t.revision,
         details={"source_twin_id": twin_id, "name": t.name},
     )
-    _link_outbox_parent(db, t.id, t.revision, audit_entry.event_id)
     commit(db)
     return twin_view(t)
 

@@ -264,11 +264,6 @@ def test_p07_checkpoint_interval_noop_and_historical_graph_impact_reads(client, 
     assert client.get(f"{P}/twins/{tid}/graph?revision=99").status_code == 404
     assert client.get(f"{P}/twins/{tid}/revisions/-1").status_code == 422
 
-    # Legacy GRAPH_ENGINE=neo4j explicitly rejects historical /graph?revision=1 with 400
-    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
-    assert client.get(f"{P}/twins/{tid}/graph?revision=1").status_code == 400
-    assert client.get(f"{P}/twins/{tid}/components/db/impact?revision=1").status_code == 400
-
 
 @pytest.mark.integration
 @pytest.mark.regression

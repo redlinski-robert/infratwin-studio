@@ -19,13 +19,6 @@ DB_MAX_OVERFLOW = max(0, int(os.getenv("INFRATWIN_DB_MAX_OVERFLOW", "10")))
 DB_POOL_TIMEOUT = max(1, int(os.getenv("INFRATWIN_DB_POOL_TIMEOUT", "30")))
 DB_POOL_RECYCLE = max(60, int(os.getenv("INFRATWIN_DB_POOL_RECYCLE", "1800")))
 
-NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
-NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
-NEO4J_MAX_CONNECTION_POOL_SIZE = max(1, int(os.getenv("INFRATWIN_NEO4J_POOL_SIZE", "16")))
-NEO4J_CONNECTION_ACQUISITION_TIMEOUT = float(
-    os.getenv("INFRATWIN_NEO4J_ACQUIRE_TIMEOUT_SEC", "10")
-)
 
 def _read_env_int(name: str, default: int, minimum: int) -> int:
     raw = os.getenv(name)
@@ -37,9 +30,9 @@ def _read_env_int(name: str, default: int, minimum: int) -> int:
         return default
 
 
-# ADR-012: Default to PostgreSQL-native Python graph engine; keep "neo4j" as rollback option.
-VALID_GRAPH_ENGINES = frozenset({"pg_native", "neo4j"})
-GRAPH_ENGINE = os.getenv("GRAPH_ENGINE", "pg_native").strip().lower()
+# ADR-012: PostgreSQL-native Python graph engine (legacy Neo4j engine retired in Stage 3).
+VALID_GRAPH_ENGINES = frozenset({"pg_native"})
+GRAPH_ENGINE = "pg_native"
 GRAPH_CACHE_MAX_ENTRIES = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_ENTRIES", 64, 1)
 GRAPH_CACHE_MAX_MB = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", 64, 1)
 # ADR-012 Stage 2 (P07): Checkpoint interval k=25 from GRAPH-BENCH-02 Pareto knee.
@@ -101,9 +94,14 @@ def get_auth_mode() -> str:
 
 
 def get_graph_engine() -> str:
-    """Return active graph engine mode ('pg_native' default or 'neo4j' legacy rollback, ADR-012)."""
-    mode = os.getenv("GRAPH_ENGINE", GRAPH_ENGINE).strip().lower()
-    return mode if mode in VALID_GRAPH_ENGINES else "pg_native"
+    """Return active graph engine mode ('pg_native', ADR-012 Stage 3)."""
+    configured = os.getenv("GRAPH_ENGINE", "").strip().lower()
+    if configured and configured not in VALID_GRAPH_ENGINES:
+        log.warning(
+            "Ignoring unsupported GRAPH_ENGINE=%r; ADR-012 Stage 3 uses 'pg_native' exclusively.",
+            configured,
+        )
+    return GRAPH_ENGINE
 
 
 def get_graph_cache_max_entries() -> int:
@@ -173,9 +171,4 @@ def validate_runtime_security_config() -> None:
         log.warning(
             "INFRATWIN_SECRETS_KEY is not set; using derived local development fallback key "
             "(single_user mode only). Configure INFRATWIN_SECRETS_KEY in .env for persistent/production use."
-        )
-    if get_graph_engine() == "neo4j" and not os.getenv("NEO4J_PASSWORD", "").strip():
-        log.warning(
-            "GRAPH_ENGINE=neo4j is enabled, but NEO4J_PASSWORD is empty. "
-            "Configure NEO4J_PASSWORD (and start --profile neo4j) or switch back to GRAPH_ENGINE=pg_native."
         )

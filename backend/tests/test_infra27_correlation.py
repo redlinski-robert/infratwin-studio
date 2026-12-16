@@ -1,8 +1,7 @@
-"""INFRA-27 (LOG-02): Event identity, W3C Trace Context normalization, anti-spoofing, concurrent isolation, and outbox/worker correlation."""
+"""INFRA-27 (LOG-02): Event identity, W3C Trace Context normalization, anti-spoofing, concurrent isolation, and API/Audit correlation."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -19,8 +18,7 @@ from app.core.correlation import (
 )
 from app.core.structured_logging import emit_event, query_structured_events
 from app.db import SessionLocal
-from app.models import AuditLog, Outbox
-from app.workers import graph_worker
+from app.models import AuditLog
 
 
 @pytest.mark.contract
@@ -85,8 +83,7 @@ def test_log02_w3c_traceparent_normalization_and_untrusted_actor_headers_blocked
 
 
 @pytest.mark.integration
-def test_log02_end_to_end_api_audit_outbox_worker_and_retry_correlation(client, monkeypatch):
-    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
+def test_log02_end_to_end_api_audit_and_structured_event_correlation(client):
     proj = client.post("/api/v1/projects", json={"name": "Corr-Project"}).json()
     env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
     twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "Corr-Twin"}).json()
@@ -120,46 +117,22 @@ def test_log02_end_to_end_api_audit_outbox_worker_and_retry_correlation(client, 
         assert audit_row.operation_id == op_id
         assert audit_row.request_id == save_res.headers["X-Request-Id"]
 
-        outbox_row = db.scalar(
-            select(Outbox).where(Outbox.twin_id == twin["id"], Outbox.revision == 1)
-        )
-        assert outbox_row is not None
-        assert outbox_row.correlation_id == corr_id
-        assert outbox_row.trace_id == trace_id
-        assert outbox_row.operation_id == op_id
-        assert outbox_row.parent_event_id == audit_row.event_id
-
-    # Attempt 1: transient Neo4j failure keeps outbox row and emits failed GRAPH event with same correlation/operation
-    def _fail_once(*_a, **_kw):
-        raise ConnectionError("Neo4j temporarily unreachable")
-
-    monkeypatch.setattr(graph_worker, "project", _fail_once)
-    with pytest.raises(ConnectionError):
-        graph_worker.process_one(SimpleNamespace())
-
-    # Attempt 2 (retry): succeeds and emits completed GRAPH event with same correlation/operation & NEW event_id/span_id
-    monkeypatch.setattr(graph_worker, "project", lambda *_a, **_kw: None)
-    monkeypatch.setattr(graph_worker, "project_security", lambda *_a, **_kw: None)
-    assert graph_worker.process_one(SimpleNamespace()) is True
-
-    with SessionLocal() as db:
         chain = query_structured_events(db, correlation_id=corr_id, limit=50)
         actions = {e["action"] for e in chain}
-        assert {"http.access", "graph.projection.failed", "graph.projection.completed"}.issubset(actions)
+        assert {"http.access", "component.changed"}.issubset(actions)
 
-        failed_ev = next(e for e in chain if e["action"] == "graph.projection.failed")
-        ok_ev = next(e for e in chain if e["action"] == "graph.projection.completed")
+        comp_ev = next(e for e in chain if e["action"] == "component.changed")
+        access_ev = next(e for e in chain if e["action"] == "http.access")
 
-        assert failed_ev["correlation_id"] == corr_id
-        assert ok_ev["correlation_id"] == corr_id
-        assert failed_ev["trace_id"] == trace_id
-        assert ok_ev["trace_id"] == trace_id
-        assert failed_ev["operation_id"] == op_id
-        assert ok_ev["operation_id"] == op_id
-        assert failed_ev["parent_event_id"] == audit_row.event_id
-        assert ok_ev["parent_event_id"] == audit_row.event_id
-        assert failed_ev["event_id"] != ok_ev["event_id"]
-        assert failed_ev["span_id"] != ok_ev["span_id"]
+        assert comp_ev["correlation_id"] == corr_id
+        assert access_ev["correlation_id"] == corr_id
+        assert comp_ev["trace_id"] == trace_id
+        assert access_ev["trace_id"] == trace_id
+        assert comp_ev["operation_id"] == op_id
+        assert access_ev["operation_id"] == op_id
+        assert comp_ev["parent_event_id"] == audit_row.event_id
+        assert access_ev["request_id"] == audit_row.request_id
+        assert comp_ev["event_id"] != access_ev["event_id"]
 
 
 @pytest.mark.integration

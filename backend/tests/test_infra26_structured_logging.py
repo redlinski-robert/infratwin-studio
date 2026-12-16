@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import io
 import json
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -30,7 +29,6 @@ from app.core.structured_logging import (
 )
 from app.db import SessionLocal
 from app.models import AuditLog, StructuredEvent
-from app.workers import graph_worker
 
 
 @pytest.mark.contract
@@ -438,8 +436,7 @@ def test_log01_api_middleware_utc_storage_filters_and_retention(client, monkeypa
 
 
 @pytest.mark.integration
-def test_log01_graph_worker_emits_structured_graph_events(client, monkeypatch):
-    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
+def test_log01_model_save_and_error_events_emit_structured_sanitized_logs(client, monkeypatch):
     monkeypatch.setenv("INFRATWIN_LOG_LEVEL", "INFO")
     monkeypatch.setenv("INFRATWIN_LOG_DB_ENABLED", "1")
     sink = get_event_sink()
@@ -449,7 +446,7 @@ def test_log01_graph_worker_emits_structured_graph_events(client, monkeypatch):
     try:
         proj = client.post("/api/v1/projects", json={"name": "GraphLogProj"}).json()
         env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
-        twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "WorkerTwin"}).json()
+        twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "PgNativeTwin"}).json()
         assert client.put(
             f"/api/v1/twins/{twin['id']}/model",
             json={
@@ -460,47 +457,35 @@ def test_log01_graph_worker_emits_structured_graph_events(client, monkeypatch):
             },
         ).status_code == 200
 
-        monkeypatch.setattr(graph_worker, "project", lambda *_a, **_kw: None)
-        monkeypatch.setattr(graph_worker, "project_security", lambda *_a, **_kw: None)
-
-        processed = graph_worker.process_one(SimpleNamespace())
-        assert processed is True
-
         with SessionLocal() as db:
-            graph_events = query_structured_events(
-                db, category="GRAPH", action="graph.projection.completed", project_id=proj["id"]
+            comp_events = query_structured_events(
+                db, category="COMPONENT", action="component.changed", project_id=proj["id"]
             )
-            assert len(graph_events) >= 1
-            assert graph_events[0]["source"] == "graph-worker"
-            assert graph_events[0]["outcome"] == "success"
-            assert graph_events[0]["duration_ms"] >= 0.0
-            assert graph_events[0]["details"]["twin_id"] == twin["id"]
-            assert graph_events[0]["details"]["revision"] == 1
+            assert len(comp_events) >= 1
+            assert comp_events[0]["source"] == "api"
+            assert comp_events[0]["outcome"] == "success"
+            assert comp_events[0]["details"]["twin_id"] == twin["id"]
+            assert comp_events[0]["details"]["revision"] == 1
 
-        # Failure path: emit sanitized GRAPH ERROR event without leaking credentials
-        assert client.put(
-            f"/api/v1/twins/{twin['id']}/model",
-            json={
-                "schema_version": "0.1",
-                "components": [{"id": "c1", "name": "API-2", "type_key": "fastapi", "properties": {}}],
-                "relationships": [],
-                "expected_revision": 1,
-            },
-        ).status_code == 200
-
-        def _failing_project(*_a, **_kw):
-            raise ConnectionError("Neo4j auth failed https://neo4j:SecretNeoPass99@neo4j:7687")
-
-        monkeypatch.setattr(graph_worker, "project", _failing_project)
-        with pytest.raises(ConnectionError):
-            graph_worker.process_one(SimpleNamespace())
+        # Failure path: emit sanitized GRAPH ERROR event without leaking embedded credentials
+        emit_event(
+            module="infratwin.graph",
+            source="api",
+            action="graph.query.failed",
+            category="GRAPH",
+            level="ERROR",
+            outcome="failure",
+            project_id=proj["id"],
+            error=ConnectionError("DB auth failed https://dbuser:SecretDbPass99@postgres:5432"),
+            details={"twin_id": twin["id"]},
+        )
 
         with SessionLocal() as db:
-            failed = query_structured_events(db, category="GRAPH", action="graph.projection.failed", level="ERROR")
+            failed = query_structured_events(db, category="GRAPH", action="graph.query.failed", level="ERROR")
             assert len(failed) >= 1
             assert failed[0]["outcome"] == "failure"
             assert failed[0]["error"]["type"] == "ConnectionError"
-            assert "SecretNeoPass99" not in failed[0]["error"]["message"]
+            assert "SecretDbPass99" not in failed[0]["error"]["message"]
             assert "[REDACTED]" in failed[0]["error"]["message"]
     finally:
         sink.reset_for_tests()

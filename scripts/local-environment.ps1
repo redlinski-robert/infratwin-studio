@@ -6,9 +6,7 @@ param(
 
     [Parameter(Mandatory)]
     [ValidateSet('config', 'start', 'stop', 'status', 'certificate')]
-    [string]$Action,
-
-    [switch]$WithLegacyNeo4j
+    [string]$Action
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,11 +31,7 @@ if ($Profile -eq 'dev') {
 if ($Action -eq 'start' -and $Profile -eq 'staging' -and -not (Test-Path -LiteralPath $envFile)) {
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     try {
-        $keys = if ($WithLegacyNeo4j) {
-            @('POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'INFRATWIN_SECRETS_KEY')
-        } else {
-            @('POSTGRES_PASSWORD', 'INFRATWIN_SECRETS_KEY')
-        }
+        $keys = @('POSTGRES_PASSWORD', 'INFRATWIN_SECRETS_KEY')
         $lines = foreach ($key in $keys) {
             $bytes = New-Object byte[] 32
             $rng.GetBytes($bytes)
@@ -53,30 +47,18 @@ if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
     throw "Missing $envFile. Set up DEV using .env.example or start STAGING to create its configuration."
 }
 
-if ($WithLegacyNeo4j -and ($Action -in @('start', 'config'))) {
-    $hasNeo4jPassword = Select-String -LiteralPath $envFile -Pattern '^\s*NEO4J_PASSWORD\s*=\s*\S+' -Quiet
-    if (-not $hasNeo4jPassword) {
-        throw "NEO4J_PASSWORD must be configured in $envFile when using -WithLegacyNeo4j."
-    }
-}
-
 $origin = "${scheme}://${site}:$port"
 $composeArgs = @(
     'compose', '-p', $project, '--env-file', $envFile,
     '-f', (Join-Path $repo 'compose.yaml'), '-f', (Join-Path $repo 'compose.local.yaml')
 )
-# Include the legacy neo4j profile on stop/status too so previously started rollback containers are never left running.
-if ($WithLegacyNeo4j -or ($Action -in @('stop', 'status'))) {
-    $composeArgs += @('--profile', 'neo4j')
-}
 $variables = @{
     INFRATWIN_LOCAL_ORIGIN = $origin
     INFRATWIN_LOCAL_SITE = "${scheme}://$site"
     INFRATWIN_LOCAL_PORT = "$port"
     INFRATWIN_LOCAL_TARGET = "$target"
-    GRAPH_ENGINE = if ($WithLegacyNeo4j) { 'neo4j' } else { 'pg_native' }
+    GRAPH_ENGINE = 'pg_native'
     POSTGRES_PASSWORD = $null
-    NEO4J_PASSWORD = $null
     INFRATWIN_SECRETS_KEY = $null
     INFRATWIN_AUTH_MODE = $null
 }
