@@ -623,30 +623,6 @@ export function FailureSimulatorTab({
                   : `Uruchom szybką symulację (${quickDefaultScenario.label})`}
               </button>
             )}
-            <details className="panel-card methodology-panel" style={{ textAlign: 'left', width: '100%', maxWidth: 680 }}>
-              <summary className="methodology-summary">
-                <span className="methodology-summary-title">
-                  <BookOpen size={14} />
-                  <strong>Jak działa algorytm propagacji awarii na grafie?</strong>
-                </span>
-              </summary>
-              <div className="methodology-body">
-                <ul className="methodology-list">
-                  <li>
-                    <strong>Źródło awarii (USZKODZONY):</strong> Wskazane komponenty (lub cały preset katastrofy) przechodzą w stan bezpośredniej awarii zgodnie z wybranym trybem (Crash, Zniszczenie sprzętu, Korupcja danych, Partycja sieciowa lub Degradacja -50%).
-                  </li>
-                  <li>
-                    <strong>Propagacja po grafie (kaskadowe przeszukiwanie BFS):</strong> Silnik przechodzi wzdłuż skierowanych relacji: awaria hosta zatrzymuje hostowane usługi (<code>HOSTED_ON</code>), a utrata zależności krytycznych (<code>REQUIRES</code>, <code>READS_WRITES</code>, <code>ROUTES_TO</code>, <code>CALLS_API</code>, <code>CONNECTS_TO</code>, <code>AUTHENTICATES_VIA</code>) powoduje awarię kaskadową (<code>KASKADA</code>).
-                  </li>
-                  <li>
-                    <strong>Degradacja i mechanizmy odporności:</strong> Zależności <code>OPTIONAL</code> lub tryb degradacji obniżają wydajność zamiast pełnego zatrzymania (<code>DEGRADACJA</code>). Sprawne klastry HA (<code>replica_count ≥ 2</code>), węzły zapasowe (<code>FAILOVER_TO</code>) oraz repliki (<code>REPLICATES_TO</code>) mogą przerwać kaskadę (<code>HA / FAILOVER</code>) z niewielkim narzutem przełączenia (2–8%).
-                  </li>
-                  <li>
-                    <strong>Wycena strat i RPO:</strong> Dla każdego dotkniętego węzła silnik sumuje straty przestoju, kary SLA, ewentualną wymianę sprzętu (CAPEX), utratę danych wg backupów/RPO (<code>BACKED_UP_BY</code>) oraz orientacyjną ekspozycję regulacyjną (NIS2, DORA, RODO, KSC).
-                  </li>
-                </ul>
-              </div>
-            </details>
           </div>
         ) : (
           <>
