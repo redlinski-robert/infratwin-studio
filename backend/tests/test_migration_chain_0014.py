@@ -670,6 +670,12 @@ def test_alembic_0021_disambiguates_duplicate_twin_names_and_offline_sql(tmp_pat
                     "VALUES ('t2', 'p1', 'e2', 'PROD', 'Baseline', 2)"
                 )
             )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO digital_twins (id, project_id, environment_id, legacy_environment_name, name, revision) "
+                    "VALUES ('t3', 'p1', 'e2', 'PROD', 'Baseline [PROD]', 3)"
+                )
+            )
     finally:
         engine.dispose()
 
@@ -681,7 +687,7 @@ def test_alembic_0021_disambiguates_duplicate_twin_names_and_offline_sql(tmp_pat
     try:
         with engine.connect() as conn:
             names = [r[0] for r in conn.execute(sa.text("SELECT name FROM digital_twins ORDER BY id")).fetchall()]
-            assert names == ["Baseline", "Baseline [PROD]"]
+            assert names == ["Baseline", "Baseline (2)", "Baseline [PROD]"]
         insp = sa.inspect(engine)
         assert "environments" not in set(insp.get_table_names())
     finally:

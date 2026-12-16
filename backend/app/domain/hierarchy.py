@@ -314,7 +314,7 @@ def bridge_legacy_logical_blueprints(
     """Idempotently migrate `properties.logical_blueprint` nodes & wires into first-class child components.
 
     Existing models with legacy `logical_blueprint` continue to work seamlessly while gaining
-    first-class child components, cross-blueprint edges, Neo4j projection, and granular diffing.
+    first-class child components, cross-blueprint edges, graph projection, and granular diffing.
     """
     types_by_key: dict[str, ComponentType] = {k: t for (k, _v), t in types.items()}
     new_components: list[Node] = list(model.components)

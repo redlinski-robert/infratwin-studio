@@ -85,7 +85,11 @@ def _disambiguate_duplicate_twin_names() -> None:
         sa.text(f"SELECT {', '.join(select_cols)} FROM digital_twins ORDER BY project_id, name, id")
     ).fetchall()
 
-    used_by_project: dict[str, set[str]] = {}
+    reserved_by_project: dict[str, set[str]] = {}
+    for row in rows:
+        reserved_by_project.setdefault(str(row[1]), set()).add(str(row[2]))
+
+    seen_by_project: dict[str, set[str]] = {}
     for row in rows:
         tid = str(row[0])
         pid = str(row[1])
@@ -96,25 +100,27 @@ def _disambiguate_duplicate_twin_names() -> None:
             idx += 1
         legacy_name = str(row[idx]) if (has_legacy_name_col and row[idx] is not None) else None
 
-        used = used_by_project.setdefault(pid, set())
-        if name not in used:
-            used.add(name)
+        seen = seen_by_project.setdefault(pid, set())
+        if name not in seen:
+            seen.add(name)
             continue
 
+        reserved = reserved_by_project[pid]
         env_label = (legacy_name or (env_names.get(env_id, "") if env_id else "")).strip()
         candidate = ""
         if env_label:
             suffix = f" [{env_label}]"
             candidate = f"{name[: max(1, 120 - len(suffix))]}{suffix}"
-        if not candidate or candidate in used:
+        if not candidate or candidate in reserved:
             counter = 2
             while True:
                 suffix = f" ({counter})"
                 candidate = f"{name[: max(1, 120 - len(suffix))]}{suffix}"
-                if candidate not in used:
+                if candidate not in reserved:
                     break
                 counter += 1
-        used.add(candidate)
+        reserved.add(candidate)
+        seen.add(candidate)
         bind.execute(
             sa.text("UPDATE digital_twins SET name = :new_name WHERE id = :tid"),
             {"new_name": candidate, "tid": tid},
@@ -197,25 +203,32 @@ def downgrade() -> None:
         op.create_index("ix_environments_project_id", "environments", ["project_id"], unique=False)
 
     if dialect == "sqlite" and not ctx.as_sql:
+        has_uq_proj = _unique_constraint_exists("digital_twins", "uq_digital_twins_project_name")
+        has_env_col = _column_exists("digital_twins", "environment_id")
+        has_legacy_col = _column_exists("digital_twins", "legacy_environment_name")
+        has_env_fk = bool(_fk_constraint_names("digital_twins", ("environment_id",)))
+        has_env_uq = bool(_unique_constraint_names("digital_twins", ("environment_id", "name")))
         with op.batch_alter_table("digital_twins", recreate="always") as batch_op:
-            if _unique_constraint_exists("digital_twins", "uq_digital_twins_project_name"):
+            if has_uq_proj:
                 batch_op.drop_constraint("uq_digital_twins_project_name", type_="unique")
-            if not _column_exists("digital_twins", "environment_id"):
+            if not has_env_col:
                 batch_op.add_column(sa.Column("environment_id", sa.String(length=36), nullable=True))
-            if not _column_exists("digital_twins", "legacy_environment_name"):
+            if not has_legacy_col:
                 batch_op.add_column(
                     sa.Column("legacy_environment_name", sa.String(length=120), nullable=True)
                 )
-            batch_op.create_foreign_key(
-                "digital_twins_environment_id_fkey",
-                "environments",
-                ["environment_id"],
-                ["id"],
-                ondelete="CASCADE",
-            )
-            batch_op.create_unique_constraint(
-                "digital_twins_environment_id_name_key", ["environment_id", "name"]
-            )
+            if not has_env_fk:
+                batch_op.create_foreign_key(
+                    "digital_twins_environment_id_fkey",
+                    "environments",
+                    ["environment_id"],
+                    ["id"],
+                    ondelete="CASCADE",
+                )
+            if not has_env_uq:
+                batch_op.create_unique_constraint(
+                    "digital_twins_environment_id_name_key", ["environment_id", "name"]
+                )
     else:
         if ctx.as_sql or _unique_constraint_exists("digital_twins", "uq_digital_twins_project_name"):
             op.drop_constraint("uq_digital_twins_project_name", "digital_twins", type_="unique")
@@ -228,17 +241,19 @@ def downgrade() -> None:
                 "digital_twins",
                 sa.Column("legacy_environment_name", sa.String(length=120), nullable=True),
             )
-        op.create_foreign_key(
-            "digital_twins_environment_id_fkey",
-            "digital_twins",
-            "environments",
-            ["environment_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-        op.create_unique_constraint(
-            "digital_twins_environment_id_name_key", "digital_twins", ["environment_id", "name"]
-        )
+        if ctx.as_sql or not _fk_constraint_names("digital_twins", ("environment_id",)):
+            op.create_foreign_key(
+                "digital_twins_environment_id_fkey",
+                "digital_twins",
+                "environments",
+                ["environment_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        if ctx.as_sql or not _unique_constraint_names("digital_twins", ("environment_id", "name")):
+            op.create_unique_constraint(
+                "digital_twins_environment_id_name_key", "digital_twins", ["environment_id", "name"]
+            )
 
     if ctx.as_sql or not _index_exists("digital_twins", "ix_digital_twins_environment_id"):
         op.create_index(
