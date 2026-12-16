@@ -83,11 +83,7 @@ def _create_test_twin(api_client, tracked_twin_ids: list[str], prefix: str) -> t
     assert p.status_code == 201, p.text
     project_id = p.json()["id"]
 
-    e = api_client.post(f"/api/v1/projects/{project_id}/environments", json={"name": "TEST"})
-    assert e.status_code == 201, e.text
-    env_id = e.json()["id"]
-
-    t = api_client.post(f"/api/v1/environments/{env_id}/twins", json={"name": "SyncBaseline"})
+    t = api_client.post(f"/api/v1/projects/{project_id}/twins", json={"name": "SyncBaseline"})
     assert t.status_code == 201, t.text
     twin_id = t.json()["id"]
     tracked_twin_ids.append(twin_id)

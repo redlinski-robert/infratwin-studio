@@ -196,9 +196,8 @@ def test_duplicate_edges_and_names(client):
 
 
 def test_rename_and_empty_model(client):
-    p, e, t = create_twin(client)
+    p, _, t = create_twin(client)
     assert client.put(f"{P}/projects/{p['id']}", json={"name": "New", "description": "demo"}).status_code == 200
-    assert client.put(f"{P}/environments/{e['id']}", json={"name": "TEST"}).status_code == 200
     assert client.put(f"{P}/twins/{t['id']}", json={"name": "Updated"}).status_code == 200
     assert save(client, t, model([])).status_code == 200
 
@@ -1763,16 +1762,13 @@ def test_misconfigurations_database_crud_and_model_integration(client):
     assert client.delete(P + "/misconfigurations/CUSTOM_PG_PUBLIC_WRITE").status_code == 404
 
 
-def test_cross_environment_and_whole_environment_diff(client):
+def test_cross_variant_diff_and_hierarchy_tree(client):
     proj = client.post(P + "/projects", json={"name": "DiffCorp"}).json()
-    dev_env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
-    prod_env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
+    dev_base = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "DEV-Baseline"}).json()
+    prod_base = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "PROD-Baseline"}).json()
+    prod_dr = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "DR-Standby"}).json()
 
-    dev_base = client.post(f"{P}/environments/{dev_env['id']}/twins", json={"name": "Baseline"}).json()
-    prod_base = client.post(f"{P}/environments/{prod_env['id']}/twins", json={"name": "Baseline"}).json()
-    prod_dr = client.post(f"{P}/environments/{prod_env['id']}/twins", json={"name": "DR-Standby"}).json()
-
-    # Different UUIDs for logically identical components across DEV and PROD
+    # Different UUIDs for logically identical components across variants
     dev_model = model(
         [
             {"id": "dev-api-uuid", "name": "api-core", "type_key": "fastapi", "properties": {"cpu_cores": 2, "memory_gb": 4, "monthly_cost_pln": 200}},
@@ -1799,12 +1795,13 @@ def test_cross_environment_and_whole_environment_diff(client):
     assert save(client, prod_base, prod_model, rev=0).status_code == 200
     assert save(client, prod_dr, dr_model, rev=0).status_code == 200
 
-    # 1. Hierarchy tree returns full project -> environments -> twins structure
+    # 1. Hierarchy tree returns direct project -> twins structure (no legacy environments)
     tree = client.get(P + "/hierarchy/tree").json()
     proj_tree = next(p for p in tree if p["id"] == proj["id"])
-    assert {e["name"] for e in proj_tree["environments"]} == {"DEV", "PROD"}
+    assert "environments" not in proj_tree
+    assert {t["name"] for t in proj_tree["twins"]} == {"DEV-Baseline", "PROD-Baseline", "DR-Standby"}
 
-    # 2. Cross-environment variant diff pairs nodes with distinct UUIDs by (name, type_key)
+    # 2. Cross-variant diff pairs nodes with distinct UUIDs by (name, type_key)
     vdiff = client.get(f"{P}/twins/{dev_base['id']}/diff/{prod_base['id']}").json()
     assert vdiff["summary"]["components_modified"] == 2
     assert vdiff["summary"]["components_added"] == 1
@@ -1812,18 +1809,6 @@ def test_cross_environment_and_whole_environment_diff(client):
     assert vdiff["summary"]["relationships_added"] == 1
     assert vdiff["summary"]["relationships_removed"] == 0
     assert vdiff["deltas"]["monthly_cost_pln"] == 2600
-
-    # 3. Whole-environment diff (DEV vs PROD) aggregates paired + extra variants
-    ediff_res = client.get(f"{P}/environments/{dev_env['id']}/diff/{prod_env['id']}")
-    assert ediff_res.status_code == 200, ediff_res.text
-    ediff = ediff_res.json()
-    assert ediff["summary"]["variants_paired"] == 1
-    assert ediff["summary"]["variants_only_in_base"] == 0
-    assert ediff["summary"]["variants_only_in_target"] == 1
-    assert ediff["summary"]["components_modified"] == 2
-    assert ediff["summary"]["components_added"] == 2  # edge-waf + dr-db
-    assert ediff["deltas"]["monthly_cost_pln"] == 3600  # (3100 + 1000) - 500
-    assert ediff["only_in_target"][0]["name"] == "DR-Standby"
 
 
 def test_component_schemas_tailored_to_category(client):

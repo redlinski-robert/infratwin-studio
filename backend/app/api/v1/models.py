@@ -16,13 +16,12 @@ from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
-    require_env_permission,
     require_twin_permission,
 )
 from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
 from app.domain.analysis import analyze
-from app.domain.diff import diff_environments, diff_models
+from app.domain.diff import diff_models
 from app.domain.graph_revisions import record_graph_revision
 from app.domain.hierarchy import bridge_legacy_logical_blueprints, build_component_subtree
 from app.domain.repository import read_model
@@ -31,7 +30,7 @@ from app.domain.serialization import model_to_export_dict, model_to_yaml, yaml_t
 from app.domain.validation import InvalidModel, validate_model
 from app.domain.vulnerabilities import match_model_vulnerabilities
 from app.persistence.db import get_db
-from app.persistence.models import ComponentType, Project, Snapshot, Twin
+from app.persistence.models import ComponentType, Snapshot, Twin
 
 router = APIRouter(prefix="/api/v1", tags=["models"])
 
@@ -380,8 +379,6 @@ def clone_twin(
     m = read_model(db, twin_id)
     t = Twin(
         project_id=original.project_id,
-        environment_id=original.environment_id,
-        legacy_environment_name=original.legacy_environment_name,
         name=body.name,
     )
     db.add(t)
@@ -483,46 +480,3 @@ def diff_two_twins(
     require_twin_permission(db, actor, twin_id, "model:read")
     require_twin_permission(db, actor, other_twin_id, "model:read")
     return diff_models(read_model(db, twin_id), read_model(db, other_twin_id))
-
-
-@router.get("/environments/{base_env_id}/diff/{target_env_id}")
-def diff_two_environments(
-    base_env_id: str,
-    target_env_id: str,
-    db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
-):
-    base_env, _ = require_env_permission(db, actor, base_env_id, "model:read")
-    target_env, _ = require_env_permission(db, actor, target_env_id, "model:read")
-    base_proj = found(db, Project, base_env.project_id)
-    target_proj = found(db, Project, target_env.project_id)
-
-    base_twins = [
-        (twin_view(t), read_model(db, t.id))
-        for t in db.scalars(
-            select(Twin).where(Twin.environment_id == base_env_id).order_by(Twin.name)
-        )
-    ]
-    target_twins = [
-        (twin_view(t), read_model(db, t.id))
-        for t in db.scalars(
-            select(Twin).where(Twin.environment_id == target_env_id).order_by(Twin.name)
-        )
-    ]
-
-    return diff_environments(
-        {
-            "id": base_env.id,
-            "name": base_env.name,
-            "project_id": base_proj.id,
-            "project_name": base_proj.name,
-        },
-        {
-            "id": target_env.id,
-            "name": target_env.name,
-            "project_id": target_proj.id,
-            "project_name": target_proj.name,
-        },
-        base_twins,
-        target_twins,
-    )

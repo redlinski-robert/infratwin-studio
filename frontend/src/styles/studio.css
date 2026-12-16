@@ -3213,55 +3213,6 @@ textarea:focus {
   background: var(--border);
 }
 
-.diff-env-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--bg-subtle-strong);
-  border: 1px solid var(--border);
-  font-size: 13px;
-}
-
-.diff-env-pair-card {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg-subtle);
-  margin-bottom: 8px;
-}
-
-.diff-env-pair-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  background: var(--bg-subtle-strong);
-  border: none;
-  color: var(--text);
-  cursor: pointer;
-  text-align: left;
-}
-
-.diff-env-pair-head:hover {
-  background: var(--bg-subtle-strong);
-}
-
-.diff-env-pair-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.diff-env-pair-body {
-  padding: 12px;
-  border-top: 1px solid var(--border);
-}
-
 .welcome-template-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));

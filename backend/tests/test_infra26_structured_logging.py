@@ -339,7 +339,7 @@ def test_log01_api_middleware_utc_storage_filters_and_retention(client, monkeypa
         proj = client.post("/api/v1/projects", json={"name": "Log-Project"}).json()
         leaked_query_secret = "sk-live-query-secret-value-99999999"
         res = client.get(
-            f"/api/v1/projects/{proj['id']}/environments",
+            f"/api/v1/projects/{proj['id']}/twins",
             params={"token": leaked_query_secret, "filter": "prod"},
         )
         assert res.status_code == 200
@@ -350,7 +350,7 @@ def test_log01_api_middleware_utc_storage_filters_and_retention(client, monkeypa
             ev
             for ev in lines
             if ev.get("action") == "http.access"
-            and ev.get("details", {}).get("route") == "/api/v1/projects/{project_id}/environments"
+            and ev.get("details", {}).get("route") == "/api/v1/projects/{project_id}/twins"
         ]
         assert len(access_events) >= 1
         ev = access_events[-1]
@@ -445,8 +445,7 @@ def test_log01_model_save_and_error_events_emit_structured_sanitized_logs(client
 
     try:
         proj = client.post("/api/v1/projects", json={"name": "GraphLogProj"}).json()
-        env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
-        twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "PgNativeTwin"}).json()
+        twin = client.post(f"/api/v1/projects/{proj['id']}/twins", json={"name": "PgNativeTwin"}).json()
         assert client.put(
             f"/api/v1/twins/{twin['id']}/model",
             json={

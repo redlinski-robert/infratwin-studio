@@ -1014,7 +1014,7 @@ def test_api_endpoints_backward_compatibility_and_validation(client) -> None:
     )
     assert missing_assess.status_code == 404
 
-    twin2 = client.post(f"/api/v1/environments/{_e['id']}/twins", json={"name": "Other-Twin"}).json()
+    twin2 = client.post(f"/api/v1/projects/{_p['id']}/twins", json={"name": "Other-Twin"}).json()
     mismatched_assess = client.post(
         "/api/v1/simulations/attack-paths",
         json={"model": model_dict, "twin_id": twin2["id"], "assessment_id": aid},
@@ -1591,12 +1591,10 @@ def test_api_single_path_evaluate_and_global_methodology_metadata(client) -> Non
 def test_api_single_path_evaluate_rbac_and_snapshot_isolation(client, monkeypatch) -> None:
     """Verify RBAC permission enforcement and cross-project snapshot_id/twin_id isolation on /attack-paths/evaluate."""
     p_a = client.post("/api/v1/projects", json={"name": "EvalRBAC-Alpha"}).json()
-    e_a = client.post(f"/api/v1/projects/{p_a['id']}/environments", json={"name": "DEV"}).json()
-    twin_a = client.post(f"/api/v1/environments/{e_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
+    twin_a = client.post(f"/api/v1/projects/{p_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
 
     p_b = client.post("/api/v1/projects", json={"name": "EvalRBAC-Beta"}).json()
-    e_b = client.post(f"/api/v1/projects/{p_b['id']}/environments", json={"name": "DEV"}).json()
-    twin_b = client.post(f"/api/v1/environments/{e_b['id']}/twins", json={"name": "Beta-Twin"}).json()
+    twin_b = client.post(f"/api/v1/projects/{p_b['id']}/twins", json={"name": "Beta-Twin"}).json()
 
     model_dict = {
         "schema_version": "0.1",
@@ -1694,8 +1692,7 @@ def test_api_single_path_evaluate_resolves_twin_assessment_before_path_id_check(
     """H1 regression: /attack-paths/evaluate with twin_id (and omitted assessment_id) MUST resolve the twin's
     latest Threat Assessment BEFORE checking expected_path_id and hashing the returned AttackPath.id."""
     proj = client.post("/api/v1/projects", json={"name": "EvalResolveAssessProj"}).json()
-    env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "Main"}).json()
+    twin = client.post(f"/api/v1/projects/{proj['id']}/twins", json={"name": "Main"}).json()
     tid = twin["id"]
 
     model_dict = {

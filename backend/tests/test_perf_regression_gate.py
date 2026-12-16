@@ -45,7 +45,7 @@ from app.domain.threat_engine import assign_component_codes
 from app.domain.validation import validate_model
 from app.domain.vulnerabilities import detect_misconfigurations_with_unknowns
 from app.persistence.db import SessionLocal, engine
-from app.persistence.models import Environment, Project, Twin
+from app.persistence.models import Project, Twin
 
 
 def _make_world(n_nodes: int) -> tuple[
@@ -369,10 +369,7 @@ def test_perf_gate_sql_query_budgets_and_incremental_write_edge_cases(client) ->
         proj = Project(name="PerfGateSQLProj", description="")
         db.add(proj)
         db.flush()
-        env = Environment(project_id=proj.id, name="PERF")
-        db.add(env)
-        db.flush()
-        twin = Twin(project_id=proj.id, environment_id=env.id, name="PerfGateTwin")
+        twin = Twin(project_id=proj.id, name="PerfGateTwin")
         db.add(twin)
         db.commit()
 

@@ -41,7 +41,6 @@ import type {
   DiscoveryInventoryRelationshipChange,
   DiscoveryProbeRequest,
   DiscoveryProbeResult,
-  EnvironmentDiffResult,
   EventCorrelationResponse,
   EventExplorerItem,
   EventExplorerMeta,
@@ -245,17 +244,6 @@ export const api = {
   runProjectMigrationBackfill: (projectId: string) =>
     request<unknown>(`/projects/${projectId}/migration/backfill`, 'POST'),
 
-  listEnvironments: (projectId: string) =>
-    request<NamedEntity[]>(`/projects/${projectId}/environments`),
-  createEnvironment: (projectId: string, name: string) =>
-    request<NamedEntity>(`/projects/${projectId}/environments`, 'POST', { name }),
-  renameEnvironment: (id: string, name: string) =>
-    request<NamedEntity>(`/environments/${id}`, 'PUT', { name }),
-  deleteEnvironment: (id: string) => request<void>(`/environments/${id}`, 'DELETE'),
-
-  listTwins: (envId: string) => request<TwinEntity[]>(`/environments/${envId}/twins`),
-  createTwin: (envId: string, name: string) =>
-    request<TwinEntity>(`/environments/${envId}/twins`, 'POST', { name }),
   renameTwin: (id: string, name: string) =>
     request<TwinEntity>(`/twins/${id}`, 'PUT', { name }),
   deleteTwin: (id: string) => request<void>(`/twins/${id}`, 'DELETE'),
@@ -308,10 +296,6 @@ export const api = {
     request<InfraModel>(`/twins/${twinId}/snapshots/${snapshotId}`),
   diffModels: (base: InfraModel, target: InfraModel) =>
     request<DiffResult>('/models/diff', 'POST', { base, target }),
-  diffEnvironments: (baseEnvId: string, targetEnvId: string) =>
-    request<EnvironmentDiffResult>(
-      `/environments/${encodeURIComponent(baseEnvId)}/diff/${encodeURIComponent(targetEnvId)}`
-    ),
 
   // Analysis & Graph
   analyzeModel: (model: InfraModel) => request<AnalysisReport>('/analysis', 'POST', model),
