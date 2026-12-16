@@ -1,5 +1,5 @@
 """INFRA-29 (LOG-03) & INFRA-31 (QA-LOG-01): End-to-end Event Explorer, RBAC scoping, CSV/JSON safe export,
-correlation timeline (API -> Audit -> Outbox -> Worker retry), failure/overflow/tamper/retention, concurrency, and p95 latency tests.
+correlation timeline (API -> Audit -> Structured Events), failure/overflow/tamper/retention, concurrency, and p95 latency tests.
 """
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import hashlib
 import io
 import json
 import time
-from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -45,8 +44,7 @@ from app.domain.event_explorer import (
     query_event_explorer,
     reset_audit_read_dedupe_cache,
 )
-from app.models import AuditLog, Outbox, ProjectMembership, StructuredEvent
-from app.workers import graph_worker
+from app.models import AuditLog, ProjectMembership, StructuredEvent
 
 P = "/api/v1"
 
@@ -532,9 +530,8 @@ def test_log03_export_json_csv_secret_redaction_and_csv_formula_injection_defens
 
 
 @pytest.mark.integration
-def test_qa_log01_e2e_request_outbox_worker_retry_audit_and_correlation_timeline(client, monkeypatch):
-    """QA-LOG-01: Full E2E flow from HTTP request (with spoofed headers) -> Audit -> Outbox -> Worker fail & retry -> Event Explorer timeline."""
-    monkeypatch.setenv("GRAPH_ENGINE", "neo4j")
+def test_qa_log01_e2e_request_audit_redacted_error_and_correlation_timeline(client):
+    """QA-LOG-01: Full E2E flow from HTTP request (with spoofed headers) -> Audit -> Structured Events & redacted error -> Event Explorer timeline."""
     proj = client.post(f"{P}/projects", json={"name": "QaLog01E2ECorp"}).json()
     pid = proj["id"]
     twin = client.post(f"{P}/projects/{pid}/twins", json={"name": "MainTwin"}).json()
@@ -572,24 +569,20 @@ def test_qa_log01_e2e_request_outbox_worker_retry_audit_and_correlation_timeline
     assert save.status_code == 200, save.text
     assert save.headers["X-Correlation-Id"] == corr_id
 
-    # 2. Simulate graph worker failure on first attempt, then successful retry on second attempt
-    calls = {"count": 0}
-
-    def flaky_project(*_args, **_kwargs):
-        calls["count"] += 1
-        if calls["count"] == 1:
-            raise RuntimeError("Transient Neo4j connection reset sk-proj-WorkerSecret1234567890")
-
-    monkeypatch.setattr(graph_worker, "project", flaky_project)
-    monkeypatch.setattr(graph_worker, "project_security", lambda *_a, **_kw: None)
-
-    # Attempt 1: fails transiently -> records graph.projection.failed with correlation_id & redacted error
-    with pytest.raises(RuntimeError):
-        graph_worker.process_one(SimpleNamespace())
-
-    # Attempt 2: succeeds -> records graph.projection.completed with same correlation_id
-    assert graph_worker.process_one(SimpleNamespace()) is True
-    assert calls["count"] == 2
+    # 2. Emit correlated error event containing an embedded secret to verify timeline redaction
+    emit_event(
+        module="infratwin.graph",
+        source="api",
+        action="graph.query.failed",
+        category="GRAPH",
+        level="ERROR",
+        outcome="failure",
+        project_id=pid,
+        correlation_id=corr_id,
+        trace_id=trace_id,
+        error=RuntimeError("Transient DB connection reset sk-proj-WorkerSecret1234567890"),
+        details={"twin_id": tid},
+    )
 
     # 3. Verify unified chronological timeline via Event Explorer API
     tl_res = client.get(f"{P}/events/correlations/{corr_id}")
@@ -600,11 +593,10 @@ def test_qa_log01_e2e_request_outbox_worker_retry_audit_and_correlation_timeline
     assert "model.save" in actions
     assert "component.changed" in actions
     assert "http.access" in actions
-    assert "graph.projection.failed" in actions
-    assert "graph.projection.completed" in actions
+    assert "graph.query.failed" in actions
 
-    # Verify secret inside worker exception was redacted in timeline AND offsets are monotonic
-    failed_ev = next(i for i in tl["items"] if i["action"] == "graph.projection.failed")
+    # Verify secret inside exception was redacted in timeline AND offsets are monotonic
+    failed_ev = next(i for i in tl["items"] if i["action"] == "graph.query.failed")
     assert failed_ev["error"] is not None
     assert "WorkerSecret" not in failed_ev["error"]["message"]
     assert "[REDACTED]" in failed_ev["error"]["message"]
@@ -617,10 +609,6 @@ def test_qa_log01_e2e_request_outbox_worker_retry_audit_and_correlation_timeline
         params={"tab": "technical", "project_id": pid, "component_id": "api-node"},
     ).json()
     assert any(i["action"] == "component.changed" and i["correlation_id"] == corr_id for i in comp_logs["items"])
-
-    # Verify Outbox was drained after successful retry
-    with SessionLocal() as db:
-        assert list(db.scalars(select(Outbox).where(Outbox.twin_id == tid))) == []
 
 
 @pytest.mark.integration

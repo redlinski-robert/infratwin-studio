@@ -76,9 +76,12 @@ class PathStepDetail(FrozenStrictModel):
 
 
 class PathConsequenceSummary(FrozenStrictModel):
-    """Isolated per-scenario consequence summary separating path nodes from downstream blast radius."""
+    """Isolated per-scenario consequence summary separating path nodes from compromised nodes & downstream blast radius."""
 
     path_node_ids: tuple[str, ...] = ()
+    compromised_node_ids: tuple[str, ...] = ()
+    conditional_node_ids: tuple[str, ...] = ()
+    blocked_node_ids: tuple[str, ...] = ()
     consequence_node_ids: tuple[str, ...] = ()
     disrupted_business_ids: tuple[str, ...] = ()
     data_breach_node_ids: tuple[str, ...] = ()
@@ -87,9 +90,17 @@ class PathConsequenceSummary(FrozenStrictModel):
     exposed_records: int | None = None
     estimated_recovery_hours: float | None = None
     scenario_loss_pln: float | None = None
+    estimated_scenario_loss_pln: float | None = None
     downtime_cost_pln: float | None = None
     recovery_cost_pln: float | None = None
+    data_breach_cost_pln: float | None = None
+    reputational_loss_pln: float | None = None
+    potential_regulatory_penalty_pln: float | None = None
+    potential_regulatory_penalty_max_pln: float | None = None
+    cost_model_key: str | None = None
     affected_regimes: tuple[str, ...] = ()
+    regulatory_regimes_detail: tuple[dict[str, Any], ...] = ()
+    data_breaches_detail: tuple[dict[str, Any], ...] = ()
 
 
 class AttackPath(FrozenStrictModel):
@@ -191,7 +202,19 @@ class SearchMetadata(FrozenStrictModel):
     engine_version: str = ""
     simulation_mode: str = "deterministic"
     evaluated_stages: tuple[str, ...] = ()
+    search_options: CandidateSearchOptions = Field(default_factory=CandidateSearchOptions)
     assumptions: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+class SinglePathEvaluationResult(FrozenStrictModel):
+    """Result of isolated on-demand evaluation of a single Individual Attack Scenario without re-running search."""
+
+    path: AttackPath
+    evaluated_stages: tuple[str, ...] = ()
+    evaluation_ms: float = 0.0
+    snapshot_id: str | None = None
+    methodology_version: str = METHODOLOGY_VERSION
     warnings: tuple[str, ...] = ()
 
 

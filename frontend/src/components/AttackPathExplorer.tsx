@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Calculator,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Flame,
   GitCompare,
   Info,
@@ -21,12 +24,26 @@ import type {
   AttackPathCriterionCategory,
   AttackPathItem,
   AttackPathSearchOptions,
+  AttackSimulationResult,
   CriterionAvailabilityReport,
   CustomWeightConfigInput,
   MissingDataPolicy,
   RankedAttackPathEntry,
 } from '../types/infratwin';
+import {
+  buildScenarioComparisonMatrix,
+  extractPathNodeClassification,
+  formatEvaluationMethodDescription,
+  formatEvaluationMethodLabel,
+  formatMetricStateDescription,
+  formatMetricStateLabel,
+  formatValidationStatusDescription,
+  hasUnevaluatedConsequenceStages,
+  resolveMetricDisplayState,
+} from '../utils/attackResultScope';
 import { formatInt, formatPln } from '../utils/format';
+import { MetricStatusLegendSection } from './MetricStatusLegend';
+import { ModelHelpPopover } from './ModelHelpPopover';
 
 export interface AttackPathQueryParams {
   criteria: string[];
@@ -45,6 +62,9 @@ interface AttackPathExplorerProps {
   onFocusComponent?: (componentId: string) => void;
   heatmapEnabled?: boolean;
   onToggleHeatmap?: (enabled: boolean) => void;
+  globalResult?: AttackSimulationResult | null;
+  evaluatingPathId?: string | null;
+  onEvaluatePath?: (path: AttackPathItem) => void;
 }
 
 const CATEGORY_ORDER: AttackPathCriterionCategory[] = [
@@ -63,7 +83,7 @@ function formatMetricVal(value: number | null | undefined, unit: string, isEn = 
   if (unit === 'components') return `${value} ${isEn ? 'comp.' : 'komp.'}`;
   if (unit === 'hours') return `${value.toFixed(1)} h`;
   if (unit === 'percent') return `${value.toFixed(1)}%`;
-  if (unit === 'score_0_1') return `${(value * 100).toFixed(1)}% (${value.toFixed(3)})`;
+  if (unit === 'score_0_1') return `${value.toFixed(3)} / 1.0`;
   if (unit === 'score_0_25') return `${value.toFixed(2)} / 25`;
   if (unit === 'cvss_0_10') return `CVSS ${value.toFixed(1)}`;
   if (unit === 'score_0_100') return `${value.toFixed(1)} / 100`;
@@ -110,9 +130,41 @@ export function AttackPathExplorer({
   onFocusComponent,
   heatmapEnabled = false,
   onToggleHeatmap,
+  globalResult = null,
+  evaluatingPathId = null,
+  onEvaluatePath,
 }: AttackPathExplorerProps) {
   const { locale, t } = useI18n();
   const isEn = locale === 'en';
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [compareWithGlobal, setCompareWithGlobal] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyPathId = (pathId: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(pathId);
+      }
+    } catch {
+      // ignore clipboard restrictions in headless/test environments
+    }
+    setCopiedId(pathId);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedId((cur) => (cur === pathId ? null : cur));
+    }, 1800);
+  };
 
   const rankingKeys = useMemo(
     () => (analysis ? Object.keys(analysis.rankings) : []),
@@ -139,6 +191,7 @@ export function AttackPathExplorer({
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [showCustomWeights, setShowCustomWeights] = useState<boolean>(false);
   const [showUnavailable, setShowUnavailable] = useState<boolean>(false);
+  const [showMetricStatusGuide, setShowMetricStatusGuide] = useState<boolean>(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
   // Custom weighted score editor state
@@ -151,6 +204,23 @@ export function AttackPathExplorer({
     shortest_path: 0.20,
     control_coverage_gap: 0.15,
   });
+
+  // Prune stale comparison IDs when analysis paths change, and reset global comparison on a new global simulation run
+  const globalSummaryRef = globalResult?.summary ?? null;
+  useEffect(() => {
+    setCompareWithGlobal(false);
+  }, [globalSummaryRef]);
+
+  useEffect(() => {
+    if (!analysis) {
+      setCompareIds([]);
+      return;
+    }
+    setCompareIds((prev) => {
+      const next = prev.filter((pid) => Boolean(analysis.paths[pid]));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [analysis]);
 
   // Sync active tab when rankings arrive or change
   useEffect(() => {
@@ -195,6 +265,14 @@ export function AttackPathExplorer({
       grouped.set(item.category, list);
     }
     return grouped;
+  }, [analysis]);
+
+  const catalogById = useMemo(() => {
+    const map = new Map<string, CriterionAvailabilityReport>();
+    for (const item of analysis?.criteria_catalog ?? []) {
+      map.set(item.criterion_id, item);
+    }
+    return map;
   }, [analysis]);
 
   const unavailableItems = useMemo(
@@ -338,7 +416,11 @@ export function AttackPathExplorer({
               type="button"
               className={`btn-xs${heatmapEnabled ? ' btn-active' : ''}`}
               onClick={() => onToggleHeatmap(!heatmapEnabled)}
-              title={t('attackPaths.heatmapLayer')}
+              title={
+                isEn
+                  ? 'Highlights components on the graph by how frequently they appear across the found Top-N scenarios (ranking frequency, not probability). Other nodes are dimmed for clarity.'
+                  : 'Podświetla na grafie komponenty według tego, w ilu znalezionych scenariuszach występują (częstość w rankingu, nie prawdopodobieństwo). Pozostałe komponenty są przygaszone dla czytelności.'
+              }
             >
               <Flame size={12} /> {t('attackPaths.heatmapLayer')}
             </button>
@@ -362,10 +444,16 @@ export function AttackPathExplorer({
               <button
                 type="button"
                 className={`btn-xs${showAdvanced ? ' btn-active' : ''}`}
+                data-testid="ap-options-toggle-btn"
+                title={
+                  isEn
+                    ? 'Search & ranking options: number of top scenarios per criterion (Top N), max hop depth, search budget, diversity (Jaccard), and blocked paths.'
+                    : 'Opcje wyszukiwania i rankingu: liczba najlepszych ścieżek na kryterium (Top N), maksymalna głębokość, budżet przeszukiwania, różnorodność (Jaccard) oraz zablokowane ścieżki.'
+                }
                 onClick={() => setShowAdvanced((v) => !v)}
               >
                 {showAdvanced ? <ChevronUp size={12} /> : <ChevronDown size={12} />}{' '}
-                {t('attackPaths.topK')}: {topK}
+                {t('attackPaths.topKButton')} {topK}
               </button>
               <button
                 type="button"
@@ -408,14 +496,27 @@ export function AttackPathExplorer({
                             disabled={isUnavail}
                             onChange={() => toggleCriterion(item.criterion_id)}
                           />
-                          <span>{label}</span>
-                          <span className="ap-dir-tag">
-                            {item.direction === 'minimize' ? 'MIN' : 'MAX'}
+                          <span className="ap-crit-option-label">{label}</span>
+                          <span className="ap-crit-option-tags">
+                            <span
+                              className="ap-dir-tag"
+                              title={
+                                item.direction === 'minimize'
+                                  ? isEn
+                                    ? 'Lower value ranks higher'
+                                    : 'Niższa wartość = wyższa pozycja'
+                                  : isEn
+                                    ? 'Higher value ranks higher'
+                                    : 'Wyższa wartość = wyższa pozycja'
+                              }
+                            >
+                              {item.direction === 'minimize' ? 'MIN' : 'MAX'}
+                            </span>
+                            {isUnavail && <span className="sec-chip sec-chip-muted">N/A</span>}
+                            {isNotEval && (
+                              <span className="sec-chip sec-chip-info">{t('attackPaths.notEvaluatedBadge')}</span>
+                            )}
                           </span>
-                          {isUnavail && <span className="sec-chip sec-chip-muted">N/A</span>}
-                          {isNotEval && (
-                            <span className="sec-chip sec-chip-info">{t('attackPaths.notEvaluatedBadge')}</span>
-                          )}
                         </label>
                       );
                     })}
@@ -436,7 +537,7 @@ export function AttackPathExplorer({
       {showAdvanced && onRunQuery && (
         <div className="ap-drawer-box ap-advanced-grid" data-testid="ap-advanced-options">
           <label className="ap-field">
-            <span>{t('attackPaths.topK')} (1–20)</span>
+            <span>{t('attackPaths.topKField')}</span>
             <input
               type="number"
               min={1}
@@ -444,6 +545,7 @@ export function AttackPathExplorer({
               value={topK}
               onChange={(e) => setTopK(Math.max(1, Math.min(20, Number(e.target.value) || 5)))}
             />
+            <small className="field-hint">{t('attackPaths.topKHint')}</small>
           </label>
           <label className="ap-field">
             <span>{t('attackPaths.maxDepth')}</span>
@@ -454,6 +556,11 @@ export function AttackPathExplorer({
               value={maxDepth}
               onChange={(e) => setMaxDepth(Math.max(1, Math.min(15, Number(e.target.value) || 6)))}
             />
+            <small className="field-hint">
+              {isEn
+                ? 'Maximum hops from entry point to target.'
+                : 'Maksymalna liczba przejść (kroków) od wejścia do celu.'}
+            </small>
           </label>
           <label className="ap-field">
             <span>{t('attackPaths.maxExpansions')}</span>
@@ -465,8 +572,20 @@ export function AttackPathExplorer({
               value={maxExpansions}
               onChange={(e) => setMaxExpansions(Math.max(50, Math.min(50000, Number(e.target.value) || 2000)))}
             />
+            <small className="field-hint">
+              {isEn
+                ? 'Search budget limiting explored graph states.'
+                : 'Budżet kroków przeszukiwania grafu (chroni przed eksplozją kombinatoryczną).'}
+            </small>
           </label>
-          <label className="ap-check-inline">
+          <label
+            className="ap-check-inline"
+            title={
+              isEn
+                ? 'Avoids near-duplicate scenarios in the Top-N list by filtering paths with high Jaccard overlap.'
+                : 'Ogranicza niemal identyczne ścieżki w rankingu Top N na podstawie podobieństwa zbiorów węzłów/relacji (Jaccard).'
+            }
+          >
             <input
               type="checkbox"
               checked={diversityEnabled}
@@ -487,7 +606,14 @@ export function AttackPathExplorer({
               />
             </label>
           )}
-          <label className="ap-check-inline">
+          <label
+            className="ap-check-inline"
+            title={
+              isEn
+                ? 'Also display scenarios stopped by configured controls so you can verify where defenses intervened.'
+                : 'Dołącza do listy scenariusze zatrzymane przez zabezpieczenia, aby zweryfikować skuteczność obrony.'
+            }
+          >
             <input
               type="checkbox"
               checked={includeBlocked}
@@ -723,258 +849,502 @@ export function AttackPathExplorer({
           </div>
 
           {/* Right: Selected Path Detail Inspector */}
-          {selectedPath && (
-            <div className="ap-detail-pane" data-testid="ap-detail-pane">
-              <div className="ap-detail-head">
-                <div>
-                  <h4>{t('attackPaths.details')}</h4>
-                  <code className="ap-path-id">{selectedPath.id}</code>
-                </div>
-                <div className="ap-detail-badges">
-                  <span className={statusPillClass(selectedPath.validation_status)}>
-                    {validationStatusLabel(selectedPath.validation_status)}
-                  </span>
-                  <span className="sec-chip sec-chip-muted">{selectedPath.evaluation_method}</span>
-                </div>
-              </div>
-
-              {selectedEntry && (
-                <p className="ap-rationale">{selectedEntry.rationale}</p>
-              )}
-
-              {/* Composite / Custom Weight Contributions Breakdown */}
-              {selectedEntry && selectedEntry.contributions.length > 0 && (
-                <div className="ap-section">
-                  <h5>{t('attackPaths.contributions')}</h5>
-                  <div className="ap-contrib-list">
-                    {selectedEntry.contributions.map((c) => (
-                      <div key={c.criterion_id} className="ap-contrib-row">
-                        <span className="ap-contrib-name">{c.criterion_id}</span>
-                        <span className="ap-contrib-w">{Math.round(c.effective_weight * 100)}%</span>
-                        {c.missing ? (
-                          <span className="sec-chip sec-chip-muted" title={c.missing_reason ?? ''}>
-                            missing
-                          </span>
+          {selectedPath && (() => {
+            const pathCls = extractPathNodeClassification(selectedPath);
+            const needsAdditionalEval = hasUnevaluatedConsequenceStages(selectedPath);
+            const isEvaluatingThis = evaluatingPathId === selectedPath.id;
+            return (
+              <div className="ap-detail-pane" data-testid="ap-detail-pane">
+                <div className="ap-detail-head">
+                  <div>
+                    <h4>{t('attackPaths.details')}</h4>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <code className="ap-path-id" data-testid="selected-path-technical-id">
+                        {selectedPath.id}
+                      </code>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        data-testid="copy-path-id-btn"
+                        onClick={() => handleCopyPathId(selectedPath.id)}
+                      >
+                        {copiedId === selectedPath.id ? (
+                          <>
+                            <Check size={11} /> {t('attackPaths.copiedPathId')}
+                          </>
                         ) : (
                           <>
-                            <div className="ap-contrib-bar-wrap">
-                              <div
-                                className="ap-contrib-bar"
-                                style={{ width: `${Math.min(100, Math.max(2, (c.normalized_value ?? 0) * 100))}%` }}
-                              />
-                            </div>
-                            <strong>+{(c.weighted_contribution ?? 0).toFixed(1)}</strong>
+                            <Copy size={11} /> {t('attackPaths.copyPathId')}
                           </>
                         )}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="ap-detail-badges">
+                    <span
+                      className={statusPillClass(selectedPath.validation_status)}
+                      data-testid="path-validation-status-badge"
+                      title={formatValidationStatusDescription(selectedPath.validation_status, locale)}
+                    >
+                      {validationStatusLabel(selectedPath.validation_status)}
+                    </span>
+                    <span
+                      className="sec-chip sec-chip-muted"
+                      data-testid="path-eval-method-badge"
+                      title={formatEvaluationMethodDescription(selectedPath.evaluation_method, locale)}
+                    >
+                      {formatEvaluationMethodLabel(selectedPath.evaluation_method, locale)}
+                    </span>
+                    <ModelHelpPopover
+                      title={isEn ? 'Path Validation & Evaluation Method' : 'Status walidacji i metoda oceny ścieżki'}
+                      summary={
+                        isEn
+                          ? 'Explains whether this scenario is permitted by the model rules and how its score was derived.'
+                          : 'Wyjaśnia, czy ten scenariusz jest dopuszczony przez reguły modelu oraz w jaki sposób wyznaczono jego ocenę.'
+                      }
+                      modelMechanics={[
+                        `${validationStatusLabel(selectedPath.validation_status)}: ${formatValidationStatusDescription(selectedPath.validation_status, locale)}`,
+                        `${formatEvaluationMethodLabel(selectedPath.evaluation_method, locale)}: ${formatEvaluationMethodDescription(selectedPath.evaluation_method, locale)}`,
+                      ]}
+                    />
+                    {globalResult && (
+                      <button
+                        type="button"
+                        className={`btn-xs${compareWithGlobal ? ' btn-active' : ''}`}
+                        data-testid="compare-with-global-btn"
+                        onClick={() => setCompareWithGlobal((prev) => !prev)}
+                      >
+                        <GitCompare size={11} /> {t('attackPaths.compareWithGlobal')}
+                      </button>
+                    )}
+                    {onEvaluatePath && needsAdditionalEval && (
+                      <button
+                        type="button"
+                        className="btn-xs btn-primary"
+                        data-testid="evaluate-additional-path-btn"
+                        disabled={isEvaluatingThis}
+                        onClick={() => onEvaluatePath(selectedPath)}
+                      >
+                        <Calculator size={11} />{' '}
+                        {isEvaluatingThis
+                          ? t('attackPaths.evaluatingAdditional')
+                          : t('attackPaths.evaluateAdditional')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {selectedEntry && (
+                  <p className="ap-rationale">{selectedEntry.rationale}</p>
+                )}
+
+                {/* Composite / Custom Weight Contributions Breakdown */}
+                {selectedEntry && selectedEntry.contributions.length > 0 && (
+                  <div className="ap-section">
+                    <h5>{t('attackPaths.contributions')}</h5>
+                    <div className="ap-contrib-list">
+                      {selectedEntry.contributions.map((c) => {
+                        const catItem = catalogById.get(c.criterion_id);
+                        const contribLabel = catItem
+                          ? isEn ? catItem.name_en : catItem.name
+                          : c.criterion_id.replace(/_/g, ' ');
+                        return (
+                        <div key={c.criterion_id} className="ap-contrib-row">
+                          <span className="ap-contrib-name" title={c.criterion_id}>{contribLabel}</span>
+                          <span className="ap-contrib-w">{Math.round(c.effective_weight * 100)}%</span>
+                          {c.missing ? (
+                            <span className="sec-chip sec-chip-muted" title={c.missing_reason ?? ''}>
+                              missing
+                            </span>
+                          ) : (
+                            <>
+                              <div className="ap-contrib-bar-wrap">
+                                <div
+                                  className="ap-contrib-bar"
+                                  style={{ width: `${Math.min(100, Math.max(2, (c.normalized_value ?? 0) * 100))}%` }}
+                                />
+                              </div>
+                              <strong>+{(c.weighted_contribution ?? 0).toFixed(1)}</strong>
+                            </>
+                          )}
+                        </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Step-by-Step Path Chain */}
+                <div className="ap-section">
+                  <h5>{t('attackPaths.steps')} ({pathCls.annotatedSteps.length})</h5>
+                  <div className="ap-steps-list">
+                    {pathCls.annotatedSteps.map((st) => (
+                      <div
+                        key={`${st.step_index}-${st.target_id}`}
+                        className={`ap-step-item${st.isAfterBlock ? ' is-after-block' : ''}`}
+                      >
+                        <span
+                          className={
+                            st.isAfterBlock
+                              ? 'sec-chip sec-chip-muted'
+                              : statusPillClass(st.step_status)
+                          }
+                        >
+                          #{st.step_index}
+                        </span>
+                        <div className="ap-step-body">
+                          <div>
+                            <strong>{st.stage}</strong> · <code>{st.edge_type}</code> →{' '}
+                            {onFocusComponent ? (
+                              <button
+                                type="button"
+                                className="link-btn"
+                                onClick={() => onFocusComponent(st.target_id)}
+                              >
+                                {st.target_id}
+                              </button>
+                            ) : (
+                              <span>{st.target_id}</span>
+                            )}
+                            {st.isAfterBlock ? (
+                              <span className="sec-chip sec-chip-muted" style={{ marginLeft: 6 }}>
+                                {isEn ? 'unreached after block' : 'nieosiągnięty po blokadzie'}
+                              </span>
+                            ) : st.step_score !== null && st.step_score !== undefined ? (
+                              <span className="muted-text"> ({st.step_score.toFixed(3)})</span>
+                            ) : null}
+                          </div>
+                          {(st.via_cves.length > 0 ||
+                            st.via_misconfigs.length > 0 ||
+                            st.blocking_reasons.length > 0 ||
+                            st.missing_inputs.length > 0) && (
+                            <div className="chip-row-mini">
+                              {st.via_cves.map((c) => (
+                                <span key={c} className="sec-chip sec-chip-crit">{c}</span>
+                              ))}
+                              {st.via_misconfigs.map((m) => (
+                                <span key={m} className="sec-chip sec-chip-warn">{m}</span>
+                              ))}
+                              {st.blocking_reasons.slice(0, 2).map((b) => (
+                                <span key={b} className="sec-chip sec-chip-ok">
+                                  <ShieldCheck size={10} /> {b}
+                                </span>
+                              ))}
+                              {st.missing_inputs.slice(0, 2).map((mi) => (
+                                <span key={mi} className="sec-chip sec-chip-muted">
+                                  {isEn ? 'missing' : 'brak'}: {mi}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 </div>
-              )}
 
-              {/* Step-by-Step Path Chain */}
-              <div className="ap-section">
-                <h5>{t('attackPaths.steps')} ({selectedPath.steps.length})</h5>
-                <div className="ap-steps-list">
-                  {selectedPath.steps.map((st) => (
-                    <div key={`${st.step_index}-${st.target_id}`} className="ap-step-item">
-                      <span className={statusPillClass(st.step_status)}>#{st.step_index}</span>
-                      <div className="ap-step-body">
-                        <div>
-                          <strong>{st.stage}</strong> · <code>{st.edge_type}</code> →{' '}
-                          {onFocusComponent ? (
-                            <button
-                              type="button"
-                              className="link-btn"
-                              onClick={() => onFocusComponent(st.target_id)}
-                            >
-                              {st.target_id}
-                            </button>
-                          ) : (
-                            <span>{st.target_id}</span>
-                          )}
-                          {st.step_score !== null && st.step_score !== undefined && (
-                            <span className="muted-text"> ({st.step_score.toFixed(3)})</span>
-                          )}
-                        </div>
-                        {(st.via_cves.length > 0 || st.via_misconfigs.length > 0 || st.blocking_reasons.length > 0) && (
-                          <div className="chip-row-mini">
-                            {st.via_cves.map((c) => (
-                              <span key={c} className="sec-chip sec-chip-crit">{c}</span>
-                            ))}
-                            {st.via_misconfigs.map((m) => (
-                              <span key={m} className="sec-chip sec-chip-warn">{m}</span>
-                            ))}
-                            {st.blocking_reasons.slice(0, 2).map((b) => (
-                              <span key={b} className="sec-chip sec-chip-ok">
-                                <ShieldCheck size={10} /> {b}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Separate Path vs Consequence Area */}
-              {selectedPath.consequences && (
+                {/* Separate Path Nodes vs Compromised Nodes vs Consequence Area */}
                 <div className="ap-section">
                   <h5>{t('attackPaths.consequences')}</h5>
                   <div className="ap-consequence-split">
                     <div>
-                      <small className="muted-text">{t('attackPaths.pathNodes')}:</small>
-                      <div className="chip-row-mini">
-                        {selectedPath.consequences.path_node_ids.map((nid) => (
-                          <button
-                            key={nid}
-                            type="button"
-                            className="sec-chip sec-chip-crit"
-                            onClick={() => onFocusComponent?.(nid)}
-                          >
-                            {nid}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div>
                       <small className="muted-text">
-                        {t('attackPaths.consequenceNodes')} ({selectedPath.consequences.consequence_node_ids.length}):
+                        {t('attackPaths.pathNodes')} ({pathCls.pathNodeIds.length}) ·{' '}
+                        {pathCls.isTopologicalOnly ? (
+                          <span>
+                            {isEn
+                              ? 'Topological only (compromise not evaluated)'
+                              : 'Tylko topologia (kompromitacja nieoceniona)'}
+                          </span>
+                        ) : (
+                          <>
+                            {isEn ? 'Model-compromised' : 'Skompromitowane wg modelu'}:{' '}
+                            <strong>{pathCls.compromisedNodeIds.length}</strong>
+                          </>
+                        )}
+                        {pathCls.conditionalNodeIds.length > 0
+                          ? ` · ${isEn ? 'conditional' : 'warunkowe'}: ${pathCls.conditionalNodeIds.length}`
+                          : ''}
+                        {pathCls.blockedNodeIds.length > 0
+                          ? ` · ${isEn ? 'blocked/unreached' : 'zablokowane/nieosiągnięte'}: ${pathCls.blockedNodeIds.length}`
+                          : ''}
                       </small>
                       <div className="chip-row-mini">
-                        {selectedPath.consequences.consequence_node_ids.length === 0 ? (
-                          <span className="sec-chip sec-chip-muted">0</span>
-                        ) : (
-                          selectedPath.consequences.consequence_node_ids.slice(0, 12).map((nid) => (
+                        {pathCls.pathNodeIds.map((nid) => {
+                          const isBlk = pathCls.blockedNodeIds.includes(nid);
+                          const isCond = pathCls.conditionalNodeIds.includes(nid);
+                          const chipCls = isBlk
+                            ? 'sec-chip sec-chip-ok'
+                            : isCond
+                              ? 'sec-chip sec-chip-warn'
+                              : pathCls.isTopologicalOnly
+                                ? 'sec-chip sec-chip-info'
+                                : 'sec-chip sec-chip-crit';
+                          return (
                             <button
                               key={nid}
                               type="button"
-                              className="sec-chip sec-chip-warn"
+                              className={chipCls}
                               onClick={() => onFocusComponent?.(nid)}
                             >
                               {nid}
                             </button>
-                          ))
-                        )}
+                          );
+                        })}
                       </div>
                     </div>
-                    {selectedPath.consequences.protected_by_resilience_ids.length > 0 && (
-                      <div>
-                        <small className="muted-text">{t('attackPaths.resilienceProtected')}:</small>
-                        <div className="chip-row-mini">
-                          {selectedPath.consequences.protected_by_resilience_ids.map((nid) => (
-                            <span key={nid} className="sec-chip sec-chip-ok">
-                              {nid}
-                            </span>
-                          ))}
+                    {selectedPath.consequences ? (
+                      <>
+                        <div>
+                          <small className="muted-text">
+                            {t('attackPaths.consequenceNodes')} ({pathCls.consequenceNodeIds.length}):
+                          </small>
+                          <div className="chip-row-mini">
+                            {pathCls.consequenceNodeIds.length === 0 ? (
+                              <span className="sec-chip sec-chip-muted">0</span>
+                            ) : (
+                              pathCls.consequenceNodeIds.slice(0, 12).map((nid) => (
+                                <button
+                                  key={nid}
+                                  type="button"
+                                  className="sec-chip sec-chip-warn"
+                                  onClick={() => onFocusComponent?.(nid)}
+                                >
+                                  {nid}
+                                </button>
+                              ))
+                            )}
+                          </div>
                         </div>
+                        {pathCls.dosOnlyNodeIds.length > 0 && (
+                          <div>
+                            <small className="muted-text">
+                              {isEn ? 'DoS-only unavailable' : 'Tylko DoS (bez kompromitacji)'}:
+                            </small>
+                            <div className="chip-row-mini">
+                              {pathCls.dosOnlyNodeIds.map((nid) => (
+                                <span key={nid} className="sec-chip sec-chip-warn">{nid}</span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {pathCls.protectedByResilienceIds.length > 0 && (
+                          <div>
+                            <small className="muted-text">{t('attackPaths.resilienceProtected')}:</small>
+                            <div className="chip-row-mini">
+                              {pathCls.protectedByResilienceIds.map((nid) => (
+                                <span key={nid} className="sec-chip sec-chip-ok">
+                                  {nid}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="muted-text" style={{ fontSize: 11 }}>
+                        {isEn
+                          ? 'Consequences were not evaluated for the selected criteria yet.'
+                          : 'Konsekwencje nie zostały jeszcze obliczone dla wybranych kryteriów.'}
                       </div>
                     )}
                   </div>
                 </div>
-              )}
 
-              {/* Evaluated Metrics Table */}
-              <div className="ap-section">
-                <h5>{t('attackPaths.metrics')}</h5>
-                <div className="ap-metrics-grid">
-                  {Object.values(selectedPath.metrics).map((mv) => (
-                    <div
-                      key={mv.criterion_id}
-                      className={`ap-metric-tile${mv.presence !== 'available' ? ' is-unavailable' : ''}`}
-                      title={
-                        mv.presence === 'available'
-                          ? `${mv.provider_module} (${mv.evaluation_method}) | ${mv.provenance.join('; ')}`
-                          : mv.unavailable_reason ?? mv.presence
-                      }
-                    >
-                      <span className="ap-metric-key">{mv.criterion_id}</span>
-                      <strong>
-                        {mv.presence === 'available' ? formatMetricVal(mv.value, mv.unit, isEn) : 'N/A'}
-                      </strong>
-                      <small className="muted-text">{mv.evaluation_method}</small>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Scenario Comparison Panel */}
-      {comparePaths.length >= 2 && (
-        <div className="ap-compare-box" data-testid="ap-compare-panel">
-          <div className="ap-header-row">
-            <h4>
-              <GitCompare size={14} /> {t('attackPaths.compareTitle')} ({comparePaths.length})
-            </h4>
-            <button type="button" className="btn-xs" onClick={() => setCompareIds([])}>
-              <X size={12} /> {t('attackPaths.compareClear')}
-            </button>
-          </div>
-          <div className="ap-compare-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t('attackPaths.compareMetric')}</th>
-                  {comparePaths.map((p) => (
-                    <th key={p.id}>
-                      <code>{p.id}</code>
-                      <div>
-                        <small className="muted-text">{p.node_names.join(' → ')}</small>
-                      </div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>{t('attackPaths.compareStatus')}</td>
-                  {comparePaths.map((p) => (
-                    <td key={p.id}>
-                      <span className={statusPillClass(p.validation_status)}>
-                        {validationStatusLabel(p.validation_status)}
-                      </span>
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td>{t('attackPaths.compareHopsBlast')}</td>
-                  {comparePaths.map((p) => (
-                    <td key={p.id}>
-                      {p.hop_count} {isEn ? 'hops' : 'skok.'} · +{p.consequences?.consequence_node_ids.length ?? 0} {isEn ? 'cons.' : 'kons.'}
-                    </td>
-                  ))}
-                </tr>
-                {rankingKeys.map((cid) => (
-                  <tr key={cid}>
-                    <td>{cid}</td>
-                    {comparePaths.map((p) => {
-                      const mv = p.metrics[cid];
-                      const rItem = analysis.rankings[cid]?.items.find((it) => it.path_id === p.id);
+                {/* Evaluated Metrics Table */}
+                <div className="ap-section">
+                  <MetricStatusLegendSection
+                    open={showMetricStatusGuide}
+                    onToggle={() => setShowMetricStatusGuide((prev) => !prev)}
+                    toggleTestId="metric-status-guide-toggle"
+                    legendTestId="metric-status-legend"
+                    headerLeft={<h5>{t('attackPaths.metrics')}</h5>}
+                  />
+                  <div className="ap-metrics-grid">
+                    {Object.values(selectedPath.metrics).map((mv) => {
+                      const state = resolveMetricDisplayState(mv, selectedPath.validation_status);
+                      const stateLabel = formatMetricStateLabel(state, locale);
+                      const stateDescription = formatMetricStateDescription(state, locale);
+                      const catItem = catalogById.get(mv.criterion_id);
+                      const displayName = catItem
+                        ? isEn ? catItem.name_en : catItem.name
+                        : mv.criterion_id.replace(/_/g, ' ');
+                      const methodLabel = formatEvaluationMethodLabel(mv.evaluation_method, locale);
                       return (
-                        <td key={p.id}>
-                          {rItem ? (
-                            <>
-                              <strong>#{rItem.rank}</strong> {formatMetricVal(rItem.value, rItem.unit, isEn)}
-                            </>
-                          ) : mv && mv.presence === 'available' ? (
-                            formatMetricVal(mv.value, mv.unit, isEn)
-                          ) : (
-                            <span className="muted-text">N/A</span>
+                        <div
+                          key={mv.criterion_id}
+                          className={`ap-metric-tile${mv.presence !== 'available' ? ' is-unavailable' : ''}`}
+                          title={
+                            mv.presence === 'available'
+                              ? `${displayName} (${mv.criterion_id}) — ${stateDescription} | ${mv.provider_module}: ${mv.provenance.join('; ')}`
+                              : `${displayName} (${mv.criterion_id}) — ${mv.unavailable_reason ?? stateDescription}`
+                          }
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                            <span className="ap-metric-key" title={mv.criterion_id}>{displayName}</span>
+                            <span
+                              className={`metric-state-badge is-${state}`}
+                              title={stateDescription}
+                            >
+                              {stateLabel}
+                            </span>
+                          </div>
+                          <strong>
+                            {mv.presence === 'available' && mv.value !== null
+                              ? formatMetricVal(mv.value, mv.unit, isEn)
+                              : stateLabel}
+                          </strong>
+                          <small className="muted-text">{methodLabel}</small>
+                          {mv.presence !== 'available' && mv.unavailable_reason && (
+                            <small className="ap-metric-reason">{mv.unavailable_reason}</small>
                           )}
-                        </td>
+                        </div>
                       );
                     })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
+
+      {/* Scenario Comparison Panel (2+ Individual Scenarios OR Individual vs Global Attack Propagation) */}
+      {(comparePaths.length >= 2 || (compareWithGlobal && globalResult && (comparePaths.length >= 1 || selectedPath))) && (() => {
+        const scenariosForCompare =
+          comparePaths.length > 0
+            ? comparePaths
+            : selectedPath
+              ? [selectedPath]
+              : [];
+        const matrix = buildScenarioComparisonMatrix(
+          scenariosForCompare,
+          globalResult,
+          compareWithGlobal && Boolean(globalResult),
+          locale
+        );
+        return (
+          <div className="ap-compare-box" data-testid="ap-compare-panel">
+            <div className="ap-header-row">
+              <h4>
+                <GitCompare size={14} /> {t('attackPaths.compareTitle')} ({matrix.columns.length})
+              </h4>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {globalResult && (
+                  <button
+                    type="button"
+                    className={`btn-xs${compareWithGlobal ? ' btn-active' : ''}`}
+                    onClick={() => setCompareWithGlobal((v) => !v)}
+                  >
+                    {t('attackPaths.compareWithGlobal')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-xs"
+                  onClick={() => {
+                    setCompareIds([]);
+                    setCompareWithGlobal(false);
+                  }}
+                >
+                  <X size={12} /> {t('attackPaths.compareClear')}
+                </button>
+              </div>
+            </div>
+
+            <div className="scope-info-banner" style={{ marginBottom: 8 }}>
+              <Info size={13} />
+              <span>{matrix.generalMethodologyCaveat}</span>
+            </div>
+
+            <div className="ap-compare-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{t('attackPaths.compareMetric')}</th>
+                    {matrix.columns.map((col) => (
+                      <th key={col.id}>
+                        <span
+                          className={
+                            col.kind === 'global_propagation' ? 'chip chip-warn' : 'chip chip-accent'
+                          }
+                        >
+                          {col.kind === 'global_propagation'
+                            ? t('attackPaths.viewAggregate')
+                            : t('attackPaths.viewSelectedPath')}
+                        </span>
+                        <div style={{ marginTop: 3 }}>
+                          <strong>{col.label}</strong>
+                        </div>
+                        <div>
+                          <small className="muted-text">{col.sublabel}</small>
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrix.comparableRows.map((row) => (
+                    <tr key={row.metricId}>
+                      <td>
+                        <strong>{row.label}</strong>
+                        {row.methodologyNote && (
+                          <div className="muted-text" style={{ fontSize: 10 }}>
+                            {row.methodologyNote}
+                          </div>
+                        )}
+                      </td>
+                      {matrix.columns.map((col) => {
+                        const cell = row.cells[col.id];
+                        return (
+                          <td key={col.id} title={cell?.note ?? ''}>
+                            <div>
+                              <strong>{cell?.formattedValue ?? '—'}</strong>
+                            </div>
+                            {cell && (
+                              <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', marginTop: 2 }}>
+                                <span
+                                  className={`metric-state-badge is-${cell.state}`}
+                                  title={formatMetricStateDescription(cell.state, locale)}
+                                >
+                                  {cell.stateLabel}
+                                </span>
+                                {cell.note && (
+                                  <small className="muted-text" style={{ fontSize: 10 }}>
+                                    {cell.note}
+                                  </small>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {matrix.nonComparableMetrics.length > 0 && (
+              <div className="ap-noncomparable-box" data-testid="ap-noncomparable-metrics">
+                <strong>
+                  <ShieldAlert size={12} />{' '}
+                  {isEn
+                    ? 'Non-comparable metrics (excluded from side-by-side comparison):'
+                    : 'Metryki nieporównywalne metodologicznie (wykluczone z bezpośredniego zestawienia):'}
+                </strong>
+                <ul>
+                  {matrix.nonComparableMetrics.map((nc) => (
+                    <li key={nc.metricId}>
+                      <strong>{nc.label}:</strong> {nc.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Unavailable Criteria Transparency Drawer */}
       {unavailableItems.length > 0 && (

@@ -463,6 +463,23 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
             "attack_profile_label": PROFILE_META[req.attack_profile]["label"],
             "attacker_skill": req.attacker_skill,
             "simulation_semantics": semantics_meta,
+            "methodology": {
+                "scope": "global_propagation",
+                "algorithm_name": "Multi-Source Priority-Queue Propagation (Dijkstra-style)",
+                "simulation_mode": sim_mode,
+                "classification": semantics_meta["classification"],
+                "methodology_version": "2.0.0",
+                "max_hops": req.max_hops,
+                "entry_selection_mode": "empty_model",
+                "entry_threshold": ENTRY_BREACH_THRESHOLD[req.attacker_skill],
+                "lateral_threshold": LATERAL_BREACH_THRESHOLD[req.attacker_skill],
+                "cost_model_key": req.cost_model,
+                "score_semantics": "heuristic_score" if is_legacy_heuristic else "modelled_score",
+                "is_calibrated_probability": False,
+                "kill_chain_order_note": (
+                    "Reconstructed from final propagation results (blocked entries, then compromised nodes ordered by hop depth and modelled score, then blocked lateral attempts); not a real-time chronological timeline."
+                ),
+            },
             "availability_impacts": [],
             "detection_only_skipped": [],
             "summary": {
@@ -1648,6 +1665,23 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
         "attack_profile_label": profile_info["label"],
         "attacker_skill": req.attacker_skill,
         "simulation_semantics": semantics_meta,
+        "methodology": {
+            "scope": "global_propagation",
+            "algorithm_name": "Multi-Source Priority-Queue Propagation (Dijkstra-style)",
+            "simulation_mode": sim_mode,
+            "classification": semantics_meta["classification"],
+            "methodology_version": "2.0.0",
+            "max_hops": req.max_hops,
+            "entry_selection_mode": entry_selection_mode,
+            "entry_threshold": entry_threshold,
+            "lateral_threshold": lateral_threshold,
+            "cost_model_key": cm["key"],
+            "score_semantics": "heuristic_score" if is_legacy_heuristic else "modelled_score",
+            "is_calibrated_probability": False,
+            "kill_chain_order_note": (
+                "Reconstructed from final propagation results (blocked entries, then compromised nodes ordered by hop depth and modelled score, then blocked lateral attempts); not a real-time chronological timeline."
+            ),
+        },
         "availability_impacts": availability_impacts,
         "detection_only_skipped": detection_only_skipped,
         "cost_model": cost_model_summary(cm),
@@ -1925,3 +1959,111 @@ def run_multi_criteria_attack_paths(
         evidence_refs_by_comp=evidence_refs_by_comp,
     )
     return analysis.model_dump(mode="json")
+
+
+def run_single_attack_path_evaluation(
+    db: Session,
+    req: Any,
+) -> dict[str, Any]:
+    """Evaluate additional metrics/consequences for ONE Individual Attack Scenario without re-running candidate search."""
+    from app.domain.sim_engine.attack_paths import (
+        ScenarioContext,
+        evaluate_single_attack_path,
+        resolve_single_path_default_criteria,
+        validate_and_build_single_candidate,
+    )
+    from app.domain.sim_engine.ranking import DEFAULT_CRITERION_REGISTRY
+
+    types = validate_model(db, req.model)
+
+    req_criteria = getattr(req, "criteria", None)
+    if req_criteria is not None:
+        validated_criteria: list[str] | None = DEFAULT_CRITERION_REGISTRY.validate_ids(
+            list(req_criteria), domain="attack_path"
+        )
+    else:
+        validated_criteria = None
+
+    twin_id = getattr(req, "twin_id", None)
+    assessment_id = getattr(req, "assessment_id", None)
+
+    # Validate path topology, RelationshipContracts, non-Business constraint, and expected_path_id
+    # BEFORE running expensive vulnerability scanning or Threat Modeling DB queries!
+    base_scen = ScenarioContext(
+        attack_profile=req.attack_profile,
+        attacker_skill=req.attacker_skill,
+        simulation_mode=getattr(req, "simulation_mode", "deterministic"),
+        include_misconfigurations=getattr(req, "include_misconfigurations", True),
+        selected_cve_ids=tuple(getattr(req, "selected_cve_ids", []) or ()),
+        cost_model=getattr(req, "cost_model", "ponemon_ibm"),
+        detection_hours=getattr(req, "detection_hours", None),
+        outage_hours=getattr(req, "outage_hours", None),
+        assessment_id=assessment_id,
+    )
+    prevalidated_candidate = validate_and_build_single_candidate(
+        model=req.model,
+        types=types,
+        node_ids=req.node_ids,
+        edge_ids=req.edge_ids,
+        edge_types=getattr(req, "edge_types", None),
+        expected_path_id=getattr(req, "expected_path_id", None),
+        scenario=base_scen,
+    )
+
+    has_tm = False
+    resolved_aid: str | None = assessment_id
+    findings_by_comp: dict[str, list[dict[str, Any]]] = {}
+    findings_by_rel: dict[str, list[dict[str, Any]]] = {}
+    controls_by_target: dict[str, list[dict[str, Any]]] = {}
+    comp_codes: dict[str, str] = {}
+    boundary_by_comp: dict[str, str] = {}
+    evidence_refs_by_comp: dict[str, list[str]] = {}
+    if twin_id or assessment_id:
+        (
+            has_tm,
+            resolved_aid,
+            findings_by_comp,
+            findings_by_rel,
+            controls_by_target,
+            comp_codes,
+            boundary_by_comp,
+            evidence_refs_by_comp,
+        ) = _load_optional_threat_context(db, twin_id, assessment_id)
+
+    effective_criteria = (
+        validated_criteria
+        if validated_criteria is not None
+        else resolve_single_path_default_criteria(
+            has_threat_assessment=has_tm,
+            registry=DEFAULT_CRITERION_REGISTRY,
+        )
+    )
+    required_stages = DEFAULT_CRITERION_REGISTRY.required_eval_stages(effective_criteria)
+
+    vuln_scan: dict[str, Any] | None = None
+    if required_stages & {"vulnerabilities", "attack_step", "integrity", "confidentiality_data", "blast_radius", "economic"}:
+        vuln_scan = match_model_vulnerabilities(db, req.model)
+
+    scen = base_scen.model_copy(update={"assessment_id": resolved_aid})
+
+    eval_res = evaluate_single_attack_path(
+        model=req.model,
+        types=types,
+        node_ids=req.node_ids,
+        edge_ids=req.edge_ids,
+        edge_types=getattr(req, "edge_types", None),
+        expected_path_id=getattr(req, "expected_path_id", None),
+        criteria=effective_criteria,
+        scenario=scen,
+        snapshot_id=getattr(req, "snapshot_id", None),
+        vuln_scan=vuln_scan,
+        has_threat_assessment=has_tm,
+        findings_by_comp=findings_by_comp,
+        findings_by_rel=findings_by_rel,
+        controls_by_target=controls_by_target,
+        comp_codes=comp_codes,
+        boundary_by_comp=boundary_by_comp,
+        evidence_refs_by_comp=evidence_refs_by_comp,
+        prevalidated_candidate=prevalidated_candidate,
+    )
+    return eval_res.model_dump(mode="json")

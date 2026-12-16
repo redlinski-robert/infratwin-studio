@@ -22,7 +22,7 @@ def ready(db: Session = Depends(get_db)):
     return {
         "status": "ok",
         "postgresql": "ready",
-        "graph": "pg_native" if graph_engine == "pg_native" else "asynchronous",
+        "graph": "pg_native",
         "graph_engine": graph_engine,
         "environment": env,
         "fuzz_allowed": env == "fuzz",

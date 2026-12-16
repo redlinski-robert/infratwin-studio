@@ -687,6 +687,8 @@ class _AttackStepEvalResult:
     steps: tuple[PathStepDetail, ...]
     validation_status: PathValidationStatus
     compromised_node_ids: tuple[str, ...]
+    conditional_node_ids: tuple[str, ...]
+    blocked_node_ids: tuple[str, ...]
     dos_only_node_ids: tuple[str, ...]
     assumptions: tuple[str, ...]
     warnings: tuple[str, ...]
@@ -705,6 +707,8 @@ def _evaluate_attack_steps(
 
     steps: list[PathStepDetail] = []
     compromised: list[str] = []
+    conditional_nodes: list[str] = []
+    blocked_nodes: list[str] = []
     dos_only_nodes: list[str] = []
     assumptions: list[str] = []
     warnings: list[str] = []
@@ -745,12 +749,14 @@ def _evaluate_attack_steps(
     elif not entry_has_vec and entry_missing and not ctx.has_blocking_prot(entry_id) and not is_legacy:
         # Unknown security configuration -> conditional rather than falsely declaring confirmed-blocked or confirmed-breached
         entry_status = "conditional"
+        conditional_nodes.append(entry_id)
         any_conditional = True
         cur_score = entry_prob
         assumptions.append(f"Niepełne dane bezpieczeństwa punktu wejścia {entry_id}: {', '.join(entry_missing)}.")
     else:
         entry_status = "blocked"
         blocked = True
+        blocked_nodes.append(entry_id)
         cur_score = entry_prob
 
     steps.append(
@@ -793,6 +799,7 @@ def _evaluate_attack_steps(
 
         if contract_status == "blocked":
             blocked = True
+            blocked_nodes.append(tgt_id)
             steps.append(
                 PathStepDetail(
                     step_index=hop_idx + 1,
@@ -967,19 +974,25 @@ def _evaluate_attack_steps(
 
         if blocked:
             step_st: str = "blocked"
+            blocked_nodes.append(tgt_id)
             cur_score = 0.0
         elif nxt_prob >= lateral_threshold:
             step_st = "conditional" if contract_status == "conditional" else "allowed"
-            compromised.append(tgt_id)
+            if step_st == "conditional":
+                conditional_nodes.append(tgt_id)
+            else:
+                compromised.append(tgt_id)
             cur_score = nxt_prob
         elif not is_legacy and not has_local_vec and not has_auth_data_path and tgt_missing and not ctx.has_blocking_prot(tgt_id):
             step_st = "conditional"
+            conditional_nodes.append(tgt_id)
             any_conditional = True
             cur_score = nxt_prob
             assumptions.append(f"Krok {src_id}->{tgt_id} warunkowy z powodu nieznanych parametrów ({', '.join(tgt_missing[:3])}).")
         else:
             step_st = "blocked"
             blocked = True
+            blocked_nodes.append(tgt_id)
             cur_score = nxt_prob
 
         steps.append(
@@ -1043,6 +1056,8 @@ def _evaluate_attack_steps(
         steps=tuple(steps),
         validation_status=val_status,
         compromised_node_ids=tuple(dict.fromkeys(compromised)),
+        conditional_node_ids=tuple(dict.fromkeys(conditional_nodes)),
+        blocked_node_ids=tuple(dict.fromkeys(blocked_nodes)),
         dos_only_node_ids=tuple(dict.fromkeys(dos_only_nodes)),
         assumptions=tuple(dict.fromkeys(assumptions)),
         warnings=tuple(dict.fromkeys(warnings)),
@@ -1181,11 +1196,13 @@ def _evaluate_isolated_consequences_and_economics(
     # 2) Confidentiality & Data Exposure (via risk_calc.py; strictly 0 for pure DoS!)
     exposed_records_total: int | None = None
     data_breach_nodes: list[str] = []
+    data_breaches_detail: list[dict[str, Any]] = []
     data_breach_cost_total = 0.0
     unencrypted_sensitive_breach = False
     has_any_data_volume_declared = False
 
     if required_stages & {"confidentiality_data", "economic"}:
+        cm_for_data = get_cost_model(ctx.scenario.cost_model)
         # Isolated per-path confidentiality scope: compromised path nodes plus their structurally
         # hosted/contained data children (NEVER traverse unrelated lateral branches of other paths!).
         conf_reached: set[str] = set(active_compromised)
@@ -1250,6 +1267,21 @@ def _evaluate_isolated_consequences_and_economics(
                     if rec_cnt > 0:
                         data_breach_nodes.append(cid)
                         data_breach_cost_total += float(est_exp["breach_cost_pln"])
+                        data_breaches_detail.append(
+                            {
+                                "component_id": cid,
+                                "component_name": node.name,
+                                "data_classification": est_exp["data_classification"],
+                                "data_classification_label": est_exp["data_classification_label"],
+                                "total_records": int(est_exp["total_records"]),
+                                "exposed_records": rec_cnt,
+                                "records_source": est_exp["records_source"],
+                                "cost_per_record_pln": float(est_exp["cost_per_record_pln"]),
+                                "cost_source": est_exp["cost_source"],
+                                "encryption_at_rest": bool(est_exp["encryption_at_rest"]),
+                                "breach_cost_pln": round(float(est_exp["breach_cost_pln"]) * cm_for_data["data_mult"], 2),
+                            }
+                        )
                         if not est_exp["encryption_at_rest"] and sens >= 0.6:
                             unencrypted_sensitive_breach = True
 
@@ -1491,8 +1523,15 @@ def _evaluate_isolated_consequences_and_economics(
 
     # 6) Economic criteria (Cost Module + Risk Module + strict methodological separation)
     scenario_loss_pln: float | None = None
+    estimated_scenario_loss_pln: float | None = None
     downtime_cost_pln: float | None = None
     recovery_cost_pln: float | None = None
+    data_breach_cost_pln: float | None = None
+    reputational_loss_pln: float | None = None
+    potential_regulatory_penalty_pln: float | None = None
+    potential_regulatory_penalty_max_pln: float | None = None
+    cost_model_key_used: str | None = None
+    regulatory_regimes_detail: list[dict[str, Any]] = []
 
     if "economic" in required_stages:
         # 6a. expected_financial_loss is ALWAYS unavailable without a calibrated probability model (Section 13).
@@ -1506,6 +1545,7 @@ def _evaluate_isolated_consequences_and_economics(
             )
 
         cm = get_cost_model(ctx.scenario.cost_model)
+        cost_model_key_used = str(cm["key"])
         worst_cm = get_cost_model("worst_case_stress")
         affected_all = set(active_compromised) | dos_only_set | consequence_nodes
         active_comp_set = set(active_compromised)
@@ -1602,14 +1642,17 @@ def _evaluate_isolated_consequences_and_economics(
 
         # 6d. worst_case_financial_loss (consistently applies worst_case_stress across ALL loss components!)
         rep_loss_acc = 0.0
+        rep_loss_base_acc = 0.0
         has_rep_declared = False
         for cid in sorted(affected_all):
             rep_val = get_num(ctx.nodes_by_id[cid].properties or {}, "reputational_loss_pln", 0.0)
             if rep_val > 0:
                 has_rep_declared = True
-                rep_loss_acc += rep_val * worst_cm["downtime_mult"]
+                rep_loss_acc += rep_val * worst_cm["reputation_mult"]
+                rep_loss_base_acc += rep_val * cm["reputation_mult"]
 
         legal_max_pln = 0.0
+        legal_base_pln = 0.0
         has_legal = False
         if active_compromised:
             reg_nodes = [(ctx.nodes_by_id[cid], ctx.node_category(cid)) for cid in sorted(affected_all)]
@@ -1624,6 +1667,33 @@ def _evaluate_isolated_consequences_and_economics(
             if legal["regimes"]:
                 has_legal = True
                 legal_max_pln = float(legal["total_max_pln"])
+                for reg in legal["regimes"]:
+                    reg_potential = (
+                        round(float(reg["max_penalty_pln"]), 2)
+                        if cm["use_max_legal"]
+                        else round(float(reg["expected_penalty_pln"]) * cm["legal_mult"], 2)
+                    )
+                    legal_base_pln = round(legal_base_pln + reg_potential, 2)
+                    regulatory_regimes_detail.append(
+                        {
+                            "regime": reg["regime"],
+                            "name": reg["name"],
+                            "affected_components": list(reg.get("affected_components") or []),
+                            "potential_penalty_pln": reg_potential,
+                            "max_penalty_pln": round(float(reg["max_penalty_pln"]), 2),
+                            "basis": reg.get("basis") or "",
+                            "rationale": reg.get("rationale") or "",
+                            "formula": reg.get("formula") or "",
+                        }
+                    )
+
+        if has_any_data_volume_declared:
+            data_breach_cost_pln = round(data_breach_cost_total * cm["data_mult"], 2)
+        if has_rep_declared:
+            reputational_loss_pln = round(rep_loss_base_acc, 2)
+        if has_legal:
+            potential_regulatory_penalty_pln = round(legal_base_pln, 2)
+            potential_regulatory_penalty_max_pln = round(legal_max_pln, 2)
 
         has_any_financial_signal = (
             has_recovery_inputs
@@ -1645,6 +1715,23 @@ def _evaluate_isolated_consequences_and_economics(
                 + rep_worst,
                 2,
             )
+            estimated_scenario_loss_pln = round(
+                (downtime_cost_pln or 0.0)
+                + (recovery_cost_pln or 0.0)
+                + (data_breach_cost_pln or 0.0)
+                + (reputational_loss_pln or 0.0)
+                + (potential_regulatory_penalty_pln or 0.0),
+                2,
+            )
+            econ_warnings: tuple[str, ...] = ()
+            if cm.get("weight_by_probability"):
+                econ_warnings = (
+                    (
+                        "Wybrany model kosztów (fair_ale) definiuje ważenie prawdopodobieństwem P, lecz w analizie "
+                        "indywidualnego scenariusza zastosowano wyłącznie mnożniki wtórne (SLF) bez ważenia "
+                        "nieskalibrowanym wynikiem modelowym."
+                    ),
+                )
             metrics["worst_case_financial_loss"] = MetricValue(
                 criterion_id="worst_case_financial_loss",
                 value=scenario_loss_pln,
@@ -1659,6 +1746,7 @@ def _evaluate_isolated_consequences_and_economics(
                     f"data_breach_worst={breach_worst}",
                     f"legal_max={legal_max_pln}",
                 ),
+                warnings=econ_warnings,
             )
         else:
             metrics["worst_case_financial_loss"] = MetricValue.unavailable(
@@ -1670,6 +1758,9 @@ def _evaluate_isolated_consequences_and_economics(
 
     summary = PathConsequenceSummary(
         path_node_ids=cand.node_ids,
+        compromised_node_ids=attack_eval.compromised_node_ids if attack_eval is not None else (),
+        conditional_node_ids=attack_eval.conditional_node_ids if attack_eval is not None else (),
+        blocked_node_ids=attack_eval.blocked_node_ids if attack_eval is not None else (),
         consequence_node_ids=tuple(sorted(consequence_nodes)),
         disrupted_business_ids=tuple(b.id for b in disrupted_business),
         data_breach_node_ids=tuple(sorted(set(data_breach_nodes))),
@@ -1678,9 +1769,17 @@ def _evaluate_isolated_consequences_and_economics(
         exposed_records=exposed_records_total,
         estimated_recovery_hours=est_recovery_hours,
         scenario_loss_pln=scenario_loss_pln,
+        estimated_scenario_loss_pln=estimated_scenario_loss_pln,
         downtime_cost_pln=downtime_cost_pln,
         recovery_cost_pln=recovery_cost_pln,
+        data_breach_cost_pln=data_breach_cost_pln,
+        reputational_loss_pln=reputational_loss_pln,
+        potential_regulatory_penalty_pln=potential_regulatory_penalty_pln,
+        potential_regulatory_penalty_max_pln=potential_regulatory_penalty_max_pln,
+        cost_model_key=cost_model_key_used,
         affected_regimes=tuple(affected_regimes),
+        regulatory_regimes_detail=tuple(regulatory_regimes_detail),
+        data_breaches_detail=tuple(data_breaches_detail),
     )
     return metrics, summary
 

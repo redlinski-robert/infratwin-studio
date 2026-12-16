@@ -89,8 +89,6 @@ jobs:
       - name: Validate Docker Compose configurations
         run: |
           docker compose --env-file .env.example config --quiet
-          NEO4J_PASSWORD=validate_neo4j \
-            docker compose --env-file .env.example --profile neo4j config --quiet
           docker compose -f compose.test.yml config --quiet
           INFRATWIN_FUZZ_PG_PASSWORD=validate_pg \
             INFRATWIN_FUZZ_SECRETS_KEY=validate_key \
@@ -347,7 +345,7 @@ jobs:
           INTEGRATION_PG_ADMIN_URL: postgresql+psycopg://infratwin_ci:TestPgPass2026LocalSafe@127.0.0.1:5432/postgres
           GRAPH_ENGINE: pg_native
           AUTO_CREATE_SCHEMA: '0'
-        run: python -m pytest -v tests_integration -m "not neo4j_legacy" --junitxml=pg-integration-junit.xml
+        run: python -m pytest -v tests_integration --junitxml=pg-integration-junit.xml
 
       - name: Upload PG 17 integration JUnit report
         if: always()

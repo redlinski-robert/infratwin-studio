@@ -1,9 +1,6 @@
 import json
 from pathlib import Path
-from sqlalchemy import select
 from conftest import create_twin
-from app.db import SessionLocal
-from app.models import Outbox
 
 P = "/api/v1"
 
@@ -48,8 +45,6 @@ def test_registry_and_model(client):
     saved = client.get(f"{P}/twins/{t['id']}/model").json()
     assert len(saved["model"]["relationships"]) == 1
     assert save(client, t, m).status_code == 409
-    with SessionLocal() as db:
-        assert len(db.scalars(select(Outbox)).all()) == 0
     g_res = client.get(f"{P}/twins/{t['id']}/graph")
     assert g_res.status_code == 200, g_res.text
     graph_data = g_res.json()

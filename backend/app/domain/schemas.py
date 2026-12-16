@@ -290,6 +290,30 @@ class AttackPathAnalysisRequest(Strict):
     search_options: AttackPathSearchOptionsInput = Field(default_factory=AttackPathSearchOptionsInput)
 
 
+class SingleAttackPathEvaluateRequest(Strict):
+    """Evaluate additional metrics/consequences for ONE Individual Attack Scenario without re-running path search."""
+
+    model: Model
+    node_ids: list[str] = Field(min_length=1, max_length=20)
+    edge_ids: list[str] = Field(default_factory=list, max_length=19)
+    edge_types: list[str] | None = Field(default=None, max_length=19)
+    expected_path_id: str | None = Field(default=None, max_length=80)
+    twin_id: str | None = Field(default=None, max_length=36)
+    assessment_id: str | None = Field(default=None, max_length=36)
+    snapshot_id: str | None = Field(default=None, max_length=36)
+    selected_cve_ids: list[str] = Field(default_factory=list, max_length=200)
+    include_misconfigurations: bool = True
+    attack_profile: Literal[
+        "opportunistic", "ransomware", "apt_data_exfiltration", "supply_chain_insider"
+    ] = "apt_data_exfiltration"
+    attacker_skill: Literal["low", "medium", "high", "nation_state"] = "high"
+    detection_hours: float | None = Field(default=None, ge=0.01, le=8760)
+    outage_hours: float | None = Field(default=None, ge=0.0, le=8760)
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    criteria: list[str] | None = Field(default=None, max_length=30)
+
+
 class ThreatAssessmentAttackPathsRequest(Strict):
     include_internal_resources: bool = True
     entry_component_ids: list[str] = Field(default_factory=list, max_length=100)

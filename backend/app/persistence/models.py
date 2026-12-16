@@ -65,7 +65,6 @@ class Twin(Base):
     legacy_environment_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str] = mapped_column(String(120))
     revision: Mapped[int] = mapped_column(Integer, default=0)
-    graph_revision: Mapped[int] = mapped_column(Integer, default=-1)
 
     __table_args__ = (
         UniqueConstraint("environment_id", "name"),
@@ -536,29 +535,6 @@ class GraphRevision(Base):
         ),
         Index("ix_graph_revisions_twin_ckpt", "twin_id", "checkpoint_revision", "revision"),
         Index("ix_graph_revisions_twin_created", "twin_id", "created_at"),
-    )
-
-
-class Outbox(Base):
-    __tablename__ = "outbox_events"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    twin_id: Mapped[str] = mapped_column(String(36), index=True)
-    revision: Mapped[int] = mapped_column(Integer)
-    correlation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    parent_event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    operation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    actor_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    actor_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
-    job_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow
-    )
-
-    __table_args__ = (
-        Index("ix_outbox_twin_revision", "twin_id", "revision"),
     )
 
 

@@ -37,6 +37,7 @@ class MetricPresence(str, Enum):
     NOT_APPLICABLE = "not_applicable"
     UNKNOWN = "unknown"
     NOT_COMPUTED = "not_computed"
+    ERROR = "error"
 
 
 class NormalizationStrategy(str, Enum):

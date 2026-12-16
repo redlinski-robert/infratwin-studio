@@ -2,12 +2,6 @@ services:
   api:
     environment:
       CORS_ORIGINS: ${INFRATWIN_LOCAL_ORIGIN:?Start with scripts/local-environment.ps1}
-  neo4j:
-    profiles: [neo4j]
-    environment:
-      NEO4J_server_memory_heap_initial__size: 128m
-      NEO4J_server_memory_heap_max__size: 256m
-      NEO4J_server_memory_pagecache_size: 96m
   frontend:
     environment:
       INFRATWIN_SITE_ADDRESS: ${INFRATWIN_LOCAL_SITE:?Start with scripts/local-environment.ps1}
