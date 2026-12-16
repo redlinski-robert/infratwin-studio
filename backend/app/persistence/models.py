@@ -1229,7 +1229,7 @@ class OverlayDefinition(Base):
 
 
 class ViewDefinition(Base):
-    """VIEW-ARCH-07: Saved view configuration completely decoupled from twin.revision and Neo4j."""
+    """VIEW-ARCH-07: Saved view configuration completely decoupled from twin.revision and graph_revisions."""
 
     __tablename__ = "view_definitions"
 

@@ -31,7 +31,6 @@ export interface UseProjectTwinLifecycleParams {
   model: InfraModel;
   emptyModel: () => InfraModel;
   latestModelRef: MutableRefObject<InfraModel>;
-  activeGraphContextRef: MutableRefObject<{ tid: string; revision: number }>;
   layoutBatcherRef: MutableRefObject<LayoutSaveBatcher | null>;
   autoLayoutAbortRef: MutableRefObject<AbortController | null>;
   setProjects: (list: NamedEntity[]) => void;
@@ -74,7 +73,6 @@ export function useProjectTwinLifecycle({
   model,
   emptyModel,
   latestModelRef,
-  activeGraphContextRef,
   layoutBatcherRef,
   autoLayoutAbortRef,
   setProjects,
@@ -226,19 +224,8 @@ export function useProjectTwinLifecycle({
       setDirty(false);
       setGraphState(describeGraphStatus(updated.graph_revision, updated.revision));
       setNotice(`Zapisano model (rewizja ${updated.revision})`);
-      setTimeout(async () => {
-        try {
-          const g = await api.getProjectedGraph(tid);
-          const active = activeGraphContextRef.current;
-          if (active.tid === tid && active.revision === updated.revision) {
-            setGraphState(describeGraphStatus(g.revision, updated.revision));
-          }
-        } catch {
-          // worker might still be processing; user can click refresh anytime
-        }
-      }, 2200);
     });
-  }, [tid, dirty, model, revision, run, activeGraphContextRef, setModel, setRevision, setDirty, setGraphState, setNotice]);
+  }, [tid, dirty, model, revision, run, setModel, setRevision, setDirty, setGraphState, setNotice]);
 
   const handleSelectProject = useCallback(
     (

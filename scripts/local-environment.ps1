@@ -83,7 +83,7 @@ try {
     switch ($Action) {
         'config' { Invoke-Compose config --quiet }
         'start' {
-            Invoke-Compose up -d --build --wait --wait-timeout 180
+            Invoke-Compose up -d --build --remove-orphans --wait --wait-timeout 180
             Write-Host $origin
         }
         'stop' { Invoke-Compose stop }

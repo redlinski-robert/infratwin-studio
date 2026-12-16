@@ -154,7 +154,7 @@ export function GraphExplorerModal({
                     Zależne komponenty / Blast Radius ({impact.affected_components.length})
                   </h5>
                   <small className="muted-text">
-                    Źródło · {impact.source === 'neo4j' ? 'Graf zależności (Neo4j legacy)' : 'Silnik grafowy (PostgreSQL)'}
+                    Źródło · Silnik grafowy (PostgreSQL)
                   </small>
                   {impact.affected_components.length === 0 ? (
                     <p className="muted-text">Żaden komponent nie zależy bezpośrednio ani pośrednio.</p>

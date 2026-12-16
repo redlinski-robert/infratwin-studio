@@ -79,7 +79,7 @@ from app.domain.sim_engine.world_index import (
     build_failure_domain_index,
 )
 
-# Canonical contract-derived edge sets shared across validation, Neo4j, failure_sim, attack_sim, and analysis.
+# Canonical contract-derived edge sets shared across validation, graph_engine, failure_sim, attack_sim, and analysis.
 AVAILABILITY_PROPAGATION_REL_KINDS: frozenset[str] = AVAILABILITY_BLAST_RADIUS_REL_KINDS
 
 LATERAL_PROPAGATION_REL_KINDS: frozenset[str] = frozenset(

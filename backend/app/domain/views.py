@@ -563,7 +563,7 @@ def replace_view_layout(
     view: ViewDefinition,
     body: ViewLayoutUpdateRequest,
 ) -> list[ViewLayout]:
-    """Persist per-view positions by durable component_uid without touching twin.revision or outbox_events."""
+    """Persist per-view positions by durable component_uid without touching twin.revision or graph_revisions."""
     requested_uids: list[str] = []
     seen: set[str] = set()
     for entry in body.entries:
@@ -634,7 +634,7 @@ def patch_view_layout(
 ) -> list[ViewLayout]:
     """VIEW-PRESET-17..20 (INFRA-177): Lightweight incremental layout/pin/camera patch per view.
 
-    Never touches twin.revision or outbox_events. Enforces optional per-entry optimistic layout_version (409).
+    Never touches twin.revision or graph_revisions. Enforces optional per-entry optimistic layout_version (409).
     """
     seen_entries: set[str] = set()
     requested_uids: list[str] = []

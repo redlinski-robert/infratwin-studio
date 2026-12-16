@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
@@ -686,37 +685,6 @@ def compute_effective_control_state(
         "passed_test_count": passed_cnt,
         "failed_test_count": failed_cnt,
     }
-
-
-def effective_control_projection_items(
-    db: Session,
-    twin_id: str,
-    rows: list[SecurityControlInstance],
-) -> list[SimpleNamespace]:
-    """Build non-mutating control projection objects with verification-adjusted status/effectiveness."""
-    ev_by_ctrl, passed_by_ctrl, failed_by_ctrl, _, _ = build_control_verification_maps(db, twin_id)
-    out: list[SimpleNamespace] = []
-    for ci in rows:
-        eff = compute_effective_control_state(
-            ci.status,
-            float(ci.effectiveness),
-            ci.id,
-            ev_by_ctrl,
-            passed_by_ctrl,
-            failed_by_ctrl,
-        )
-        out.append(
-            SimpleNamespace(
-                id=ci.id,
-                code=ci.code,
-                control_id=ci.control_id,
-                scope_kind=ci.scope_kind,
-                target_id=ci.target_id,
-                status=eff["status"],
-                effectiveness=eff["effectiveness"],
-            )
-        )
-    return out
 
 
 def _build_control_map(

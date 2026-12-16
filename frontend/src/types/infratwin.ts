@@ -1117,7 +1117,7 @@ export interface ImpactEntry {
 }
 
 export interface ImpactResult {
-  source: 'neo4j' | 'postgresql';
+  source: 'postgresql';
   component_id: string;
   affected_components: ImpactEntry[];
   dependencies: ImpactEntry[];
@@ -2022,7 +2022,7 @@ export type AiUiContextKey =
   | 'iac'
   | 'analysis'
   | 'diff'
-  | 'neo4j'
+  | 'graph_explorer'
   | 'group_by_host'
   | 'bp_stack'
   | 'bp_logical'

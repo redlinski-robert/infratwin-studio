@@ -233,13 +233,13 @@ def test_log01_global_and_per_module_level_thresholds(monkeypatch):
     monkeypatch.setenv("INFRATWIN_LOG_LEVEL", "WARNING")
     monkeypatch.setenv(
         "INFRATWIN_LOG_MODULE_LEVELS",
-        "infratwin.graph-worker=DEBUG,infratwin.security=TRACE,infratwin.api=ERROR",
+        "infratwin.graph_engine=DEBUG,infratwin.security=TRACE,infratwin.api=ERROR",
     )
 
     assert should_emit("infratwin.other", "INFO") is False
     assert should_emit("infratwin.other", "WARNING") is True
-    assert should_emit("infratwin.graph-worker", "DEBUG") is True
-    assert should_emit("infratwin.graph-worker", "TRACE") is False
+    assert should_emit("infratwin.graph_engine", "DEBUG") is True
+    assert should_emit("infratwin.graph_engine", "TRACE") is False
     assert should_emit("infratwin.security.rules", "TRACE") is True
     assert should_emit("infratwin.api", "WARNING") is False
     assert should_emit("infratwin.api", "ERROR") is True
