@@ -486,23 +486,22 @@
 }
 
 .node-layer-slot.is-visible {
-  background: color-mix(in srgb, var(--slot-accent, var(--accent)) 18%, transparent);
-  border: 1px solid color-mix(in srgb, var(--slot-accent, var(--accent)) 52%, transparent);
-  box-shadow: 0 0 7px color-mix(in srgb, var(--slot-accent, var(--accent)) 44%, transparent);
-  filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--slot-accent, var(--accent)) 55%, transparent));
+  background: color-mix(in srgb, var(--slot-accent, var(--accent)) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--slot-accent, var(--accent)) 30%, transparent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--slot-accent, var(--accent)) 22%, transparent);
 }
 
 [data-theme='light'] .node-layer-slot.is-visible {
-  background: color-mix(in srgb, var(--slot-accent, var(--accent)) 14%, var(--bg-panel));
-  border-color: color-mix(in srgb, var(--slot-accent, var(--accent)) 58%, transparent);
-  box-shadow: 0 0 5px color-mix(in srgb, var(--slot-accent, var(--accent)) 28%, transparent);
-  filter: none;
+  background: color-mix(in srgb, var(--slot-accent, var(--accent)) 9%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--slot-accent, var(--accent)) 36%, transparent);
+  box-shadow: 0 0 3px color-mix(in srgb, var(--slot-accent, var(--accent)) 16%, transparent);
 }
 
 .studio-node:hover .node-layer-slot.is-visible,
 .host-group-node:hover .node-layer-slot.is-visible {
-  box-shadow: 0 0 10px color-mix(in srgb, var(--slot-accent, var(--accent)) 62%, transparent);
-  filter: saturate(1.2) drop-shadow(0 0 3px color-mix(in srgb, var(--slot-accent, var(--accent)) 65%, transparent));
+  border-color: color-mix(in srgb, var(--slot-accent, var(--accent)) 48%, transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--slot-accent, var(--accent)) 34%, transparent);
+  filter: saturate(1.12);
 }
 
 .node-layer-slot.is-ghost {

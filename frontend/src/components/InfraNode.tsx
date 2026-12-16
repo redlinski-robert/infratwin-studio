@@ -95,8 +95,8 @@ export function NodeLayerStrip({
           ind.mode === 'hidden'
             ? 0
             : ind.mode === 'ghost'
-              ? Math.max(0.18, Math.min(0.45, clampedOp * 0.36))
-              : Math.max(0.24, Math.min(0.95, clampedOp * 0.92));
+              ? Math.max(0.16, Math.min(0.42, clampedOp * 0.34))
+              : Math.max(0.22, Math.min(0.84, clampedOp * 0.80));
         const tooltip =
           ind.mode === 'hidden'
             ? undefined

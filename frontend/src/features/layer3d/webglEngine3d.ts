@@ -201,33 +201,33 @@ void main() {
     gridFactor = 1.0 - min(line, 1.0);
   }
 
-  // Crisp perimeter border frame; luminous inner rim glow ONLY on the selected/isolated layer
+  // Crisp perimeter border frame; subtle luminous inner rim glow ONLY on the selected/isolated layer
   float isHighlightedLayer = step(0.5, vFlags.z);
   float borderFactor = 0.0;
   float borderGlow = 0.0;
   if (vFlags.y > 0.5) {
     vec2 distFromEdge = (vec2(1.0) - abs(vUv)) * vHalfExtent;
     float minEdge = min(distFromEdge.x, distFromEdge.y);
-    float borderThickness = isHighlightedLayer > 0.5 ? 0.24 : 0.11;
+    float borderThickness = isHighlightedLayer > 0.5 ? 0.18 : 0.11;
     borderFactor = 1.0 - smoothstep(borderThickness * 0.38, borderThickness, minEdge);
     if (isHighlightedLayer > 0.5) {
-      borderGlow = pow(1.0 - smoothstep(0.0, 1.25, minEdge), 2.0);
+      borderGlow = pow(1.0 - smoothstep(0.0, 0.80, minEdge), 2.2);
     }
   }
 
-  vec3 tintMix = mix(uPlaneBaseColor, vColor, isHighlightedLayer > 0.5 ? 0.24 : 0.12);
+  vec3 tintMix = mix(uPlaneBaseColor, vColor, isHighlightedLayer > 0.5 ? 0.19 : 0.12);
   vec3 gridColor = mix(vColor, vec3(1.0), 0.25);
   vec3 borderColor = isHighlightedLayer > 0.5
-    ? mix(vColor, vec3(1.0), uThemeLight > 0.5 ? 0.10 : 0.34)
+    ? mix(vColor, vec3(1.0), uThemeLight > 0.5 ? 0.06 : 0.20)
     : vColor;
   vec3 color = mix(tintMix, gridColor, gridFactor * (uThemeLight > 0.5 ? 0.22 : 0.26));
-  color = mix(color, borderColor, borderGlow * 0.42);
-  color = mix(color, borderColor, borderFactor * (isHighlightedLayer > 0.5 ? 0.96 : 0.92));
+  color = mix(color, borderColor, borderGlow * 0.24);
+  color = mix(color, borderColor, borderFactor * (isHighlightedLayer > 0.5 ? 0.94 : 0.92));
 
-  float baseAlpha = (uThemeLight > 0.5 ? 0.20 : 0.22) + (isHighlightedLayer > 0.5 ? 0.09 : 0.0);
-  float glowAlpha = borderGlow * (uThemeLight > 0.5 ? 0.18 : 0.28);
-  float borderAlpha = borderFactor * (isHighlightedLayer > 0.5 ? 0.72 : 0.62);
-  float alpha = clamp(baseAlpha + gridFactor * 0.12 + glowAlpha + borderAlpha, 0.0, 0.96) * opacity;
+  float baseAlpha = (uThemeLight > 0.5 ? 0.20 : 0.22) + (isHighlightedLayer > 0.5 ? 0.06 : 0.0);
+  float glowAlpha = borderGlow * (uThemeLight > 0.5 ? 0.11 : 0.16);
+  float borderAlpha = borderFactor * (isHighlightedLayer > 0.5 ? 0.66 : 0.62);
+  float alpha = clamp(baseAlpha + gridFactor * 0.12 + glowAlpha + borderAlpha, 0.0, 0.94) * opacity;
   outColor = vec4(color, alpha);
 }
 `;
@@ -1786,46 +1786,46 @@ export class Layer3DWebGLEngine {
         if (isSelected) {
           const glowColor = layer.color || this.theme.accentCss;
 
-          // Highlight selected / isolated layer with luminous glow
+          // Highlight selected / isolated layer with a gentle, crisp glow
           ctx.save();
           ctx.shadowColor = glowColor;
-          ctx.shadowBlur = this.theme.isLight ? 8 : 16;
+          ctx.shadowBlur = this.theme.isLight ? 4 : 9;
           ctx.fillStyle = this.theme.hudGlass;
           ctx.strokeStyle = glowColor;
-          ctx.lineWidth = 1.9;
+          ctx.lineWidth = 1.5;
           this.drawRoundedBox(ctx, bx, by, boxW, boxH, 5);
           ctx.fill();
 
           ctx.shadowBlur = 0;
-          ctx.globalAlpha = this.theme.isLight ? 0.14 : 0.22;
+          ctx.globalAlpha = this.theme.isLight ? 0.09 : 0.13;
           ctx.fillStyle = glowColor;
           ctx.fill();
 
           ctx.globalAlpha = 1;
           ctx.shadowColor = glowColor;
-          ctx.shadowBlur = this.theme.isLight ? 6 : 12;
+          ctx.shadowBlur = this.theme.isLight ? 3 : 6;
           ctx.stroke();
           ctx.restore();
 
           ctx.save();
-          ctx.globalAlpha = 0.4;
+          ctx.globalAlpha = 0.24;
           ctx.fillStyle = glowColor;
           ctx.beginPath();
-          ctx.arc(bx + 10, by + boxH * 0.5, 6, 0, Math.PI * 2);
+          ctx.arc(bx + 10, by + boxH * 0.5, 5.2, 0, Math.PI * 2);
           ctx.fill();
 
           ctx.globalAlpha = 1;
           ctx.shadowColor = glowColor;
-          ctx.shadowBlur = this.theme.isLight ? 4 : 9;
+          ctx.shadowBlur = this.theme.isLight ? 2.5 : 5;
           ctx.beginPath();
-          ctx.arc(bx + 10, by + boxH * 0.5, 3.6, 0, Math.PI * 2);
+          ctx.arc(bx + 10, by + boxH * 0.5, 3.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
 
           ctx.save();
           if (!this.theme.isLight) {
             ctx.shadowColor = glowColor;
-            ctx.shadowBlur = 6;
+            ctx.shadowBlur = 2.5;
           }
           ctx.fillStyle = this.theme.hudTextStrong;
           ctx.fillText(text, bx + 19, by + boxH * 0.5);
