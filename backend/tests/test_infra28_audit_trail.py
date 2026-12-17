@@ -29,9 +29,9 @@ def _login(client, username: str, password: str) -> dict[str, str]:
 @pytest.mark.integration
 def test_aud01_hash_chain_independent_event_id_and_tamper_detection(client):
     proj = client.post(f"{P}/projects", json={"name": "Audit-Chain-Proj"}).json()
-    env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"{P}/environments/{env['id']}/twins", json={"name": "Baseline"}).json()
+    twin = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "Baseline"}).json()
     assert client.post(f"{P}/twins/{twin['id']}/snapshots", json={"name": "v1"}).status_code == 201
+    assert client.post(f"{P}/twins/{twin['id']}/snapshots", json={"name": "v2"}).status_code == 201
 
     verify_res = client.get(f"{P}/audit-logs/verify")
     assert verify_res.status_code == 200, verify_res.text
@@ -87,8 +87,8 @@ def test_aud01_orm_immutability_signed_checkpoints_and_authorized_archival(clien
     monkeypatch.setenv("INFRATWIN_SECRETS_KEY", "AuditTrailHmacSigningKey2026Safe!")
 
     proj = client.post(f"{P}/projects", json={"name": "Archive-Proj"}).json()
-    client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "DEV"})
-    client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"})
+    client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "DEV"})
+    client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "PROD"})
 
     # ORM mutation and unauthorized deletion must raise AuditImmutabilityError
     with SessionLocal() as db:
@@ -154,8 +154,7 @@ def test_aud01_orm_immutability_signed_checkpoints_and_authorized_archival(clien
 @pytest.mark.integration
 def test_aud01_presentation_layout_noise_excluded_and_before_after_refs_redacted(client):
     proj = client.post(f"{P}/projects", json={"name": "Layout-Noise-Proj"}).json()
-    env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"{P}/environments/{env['id']}/twins", json={"name": "Canvas"}).json()
+    twin = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "Canvas"}).json()
 
     secret_val = "sk-live-secret-token-abcdef1234567890"
     model_v1 = {

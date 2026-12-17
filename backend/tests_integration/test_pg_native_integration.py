@@ -83,11 +83,7 @@ def _create_test_twin(api_client, tracked_twin_ids: list[str], prefix: str) -> t
     assert p.status_code == 201, p.text
     project_id = p.json()["id"]
 
-    e = api_client.post(f"/api/v1/projects/{project_id}/environments", json={"name": "TEST"})
-    assert e.status_code == 201, e.text
-    env_id = e.json()["id"]
-
-    t = api_client.post(f"/api/v1/environments/{env_id}/twins", json={"name": "SyncBaseline"})
+    t = api_client.post(f"/api/v1/projects/{project_id}/twins", json={"name": "SyncBaseline"})
     assert t.status_code == 201, t.text
     twin_id = t.json()["id"]
     tracked_twin_ids.append(twin_id)
@@ -113,13 +109,13 @@ def test_alembic_clean_recreation_0001_to_head_and_check(pg_admin_url, run_alemb
         finally:
             fresh_engine.dispose()
 
-        # Walk migrations from base through 0001..head (0020+) and verify single linear head
+        # Walk migrations from base through 0001..head (0021+) and verify single linear head
         heads = run_alembic(fresh_url, "heads")
         assert heads.returncode == 0, heads.stderr
         head_lines = [line.strip() for line in heads.stdout.splitlines() if line.strip()]
         assert len(head_lines) == 1, f"Expected a single Alembic head, got: {head_lines}"
         head_rev = head_lines[0].split()[0]
-        assert head_rev.isdigit() and int(head_rev) >= 20, f"Expected head revision >= 0020, got: {head_rev}"
+        assert head_rev.isdigit() and int(head_rev) >= 21, f"Expected head revision >= 0021, got: {head_rev}"
 
         hist = run_alembic(fresh_url, "history")
         assert hist.returncode == 0, hist.stderr
@@ -148,7 +144,6 @@ def test_alembic_clean_recreation_0001_to_head_and_check(pg_admin_url, run_alemb
         required_tables = {
             "alembic_version",
             "projects",
-            "environments",
             "digital_twins",
             "project_components",
             "components",
@@ -167,6 +162,9 @@ def test_alembic_clean_recreation_0001_to_head_and_check(pg_admin_url, run_alemb
         assert required_tables.issubset(tables), f"Missing tables: {required_tables - tables}"
         assert "outbox_events" not in tables, "Legacy outbox_events table should be absent after 0020"
         assert "graph_revision" not in twin_cols, "Legacy digital_twins.graph_revision column should be absent after 0020"
+        assert "environments" not in tables, "Legacy environments table should be absent after 0021"
+        assert "environment_id" not in twin_cols, "Legacy digital_twins.environment_id column should be absent after 0021"
+        assert "legacy_environment_name" not in twin_cols, "Legacy digital_twins.legacy_environment_name column should be absent after 0021"
     finally:
         with admin_engine.connect() as conn:
             conn.execute(

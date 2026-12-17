@@ -612,16 +612,33 @@ def evaluate_single_attack_path(
     t0 = time.perf_counter()
     scen = scenario or ScenarioContext()
 
-    cand = prevalidated_candidate or validate_and_build_single_candidate(
-        model=model,
-        types=types,
-        node_ids=node_ids,
-        edge_ids=edge_ids,
-        edge_types=edge_types,
-        expected_path_id=expected_path_id,
-        scenario=scen,
-        include_structural_attack_hops=include_structural_attack_hops,
-    )
+    if prevalidated_candidate is not None:
+        computed_id = compute_attack_path_id(
+            prevalidated_candidate.node_ids,
+            prevalidated_candidate.edge_ids,
+            prevalidated_candidate.edge_types,
+            scenario_identity=scen.identity_payload(),
+        )
+        if expected_path_id and expected_path_id != computed_id:
+            raise ValueError(
+                f"Path identity mismatch for current model/scenario: expected '{expected_path_id}', computed '{computed_id}'."
+            )
+        cand = (
+            prevalidated_candidate
+            if prevalidated_candidate.id == computed_id
+            else prevalidated_candidate.model_copy(update={"id": computed_id})
+        )
+    else:
+        cand = validate_and_build_single_candidate(
+            model=model,
+            types=types,
+            node_ids=node_ids,
+            edge_ids=edge_ids,
+            edge_types=edge_types,
+            expected_path_id=expected_path_id,
+            scenario=scen,
+            include_structural_attack_hops=include_structural_attack_hops,
+        )
 
     # Determine criteria & stages to evaluate (default: computable non-composite criteria without false PARTIAL)
     if criteria is not None:

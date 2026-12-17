@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.core.auth import (
     Actor,
     get_current_actor,
-    require_env_permission,
     require_project_permission,
     require_twin_permission,
 )
@@ -17,7 +16,7 @@ from app.domain.repository import RevisionConflictError, write_model
 from app.domain.schemas import Model
 from app.domain.validation import InvalidModel
 from app.persistence.db import get_db
-from app.persistence.models import ComponentType, Environment, Project, Twin
+from app.persistence.models import ComponentType, Project, Twin
 from app.registry.manuals import get_component_manual_url
 from app.registry.technology_stacks import get_technology_profile_for_type
 from app.registry.versions import get_versions_for_type
@@ -71,20 +70,6 @@ def require_twin_access(permission: str, *, lock: bool = False):
     return Depends(_dependency)
 
 
-def require_env_access(permission: str):
-    """FastAPI dependency verifying environment existence (404) and project RBAC (403)."""
-
-    def _dependency(
-        env_id: str,
-        db: Session = Depends(get_db),
-        actor: Actor = Depends(get_current_actor),
-    ) -> tuple[Actor, Environment, str]:
-        env, project_id = require_env_permission(db, actor, env_id, permission)
-        return actor, env, project_id
-
-    return Depends(_dependency)
-
-
 def found(db: Session, cls, obj_id: str, lock: bool = False):
     obj = (
         db.scalar(select(cls).where(cls.id == obj_id).with_for_update())
@@ -127,8 +112,6 @@ def twin_view(twin: Twin) -> dict:
     return {
         **named(twin),
         "project_id": twin.project_id,
-        "environment_id": twin.environment_id,
-        "legacy_environment_name": getattr(twin, "legacy_environment_name", None),
         "revision": twin.revision,
         "graph_revision": twin.revision,
     }

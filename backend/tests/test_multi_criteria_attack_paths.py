@@ -1014,7 +1014,7 @@ def test_api_endpoints_backward_compatibility_and_validation(client) -> None:
     )
     assert missing_assess.status_code == 404
 
-    twin2 = client.post(f"/api/v1/environments/{_e['id']}/twins", json={"name": "Other-Twin"}).json()
+    twin2 = client.post(f"/api/v1/projects/{_p['id']}/twins", json={"name": "Other-Twin"}).json()
     mismatched_assess = client.post(
         "/api/v1/simulations/attack-paths",
         json={"model": model_dict, "twin_id": twin2["id"], "assessment_id": aid},
@@ -1591,12 +1591,10 @@ def test_api_single_path_evaluate_and_global_methodology_metadata(client) -> Non
 def test_api_single_path_evaluate_rbac_and_snapshot_isolation(client, monkeypatch) -> None:
     """Verify RBAC permission enforcement and cross-project snapshot_id/twin_id isolation on /attack-paths/evaluate."""
     p_a = client.post("/api/v1/projects", json={"name": "EvalRBAC-Alpha"}).json()
-    e_a = client.post(f"/api/v1/projects/{p_a['id']}/environments", json={"name": "DEV"}).json()
-    twin_a = client.post(f"/api/v1/environments/{e_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
+    twin_a = client.post(f"/api/v1/projects/{p_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
 
     p_b = client.post("/api/v1/projects", json={"name": "EvalRBAC-Beta"}).json()
-    e_b = client.post(f"/api/v1/projects/{p_b['id']}/environments", json={"name": "DEV"}).json()
-    twin_b = client.post(f"/api/v1/environments/{e_b['id']}/twins", json={"name": "Beta-Twin"}).json()
+    twin_b = client.post(f"/api/v1/projects/{p_b['id']}/twins", json={"name": "Beta-Twin"}).json()
 
     model_dict = {
         "schema_version": "0.1",
@@ -1687,3 +1685,111 @@ def test_api_single_path_evaluate_rbac_and_snapshot_isolation(client, monkeypatc
     )
     assert ok_res.status_code == 200, ok_res.text
     assert ok_res.json()["path"]["snapshot_id"] == snap_a["id"]
+
+
+@pytest.mark.regression
+def test_api_single_path_evaluate_resolves_twin_assessment_before_path_id_check(client) -> None:
+    """H1 regression: /attack-paths/evaluate with twin_id (and omitted assessment_id) MUST resolve the twin's
+    latest Threat Assessment BEFORE checking expected_path_id and hashing the returned AttackPath.id."""
+    proj = client.post("/api/v1/projects", json={"name": "EvalResolveAssessProj"}).json()
+    twin = client.post(f"/api/v1/projects/{proj['id']}/twins", json={"name": "Main"}).json()
+    tid = twin["id"]
+
+    model_dict = {
+        "schema_version": "0.1",
+        "components": [
+            {
+                "id": "gw-pub",
+                "name": "Public-NGINX",
+                "type_key": "nginx",
+                "type_version": 1,
+                "properties": {"exposed_public": True, "auth_required": False},
+                "layout": {"x": 80, "y": 100},
+            },
+            {
+                "id": "db-core",
+                "name": "Core-DB",
+                "type_key": "postgresql",
+                "type_version": 1,
+                "properties": {"data_classification": "pii_rodo", "records_count": 10000, "auth_required": False},
+                "layout": {"x": 380, "y": 100},
+            },
+        ],
+        "relationships": [
+            {
+                "id": "e-gw-db",
+                "source": "gw-pub",
+                "target": "db-core",
+                "type_key": "READS_WRITES",
+                "properties": {"auth_mechanism": "none"},
+            }
+        ],
+    }
+    assert client.put(f"/api/v1/twins/{tid}/model", json={"expected_revision": 0, **model_dict}).status_code == 200
+
+    # Create a Threat Assessment on the twin so twin_id resolves a non-null assessment_id
+    assess_res = client.post(f"/api/v1/twins/{tid}/security/assessments", json={"scope": "full"})
+    assert assess_res.status_code in (200, 201), assess_res.text
+    resolved_aid = assess_res.json()["assessment"]["id"]
+    assert resolved_aid
+
+    # 1. Run multi-criteria analysis passing twin_id without explicit assessment_id
+    ap_res = client.post(
+        "/api/v1/simulations/attack-paths",
+        json={
+            "model": model_dict,
+            "twin_id": tid,
+            "criteria": ["shortest_path"],
+            "top_k": 5,
+        },
+    )
+    assert ap_res.status_code == 200, ap_res.text
+    ap_data = ap_res.json()
+    assert ap_data["paths"]
+    first_path = next(iter(ap_data["paths"].values()))
+    assert first_path["scenario_context"]["assessment_id"] == resolved_aid
+
+    # 2. Enrich the same path passing twin_id + expected_path_id WITHOUT explicit assessment_id -> MUST return 200 & identical path.id
+    eval_with_expected = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={
+            "model": model_dict,
+            "twin_id": tid,
+            "node_ids": first_path["node_ids"],
+            "edge_ids": first_path["edge_ids"],
+            "edge_types": first_path["edge_types"],
+            "expected_path_id": first_path["id"],
+        },
+    )
+    assert eval_with_expected.status_code == 200, eval_with_expected.text
+    enriched = eval_with_expected.json()["path"]
+    assert enriched["id"] == first_path["id"]
+    assert enriched["scenario_context"]["assessment_id"] == resolved_aid
+
+    # 3. Without expected_path_id, returned path.id MUST still equal the resolved-assessment deterministic hash
+    eval_no_expected = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={
+            "model": model_dict,
+            "twin_id": tid,
+            "node_ids": first_path["node_ids"],
+            "edge_ids": first_path["edge_ids"],
+            "edge_types": first_path["edge_types"],
+        },
+    )
+    assert eval_no_expected.status_code == 200, eval_no_expected.text
+    assert eval_no_expected.json()["path"]["id"] == first_path["id"]
+
+    # 4. Tampered expected_path_id with twin_id MUST still be rejected with 422
+    tampered = client.post(
+        "/api/v1/simulations/attack-paths/evaluate",
+        json={
+            "model": model_dict,
+            "twin_id": tid,
+            "node_ids": first_path["node_ids"],
+            "edge_ids": first_path["edge_ids"],
+            "edge_types": first_path["edge_types"],
+            "expected_path_id": "ap_definitely_wrong",
+        },
+    )
+    assert tampered.status_code == 422

@@ -359,7 +359,7 @@ export function getAiContextGuide(
         ],
       };
 
-    case 'neo4j':
+    case 'graph_explorer':
       return {
         title: 'Zależności modelu',
         badge: 'Zależności grafowe',
@@ -389,7 +389,7 @@ export function getAiContextGuide(
         badge: 'Obserwowalnosc i audyt (LOG-03)',
         summary:
           'Umozliwia filtrowanie logow technicznych, zdarzen bezpieczenstwa oraz niezmiennego dziennika audytu SHA-256, sledzenie osi czasu po correlation_id i bezpieczny eksport JSON/CSV z zachowaniem zakresu RBAC.',
-        tip: 'Wklej pelny event_id lub correlation_id w pole wyszukiwania albo kliknij znacznik korelacji, aby zobaczyc pelna sciezke od zadania API przez worker po zapis audytowy.',
+        tip: 'Wklej pelny event_id lub correlation_id w pole wyszukiwania albo kliknij znacznik korelacji, aby zobaczyc pelna sciezke od zadania API po zapis audytowy.',
         quickPrompts: [
           { label: 'Utwardz cala infrastrukture', prompt: 'Utwardź całą infrastrukturę' },
         ],

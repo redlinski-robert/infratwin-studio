@@ -83,7 +83,7 @@ const THIRD_PARTY_NOTICES = [
   { name: '@xyflow/react', license: 'MIT License', scope: 'Graph canvas renderer' },
   { name: 'lucide-react', license: 'ISC License', scope: 'Icon set' },
   { name: 'FastAPI / Pydantic / SQLAlchemy', license: 'MIT License', scope: 'Backend API & ORM' },
-  { name: 'PostgreSQL 17 + Python Native Graph Engine', license: 'PostgreSQL / Apache-2.0', scope: 'Local-first storage & synchronous graph queries (optional legacy Neo4j profile)' },
+  { name: 'PostgreSQL 17 + Python Native Graph Engine', license: 'PostgreSQL / Apache-2.0', scope: 'Local-first storage & synchronous in-process graph queries (ADR-012)' },
 ];
 
 function applySettingLocally(key: string, value: unknown, explicit = true): void {

@@ -820,8 +820,6 @@ export interface NamedEntity {
 
 export interface TwinEntity extends NamedEntity {
   project_id?: string;
-  environment_id?: string | null;
-  legacy_environment_name?: string | null;
   revision: number;
   graph_revision: number;
 }
@@ -1026,70 +1024,11 @@ export interface DiffResult {
   };
 }
 
-export interface HierarchyEnvironmentTree {
-  id: string;
-  name: string;
-  project_id: string;
-  twins: TwinEntity[];
-}
-
 export interface HierarchyProjectTree {
   id: string;
   name: string;
   description: string;
-  twins?: TwinEntity[];
-  environments: HierarchyEnvironmentTree[];
-}
-
-export interface EnvironmentDiffTotals {
-  variants?: number;
-  components: number;
-  relationships: number;
-  monthly_cost_pln: number;
-  setup_cost_pln: number;
-  cpu_cores: number;
-  memory_gb: number;
-  storage_gb: number;
-}
-
-export interface EnvironmentOnlyVariant extends TwinEntity {
-  totals: EnvironmentDiffTotals;
-}
-
-export interface EnvironmentPairedVariantDiff {
-  name: string;
-  base_twin: TwinEntity;
-  target_twin: TwinEntity;
-  paired_by: 'name' | 'single_variant' | string;
-  diff: DiffResult;
-}
-
-export interface EnvironmentDiffResult {
-  base_environment: { id: string; name: string; project_id: string; project_name: string };
-  target_environment: { id: string; name: string; project_id: string; project_name: string };
-  base_totals: EnvironmentDiffTotals;
-  target_totals: EnvironmentDiffTotals;
-  summary: {
-    variants_paired: number;
-    variants_only_in_base: number;
-    variants_only_in_target: number;
-    components_added: number;
-    components_removed: number;
-    components_modified: number;
-    relationships_added: number;
-    relationships_removed: number;
-    relationships_modified: number;
-  };
-  deltas: {
-    monthly_cost_pln: number;
-    setup_cost_pln: number;
-    cpu_cores: number;
-    memory_gb: number;
-    storage_gb: number;
-  };
-  paired_variants: EnvironmentPairedVariantDiff[];
-  only_in_base: EnvironmentOnlyVariant[];
-  only_in_target: EnvironmentOnlyVariant[];
+  twins: TwinEntity[];
 }
 
 export interface TemplateSummary {
@@ -1117,7 +1056,7 @@ export interface ImpactEntry {
 }
 
 export interface ImpactResult {
-  source: 'neo4j' | 'postgresql';
+  source: 'postgresql';
   component_id: string;
   affected_components: ImpactEntry[];
   dependencies: ImpactEntry[];
@@ -2022,7 +1961,7 @@ export type AiUiContextKey =
   | 'iac'
   | 'analysis'
   | 'diff'
-  | 'neo4j'
+  | 'graph_explorer'
   | 'group_by_host'
   | 'bp_stack'
   | 'bp_logical'

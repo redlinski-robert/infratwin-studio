@@ -24,5 +24,5 @@
 - [ ] Potwierdzono, że zmiana idzie przez Pull Request i czeka na zielone checki GitHub Actions (`ci-gate`: `pipeline-hygiene`, `secrets-scan`, `backend-fast`, `frontend-fast`, `sast-and-pr-sca`, `db-migrations-integration`, `container-build-scan`) przed mergem do `main`
 
 ## Ryzyka, migracje i uwagi do review
-- Migracje Alembic / wpływ na PostgreSQL lub Neo4j:
+- Migracje Alembic / wpływ na PostgreSQL:
 - Elementy pominięte lub wymagające weryfikacji w CI:

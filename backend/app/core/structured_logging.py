@@ -112,7 +112,6 @@ _SAFE_METADATA_KEYS = frozenset(
         "provider",
         "revision",
         "twin_id",
-        "outbox_event_id",
         "components_count",
         "phase",
         "graph_engine",
@@ -151,9 +150,6 @@ _EVENT_DETAIL_ALLOWLISTS: dict[str, frozenset[str]] = {
     ),
     "context.spoofed_header_ignored": frozenset({"ignored_headers", "route", "method"}),
     "security.fuzz_blocked": frozenset({"environment", "route", "method", "trigger"}),
-    "graph.projection.completed": frozenset({"twin_id", "revision", "outbox_event_id", "components_count"}),
-    "graph.projection.deleted": frozenset({"twin_id", "outbox_event_id"}),
-    "graph.projection.failed": frozenset({"twin_id", "outbox_event_id"}),
     "system.lifecycle": frozenset(
         {"phase", "auth_mode", "environment", "graph_engine", "app_version", "auto_create_schema"}
     ),

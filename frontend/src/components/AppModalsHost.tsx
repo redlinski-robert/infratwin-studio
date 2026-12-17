@@ -473,7 +473,7 @@ export function AppModalsHost({
                 : diffOpen
                   ? 'diff'
                   : graphExplorerOpen
-                    ? 'neo4j'
+                    ? 'graph_explorer'
                     : activeTab !== 'editor'
                       ? activeTab
                       : lastMenuHighlight === 'group_by_host' && groupByHost

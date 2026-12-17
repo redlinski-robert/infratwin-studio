@@ -303,7 +303,7 @@ def test_proxmox_explicit_link_keeps_existing_guest_and_observed_history(client)
 @pytest.mark.integration
 @pytest.mark.regression
 def test_proxmox_observations_keep_desired_revision_and_history(client, monkeypatch):
-    _, environment, twin = create_twin(client)
+    project, _, twin = create_twin(client)
     scope = resource("cluster", "proxmox")
     other_scope = resource("other-cluster", "proxmox")
     rows = [
@@ -345,7 +345,7 @@ def test_proxmox_observations_keep_desired_revision_and_history(client, monkeypa
         "mode": "live_api", "endpoint_url": "https://pve.example.invalid:8006/?ignored=private-query",
         "auth_type": "api_key", "bearer_token": "user@pve!read=synthetic-token",
     }
-    other_twin = client.post(f"{P}/environments/{environment['id']}/twins", json={"name": "Isolated"}).json()
+    other_twin = client.post(f"{P}/projects/{project['id']}/twins", json={"name": "Isolated"}).json()
     assert client.post(path.replace(twin["id"], other_twin["id"]), json=live_input).status_code == 404
     assert not requests
 

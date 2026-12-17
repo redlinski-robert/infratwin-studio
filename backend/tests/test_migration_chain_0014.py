@@ -49,13 +49,13 @@ def _run_alembic(db_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_alembic_single_linear_head_0014():
-    """Verify zero colliding revision IDs, single head == 0020, and strict linear chain 0011..0020."""
+    """Verify zero colliding revision IDs, single head == 0021, and strict linear chain 0011..0021."""
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0020"], f"Expected single Alembic head ['0020'], got {heads}"
+    assert heads == ["0021"], f"Expected single Alembic head ['0021'], got {heads}"
 
     revisions = list(script.walk_revisions(base="base", head="heads"))
     rev_ids = [r.revision for r in revisions]
@@ -71,6 +71,7 @@ def test_alembic_single_linear_head_0014():
     assert rev_map["0018"].down_revision == "0017"
     assert rev_map["0019"].down_revision == "0018"
     assert rev_map["0020"].down_revision == "0019"
+    assert rev_map["0021"].down_revision == "0020"
     assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
     assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
     assert "0014_sim_sem" in Path(rev_map["0014"].path).name
@@ -80,6 +81,7 @@ def test_alembic_single_linear_head_0014():
     assert "0018_ui_workspaces_settings_and_layer_cleanup" in Path(rev_map["0018"].path).name
     assert "0019_graph_revisions_p07" in Path(rev_map["0019"].path).name
     assert "0020_adr012_drop_legacy_neo4j_outbox" in Path(rev_map["0020"].path).name
+    assert "0021_dom05_drop_legacy_environments" in Path(rev_map["0021"].path).name
 
 
 def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
@@ -110,9 +112,44 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
                 conn.execute(sa.text(f"DROP TABLE {tbl}"))
             for _tbl, idx_name in surviving_perf_indexes_0016:
                 conn.execute(sa.text(f"DROP INDEX IF EXISTS {idx_name}"))
-            # Restore pre-0020 legacy schema elements present at revision 0013
+            # Restore pre-0020/0021 legacy schema elements present at revision 0013
             conn.execute(
-                sa.text("ALTER TABLE digital_twins ADD COLUMN graph_revision INTEGER NOT NULL DEFAULT -1")
+                sa.text(
+                    """
+                    CREATE TABLE environments (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        project_id VARCHAR(36) NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                        name VARCHAR(120) NOT NULL,
+                        UNIQUE (project_id, name)
+                    )
+                    """
+                )
+            )
+            conn.execute(sa.text("CREATE INDEX ix_environments_project_id ON environments (project_id)"))
+            conn.execute(sa.text("DROP TABLE digital_twins"))
+            conn.execute(
+                sa.text(
+                    """
+                    CREATE TABLE digital_twins (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        project_id VARCHAR(36) NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                        environment_id VARCHAR(36) REFERENCES environments(id) ON DELETE CASCADE,
+                        legacy_environment_name VARCHAR(120),
+                        name VARCHAR(120) NOT NULL,
+                        revision INTEGER NOT NULL,
+                        graph_revision INTEGER NOT NULL DEFAULT -1,
+                        UNIQUE (environment_id, name)
+                    )
+                    """
+                )
+            )
+            conn.execute(sa.text("CREATE INDEX ix_digital_twins_project_id ON digital_twins (project_id)"))
+            conn.execute(sa.text("CREATE INDEX ix_digital_twins_environment_id ON digital_twins (environment_id)"))
+            conn.execute(
+                sa.text(
+                    "CREATE UNIQUE INDEX uq_digital_twins_project_direct_name "
+                    "ON digital_twins (project_id, name) WHERE environment_id IS NULL"
+                )
             )
             conn.execute(
                 sa.text(
@@ -157,8 +194,11 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         for tbl in sim_sem_tables:
             assert tbl not in tables_at_0013
         assert "outbox_events" in tables_at_0013
+        assert "environments" in tables_at_0013
         twin_cols_0013 = {c["name"] for c in insp_0013.get_columns("digital_twins")}
         assert "graph_revision" in twin_cols_0013
+        assert "environment_id" in twin_cols_0013
+        assert "legacy_environment_name" in twin_cols_0013
         for tbl, idx_name in surviving_perf_indexes_0016 + [("outbox_events", "ix_outbox_twin_revision")]:
             idx_names = {i["name"] for i in insp_0013.get_indexes(tbl)}
             assert idx_name not in idx_names, f"0016 index {idx_name} still present after downgrade 0013"
@@ -175,14 +215,17 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
         missing = set(Base.metadata.tables.keys()) - tables
         assert not missing, f"Tables missing after alembic upgrade head: {sorted(missing)}"
         assert "outbox_events" not in tables, "Legacy outbox_events table should be dropped by 0020"
+        assert "environments" not in tables, "Legacy environments table should be dropped by 0021"
         twin_cols_head = {c["name"] for c in insp_head.get_columns("digital_twins")}
         assert "graph_revision" not in twin_cols_head, "Legacy graph_revision column should be dropped by 0020"
+        assert "environment_id" not in twin_cols_head, "Legacy environment_id column should be dropped by 0021"
+        assert "legacy_environment_name" not in twin_cols_head, "Legacy legacy_environment_name should be dropped by 0021"
         for tbl, idx_name in surviving_perf_indexes_0016:
             idx_names = {i["name"] for i in insp_head.get_indexes(tbl)}
             assert idx_name in idx_names, f"0016 index {idx_name} missing after upgrade head"
         with engine.connect() as conn:
             ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0020"
+            assert ver == "0021"
     finally:
         engine.dispose()
 
@@ -475,11 +518,14 @@ def test_pg17_full_chain_base_to_0014_downgrade_and_alembic_check():
         assert "simulation_executions" in tables_after_reup
         with engine.connect() as conn:
             version_num = str(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one())
-            assert version_num.isdigit() and int(version_num) >= 20, f"Unexpected Alembic head: {version_num}"
+            assert version_num.isdigit() and int(version_num) >= 21, f"Unexpected Alembic head: {version_num}"
             assert "graph_revisions" in tables_after_reup
             assert "outbox_events" not in tables_after_reup
+            assert "environments" not in tables_after_reup
             twin_cols_reup = {c["name"] for c in sa.inspect(engine).get_columns("digital_twins")}
             assert "graph_revision" not in twin_cols_reup
+            assert "environment_id" not in twin_cols_reup
+            assert "legacy_environment_name" not in twin_cols_reup
             gr_cols = {c["name"]: c for c in sa.inspect(engine).get_columns("graph_revisions")}
             assert "BYTEA" in str(gr_cols["payload"]["type"]).upper()
             cols = {c["name"]: c for c in sa.inspect(engine).get_columns("vulnerabilities")}
@@ -537,3 +583,125 @@ def test_architecture_adr_numbering_is_unique_and_sequential():
     assert "## ADR-009:" in arch_text
     assert "ADR-009-cicd-security-pipeline.md" in arch_text
     assert "## ADR-010: Rozdzielenie modelu infrastruktury od modelu wdrożenia" in arch_text
+
+
+@pytest.mark.regression
+def test_alembic_0020_offline_sql_downgrade_emits_backfill_and_drop_default():
+    """H2 regression: offline `alembic downgrade 0020:0019 --sql` must emit UPDATE backfill and PG DROP DEFAULT."""
+    pg_down = _run_alembic(
+        "postgresql+psycopg://user:pass@localhost:5432/infratwin",
+        "downgrade",
+        "0020:0019",
+        "--sql",
+    )
+    assert pg_down.returncode == 0, pg_down.stderr + pg_down.stdout
+    assert "UPDATE digital_twins SET graph_revision = revision" in pg_down.stdout
+    assert "ALTER TABLE digital_twins ALTER COLUMN graph_revision DROP DEFAULT" in pg_down.stdout
+
+    sqlite_down = _run_alembic(
+        "sqlite:///:memory:",
+        "downgrade",
+        "0020:0019",
+        "--sql",
+    )
+    assert sqlite_down.returncode == 0, sqlite_down.stderr + sqlite_down.stdout
+    assert "UPDATE digital_twins SET graph_revision = revision" in sqlite_down.stdout
+
+
+@pytest.mark.regression
+def test_alembic_0021_disambiguates_duplicate_twin_names_and_offline_sql(tmp_path: Path):
+    """DOM-05 migration 0021 must preserve twins with colliding names across legacy environments and emit valid offline SQL."""
+    db_file = tmp_path / "migration_0021_collision.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    engine = sa.create_engine(db_url)
+    try:
+        Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    CREATE TABLE environments (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        project_id VARCHAR(36) NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                        name VARCHAR(120) NOT NULL,
+                        UNIQUE (project_id, name)
+                    )
+                    """
+                )
+            )
+            conn.execute(sa.text("CREATE INDEX ix_environments_project_id ON environments (project_id)"))
+            conn.execute(sa.text("DROP TABLE digital_twins"))
+            conn.execute(
+                sa.text(
+                    """
+                    CREATE TABLE digital_twins (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        project_id VARCHAR(36) NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                        environment_id VARCHAR(36) REFERENCES environments(id) ON DELETE CASCADE,
+                        legacy_environment_name VARCHAR(120),
+                        name VARCHAR(120) NOT NULL,
+                        revision INTEGER NOT NULL,
+                        UNIQUE (environment_id, name)
+                    )
+                    """
+                )
+            )
+            conn.execute(sa.text("CREATE INDEX ix_digital_twins_project_id ON digital_twins (project_id)"))
+            conn.execute(sa.text("CREATE INDEX ix_digital_twins_environment_id ON digital_twins (environment_id)"))
+            conn.execute(
+                sa.text(
+                    "CREATE UNIQUE INDEX uq_digital_twins_project_direct_name "
+                    "ON digital_twins (project_id, name) WHERE environment_id IS NULL"
+                )
+            )
+            conn.execute(sa.text("INSERT INTO projects (id, name, description) VALUES ('p1', 'LegacyCorp', '')"))
+            conn.execute(sa.text("INSERT INTO environments (id, project_id, name) VALUES ('e1', 'p1', 'DEV')"))
+            conn.execute(sa.text("INSERT INTO environments (id, project_id, name) VALUES ('e2', 'p1', 'PROD')"))
+            conn.execute(
+                sa.text(
+                    "INSERT INTO digital_twins (id, project_id, environment_id, legacy_environment_name, name, revision) "
+                    "VALUES ('t1', 'p1', 'e1', 'DEV', 'Baseline', 1)"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO digital_twins (id, project_id, environment_id, legacy_environment_name, name, revision) "
+                    "VALUES ('t2', 'p1', 'e2', 'PROD', 'Baseline', 2)"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO digital_twins (id, project_id, environment_id, legacy_environment_name, name, revision) "
+                    "VALUES ('t3', 'p1', 'e2', 'PROD', 'Baseline [PROD]', 3)"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    assert _run_alembic(db_url, "stamp", "0020").returncode == 0
+    up = _run_alembic(db_url, "upgrade", "0021")
+    assert up.returncode == 0, up.stderr + up.stdout
+
+    engine = sa.create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            names = [r[0] for r in conn.execute(sa.text("SELECT name FROM digital_twins ORDER BY id")).fetchall()]
+            assert names == ["Baseline", "Baseline (2)", "Baseline [PROD]"]
+        insp = sa.inspect(engine)
+        assert "environments" not in set(insp.get_table_names())
+    finally:
+        engine.dispose()
+
+    pg_up = _run_alembic(
+        "postgresql+psycopg://user:pass@localhost:5432/infratwin", "upgrade", "0020:0021", "--sql"
+    )
+    assert pg_up.returncode == 0, pg_up.stderr + pg_up.stdout
+    assert "DROP TABLE environments" in pg_up.stdout
+    assert "uq_digital_twins_project_name" in pg_up.stdout
+
+    pg_down = _run_alembic(
+        "postgresql+psycopg://user:pass@localhost:5432/infratwin", "downgrade", "0021:0020", "--sql"
+    )
+    assert pg_down.returncode == 0, pg_down.stderr + pg_down.stdout
+    assert "CREATE TABLE environments" in pg_down.stdout

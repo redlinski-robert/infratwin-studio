@@ -56,7 +56,7 @@ class EdgePropagationDecision(FrozenStrictModel):
 
 
 class RelationshipContract(FrozenStrictModel):
-    """Single source of truth for relationship semantics, validation, Neo4j projection, and simulation (REL-01 / SIM-SEM-11)."""
+    """Single source of truth for relationship semantics, validation, graph projection, and simulation (REL-01 / SIM-SEM-11)."""
 
     key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,59}$")
     category: RelationshipCategory

@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 from app.domain.identity import _allocate_canonical_key, refresh_project_shared_flags
 from app.persistence.models import (
     Component,
-    Environment,
     Project,
     ProjectComponentIdentity,
     ProjectMembership,
@@ -21,15 +20,11 @@ from app.persistence.models import (
 
 
 def run_project_migration_dry_run(db: Session, project_id: str) -> dict[str, Any]:
-    """Inspect legacy Environment -> direct Project-Twin & component identity migration readiness without mutating data."""
+    """Inspect Project-Twin component identity readiness without mutating data."""
     project = db.get(Project, project_id)
     if not project:
         raise ValueError(f"Project '{project_id}' not found")
 
-    envs = list(
-        db.scalars(select(Environment).where(Environment.project_id == project_id).order_by(Environment.name))
-    )
-    env_by_id = {e.id: e for e in envs}
     twins = list(
         db.scalars(select(Twin).where(Twin.project_id == project_id).order_by(Twin.name, Twin.id))
     )
@@ -91,7 +86,6 @@ def run_project_migration_dry_run(db: Session, project_id: str) -> dict[str, Any
                         {
                             "twin_id": c.twin_id,
                             "twin_name": twin_by_id[c.twin_id].name,
-                            "legacy_environment_name": twin_by_id[c.twin_id].legacy_environment_name,
                             "type_key": c.type_key,
                             "component_uid": c.component_uid,
                         }
@@ -100,49 +94,12 @@ def run_project_migration_dry_run(db: Session, project_id: str) -> dict[str, Any
                 }
             )
 
-    # Detect legacy Environment containers still present (unresolved metadata preserved until explicit decision)
-    unresolved_legacy_environments = [
-        {
-            "environment_id": e.id,
-            "name": e.name,
-            "twin_ids": [t.id for t in twins if t.environment_id == e.id],
-        }
-        for e in envs
-    ]
-
-    # Detect twin name collisions across legacy environments before direct-project cutover
-    twins_by_name: dict[str, list[Twin]] = {}
-    for t in twins:
-        twins_by_name.setdefault(t.name, []).append(t)
-    duplicate_twin_names = [
-        {
-            "name": name,
-            "twins": [
-                {
-                    "twin_id": t.id,
-                    "environment_id": t.environment_id,
-                    "legacy_environment_name": (
-                        t.legacy_environment_name
-                        or (env_by_id[t.environment_id].name if t.environment_id in env_by_id else None)
-                    ),
-                }
-                for t in group
-            ],
-        }
-        for name, group in sorted(twins_by_name.items())
-        if len(group) > 1
-    ]
-
     stale_graph_twins: list[dict[str, Any]] = []
 
     blocking_reasons: list[str] = []
     if unmapped_components:
         blocking_reasons.append(
             f"{len(unmapped_components)} komponent(ow) nie ma przypisanego component_uid - uruchom idempotentny backfill."
-        )
-    if duplicate_twin_names:
-        blocking_reasons.append(
-            f"{len(duplicate_twin_names)} nazw wariantow koliduje miedzy dawnymi srodowiskami - wymaga jawnej decyzji nazewniczej przed usunieciem legacy Environment."
         )
 
     return {
@@ -152,9 +109,9 @@ def run_project_migration_dry_run(db: Session, project_id: str) -> dict[str, Any
         "blocking_reasons": blocking_reasons,
         "summary": {
             "twins_total": len(twins),
-            "direct_twins": sum(1 for t in twins if t.environment_id is None),
-            "legacy_env_twins": sum(1 for t in twins if t.environment_id is not None),
-            "legacy_environments_count": len(envs),
+            "direct_twins": len(twins),
+            "legacy_env_twins": 0,
+            "legacy_environments_count": 0,
             "components_total": len(components),
             "mapped_components": len(components) - len(unmapped_components),
             "unmapped_components": len(unmapped_components),
@@ -166,31 +123,22 @@ def run_project_migration_dry_run(db: Session, project_id: str) -> dict[str, Any
         },
         "unmapped_components": unmapped_components[:50],
         "cross_variant_id_collisions": cross_variant_collisions,
-        "duplicate_twin_names": duplicate_twin_names,
-        "unresolved_legacy_environments": unresolved_legacy_environments,
+        "duplicate_twin_names": [],
+        "unresolved_legacy_environments": [],
         "stale_graph_twins": stale_graph_twins,
     }
 
 
 def run_project_identity_backfill(db: Session, project_id: str) -> dict[str, Any]:
-    """Idempotently backfill missing `legacy_environment_name` and `component_uid` mappings without implicit merges."""
+    """Idempotently backfill missing `component_uid` mappings without implicit merges."""
     project = db.get(Project, project_id)
     if not project:
         raise ValueError(f"Project '{project_id}' not found")
 
-    envs = {
-        e.id: e.name
-        for e in db.scalars(select(Environment).where(Environment.project_id == project_id))
-    }
     twins = list(
         db.scalars(select(Twin).where(Twin.project_id == project_id).order_by(Twin.id))
     )
-
     twins_updated = 0
-    for t in twins:
-        if t.environment_id and not t.legacy_environment_name and t.environment_id in envs:
-            t.legacy_environment_name = envs[t.environment_id]
-            twins_updated += 1
 
     used_keys = set(
         db.scalars(

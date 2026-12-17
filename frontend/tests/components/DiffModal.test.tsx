@@ -3,11 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiffModal } from '../../src/components/DiffModal';
 import type { DiffResult, InfraModel } from '../../src/types/infratwin';
 
-const { getHierarchyTreeMock, getModelMock, diffModelsMock, diffEnvironmentsMock } = vi.hoisted(() => ({
+const { getHierarchyTreeMock, getModelMock, diffModelsMock } = vi.hoisted(() => ({
   getHierarchyTreeMock: vi.fn(),
   getModelMock: vi.fn(),
   diffModelsMock: vi.fn(),
-  diffEnvironmentsMock: vi.fn(),
 }));
 
 vi.mock('../../src/api/client', () => ({
@@ -16,7 +15,6 @@ vi.mock('../../src/api/client', () => ({
     getModel: getModelMock,
     getSnapshot: vi.fn(),
     diffModels: diffModelsMock,
-    diffEnvironments: diffEnvironmentsMock,
   },
 }));
 
@@ -79,20 +77,11 @@ describe('DiffModal', () => {
       {
         id: 'p1',
         name: 'Core',
-        environments: [
-          {
-            id: 'e1',
-            name: 'DEV',
-            twins: [
-              { id: 't1', name: 'Baseline', revision: 1, graph_revision: 1 },
-              { id: 't2', name: 'Candidate', revision: 2, graph_revision: 2 },
-            ],
-          },
-          {
-            id: 'e2',
-            name: 'PROD',
-            twins: [{ id: 't3', name: 'Live', revision: 3, graph_revision: 3 }],
-          },
+        description: '',
+        twins: [
+          { id: 't1', project_id: 'p1', name: 'Baseline', revision: 1, graph_revision: 1 },
+          { id: 't2', project_id: 'p1', name: 'Candidate', revision: 2, graph_revision: 2 },
+          { id: 't3', project_id: 'p1', name: 'Live', revision: 3, graph_revision: 3 },
         ],
       },
     ]);
@@ -105,10 +94,9 @@ describe('DiffModal', () => {
       <DiffModal
         open
         currentProjectId="p1"
-        currentEnvId="e1"
         currentTwinId="t1"
         currentModel={CURRENT_MODEL}
-        twins={[{ id: 't1', environment_id: 'e1', name: 'Baseline', revision: 1, graph_revision: 1 }]}
+        twins={[{ id: 't1', project_id: 'p1', name: 'Baseline', revision: 1, graph_revision: 1 }]}
         snapshots={[]}
         onClose={vi.fn()}
       />
@@ -134,7 +122,6 @@ describe('DiffModal', () => {
       <DiffModal
         open={false}
         currentProjectId="p1"
-        currentEnvId="e1"
         currentTwinId="t1"
         currentModel={CURRENT_MODEL}
         twins={[]}

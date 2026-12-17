@@ -161,8 +161,6 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const contextSearchInputRef = useRef<HTMLInputElement>(null);
   const lockRef = useRef(false);
-  const activeGraphContextRef = useRef({ tid, revision });
-  activeGraphContextRef.current = { tid, revision };
   const liveBpDraftRef = useRef<{ componentId: string; bp: LogicalBlueprint } | null>(null);
 
   const currentModelScope = [
@@ -378,7 +376,6 @@ export function App() {
     model,
     emptyModel,
     latestModelRef,
-    activeGraphContextRef,
     layoutBatcherRef: viewCtrl.layoutBatcherRef,
     autoLayoutAbortRef: viewCtrl.autoLayoutAbortRef,
     setProjects,

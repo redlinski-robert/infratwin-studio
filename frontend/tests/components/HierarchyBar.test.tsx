@@ -5,7 +5,7 @@ import { HierarchyBar } from '../../src/components/HierarchyBar';
 describe('HierarchyBar', () => {
   const baseProps = {
     projects: [{ id: 'p1', name: 'Payments' }],
-    twins: [{ id: 't1', project_id: 'p1', environment_id: null, name: 'Baseline', revision: 2, graph_revision: 2 }],
+    twins: [{ id: 't1', project_id: 'p1', name: 'Baseline', revision: 2, graph_revision: 2 }],
     pid: '',
     tid: '',
     busy: false,
@@ -52,22 +52,6 @@ describe('HierarchyBar', () => {
 
     fireEvent.click(screen.getByTitle('Usuń: Projekt'));
     expect(onDelete).toHaveBeenCalledWith('projects', 'p1');
-  });
-
-  it('disambiguates duplicate legacy variant names using legacy_environment_name metadata', () => {
-    render(
-      <HierarchyBar
-        {...baseProps}
-        pid="p1"
-        tid="t1"
-        twins={[
-          { id: 't1', project_id: 'p1', environment_id: 'e1', legacy_environment_name: 'DEV', name: 'Baseline', revision: 1, graph_revision: 1 },
-          { id: 't2', project_id: 'p1', environment_id: 'e2', legacy_environment_name: 'PROD', name: 'Baseline', revision: 3, graph_revision: 3 },
-        ]}
-      />
-    );
-    expect(screen.getByRole('option', { name: 'Baseline [DEV]' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Baseline [PROD]' })).toBeInTheDocument();
   });
 
   it('locks all controls when busy is true', () => {

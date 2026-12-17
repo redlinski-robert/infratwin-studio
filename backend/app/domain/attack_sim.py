@@ -1968,6 +1968,7 @@ def run_single_attack_path_evaluation(
     """Evaluate additional metrics/consequences for ONE Individual Attack Scenario without re-running candidate search."""
     from app.domain.sim_engine.attack_paths import (
         ScenarioContext,
+        compute_attack_path_id,
         evaluate_single_attack_path,
         resolve_single_path_default_criteria,
         validate_and_build_single_candidate,
@@ -1986,9 +1987,11 @@ def run_single_attack_path_evaluation(
 
     twin_id = getattr(req, "twin_id", None)
     assessment_id = getattr(req, "assessment_id", None)
+    expected_path_id = getattr(req, "expected_path_id", None)
 
-    # Validate path topology, RelationshipContracts, non-Business constraint, and expected_path_id
-    # BEFORE running expensive vulnerability scanning or Threat Modeling DB queries!
+    # Validate path topology, RelationshipContracts, and non-Business constraints upfront
+    # BEFORE running expensive vulnerability scanning or Threat Modeling DB queries.
+    # Defer expected_path_id check until resolved_aid is known when twin_id is given without assessment_id.
     base_scen = ScenarioContext(
         attack_profile=req.attack_profile,
         attacker_skill=req.attacker_skill,
@@ -2000,13 +2003,14 @@ def run_single_attack_path_evaluation(
         outage_hours=getattr(req, "outage_hours", None),
         assessment_id=assessment_id,
     )
+    may_resolve_assessment = bool(twin_id and not assessment_id)
     prevalidated_candidate = validate_and_build_single_candidate(
         model=req.model,
         types=types,
         node_ids=req.node_ids,
         edge_ids=req.edge_ids,
         edge_types=getattr(req, "edge_types", None),
-        expected_path_id=getattr(req, "expected_path_id", None),
+        expected_path_id=None if may_resolve_assessment else expected_path_id,
         scenario=base_scen,
     )
 
@@ -2030,6 +2034,20 @@ def run_single_attack_path_evaluation(
             evidence_refs_by_comp,
         ) = _load_optional_threat_context(db, twin_id, assessment_id)
 
+    scen = base_scen.model_copy(update={"assessment_id": resolved_aid})
+    final_path_id = compute_attack_path_id(
+        prevalidated_candidate.node_ids,
+        prevalidated_candidate.edge_ids,
+        prevalidated_candidate.edge_types,
+        scenario_identity=scen.identity_payload(),
+    )
+    if expected_path_id and expected_path_id != final_path_id:
+        raise ValueError(
+            f"Path identity mismatch for current model/scenario: expected '{expected_path_id}', computed '{final_path_id}'."
+        )
+    if prevalidated_candidate.id != final_path_id:
+        prevalidated_candidate = prevalidated_candidate.model_copy(update={"id": final_path_id})
+
     effective_criteria = (
         validated_criteria
         if validated_criteria is not None
@@ -2044,15 +2062,13 @@ def run_single_attack_path_evaluation(
     if required_stages & {"vulnerabilities", "attack_step", "integrity", "confidentiality_data", "blast_radius", "economic"}:
         vuln_scan = match_model_vulnerabilities(db, req.model)
 
-    scen = base_scen.model_copy(update={"assessment_id": resolved_aid})
-
     eval_res = evaluate_single_attack_path(
         model=req.model,
         types=types,
         node_ids=req.node_ids,
         edge_ids=req.edge_ids,
         edge_types=getattr(req, "edge_types", None),
-        expected_path_id=getattr(req, "expected_path_id", None),
+        expected_path_id=expected_path_id,
         criteria=effective_criteria,
         scenario=scen,
         snapshot_id=getattr(req, "snapshot_id", None),

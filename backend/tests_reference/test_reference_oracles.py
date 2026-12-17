@@ -303,8 +303,7 @@ def test_oracle_it_sim_001_failure_propagation_cost_monotonicity_and_non_mutatio
     suffix = uuid.uuid4().hex[:8]
     p = http.post("/api/v1/projects", json={"name": f"RefOracle-SIM-{suffix}"}).json()
     try:
-        e = http.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "TEST"}).json()
-        t = http.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "OracleBase"}).json()
+        t = http.post(f"/api/v1/projects/{p['id']}/twins", json={"name": "OracleBase"}).json()
         saved = http.put(
             f"/api/v1/twins/{t['id']}/model",
             json={

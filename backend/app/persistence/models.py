@@ -40,18 +40,6 @@ class Project(Base):
     description: Mapped[str] = mapped_column(Text, default="")
 
 
-class Environment(Base):
-    __tablename__ = "environments"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    project_id: Mapped[str] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), index=True
-    )
-    name: Mapped[str] = mapped_column(String(120))
-
-    __table_args__ = (UniqueConstraint("project_id", "name"),)
-
-
 class Twin(Base):
     __tablename__ = "digital_twins"
 
@@ -59,23 +47,11 @@ class Twin(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
-    environment_id: Mapped[str | None] = mapped_column(
-        ForeignKey("environments.id", ondelete="CASCADE"), nullable=True, index=True
-    )
-    legacy_environment_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str] = mapped_column(String(120))
     revision: Mapped[int] = mapped_column(Integer, default=0)
 
     __table_args__ = (
-        UniqueConstraint("environment_id", "name"),
-        Index(
-            "uq_digital_twins_project_direct_name",
-            "project_id",
-            "name",
-            unique=True,
-            postgresql_where=text("environment_id IS NULL"),
-            sqlite_where=text("environment_id IS NULL"),
-        ),
+        UniqueConstraint("project_id", "name", name="uq_digital_twins_project_name"),
     )
 
 
@@ -1229,7 +1205,7 @@ class OverlayDefinition(Base):
 
 
 class ViewDefinition(Base):
-    """VIEW-ARCH-07: Saved view configuration completely decoupled from twin.revision and Neo4j."""
+    """VIEW-ARCH-07: Saved view configuration completely decoupled from twin.revision and graph_revisions."""
 
     __tablename__ = "view_definitions"
 

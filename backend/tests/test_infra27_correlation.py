@@ -85,8 +85,7 @@ def test_log02_w3c_traceparent_normalization_and_untrusted_actor_headers_blocked
 @pytest.mark.integration
 def test_log02_end_to_end_api_audit_and_structured_event_correlation(client):
     proj = client.post("/api/v1/projects", json={"name": "Corr-Project"}).json()
-    env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "Corr-Twin"}).json()
+    twin = client.post(f"/api/v1/projects/{proj['id']}/twins", json={"name": "Corr-Twin"}).json()
 
     corr_id = str(uuid.uuid4())
     op_id = str(uuid.uuid4())

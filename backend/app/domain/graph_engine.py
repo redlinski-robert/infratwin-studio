@@ -29,7 +29,7 @@ from app.domain.semantics.relationship_contracts import (
     propagates_availability_failure_for_edge,
 )
 from app.domain.validation import InvalidModel
-from app.persistence.models import ComponentType, Environment, Twin
+from app.persistence.models import ComponentType, Twin
 
 log = logging.getLogger("infratwin.graph_engine")
 
@@ -267,11 +267,7 @@ def _bind_cache_key(db: Session) -> str:
 
 
 def _resolve_twin_project_id(db: Session, twin: Twin) -> str | None:
-    project_id = twin.project_id
-    if not project_id and twin.environment_id:
-        env = db.get(Environment, twin.environment_id)
-        project_id = env.project_id if env else None
-    return project_id
+    return twin.project_id
 
 
 def _load_type_meta(db: Session) -> tuple[TypeMetaSig, dict[tuple[str, int], TypeMetaEntry]]:
