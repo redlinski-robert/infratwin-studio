@@ -13,7 +13,28 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain import analysis, dimensions, discovery, iac_catalog, validation
 from app.domain.schemas import ALLOWED_STACK_PATCH_LEVELS, Edge, Model, Node, TypeInput
+from app.domain.semantics.component_state import (
+    AvailabilityState,
+    CapabilitySet,
+    CapabilityStatus,
+    ComponentState,
+    ConfidentialityState,
+    ConnectivityState,
+    ExecutionState,
+    IntegrityState,
+    SecurityState,
+)
 from app.domain.semantics.units import is_known_unit
+from app.domain.sim_engine import (
+    ActorContext,
+    ComponentSnapshot,
+    SimulationWorldState,
+    VersionMatchStatus,
+    evaluate_version_match,
+    evaluate_vulnerability_detection,
+    get_vulnerability_definition,
+)
+from app.domain.vulnerabilities import match_model_vulnerabilities, seed_vulnerabilities
 from app.persistence.models import Base, ComponentType, RelationshipType
 from app.registry import loader, technology_stacks
 
@@ -54,6 +75,7 @@ def seeded_db():
     db = session_factory()
     try:
         loader.seed(db)
+        seed_vulnerabilities(db)
         yield db
     finally:
         db.close()
@@ -646,3 +668,146 @@ def test_frontend_demo_model_3d_matches_backend_contract(seeded_db: Session):
         assert key in cts, f"demoModel.ts references unknown type {key}"
         assert cts[key].category == cat, f"demoModel.ts {key} category mismatch: {cat} != {cts[key].category}"
         assert cts[key].resource_role == role, f"demoModel.ts {key} role mismatch: {role} != {cts[key].resource_role}"
+
+
+# =============================================================================
+# 8. ADR-006 vulnerability applicability, patch_level, inheritance & conflicts
+# =============================================================================
+
+
+@pytest.mark.parametrize("patch_val", [None, "", "unknown"])
+@pytest.mark.parametrize("affected", ["*", "<17.3"])
+def test_adr006_missing_and_unknown_patch_level_are_indeterminate(patch_val, affected):
+    res = evaluate_version_match(None, affected, patch_val)
+    assert res.status == VersionMatchStatus.INDETERMINATE
+    assert res.verification_status == "needs_verification"
+    assert res.patch_level_conflict is None
+
+
+@pytest.mark.parametrize("declared_patch", ["up_to_date", "outdated", "eol"])
+@pytest.mark.parametrize("affected", ["*", "<17.3"])
+def test_adr006_unknown_version_without_spec_stays_indeterminate(declared_patch, affected):
+    res = evaluate_version_match(None, affected, declared_patch)
+    assert res.status == VersionMatchStatus.INDETERMINATE
+    assert res.verification_status == "needs_verification"
+    assert "component.properties.version" in res.missing_inputs
+
+
+@pytest.mark.parametrize("patch_val", [None, "unknown", "outdated", "eol", "up_to_date"])
+def test_adr006_basic_category_cve_inheritance_yields_candidates_never_confirmed(seeded_db: Session, patch_val):
+    props: dict = {"inherit_category_cves": True}
+    if patch_val is not None:
+        props["patch_level"] = patch_val
+    model = Model(components=[_node("fw-basic", "firewall_basic", props)])
+    scan = match_model_vulnerabilities(seeded_db, model)
+    assert scan["summary"]["total_matched_cves"] == 0
+    assert scan["summary"]["indeterminate_cves"] >= 2
+    comp = scan["components"][0]
+    assert comp["vulnerability_count"] == 0
+    assert comp["indeterminate_vulnerability_count"] >= 2
+    assert all(
+        entry["match_reason"] == "category_inherited_candidate"
+        and entry["is_category_candidate"] is True
+        and entry["applicability_status"] == "INDETERMINATE"
+        for entry in comp["indeterminate_vulnerabilities"]
+    )
+    # Without explicit patch_level, no OUTDATED_PATCHES misconfiguration is fabricated
+    if patch_val in (None, "unknown", "up_to_date"):
+        assert not any(m["code"] == "OUTDATED_PATCHES" for m in scan["misconfigurations"])
+
+
+def test_adr006_basic_with_explicit_cve_product_evaluates_concrete_version(seeded_db: Session):
+    model = Model(
+        components=[
+            _node(
+                "fw-explicit",
+                "firewall_basic",
+                {"cve_product": "fortigate", "version": "7.0.12", "inherit_category_cves": True, "patch_level": "unknown"},
+            )
+        ]
+    )
+    scan = match_model_vulnerabilities(seeded_db, model)
+    comp = scan["components"][0]
+    assert comp["vulnerability_count"] >= 1
+    assert all(
+        v["matched_product_key"] == "fortigate" and v["is_category_candidate"] is False
+        for v in comp["vulnerabilities"]
+    )
+    # Other inherited vendor class CVEs remain candidates, not confirmed
+    other_ind = [v for v in comp["indeterminate_vulnerabilities"] if v["matched_product_key"] != "fortigate"]
+    assert len(other_ind) >= 1
+    assert all(v["is_category_candidate"] is True for v in other_ind)
+
+
+def test_adr006_known_version_and_version_spec_conflicts_and_separation_from_exploitability():
+    eol_spec = {"lifecycle": "eol", "patch_level": "eol", "release_year": 2019}
+    latest_spec = {"lifecycle": "latest", "patch_level": "up_to_date", "release_year": 2025}
+    lag_spec = {"lifecycle": "supported", "patch_level": "minor_lag", "release_year": 2024}
+
+    # Declared up_to_date CANNOT suppress an EOL version_spec; conflict is recorded
+    r_eol_conflict = evaluate_version_match("12.18", "*", "up_to_date", version_spec=eol_spec)
+    assert r_eol_conflict.status == VersionMatchStatus.CONFIRMED
+    assert r_eol_conflict.reason == "version_lifecycle_high_risk"
+    assert r_eol_conflict.patch_level_conflict is not None
+    assert "up_to_date" in r_eol_conflict.patch_level_conflict
+    assert "eol" in r_eol_conflict.patch_level_conflict
+
+    # Declared eol does NOT override latest version_spec on wildcard; conflict is recorded
+    r_latest_conflict = evaluate_version_match("17.4", "*", "eol", version_spec=latest_spec)
+    assert r_latest_conflict.status == VersionMatchStatus.NOT_AFFECTED
+    assert r_latest_conflict.patch_level_conflict is not None
+
+    # Exact range match takes precedence over conflicting declared patch_level
+    r_exact = evaluate_version_match("17.2", "<17.3", "up_to_date", version_spec=lag_spec)
+    assert r_exact.status == VersionMatchStatus.CONFIRMED
+    assert r_exact.reason == "exact_version_match"
+    assert r_exact.patch_level_conflict is not None
+
+    # Out-of-range version stays NOT_AFFECTED even when declared outdated
+    r_outside = evaluate_version_match("17.4", "<17.3", "outdated", version_spec=latest_spec)
+    assert r_outside.status == VersionMatchStatus.NOT_AFFECTED
+    assert r_outside.patch_level_conflict is not None
+
+    # Lifecycle-only version_spec conflict detection (without patch_level key)
+    r_lc_only = evaluate_version_match("12.18", "*", "up_to_date", version_spec={"lifecycle": "eol"})
+    assert r_lc_only.status == VersionMatchStatus.CONFIRMED
+    assert r_lc_only.patch_level_conflict is not None
+
+    # Unknown / None declared patch_level never produces a conflict with version_spec
+    for unk in (None, "unknown"):
+        r_unk = evaluate_version_match("12.18", "*", unk, version_spec=eol_spec)
+        assert r_unk.status == VersionMatchStatus.CONFIRMED
+        assert r_unk.patch_level_conflict is None
+
+    # Applicability detection never mutates state / does not imply exploitability
+    defn = get_vulnerability_definition("CVE-2024-21494")
+    assert defn is not None
+    state = ComponentState(
+        component_uid="uid-gw-1",
+        type_key="caddy",
+        availability=AvailabilityState.OPERATIONAL,
+        confidentiality=ConfidentialityState.INTACT,
+        integrity=IntegrityState.INTACT,
+        execution=ExecutionState.RUNNING,
+        security=SecurityState.TRUSTED,
+        connectivity=ConnectivityState.REACHABLE,
+        capabilities=CapabilitySet(statuses={"accept_traffic": CapabilityStatus.AVAILABLE}),
+    )
+    world = SimulationWorldState.from_components(
+        [
+            ComponentSnapshot(
+                state=state,
+                category="Network",
+                properties={"version": "2.9.0", "patch_level": "up_to_date"},
+            )
+        ],
+        actor=ActorContext(
+            role="attacker",
+            capabilities=CapabilitySet(statuses={"network_access": CapabilityStatus.AVAILABLE}),
+        ),
+    )
+    det = evaluate_vulnerability_detection(defn, world, "uid-gw-1", version_spec=lag_spec)
+    assert det.detection_status == VersionMatchStatus.CONFIRMED
+    assert det.mutates_state is False
+    assert det.patch_level_conflict is not None
+    assert world.get_component("uid-gw-1").state.security.value == "trusted"

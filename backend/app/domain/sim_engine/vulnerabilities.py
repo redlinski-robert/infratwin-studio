@@ -429,6 +429,7 @@ class VersionMatchResult(FrozenStrictModel):
     verification_status: Literal["confirmed", "not_affected", "needs_verification"]
     reason: str
     missing_inputs: tuple[str, ...] = ()
+    patch_level_conflict: str | None = None
 
     @property
     def is_confirmed(self) -> bool:
@@ -519,6 +520,34 @@ def _check_version_clause(
     return None
 
 
+def _normalize_patch_level(raw: str | None) -> str | None:
+    """Normalize patch_level so None, empty string, and explicit 'unknown' mean UNKNOWN (None)."""
+    if not isinstance(raw, str):
+        return None
+    val = raw.strip().lower()
+    if not val or val == "unknown":
+        return None
+    return val
+
+
+def _detect_patch_level_conflict(
+    declared_patch: str | None,
+    spec_patch: str | None,
+    lifecycle: str | None,
+) -> str | None:
+    """Detect semantic contradictions between declared patch_level and catalog version_spec."""
+    if declared_patch is None:
+        return None
+    if spec_patch is not None and declared_patch != spec_patch:
+        return f"declared_patch_level={declared_patch} contradicts version_spec.patch_level={spec_patch}"
+    if spec_patch is None and lifecycle is not None:
+        if declared_patch == "up_to_date" and lifecycle in ("outdated", "eol"):
+            return f"declared_patch_level={declared_patch} contradicts version_spec.lifecycle={lifecycle}"
+        if declared_patch in ("outdated", "eol") and lifecycle == "latest":
+            return f"declared_patch_level={declared_patch} contradicts version_spec.lifecycle={lifecycle}"
+    return None
+
+
 def evaluate_version_match(
     component_version: str | None,
     affected_versions: str,
@@ -528,34 +557,90 @@ def evaluate_version_match(
     published_at: str | None = None,
     allow_category_inheritance: bool = False,
 ) -> VersionMatchResult:
-    """Evaluate software version against affected_versions returning CONFIRMED, NOT_AFFECTED, or INDETERMINATE.
+    """Evaluate CVE applicability (NOT exploitability) returning CONFIRMED, NOT_AFFECTED, or INDETERMINATE.
 
-    Hard invariant (SIM-VULN-02):
-    Missing or unparseable component version without explicit up_to_date/latest proof returns
-    INDETERMINATE / needs_verification instead of a confirmed vulnerability match.
-    Compound version ranges fail closed: any unparseable clause prevents CONFIRMED.
+    Hard invariants (ADR-006 / SIM-VULN-02):
+    - `patch_level=None`, `""`, and explicit `"unknown"` all represent an UNKNOWN update state.
+    - Category CVE inheritance (`allow_category_inheritance=True` without a concrete version/spec)
+      yields potential candidates (`INDETERMINATE` / `category_inherited_candidate`), never `CONFIRMED`.
+    - When a concrete version and `version_spec` are known, applicability follows exact version clauses
+      and `version_spec`; contradictions with declared `patch_level` are recorded in `patch_level_conflict`
+      rather than silently overriding catalog evidence.
+    - Missing or unparseable component version without `version_spec` proof returns `INDETERMINATE`.
+    - Compound version ranges fail closed: any unparseable clause prevents `CONFIRMED`.
     """
     aff = (affected_versions or "*").strip()
-    lifecycle = version_spec.get("lifecycle") if version_spec else None
-    effective_patch = patch_level or (version_spec.get("patch_level") if version_spec else None)
+    declared_patch = _normalize_patch_level(patch_level)
+    spec_patch = _normalize_patch_level(version_spec.get("patch_level") if version_spec else None)
+    lifecycle = (
+        str(version_spec.get("lifecycle")).strip().lower()
+        if (version_spec and version_spec.get("lifecycle"))
+        else None
+    )
     release_year = version_spec.get("release_year") if version_spec else None
     parsed_comp = _parse_version_parts(component_version)
     comp_ver = parsed_comp[0] if parsed_comp is not None else None
     comp_is_pre = parsed_comp[1] if parsed_comp is not None else False
+    conflict = _detect_patch_level_conflict(declared_patch, spec_patch, lifecycle)
+
+    if allow_category_inheritance and comp_ver is None and version_spec is None:
+        return VersionMatchResult(
+            status=VersionMatchStatus.INDETERMINATE,
+            verification_status="needs_verification",
+            reason="category_inherited_candidate",
+            missing_inputs=("component.properties.cve_product", "component.properties.version"),
+        )
 
     if aff == "*":
-        if lifecycle == "latest" or effective_patch == "up_to_date":
-            return VersionMatchResult(
-                status=VersionMatchStatus.NOT_AFFECTED,
-                verification_status="not_affected",
-                reason="up_to_date",
-            )
-        if lifecycle == "eol" or effective_patch in ("outdated", "eol"):
+        if version_spec is not None:
+            if lifecycle == "eol" or spec_patch in ("outdated", "eol"):
+                return VersionMatchResult(
+                    status=VersionMatchStatus.CONFIRMED,
+                    verification_status="confirmed",
+                    reason="version_lifecycle_high_risk",
+                    patch_level_conflict=conflict,
+                )
+            if lifecycle == "latest" or spec_patch == "up_to_date":
+                return VersionMatchResult(
+                    status=VersionMatchStatus.NOT_AFFECTED,
+                    verification_status="not_affected",
+                    reason="up_to_date",
+                    patch_level_conflict=conflict,
+                )
+            if comp_ver is None:
+                return VersionMatchResult(
+                    status=VersionMatchStatus.INDETERMINATE,
+                    verification_status="needs_verification",
+                    reason="version_unknown",
+                    missing_inputs=("component.properties.version", "component.properties.patch_level"),
+                    patch_level_conflict=conflict,
+                )
+            if release_year and published_at:
+                try:
+                    pub_year = int(str(published_at)[:4])
+                    if pub_year < release_year:
+                        return VersionMatchResult(
+                            status=VersionMatchStatus.NOT_AFFECTED,
+                            verification_status="not_affected",
+                            reason="predates_release",
+                            patch_level_conflict=conflict,
+                        )
+                except ValueError:
+                    pass
+            if spec_patch is None and declared_patch == "up_to_date":
+                return VersionMatchResult(
+                    status=VersionMatchStatus.NOT_AFFECTED,
+                    verification_status="not_affected",
+                    reason="up_to_date",
+                    patch_level_conflict=conflict,
+                )
             return VersionMatchResult(
                 status=VersionMatchStatus.CONFIRMED,
                 verification_status="confirmed",
-                reason="version_lifecycle_high_risk",
+                reason="product_match",
+                patch_level_conflict=conflict,
             )
+
         if comp_ver is None:
             return VersionMatchResult(
                 status=VersionMatchStatus.INDETERMINATE,
@@ -563,17 +648,18 @@ def evaluate_version_match(
                 reason="version_unknown",
                 missing_inputs=("component.properties.version", "component.properties.patch_level"),
             )
-        if release_year and published_at:
-            try:
-                pub_year = int(str(published_at)[:4])
-                if pub_year < release_year:
-                    return VersionMatchResult(
-                        status=VersionMatchStatus.NOT_AFFECTED,
-                        verification_status="not_affected",
-                        reason="predates_release",
-                    )
-            except ValueError:
-                pass
+        if declared_patch == "up_to_date":
+            return VersionMatchResult(
+                status=VersionMatchStatus.NOT_AFFECTED,
+                verification_status="not_affected",
+                reason="up_to_date",
+            )
+        if declared_patch in ("outdated", "eol"):
+            return VersionMatchResult(
+                status=VersionMatchStatus.CONFIRMED,
+                verification_status="confirmed",
+                reason="version_lifecycle_high_risk",
+            )
         return VersionMatchResult(
             status=VersionMatchStatus.CONFIRMED,
             verification_status="confirmed",
@@ -581,23 +667,19 @@ def evaluate_version_match(
         )
 
     if comp_ver is None:
-        if lifecycle == "latest" or effective_patch == "up_to_date":
+        if lifecycle == "latest" or spec_patch == "up_to_date":
             return VersionMatchResult(
                 status=VersionMatchStatus.NOT_AFFECTED,
                 verification_status="not_affected",
                 reason="up_to_date",
-            )
-        if allow_category_inheritance and effective_patch in ("outdated", "eol"):
-            return VersionMatchResult(
-                status=VersionMatchStatus.CONFIRMED,
-                verification_status="confirmed",
-                reason="category_inherited_outdated",
+                patch_level_conflict=conflict,
             )
         return VersionMatchResult(
             status=VersionMatchStatus.INDETERMINATE,
             verification_status="needs_verification",
             reason="version_unknown",
             missing_inputs=("component.properties.version",),
+            patch_level_conflict=conflict,
         )
 
     clauses = [part.strip() for part in aff.split(",") if part.strip()]
@@ -615,15 +697,24 @@ def evaluate_version_match(
             status=VersionMatchStatus.NOT_AFFECTED,
             verification_status="not_affected",
             reason="version_not_affected",
+            patch_level_conflict=conflict,
         )
     if evaluated and not has_unparseable and all(evaluated):
         return VersionMatchResult(
             status=VersionMatchStatus.CONFIRMED,
             verification_status="confirmed",
             reason="exact_version_match",
+            patch_level_conflict=conflict,
         )
 
-    if lifecycle == "latest" or effective_patch == "up_to_date":
+    if lifecycle == "latest" or spec_patch == "up_to_date":
+        return VersionMatchResult(
+            status=VersionMatchStatus.NOT_AFFECTED,
+            verification_status="not_affected",
+            reason="up_to_date",
+            patch_level_conflict=conflict,
+        )
+    if version_spec is None and declared_patch == "up_to_date":
         return VersionMatchResult(
             status=VersionMatchStatus.NOT_AFFECTED,
             verification_status="not_affected",
@@ -634,6 +725,7 @@ def evaluate_version_match(
         verification_status="needs_verification",
         reason="unparseable_affected_versions",
         missing_inputs=("vulnerability.affected_versions",),
+        patch_level_conflict=conflict,
     )
 
 
@@ -669,6 +761,7 @@ class VulnerabilityDetectionOutcome(FrozenStrictModel):
     verification_status: Literal["confirmed", "not_affected", "needs_verification"]
     reason: str
     missing_inputs: tuple[str, ...] = ()
+    patch_level_conflict: str | None = None
     simulation_support: SimulationSupportStatus
     simulation_limitation: str | None = None
     mutates_state: Literal[False] = False
@@ -1042,6 +1135,7 @@ def evaluate_vulnerability_detection(
             verification_status=ver_res.verification_status,
             reason=ver_res.reason,
             missing_inputs=ver_res.missing_inputs,
+            patch_level_conflict=ver_res.patch_level_conflict,
             simulation_support=defn.simulation_support,
             simulation_limitation=limitation,
         )
@@ -1057,6 +1151,7 @@ def evaluate_vulnerability_detection(
                 detection_status=VersionMatchStatus.NOT_AFFECTED,
                 verification_status="not_affected",
                 reason="detection_property_condition_false",
+                patch_level_conflict=ver_res.patch_level_conflict,
                 simulation_support=defn.simulation_support,
                 simulation_limitation=limitation,
             )
@@ -1069,6 +1164,7 @@ def evaluate_vulnerability_detection(
                 verification_status="needs_verification",
                 reason="detection_property_unknown",
                 missing_inputs=cond_res.missing_inputs,
+                patch_level_conflict=ver_res.patch_level_conflict,
                 simulation_support=defn.simulation_support,
                 simulation_limitation=limitation,
             )
@@ -1080,6 +1176,7 @@ def evaluate_vulnerability_detection(
         detection_status=VersionMatchStatus.CONFIRMED,
         verification_status="confirmed",
         reason=ver_res.reason,
+        patch_level_conflict=ver_res.patch_level_conflict,
         simulation_support=defn.simulation_support,
         simulation_limitation=limitation,
     )

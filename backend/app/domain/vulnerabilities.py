@@ -3103,28 +3103,32 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
             node.type_key in BASIC_CLASS_CVE_MAP
             and node.properties.get("inherit_category_cves") is True
         )
+        explicit_cve_product = str(node.properties.get("cve_product") or "").strip().lower()
         for pk in sorted(pkeys):
-            pk_spec = None if is_basic_inherited else (ver_spec if pk == node.type_key else find_version_spec(pk, comp_ver))
-            eff_patch = "outdated" if (is_basic_inherited and patch_level is None) else patch_level
+            is_pk_inherited = is_basic_inherited and not (explicit_cve_product and pk == explicit_cve_product)
+            pk_spec = None if is_pk_inherited else (ver_spec if pk == node.type_key else find_version_spec(pk, comp_ver))
             for v in by_product.get(pk, ()):
                 if v.cve_id in seen_ids:
                     continue
                 match_res = evaluate_version_match(
-                    None if is_basic_inherited else comp_ver,
+                    None if is_pk_inherited else comp_ver,
                     v.affected_versions,
-                    eff_patch,
-                    version_spec=pk_spec if is_basic_inherited else (pk_spec or ver_spec),
+                    patch_level,
+                    version_spec=None if is_pk_inherited else (pk_spec or ver_spec),
                     published_at=v.published_at,
-                    allow_category_inheritance=is_basic_inherited,
+                    allow_category_inheritance=is_pk_inherited,
                 )
                 if match_res.status == VersionMatchStatus.CONFIRMED:
                     seen_ids.add(v.cve_id)
                     entry = {
                         **vuln_view(v),
                         "match_status": match_res.status.value,
+                        "applicability_status": match_res.status.value,
                         "verification_status": match_res.verification_status,
                         "match_reason": match_res.reason,
                         "missing_inputs": list(match_res.missing_inputs),
+                        "patch_level_conflict": match_res.patch_level_conflict,
+                        "is_category_candidate": False,
                         "matched_product_key": pk,
                         "vulnerability_source": "component",
                     }
@@ -3142,9 +3146,12 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                     ind_entry = {
                         **vuln_view(v),
                         "match_status": match_res.status.value,
+                        "applicability_status": match_res.status.value,
                         "verification_status": match_res.verification_status,
                         "match_reason": match_res.reason,
                         "missing_inputs": list(match_res.missing_inputs),
+                        "patch_level_conflict": match_res.patch_level_conflict,
+                        "is_category_candidate": is_pk_inherited,
                         "matched_product_key": pk,
                         "vulnerability_source": "component",
                     }
@@ -3196,9 +3203,12 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                         entry = {
                             **vuln_view(v),
                             "match_status": match_res.status.value,
+                            "applicability_status": match_res.status.value,
                             "verification_status": match_res.verification_status,
                             "match_reason": f"Stos technologiczny: {sub_name} {sub_ver or ''} ({match_res.reason})".strip(),
                             "missing_inputs": list(match_res.missing_inputs),
+                            "patch_level_conflict": match_res.patch_level_conflict,
+                            "is_category_candidate": False,
                             "matched_product_key": sub_pk,
                             "vulnerability_source": "embedded_stack",
                             "stack_item_id": sub.get("id"),
@@ -3220,9 +3230,12 @@ def match_model_vulnerabilities(db: Session, model: Model) -> dict:
                         ind_entry = {
                             **vuln_view(v),
                             "match_status": match_res.status.value,
+                            "applicability_status": match_res.status.value,
                             "verification_status": match_res.verification_status,
                             "match_reason": f"Stos technologiczny: {sub_name} ({match_res.reason})",
                             "missing_inputs": list(match_res.missing_inputs),
+                            "patch_level_conflict": match_res.patch_level_conflict,
+                            "is_category_candidate": False,
                             "matched_product_key": sub_pk,
                             "vulnerability_source": "embedded_stack",
                             "stack_item_id": sub.get("id"),

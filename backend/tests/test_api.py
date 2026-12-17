@@ -515,10 +515,13 @@ def test_expanded_catalog_and_basic_blocks_cve_inheritance(client):
     clean_res = client.post(P + "/vulnerabilities/match", json=clean_fw).json()
     assert clean_res["summary"]["total_matched_cves"] == 0
 
-    # Enabling inherit_category_cves pulls typical firewall class CVEs from DB
+    # Enabling inherit_category_cves pulls typical firewall class CVEs as INDETERMINATE candidates (ADR-006),
+    # never auto-confirmed without a concrete technology (cve_product) and version.
     risk_fw = model([node("fw", "firewall_basic", {"version": "Basic-Class-Risk", "inherit_category_cves": True, "patch_level": "outdated"})])
     risk_res = client.post(P + "/vulnerabilities/match", json=risk_fw).json()
-    assert risk_res["summary"]["total_matched_cves"] >= 2
+    assert risk_res["summary"]["total_matched_cves"] == 0
+    assert risk_res["summary"]["indeterminate_cves"] >= 2
+    assert all(v["is_category_candidate"] is True for v in risk_res["components"][0]["indeterminate_vulnerabilities"])
 
     # Specific enterprise component (FortiGate 7.0.12 vs 7.4.5)
     fg_old = client.post(
