@@ -77,11 +77,16 @@ def _extract_rabbitmq_data(overview: dict, definitions: dict | None) -> tuple[di
             {
                 "id": "rt-erlang",
                 "key": "erlang_otp",
+                "product_key": "erlang_otp",
                 "name": "Erlang/OTP Runtime",
                 "role": "runtime",
+                "representation": "embedded",
+                "relation_kind": "bundled",
+                "origin": "discovered",
                 "version": ev,
+                "product_version": ev,
                 "enabled": True,
-                "patch_level": "outdated" if ev.startswith(("24.", "25.", "26.")) else "up_to_date",
+                "patch_level": "outdated" if ev.startswith(("24.", "25.", "26.")) else "unknown",
                 "cve_product": "erlang_otp",
                 "port": 4369,
             }
@@ -94,11 +99,16 @@ def _extract_rabbitmq_data(overview: dict, definitions: dict | None) -> tuple[di
             {
                 "id": "rt-mgmt",
                 "key": "rabbitmq_management",
+                "product_key": "rabbitmq_management",
                 "name": "Management UI & HTTP API Plugin",
                 "role": "plugin",
+                "representation": "embedded",
+                "relation_kind": "bundled",
+                "origin": "discovered",
                 "version": mv,
+                "product_version": mv,
                 "enabled": True,
-                "patch_level": "outdated" if mv.startswith(("3.11", "3.12")) else "up_to_date",
+                "patch_level": "outdated" if mv.startswith(("3.11", "3.12")) else "unknown",
                 "cve_product": "rabbitmq_management",
                 "port": 15672,
             }
@@ -664,11 +674,16 @@ def _extract_generic_rest_json(doc: Any) -> tuple[dict[str, Any], list[dict], di
                 {
                     "id": "rt-lucene-api",
                     "key": "lucene_engine",
+                    "product_key": "lucene_engine",
                     "name": "Apache Lucene Indexing Engine",
                     "role": "library",
+                    "representation": "embedded",
+                    "relation_kind": "bundled",
+                    "origin": "discovered",
                     "version": str(ver["lucene_version"]),
+                    "product_version": str(ver["lucene_version"]),
                     "enabled": True,
-                    "patch_level": "up_to_date",
+                    "patch_level": "unknown",
                 }
             )
     elif isinstance(ver, str) and ver:
@@ -680,11 +695,16 @@ def _extract_generic_rest_json(doc: Any) -> tuple[dict[str, Any], list[dict], di
                 {
                     "id": "rt-go-api",
                     "key": "go_runtime",
+                    "product_key": "go_runtime",
                     "name": "Go Runtime",
                     "role": "runtime",
+                    "representation": "embedded",
+                    "relation_kind": "bundled",
+                    "origin": "discovered",
                     "version": str(doc["data"]["goVersion"]).lstrip("go"),
+                    "product_version": str(doc["data"]["goVersion"]).lstrip("go"),
                     "enabled": True,
-                    "patch_level": "up_to_date",
+                    "patch_level": "unknown",
                 }
             )
 
@@ -920,7 +940,7 @@ def _build_non_destructive_diff(
         if not skey:
             continue
         existing = cur_stack_by_key.get(skey)
-        disc_desc = f"v{sub.get('version', '?')} ({sub.get('patch_level', 'up_to_date')}, {'aktywny' if sub.get('enabled', True) else 'wyłączony'})"
+        disc_desc = f"v{sub.get('version', '?')} ({sub.get('patch_level') or 'unknown'}, {'aktywny' if sub.get('enabled', True) else 'wyłączony'})"
         if not existing:
             changes.append(
                 {
@@ -937,7 +957,7 @@ def _build_non_destructive_diff(
                 }
             )
         else:
-            cur_desc = f"v{existing.get('version', '?')} ({existing.get('patch_level', 'up_to_date')}, {'aktywny' if existing.get('enabled', True) else 'wyłączony'})"
+            cur_desc = f"v{existing.get('version', '?')} ({existing.get('patch_level') or 'unknown'}, {'aktywny' if existing.get('enabled', True) else 'wyłączony'})"
             same = (
                 str(existing.get("version")) == str(sub.get("version"))
                 and bool(existing.get("enabled", True)) == bool(sub.get("enabled", True))

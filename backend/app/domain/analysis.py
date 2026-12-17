@@ -23,11 +23,15 @@ CRITICAL_EDGE_TYPES = AVAILABILITY_PROPAGATION_REL_KINDS - {"CONTAINS", "PART_OF
 REDUNDANCY_EDGE_TYPES = {"FAILOVER_TO", "REPLICATES_TO"}
 
 
+def _is_declared_numeric(value) -> bool:
+    return value is not None and not isinstance(value, bool) and isinstance(value, (int, float))
+
+
 def _sum_metric(group, metric: str) -> dict:
-    known_values = [n.properties[metric] for n in group if metric in n.properties]
+    known_values = [n.properties[metric] for n in group if _is_declared_numeric(n.properties.get(metric))]
     return {
         "known_sum": round(sum(known_values), 4),
-        "unknown_count": sum(metric not in n.properties for n in group),
+        "unknown_count": sum(not _is_declared_numeric(n.properties.get(metric)) for n in group),
     }
 
 
@@ -183,27 +187,82 @@ def analyze(db: Session, model: Model) -> dict:
                         {"id": bnode.id, "name": bnode.name, "gb_per_month": share_gb}
                     )
 
-    # 1. Provider capacity & utilization analysis
+    # 1. Provider capacity & utilization analysis (with transparent per-metric rollup for
+    # intermediate providers without declared capacity, preventing double-counting across tiers)
+    hosted_children_by_provider: dict[str, list] = defaultdict(list)
+    for n in nodes.values():
+        host_id = effective_host_map.get(n.id)
+        if host_id and types[(n.type_key, n.type_version)].resource_role != "logical":
+            hosted_children_by_provider[host_id].append(n)
+
+    def _effective_allocation_for_provider(prov_id: str, metric: str) -> tuple[dict, list[str]]:
+        known_sum = 0.0
+        unknown_count = 0
+        seen_units: set[str] = set()
+        visited_providers: set[str] = {prov_id}
+        passthrough_ids: list[str] = []
+        seen_passthrough: set[str] = set()
+
+        def _visit(current_provider_id: str) -> None:
+            nonlocal known_sum, unknown_count
+            for child in hosted_children_by_provider.get(current_provider_id, ()):
+                if child.id in seen_units:
+                    continue
+                child_ct = types[(child.type_key, child.type_version)]
+                child_val = child.properties.get(metric)
+                has_val = _is_declared_numeric(child_val)
+                if child_ct.resource_role == "provider" and not has_val:
+                    # Transparent pass-through provider for this metric: do not double-count,
+                    # descend into its hosted children when present.
+                    grandchildren = hosted_children_by_provider.get(child.id, ())
+                    if grandchildren and child.id not in visited_providers:
+                        visited_providers.add(child.id)
+                        if child.id not in seen_passthrough:
+                            seen_passthrough.add(child.id)
+                            passthrough_ids.append(child.id)
+                        _visit(child.id)
+                    else:
+                        schema_props = (child_ct.schema or {}).get("properties") or {}
+                        if metric in schema_props:
+                            seen_units.add(child.id)
+                            unknown_count += 1
+                    continue
+                # Consumer or opaque provider with declared capacity: stop here (no double-count).
+                seen_units.add(child.id)
+                if has_val:
+                    known_sum += float(child_val)
+                else:
+                    unknown_count += 1
+
+        _visit(prov_id)
+        return (
+            {"known_sum": round(known_sum, 4), "unknown_count": unknown_count},
+            sorted(passthrough_ids),
+        )
+
     provider_reports: list[dict] = []
     for prov in providers:
-        children = [
-            n
-            for n in nodes.values()
-            if effective_host_map.get(n.id) == prov.id
-            and types[(n.type_key, n.type_version)].resource_role != "logical"
-        ]
-        allocation = {m: _sum_metric(children, m) for m in RESOURCE_METRICS}
+        children = hosted_children_by_provider.get(prov.id, [])
+        direct_allocation = {m: _sum_metric(children, m) for m in RESOURCE_METRICS}
+        effective_allocation: dict[str, dict] = {}
+        rolled_up_through: dict[str, list[str]] = {}
+        has_declared_capacity: dict[str, bool] = {}
         utilization_pct: dict[str, float | None] = {}
-        for metric, alloc in allocation.items():
+        for metric in RESOURCE_METRICS:
+            eff_alloc, passthrough = _effective_allocation_for_provider(prov.id, metric)
+            effective_allocation[metric] = eff_alloc
+            rolled_up_through[metric] = passthrough
             cap = prov.properties.get(metric)
-            if cap is not None and cap > 0:
-                pct = round((alloc["known_sum"] / cap) * 100.0, 1)
+            cap_declared = _is_declared_numeric(cap)
+            has_declared_capacity[metric] = cap_declared
+            if cap_declared and cap > 0:
+                pct = round((eff_alloc["known_sum"] / cap) * 100.0, 1)
                 utilization_pct[metric] = pct
-                if alloc["known_sum"] > cap:
+                if eff_alloc["known_sum"] > cap:
                     add_issue(
                         "error",
                         "OVERALLOCATION",
-                        f"{prov.name}: {metric} declared allocations ({alloc['known_sum']}) exceed capacity ({cap})",
+                        f"{prov.name}: {metric} declared allocations ({eff_alloc['known_sum']}) exceed capacity ({cap})",
                         prov.id,
                     )
                 elif pct >= 85.0:
@@ -215,7 +274,7 @@ def analyze(db: Session, model: Model) -> dict:
                     )
             else:
                 utilization_pct[metric] = None
-                if cap == 0 and alloc["known_sum"] > 0:
+                if cap_declared and cap == 0 and eff_alloc["known_sum"] > 0:
                     add_issue(
                         "error",
                         "OVERALLOCATION",
@@ -241,7 +300,10 @@ def analyze(db: Session, model: Model) -> dict:
                 "name": prov.name,
                 "type_key": prov.type_key,
                 "capacity": {m: prov.properties.get(m) for m in RESOURCE_METRICS},
-                "direct_allocations": allocation,
+                "has_declared_capacity": has_declared_capacity,
+                "direct_allocations": direct_allocation,
+                "effective_allocations": effective_allocation,
+                "rolled_up_through": rolled_up_through,
                 "utilization_pct": utilization_pct,
                 "hosted_count": len(children),
                 "hosted_names": [c.name for c in children],

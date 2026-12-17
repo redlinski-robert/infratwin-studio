@@ -25,9 +25,9 @@ Rozszerzamy istniejący model domenowy, rejestr komponentów, edytor Blueprintó
 | **Product** | `ComponentType` + profil w `backend/registry/technology_catalog.yaml` | Niezależna od kontekstu definicja technologii w katalogu (kategoria, schemat, `technology_profile`, `iac_profile`, `hierarchy_rules`). |
 | **Component** | `Component` (`Node`, trwałe `component_uid`) | Konkretna, niepowtarzalna instancja technologii lub zasobu w wariancie modelu (`digital_twins`). |
 | **Technology Stack** | `Component.properties["runtime_stack"]` | Deklaratywny wykaz technologii osadzonych oraz referencji do istniejących komponentów wraz z rolą, relacją, pochodzeniem i stanem weryfikacji. |
-| **Blueprint** | `HierarchicalBlueprintWorkspace` + `ComponentBlueprintModal` | Wewnętrzna topologia, struktura zagnieżdżonych zasobów i konfiguracja komponentu. |
+| **Blueprint** | `HierarchicalBlueprintWorkspace` + `ComponentBlueprintModal` | Wewnętrzna topologia, struktura zagnieżdżonych zasobów i konfiguracja pojedynczego komponentu *(nie jest szablonem całego projektu — do tego służy `Template`)*. |
 | **Resource** | `Component` z `ComponentType.presentation_scope == "blueprint_only"` | Wewnętrzny zasób zarządzany przez produkt (np. vhost/queue/stream RabbitMQ, domena/OU/GPO AD, datastore/vSwitch ESXi, kontener/sieć Docker, usługa/wolumin OS). |
-| **Template** | Istniejące `Template` (`templates`) | Wielokrotnego użytku wzorce topologii projektowych. |
+| **Template** | `backend/templates/*.json` (i szablony `templates`) | Wielokrotnego użytku szablon topologii całego projektu (komponentów, konfiguracji i relacji). |
 | **Relationship** | `Relationship` (`Edge`) + `RelationshipContract` | Semantyczna, kierunkowa relacja między komponentami (`CONTAINS`, `HOSTED_ON`, `REQUIRES`, `BASED_ON`, `USES`, `PROVIDES`, `PUBLISHES_TO`, `CONSUMES_FROM`, `ROUTES_TO`, z zachowaniem aliasów legacy `HOSTS`/`RUNS_ON`/`MANAGES`). |
 | **Capability** | `ComponentContract.offered_capabilities` + `technology_profile.capabilities` + `optional_roles[].capabilities` | Funkcjonalność udostępniana przez produkt i rozszerzana przez aktywne role. |
 | **Deployment Profile** | `deployment_mode`, `deployment_spec`, `iac_profile` (ADR-010) | Sposób i ograniczenia wdrożenia, rozdzielone od tożsamości produktu. |

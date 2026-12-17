@@ -4,6 +4,7 @@ from pathlib import Path
 import yaml
 from sqlalchemy.orm import Session
 from app.core.config import REGISTRY_DIR
+from app.domain.schemas import ALLOWED_STACK_PATCH_LEVELS
 from app.domain.validation import ALLOWED_DEPLOYMENT_MODES, ALLOWED_NETWORK_KINDS
 from app.persistence.models import ComponentType, RelationshipType
 
@@ -40,7 +41,7 @@ def _string(title: str, default: str | None = None, profile: str = "identity", d
     return out
 
 
-def _boolean(title: str, default: bool | None = False, profile: str = "availability", description: str | None = None):
+def _boolean(title: str, default: bool | None = None, profile: str = "availability", description: str | None = None):
     out: dict = {"type": "boolean", "title": title, "x-profile": profile}
     if default is not None:
         out["default"] = default
@@ -75,7 +76,7 @@ def _common_security_and_risk_props() -> dict:
         "backup_enabled": _boolean("Backup aktywny", default=None, profile="availability"),
         "patch_level": _enum(
             "Poziom aktualizacji (łatek)",
-            ["up_to_date", "minor_lag", "outdated", "eol"],
+            list(ALLOWED_STACK_PATCH_LEVELS),
             profile="security",
         ),
         "network_zone": _enum(
@@ -427,20 +428,7 @@ def _common_props_for_component(
         return pick(
             "version",
             "description",
-            "monthly_cost_pln",
-            "setup_cost_pln",
-            "mttr_hours",
-            "failure_domain",
-            "degradation_threshold",
-            "failure_threshold",
-            "monitoring_enabled",
-            "downtime_cost_per_hour_pln",
-            "sla_penalty_per_hour_pln",
-            "replacement_cost_pln",
-            "incident_response_cost_pln",
-            "regulatory_regime",
-            "annual_revenue_pln",
-            "legal_penalty_max_pln",
+            *it_financial,
             "tls_enabled",
             "exposed_public",
             "auth_required",
@@ -712,7 +700,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         "max_connections": _num("Limit połączeń", integer=True, profile="configuration"),
         "queries_per_second": _num("Zapytania/s", "qps", profile="workload"),
         "read_ratio": _num("Udział odczytów", maximum=1, profile="workload"),
-        "backup_enabled": _boolean("Backup aktywny", profile="availability"),
+        "backup_enabled": _boolean("Backup aktywny", default=None, profile="availability"),
         "rpo_minutes": _num("RPO", "min", profile="availability"),
         "rto_minutes": _num("RTO", "min", profile="availability"),
         "replica_count": _num("Liczba replik", integer=True, default=1, profile="availability"),
@@ -720,10 +708,6 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
     network_props = {
         "bandwidth_mbps": _num("Przepustowość", "Mbps", profile="network"),
         "latency_ms": _num("Opóźnienie", "ms", profile="network"),
-    }
-    security_defaults = {
-        "tls_enabled": _boolean("Szyfrowanie TLS", default=True, profile="security"),
-        "exposed_public": _boolean("Ekspozycja publiczna (Internet)", default=False, profile="security"),
     }
 
     components: list[dict] = []
@@ -785,16 +769,16 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                         "allowed_child_types": ["bind_dns"],
                     },
                     "dhcp": {
-                        "allowed_child_types": ["os_service"],
+                        "allowed_child_types": [],
                     },
                     "iis": {
-                        "allowed_child_types": ["os_service"],
+                        "allowed_child_types": [],
                     },
                     "hyper_v": {
                         "allowed_child_types": ["hyperv", "virtual_machine", "hyperv_vswitch", "hyperv_vhd", "hyperv_checkpoint"],
                     },
                     "file_services": {
-                        "allowed_child_types": ["os_volume_mount"],
+                        "allowed_child_types": [],
                     },
                 },
             },
@@ -876,6 +860,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                     "docker_network",
                     "docker_volume",
                     "docker_image",
+                    "docker_compose_app",
                 ],
             },
         },
@@ -954,7 +939,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("almalinux", "AlmaLinux"),
         ("windows_server", "Windows Server"),
     ]:
-        add(key, label, "Operating system", "logical", {"eol_date": _string("Data EOL (YYYY-MM)", profile="lifecycle")})
+        add(key, label, "Operating system", "provider", {"eol_date": _string("Data EOL (YYYY-MM)", profile="lifecycle")})
 
     for key, label in [
         ("postgresql", "PostgreSQL"),
@@ -964,7 +949,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("neo4j", "Neo4j"),
         ("mongodb", "MongoDB"),
     ]:
-        add(key, label, "Database", "consumer", {**resource, **database_props, **security_defaults})
+        add(key, label, "Database", "consumer", {**resource, **database_props})
 
     add(
         "redis",
@@ -988,7 +973,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("frontend", "Frontend"),
         ("microservice", "Mikroserwis"),
     ]:
-        add(key, label, "Application", "consumer", {**resource, **app_props, **security_defaults})
+        add(key, label, "Application", "consumer", {**resource, **app_props})
 
     for key, label in [
         ("nginx", "Nginx"),
@@ -998,7 +983,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("load_balancer", "Load balancer"),
         ("waf", "WAF"),
     ]:
-        add(key, label, "Network", "consumer", {**resource, **network_props, **security_defaults})
+        add(key, label, "Network", "consumer", {**resource, **network_props})
 
     add(
         "subnet",
@@ -1028,7 +1013,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("podman", "Podman runtime"),
         ("kubernetes", "Kubernetes cluster"),
     ]:
-        add(key, label, "Platform", "logical", {"node_count": _num("Liczba węzłów", integer=True, profile="configuration")})
+        add(key, label, "Platform", "provider", {"node_count": _num("Liczba węzłów", integer=True, profile="configuration")})
 
     add("storage", "Block Storage", "Storage", "provider", {"storage_gb": _num("Pojemność", "GB", profile="resource"), "iops": _num("IOPS", profile="workload")})
     add("object_storage", "Object Storage (S3)", "Storage", "provider", {"storage_gb": _num("Pojemność", "GB", profile="resource"), "redundancy": _enum("Redundancja", ["LRS", "ZRS", "GRS"], profile="availability")})
@@ -1311,7 +1296,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                 ["declarative_gitops", "push_automation", "orchestrator", "manual_admin"],
                 profile="configuration",
             ),
-            "fail_safe_data_plane": _boolean("Ciągłość warstwy danych przy awarii panelu", default=True, profile="availability"),
+            "fail_safe_data_plane": _boolean("Ciągłość warstwy danych przy awarii panelu", default=None, profile="availability"),
         }
     )
 

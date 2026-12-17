@@ -667,7 +667,7 @@ export interface ComponentVersionSpec {
   version: string;
   label: string;
   lifecycle: 'latest' | 'supported' | 'outdated' | 'eol';
-  patch_level: 'up_to_date' | 'minor_lag' | 'outdated' | 'eol';
+  patch_level: StackPatchLevel;
   eol_date: string | null;
   release_year: number;
   requirements: Record<string, PropValue>;
@@ -860,7 +860,10 @@ export interface ProviderReport {
   name: string;
   type_key: string;
   capacity: Record<string, number | null>;
+  has_declared_capacity?: Record<string, boolean>;
   direct_allocations: Record<string, MetricSum>;
+  effective_allocations?: Record<string, MetricSum>;
+  rolled_up_through?: Record<string, string[]>;
   utilization_pct: Record<string, number | null>;
   hosted_count: number;
   hosted_names: string[];
