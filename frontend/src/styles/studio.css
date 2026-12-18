@@ -2374,6 +2374,7 @@ textarea:focus {
 .sim-dot-resilience { background: var(--accent); border: 1px solid var(--ok-strong); }
 .sim-dot-ok { background: var(--ok-strong); }
 .sim-dot-info { background: var(--accent); }
+.sim-dot-unk { background: var(--text-muted); border: 1px dashed var(--border-strong); }
 .sim-dot-dim { background: var(--bg-elevated-strong); }
 
 .sim-graph-canvas {
@@ -2391,6 +2392,11 @@ textarea:focus {
   border-radius: 8px;
   padding: 8px 10px;
   box-shadow: var(--shadow-sm);
+}
+
+.sim-node.sim-node-selected {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .sim-node.sim-tone-crit {
@@ -2447,6 +2453,18 @@ textarea:focus {
   background: var(--accent-bg);
   color: var(--accent-text);
   border: 1px solid var(--ok);
+}
+
+.sim-node.sim-tone-info {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 2px var(--glow-accent);
+}
+
+.sim-node.sim-tone-unk {
+  border-color: var(--text-muted);
+  border-style: dashed;
+  background: var(--bg-elevated);
 }
 
 .sim-node.sim-tone-dim {
@@ -2507,6 +2525,223 @@ textarea:focus {
 .sim-badge-ok {
   background: var(--ok-bg);
   color: var(--ok-text);
+}
+
+.sim-badge-info {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.sim-badge-unk {
+  background: var(--bg-elevated-strong);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+}
+
+/* Failure Propagation Models UI: Parameters, Filters, Explainability & Comparison */
+.fp-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.fp-mode-btn {
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.fp-mode-btn.is-active {
+  border-color: var(--accent);
+  background: var(--bg-elevated-strong);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--glow-accent);
+}
+
+.fp-model-meta-box {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fp-model-meta-box ul {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  color: var(--text-muted);
+}
+
+.fp-warning-banner {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+  color: var(--warn-text);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.fp-warning-banner.is-info {
+  background: var(--bg-elevated);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.fp-param-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.fp-advanced-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+}
+
+.fp-advanced-toggle {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.fp-advanced-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fp-graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-size: 11.5px;
+}
+
+.fp-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.fp-filter-pill {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fp-filter-pill.is-active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--bg-elevated-strong);
+  font-weight: 600;
+}
+
+.fp-explain-panel {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fp-explain-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+
+.fp-explain-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.fp-kv-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fp-dim-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fp-dim-chip {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+}
+
+.fp-dim-chip.is-changed {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.fp-compare-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.fp-neutral-note {
+  background: var(--bg-elevated);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 @keyframes spin {

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from typing import Any
 
 from app.domain.schemas import Edge, Model, Node
@@ -559,8 +559,25 @@ def compute_parent_rollups(
                     cross_edges_by_parent[anc] += 1
 
     rollups: dict[str, dict[str, Any]] = {}
-    for parent_id, node in nodes.items():
-        descendants = get_descendants(parent_id, nodes)
+    if not direct_children:
+        return rollups
+
+    def _descendants_from_index(pid: str) -> list[Node]:
+        out: list[Node] = []
+        seen: set[str] = {pid}
+        q: deque[Node] = deque(direct_children.get(pid, ()))
+        while q:
+            cur = q.popleft()
+            if cur.id in seen:
+                continue
+            seen.add(cur.id)
+            out.append(cur)
+            q.extend(direct_children.get(cur.id, ()))
+        return out
+
+    for parent_id in direct_children:
+        node = nodes[parent_id]
+        descendants = _descendants_from_index(parent_id)
         if not descendants:
             continue
 

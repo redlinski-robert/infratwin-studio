@@ -27,15 +27,22 @@ from app.domain.attack_sim import (
     run_single_attack_path_evaluation,
     simulate_attack,
 )
-from app.domain.failure_sim import simulate_failure
+from app.domain.failure_sim import (
+    compare_failure_simulations,
+    list_failure_propagation_models,
+    simulate_failure,
+)
 from app.domain.repository import read_model
 from app.domain.schemas import (
     AttackPathAnalysisRequest,
     AttackSimulationRequest,
+    FailureSimulationCompareRequest,
     FailureSimulationRequest,
     Model,
     SingleAttackPathEvaluateRequest,
 )
+from app.domain.sim_engine.failure_propagation import UnknownPropagationModelError
+from app.domain.validation import InvalidModel
 from app.domain.sim_engine.ranking import (
     DEFAULT_CRITERION_REGISTRY,
     InvalidWeightConfigError,
@@ -508,6 +515,18 @@ def run_attack_simulation(
     return result
 
 
+@router.get("/failure/models")
+def get_failure_propagation_models(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Return the extensible registry of failure propagation models, parameters, and limitations."""
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="simulation", resource_id="failure_models"
+    )
+    return list_failure_propagation_models()
+
+
 @router.post("/failure")
 def run_failure_simulation(
     body: FailureSimulationRequest,
@@ -517,7 +536,11 @@ def run_failure_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure"
     )
-    result = simulate_failure(db, body)
+    try:
+        result = simulate_failure(db, body)
+    except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    conv = result.get("convergence") if isinstance(result.get("convergence"), dict) else {}
     audit_action(
         db,
         actor,
@@ -528,6 +551,39 @@ def run_failure_simulation(
         details={
             "components_count": len(body.model.components),
             "failed_component_ids_count": len(body.failed_component_ids),
+            "propagation_model": body.propagation_model,
+            "converged": conv.get("converged", True),
+        },
+    )
+    db.commit()
+    return result
+
+
+@router.post("/failure/compare")
+def run_failure_simulation_comparison(
+    body: FailureSimulationCompareRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Run multiple failure propagation models on an identical immutable topology & initial state and compare results."""
+    role = require_any_project_permission(
+        db, actor, "security:simulate", resource_type="simulation", resource_id="failure_compare"
+    )
+    try:
+        result = compare_failure_simulations(db, body)
+    except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_action(
+        db,
+        actor,
+        action="simulation.failure.compare",
+        resource_type="simulation",
+        resource_id="failure_compare",
+        actor_role=role,
+        details={
+            "components_count": len(body.model.components),
+            "failed_component_ids_count": len(body.failed_component_ids),
+            "models": [spec.model_id for spec in body.models],
         },
     )
     db.commit()

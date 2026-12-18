@@ -461,7 +461,10 @@ export function adaptFailureResultToContract(
   const cascadeIds = new Set(ov.failed_cascade_ids ?? []);
   const degradedIds = new Set(ov.degraded_ids ?? []);
   const protectedIds = new Set(ov.protected_ids ?? []);
+  const indeterminateIds = new Set(ov.indeterminate_ids ?? []);
+  const protectionKindById = ov.protection_kind_by_id ?? {};
   const cascadeEdges = new Set(ov.cascade_edge_ids ?? []);
+  const propModelId = res.propagation_model?.id ?? 'deterministic_bfs';
   const backupSources = new Set(
     model.relationships.filter((r) => r.type_key === 'BACKED_UP_BY').map((r) => r.source)
   );
@@ -545,7 +548,36 @@ export function adaptFailureResultToContract(
         unknown_data: unknownData,
         assumptions: [],
       };
+    } else if (indeterminateIds.has(c.id)) {
+      affectedIds.push(c.id);
+      components[c.id] = {
+        component_id: c.id,
+        component_uid: c.component_uid ?? null,
+        name: c.name,
+        effect_kind: 'secondary',
+        dimensions: {
+          availability: 'unknown',
+          confidentiality: 'intact',
+          integrity: isCorruption ? 'at_risk' : 'unknown',
+          performance: 'unknown',
+          reachability: 'unknown',
+          security: 'secure',
+          recoverability: recov,
+        },
+        blocking_conditions: [],
+        controls_applied: [],
+        recovery_actions: [],
+        unknown_data: [...unknownData, 'propagation_non_convergent'],
+        assumptions: [],
+      };
     } else if (protectedIds.has(c.id)) {
+      const pKind = protectionKindById[c.id];
+      const actionLabel =
+        pKind === 'failover'
+          ? 'active_standby_failover'
+          : pKind === 'replication'
+          ? 'replication_promotion'
+          : 'ha_or_failover_mitigation';
       components[c.id] = {
         component_id: c.id,
         component_uid: c.component_uid ?? null,
@@ -562,7 +594,7 @@ export function adaptFailureResultToContract(
         },
         blocking_conditions: [],
         controls_applied: [],
-        recovery_actions: ['ha_or_failover_mitigation'],
+        recovery_actions: [actionLabel],
         unknown_data: unknownData,
         assumptions: [],
       };
@@ -696,7 +728,11 @@ export function adaptFailureResultToContract(
     components,
     relationships,
     trace,
-    assumptions: [`failure_mode=${res.failure_mode}`, `failover_works=${res.failover_works}`],
+    assumptions: [
+      `propagation_model=${propModelId}`,
+      `failure_mode=${res.failure_mode}`,
+      `failover_works=${res.failover_works}`,
+    ],
     raw_summary: res.summary as unknown as Record<string, unknown>,
   };
 }

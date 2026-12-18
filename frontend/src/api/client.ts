@@ -46,6 +46,9 @@ import type {
   EventExplorerMeta,
   EventExplorerQueryParams,
   EventExplorerResponse,
+  FailurePropagationModelsResponse,
+  FailureSimulationCompareRequest,
+  FailureSimulationCompareResult,
   FailureSimulationRequest,
   FailureSimulationResult,
   HierarchyProjectTree,
@@ -361,8 +364,12 @@ export const api = {
     request<AttackPathAnalysisResult>('/simulations/attack-paths', 'POST', payload),
   evaluateSingleAttackPath: (payload: SingleAttackPathEvaluateRequest) =>
     request<SinglePathEvaluationResult>('/simulations/attack-paths/evaluate', 'POST', payload),
+  listFailurePropagationModels: () =>
+    request<FailurePropagationModelsResponse>('/simulations/failure/models'),
   runFailureSimulation: (payload: FailureSimulationRequest) =>
     request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
+  compareFailureSimulations: (payload: FailureSimulationCompareRequest) =>
+    request<FailureSimulationCompareResult>('/simulations/failure/compare', 'POST', payload),
 
   // IaC Import, Compatibility Evaluation & Export (Docker Compose, Kubernetes, Terraform, Native Component Config)
   importIac: (payload: {

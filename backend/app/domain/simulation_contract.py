@@ -629,7 +629,11 @@ def build_simulation_visualization_from_failure(
     cascade_ids = set(overlay.get("failed_cascade_ids") or [])
     degraded_ids = set(overlay.get("degraded_ids") or [])
     protected_ids = set(overlay.get("protected_ids") or [])
+    indeterminate_ids = set(overlay.get("indeterminate_ids") or [])
+    protection_kind_by_id = dict(overlay.get("protection_kind_by_id") or {})
     cascade_edge_ids = set(overlay.get("cascade_edge_ids") or [])
+    prop_meta = failure_result.get("propagation_model") if isinstance(failure_result.get("propagation_model"), dict) else {}
+    prop_model_id = str(prop_meta.get("id") or "deterministic_bfs")
     backup_sources = {r.source for r in model.relationships if r.type_key == "BACKED_UP_BY"}
     perm_loss_cids = {
         str(ev.get("component_id"))
@@ -704,7 +708,31 @@ def build_simulation_visualization_from_failure(
                 ),
                 unknown_data=unknown_data,
             )
+        elif cid in indeterminate_ids:
+            affected_ids.append(cid)
+            components_map[cid] = SimulationComponentState(
+                component_id=cid,
+                component_uid=comp.component_uid,
+                name=comp.name,
+                effect_kind="secondary",
+                dimensions=SimulationDimensions(
+                    availability="unknown",
+                    confidentiality="intact",
+                    integrity="at_risk" if is_corruption else "unknown",
+                    performance="unknown",
+                    reachability="unknown",
+                    security="secure",
+                    recoverability=recov,  # type: ignore[arg-type]
+                ),
+                unknown_data=[*unknown_data, "propagation_non_convergent"],
+            )
         elif cid in protected_ids:
+            prot_kind = str(protection_kind_by_id.get(cid) or "ha")
+            action_label = (
+                "active_standby_failover"
+                if prot_kind == "failover"
+                else ("replication_promotion" if prot_kind == "replication" else "ha_or_failover_mitigation")
+            )
             components_map[cid] = SimulationComponentState(
                 component_id=cid,
                 component_uid=comp.component_uid,
@@ -719,7 +747,7 @@ def build_simulation_visualization_from_failure(
                     security="secure",
                     recoverability=recov,  # type: ignore[arg-type]
                 ),
-                recovery_actions=["ha_or_failover_mitigation"],
+                recovery_actions=[action_label],
                 unknown_data=unknown_data,
             )
         else:
@@ -848,6 +876,7 @@ def build_simulation_visualization_from_failure(
         relationships=rel_traces,
         trace=trace_steps,
         assumptions=[
+            f"propagation_model={prop_model_id}",
             f"failure_mode={failure_mode}",
             f"ha_works={failure_result.get('ha_works')}",
             f"failover_works={failure_result.get('failover_works')}",

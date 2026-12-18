@@ -1844,7 +1844,78 @@ export type FailureMode =
   | 'hardware_destruction'
   | 'degradation_50pct'
   | 'network_partition'
-  | 'data_corruption';
+  | 'data_corruption'
+  | 'disk_exhaustion'
+  | 'dns_failure'
+  | 'iam_outage'
+  | 'certificate_expiration';
+
+export type PropagationModelId = 'deterministic_bfs' | 'weighted_cascade' | 'linear_threshold';
+export type AggregationMethod = 'maximum' | 'capped_sum' | 'multiplicative_complement';
+export type LinearThresholdVariant = 'extended_infrastructure' | 'classic_ltm';
+export type WeightNormalizationPolicy = 'none' | 'per_component' | 'per_group';
+export type CompatibilityMode = 'standard' | 'legacy_v1';
+export type DependencyGroupOperator = 'AND' | 'OR' | 'K_OF_N' | 'QUORUM' | 'ACTIVE_STANDBY';
+
+export interface ComponentThresholdOverride {
+  degradation_threshold?: number | null;
+  failure_threshold?: number | null;
+}
+
+export interface DependencyGroupRuleInput {
+  group_id: string;
+  consumer_id: string;
+  operator: DependencyGroupOperator;
+  member_ids: string[];
+  minimum_required?: number | null;
+  quorum_size?: number | null;
+  standby_ids?: string[];
+  required?: boolean;
+  allow_degraded_member?: boolean;
+  weight?: number | null;
+}
+
+export interface FailurePropagationParamsInput {
+  max_iterations?: number;
+  compatibility_mode?: CompatibilityMode;
+  source_degradation?: number | null;
+  default_dependency_weight?: number | null;
+  relation_type_weights?: Record<string, number>;
+  edge_weight_overrides?: Record<string, number>;
+  failure_threshold?: number | null;
+  min_degradation_threshold?: number | null;
+  aggregation_method?: AggregationMethod;
+  convergence_epsilon?: number;
+  degradation_threshold?: number | null;
+  component_thresholds?: Record<string, ComponentThresholdOverride>;
+  weight_normalization?: WeightNormalizationPolicy;
+  ltm_variant?: LinearThresholdVariant;
+}
+
+export interface FailurePropagationModelDescriptor {
+  id: PropagationModelId;
+  name: string;
+  version: string;
+  short_description: string;
+  applicability: string;
+  classical_basis: string;
+  infratwin_adaptation: string;
+  limitations: string[];
+  assumptions: string[];
+  default_parameters: Record<string, unknown>;
+  parameter_schema: Record<string, unknown>;
+  supports_partial_degradation: boolean;
+  supports_cycles: boolean;
+  deterministic: boolean;
+}
+
+export interface FailurePropagationModelsResponse {
+  default_model_id: PropagationModelId;
+  count: number;
+  models: FailurePropagationModelDescriptor[];
+  default_relation_type_weights: Record<string, number>;
+  dependency_operators: DependencyGroupOperator[];
+}
 
 export interface FailureSimulationRequest {
   model: InfraModel;
@@ -1856,6 +1927,168 @@ export interface FailureSimulationRequest {
   replication_works?: boolean;
   degraded_impact_pct?: number;
   cost_model?: CostModelKey;
+  propagation_model?: PropagationModelId;
+  propagation_params?: FailurePropagationParamsInput | null;
+  dependency_groups?: DependencyGroupRuleInput[];
+  source_degradation?: number | null;
+  compatibility_mode?: CompatibilityMode;
+}
+
+export interface FailureModelCompareSpec {
+  model_id: PropagationModelId;
+  label?: string | null;
+  params?: FailurePropagationParamsInput | null;
+  compatibility_mode?: CompatibilityMode;
+}
+
+export interface FailureSimulationCompareRequest {
+  model: InfraModel;
+  failed_component_ids: string[];
+  failure_mode: FailureMode;
+  duration_hours?: number | null;
+  ha_works?: boolean;
+  failover_works: boolean;
+  replication_works?: boolean;
+  degraded_impact_pct?: number;
+  cost_model?: CostModelKey;
+  dependency_groups?: DependencyGroupRuleInput[];
+  source_degradation?: number | null;
+  models: FailureModelCompareSpec[];
+}
+
+export type FailureNodeStatus =
+  | 'failed_direct'
+  | 'failed_cascade'
+  | 'degraded'
+  | 'protected_failover'
+  | 'healthy'
+  | 'indeterminate';
+
+export interface FailureContributingDependency {
+  component_id: string;
+  component_name: string;
+  edge_id: string | null;
+  relation_type: string;
+  source_status: FailureNodeStatus;
+  source_degradation: number;
+  raw_weight: number;
+  effective_weight: number;
+  weight_origin: string;
+  contribution: number;
+  role: string;
+  note?: string;
+}
+
+export interface FailureDependencyGroupOutcome {
+  group_id: string;
+  operator: DependencyGroupOperator;
+  required: boolean;
+  satisfied: boolean;
+  degraded_only: boolean;
+  usable_count: number;
+  healthy_count: number;
+  degraded_count: number;
+  failed_count: number;
+  required_count: number;
+  total_count: number;
+  member_ids: string[];
+  surviving_member_ids: string[];
+  failed_member_ids: string[];
+  shared_failure_domains: string[];
+  impact_contribution: number;
+  reason: string;
+}
+
+export interface FailureResilienceDetail {
+  protected: boolean;
+  mechanism: 'ha' | 'failover' | 'replication' | 'none';
+  degraded_failover: boolean;
+  residual_degradation: number;
+  standby_or_replica_ids: string[];
+  available_replica_count: number;
+  required_quorum: number | null;
+  quorum_satisfied: boolean | null;
+  shared_failure_domains: string[];
+  blocking_reasons: string[];
+  assumptions: string[];
+  summary: string;
+}
+
+export interface FailureThresholdDetail {
+  variant: string;
+  degradation_threshold: number;
+  degradation_threshold_origin: string;
+  failure_threshold: number;
+  failure_threshold_origin: string;
+  total_dependency_impact: number;
+  aggregation_method: string | null;
+  weight_normalization: string;
+  threshold_crossed: 'degradation' | 'failure' | null;
+}
+
+export interface FailureComponentExplainability {
+  component_id: string;
+  component_name: string;
+  status: FailureNodeStatus;
+  degradation: number;
+  state_changed_iteration: number | null;
+  primary_reason: string;
+  causes: string[];
+  contributing_dependencies: FailureContributingDependency[];
+  dependency_groups: FailureDependencyGroupOutcome[];
+  resilience_evaluation: FailureResilienceDetail | null;
+  threshold_evaluation: FailureThresholdDetail | null;
+  protection_kind: 'ha' | 'failover' | 'replication' | null;
+  in_cycle: boolean;
+  initial_dimensions: Record<string, string>;
+  final_dimensions: Record<string, string>;
+  config_provenance?: Record<string, string>;
+}
+
+export interface FailureCausalEdgeRecord {
+  edge_id: string;
+  source_id: string;
+  target_id: string;
+  cause_id: string;
+  victim_id: string;
+  relation_type: string;
+  weight: number;
+  weight_origin: string;
+  impact: number;
+  iteration: number;
+  role: string;
+}
+
+export interface FailureIterationSnapshot {
+  iteration: number;
+  changed_component_ids: string[];
+  active_edge_ids: string[];
+  max_degradation_delta: number;
+  transitions: {
+    component_id: string;
+    from_status?: FailureNodeStatus;
+    to_status?: FailureNodeStatus;
+    degradation?: number;
+    reason?: string;
+  }[];
+}
+
+export interface FailureConvergenceReport {
+  converged: boolean;
+  termination_status: 'CONVERGED' | 'FIXED_POINT' | 'MAX_ITERATIONS_REACHED' | 'OSCILLATION_DETECTED';
+  iterations_executed: number;
+  max_iterations: number;
+  epsilon: number;
+  final_max_delta: number;
+  unconverged_component_ids: string[];
+  warning: string | null;
+}
+
+export interface FailureWarningEntry {
+  code: string;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+  component_id?: string | null;
 }
 
 export interface FailureAffectedComponent {
@@ -1863,8 +2096,15 @@ export interface FailureAffectedComponent {
   component_name: string;
   type_key: string;
   category: string;
-  status: 'failed_direct' | 'failed_cascade' | 'degraded' | 'protected_failover' | 'healthy';
+  status: FailureNodeStatus;
+  degradation?: number;
+  state_changed_iteration?: number | null;
+  protection_kind?: 'ha' | 'failover' | 'replication' | null;
+  threshold_crossed?: 'none' | 'degradation' | 'failure' | null;
+  total_dependency_impact?: number | null;
+  dimensions?: Record<string, string>;
   reason: string;
+  causes?: string[];
   rto_minutes: number | null;
   rpo_minutes: number | null;
   mttr_hours: number | null;
@@ -1907,6 +2147,7 @@ export interface FailureSimulationResult {
     degraded_count: number;
     protected_failover_count: number;
     healthy_count: number;
+    indeterminate_count?: number;
     lost_records_total: number;
     permanent_data_loss: boolean;
   };
@@ -1941,8 +2182,137 @@ export interface FailureSimulationResult {
     failed_cascade_ids: string[];
     degraded_ids: string[];
     protected_ids: string[];
+    indeterminate_ids?: string[];
     cascade_edge_ids: string[];
+    degradation_by_id?: Record<string, number>;
+    edge_weights_by_id?: Record<string, number>;
+    iteration_by_id?: Record<string, number>;
+    protection_kind_by_id?: Record<string, 'ha' | 'failover' | 'replication'>;
   };
+  propagation_model?: {
+    id: PropagationModelId;
+    name: string;
+    version: string;
+    variant: string;
+    short_description: string;
+    classical_basis: string;
+    infratwin_adaptation: string;
+    parameters: Record<string, unknown>;
+    limitations: string[];
+    assumptions: string[];
+  };
+  initial_state_id?: string;
+  direct_failure_sources?: string[];
+  component_states?: Record<string, FailureComponentExplainability>;
+  causal_graph?: {
+    edges: FailureCausalEdgeRecord[];
+    cyclic_component_ids: string[];
+  };
+  iterations?: FailureIterationSnapshot[];
+  convergence?: FailureConvergenceReport;
+  metrics?: {
+    computation_time_ms: number;
+    evaluated_edges_count: number;
+    iteration_time_semantics: string;
+    simulated_time_ms: number | null;
+    estimated_outage_duration_hours: number;
+    blast_radius_count: number;
+    blast_radius_pct: number;
+    avg_degradation: number;
+    max_degradation: number;
+    affected_business_services_count: number;
+    indeterminate_count: number;
+  };
+  config_provenance?: {
+    hierarchy: string[];
+    weights: {
+      explicit_property_count: number;
+      scenario_override_count: number;
+      default_count: number;
+    };
+    thresholds: {
+      explicit_property_count: number;
+      scenario_override_count: number;
+      default_count: number;
+    };
+    dependency_groups_count: number;
+  };
+  warnings?: FailureWarningEntry[];
+}
+
+export interface FailureCompareMetricRow {
+  model_key: string;
+  model_id: PropagationModelId;
+  label: string;
+  version: string;
+  variant?: string | null;
+  parameters: Record<string, unknown>;
+  direct_failed_count: number;
+  cascade_failed_count: number;
+  degraded_count: number;
+  protected_failover_count: number;
+  healthy_count: number;
+  indeterminate_count: number;
+  avg_degradation: number;
+  max_degradation: number;
+  affected_business_services_count: number;
+  blast_radius_count: number;
+  blast_radius_pct: number;
+  total_expected_loss_pln: number;
+  downtime_and_sla_pln: number;
+  iterations_count: number;
+  computation_time_ms: number;
+  evaluated_edges_count: number;
+  converged: boolean;
+  termination_status: string;
+}
+
+export interface FailureCompareComponentStateEntry {
+  label: string;
+  status: FailureNodeStatus;
+  degradation: number;
+  primary_reason: string;
+  state_changed_iteration: number | null;
+  threshold_crossed: string | null;
+  total_dependency_impact: number | null;
+}
+
+export interface FailureCompareComponentDiff {
+  component_id: string;
+  component_name: string;
+  category: string;
+  divergence_kind: 'status_divergence' | 'degradation_divergence';
+  max_degradation_spread: number;
+  states_by_model: Record<string, FailureCompareComponentStateEntry>;
+  explanation: string;
+}
+
+export interface FailureSimulationCompareResult {
+  initial_state_id: string;
+  topology_prep_time_ms: number;
+  models_compared: number;
+  comparison_table: FailureCompareMetricRow[];
+  component_diffs: FailureCompareComponentDiff[];
+  divergent_components_count: number;
+  total_components_count: number;
+  interpretation_note: string;
+  comparison_graph_overlay: {
+    divergent_ids: string[];
+    unanimous_failed_ids: string[];
+    unanimous_degraded_ids: string[];
+    unanimous_protected_ids: string[];
+    unanimous_healthy_ids: string[];
+    per_component_summary: Record<
+      string,
+      {
+        classification: string;
+        divergence_kind: string | null;
+        states_by_model: Record<string, FailureCompareComponentStateEntry>;
+        explanation: string;
+      }
+    >;
+  };
+  results_by_model: Record<string, FailureSimulationResult>;
 }
 
 export type AiProvider = 'local' | 'gemini' | 'openai_compatible';

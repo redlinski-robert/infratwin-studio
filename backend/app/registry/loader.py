@@ -94,13 +94,54 @@ def _common_security_and_risk_props() -> dict:
             profile="security",
             description="Dla klocków Basic (np. Firewall Basic): włącz, aby uwzględniać typowe podatności CVE tej klasy sprzętu/usługi",
         ),
-        # Availability / MTTR
+        # Availability / MTTR & failure propagation parameters
         "mttr_hours": _num(
             "Średni czas naprawy (MTTR)",
             "h",
             profile="availability",
             description="Szacowany czas przywrócenia sprawności po awarii lub incydencie",
         ),
+        "failure_domain": _string(
+            "Domena awarii (Failure Domain)",
+            profile="availability",
+            description="Identyfikator fizycznej lub logicznej domeny awarii (np. rack-a, az-eu-1, power-feed-a)",
+        ),
+        "degradation_threshold": {
+            **_num(
+                "Próg degradacji (LTM / Weighted)",
+                maximum=1.0,
+                profile="availability",
+                description="Skumulowany wpływ zależności powodujący degradację komponentu (przedział 0..1, <= próg awarii)",
+            ),
+            "minimum": 0.0,
+        },
+        "failure_threshold": {
+            **_num(
+                "Próg pełnej awarii (LTM / Weighted)",
+                maximum=1.0,
+                profile="availability",
+                description="Skumulowany wpływ zależności powodujący pełną awarię komponentu (przedział 0..1)",
+            ),
+            "minimum": 0.0,
+        },
+        "quorum_size": {
+            **_num(
+                "Wymagane quorum",
+                integer=True,
+                profile="availability",
+                description="Minimalna liczba sprawnych węzłów lub replik wymagana do utrzymania quorum",
+            ),
+            "minimum": 1,
+        },
+        "min_healthy_targets": {
+            **_num(
+                "Min. liczba sprawnych backendów",
+                integer=True,
+                profile="availability",
+                description="Minimalna liczba sprawnych celów ROUTES_TO wymagana do utrzymania pełnej ciągłości",
+            ),
+            "minimum": 1,
+        },
         # Risk, Financial Losses, Data Breach & Legal Penalties
         "downtime_cost_per_hour_pln": _num(
             "Koszt godziny przestoju",
@@ -206,6 +247,9 @@ def _common_props_for_component(
             return pick(
                 "description",
                 "audit_logging",
+                "failure_domain",
+                "degradation_threshold",
+                "failure_threshold",
                 "data_classification",
                 "records_count",
                 "cost_per_leaked_record_pln",
@@ -222,6 +266,9 @@ def _common_props_for_component(
                 "tls_enabled",
                 "auth_required",
                 "monitoring_enabled",
+                "failure_domain",
+                "degradation_threshold",
+                "failure_threshold",
                 "downtime_cost_per_hour_pln",
                 "data_classification",
                 "records_count",
@@ -234,12 +281,18 @@ def _common_props_for_component(
                 "tls_enabled",
                 "auth_required",
                 "monitoring_enabled",
+                "failure_domain",
+                "degradation_threshold",
+                "failure_threshold",
                 "downtime_cost_per_hour_pln",
                 "data_classification",
                 "regulatory_regime",
             )
         return pick(
             "description",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "downtime_cost_per_hour_pln",
             "data_classification",
             "records_count",
@@ -250,6 +303,9 @@ def _common_props_for_component(
     if category == "Business":
         return pick(
             "description",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "monthly_cost_pln",
             "setup_cost_pln",
             "downtime_cost_per_hour_pln",
@@ -268,6 +324,9 @@ def _common_props_for_component(
     if key == "subnet":
         return pick(
             "description",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "monthly_cost_pln",
             "setup_cost_pln",
             "network_zone",
@@ -283,6 +342,11 @@ def _common_props_for_component(
         "monthly_cost_pln",
         "setup_cost_pln",
         "mttr_hours",
+        "failure_domain",
+        "degradation_threshold",
+        "failure_threshold",
+        "quorum_size",
+        "min_healthy_targets",
         "monitoring_enabled",
         "downtime_cost_per_hour_pln",
         "sla_penalty_per_hour_pln",
@@ -366,6 +430,9 @@ def _common_props_for_component(
             "monthly_cost_pln",
             "setup_cost_pln",
             "mttr_hours",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "monitoring_enabled",
             "downtime_cost_per_hour_pln",
             "sla_penalty_per_hour_pln",
@@ -996,6 +1063,37 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         },
     )
 
+    propagation_edge_props = {
+        "dependency_weight": {
+            **_num(
+                "Waga zależności (0..1)",
+                maximum=1.0,
+                profile="availability",
+                description="Siła wpływu zależności dla modeli Weighted Cascade i Linear Threshold (przedział 0..1)",
+            ),
+            "minimum": 0.0,
+        },
+        "dependency_group": _string(
+            "Grupa zależności (AND/OR/K-of-N)",
+            profile="availability",
+            description="Identyfikator logicznej grupy zależności na komponencie źródłowym",
+        ),
+        "dependency_operator": _enum(
+            "Operator zależności",
+            ["AND", "OR", "K_OF_N", "QUORUM", "ACTIVE_STANDBY"],
+            profile="availability",
+            description="Reguła logiczna dla grupy zależności (AND, OR, K_OF_N, QUORUM, ACTIVE_STANDBY)",
+        ),
+        "minimum_required": {
+            **_num(
+                "Minimalna liczba sprawnych (K w K-of-N)",
+                integer=True,
+                profile="availability",
+                description="Minimalna liczba sprawnych zależności w grupie K-of-N lub Quorum",
+            ),
+            "minimum": 1,
+        },
+    }
     base_edge = {
         "description": _string("Opis", profile="identity"),
         "dependency_mode": _enum(
@@ -1005,6 +1103,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             description="hard = pełna awaria kaskadowa; soft/async_buffered = degradacja lub buforowanie przy awarii celu",
         ),
         "failure_impact": _enum("Skutek awarii celu", ["none", "degraded", "unavailable", "unknown"], profile="availability"),
+        **propagation_edge_props,
     }
     net_common = {
         "protocol": _string("Protokół", profile="network", description="np. HTTPS, gRPC, AMQPS, PostgreSQL, Redis, Kafka, TCP"),
@@ -1088,6 +1187,13 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             **traffic_common,
             "replication_mode": _enum("Tryb replikacji", ["sync", "semi_sync", "async"], profile="availability"),
             "rpo_seconds": _num("RPO replikacji", "s", profile="availability"),
+            "replication_lag_ms": _num("Opóźnienie replikacji (lag)", "ms", profile="availability"),
+            "max_rpo_ms": _num("Maks. dopuszczalny lag RPO", "ms", profile="availability"),
+            "replication_state": _enum(
+                "Stan replikacji",
+                ["in_sync", "lagging", "split_brain", "broken"],
+                profile="availability",
+            ),
             "failover_mode": _enum("Tryb przełączania (Failover)", ["automatic", "quorum_raft", "manual"], profile="availability"),
             "healthcheck_interval_sec": _num("Interwał healthcheck", "s", profile="configuration"),
             "fencing_enabled": _boolean("Ochrona przed split-brain (Fencing/STONITH)", default=None, profile="availability"),
@@ -1154,6 +1260,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             ),
             "resource_limits_enforced": _boolean("Wymuszone limity CPU/RAM", default=None, profile="configuration"),
             "non_root_runtime": _boolean("Uruchamianie bez uprawnień roota", default=None, profile="security"),
+            **propagation_edge_props,
         }
     )
     starts_after_schema = _schema(
@@ -1180,6 +1287,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             "description": _string("Opis", profile="identity"),
             "redundant_feed": _boolean("Zasilanie/chłodzenie redundantne (A+B)", default=None, profile="availability"),
             "capacity_share_pct": _num("Udział pojemności", "%", maximum=100, profile="resource"),
+            **propagation_edge_props,
         }
     )
     sharing_schema = _schema(
@@ -1191,6 +1299,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                 ["shared_pool", "quota_enforced", "dedicated_slice"],
                 profile="security",
             ),
+            **propagation_edge_props,
         }
     )
     management_schema = _schema(

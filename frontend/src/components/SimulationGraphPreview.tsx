@@ -36,7 +36,18 @@ const HANDLE_DIRECTIONS: Record<Position, [number, number]> = {
 const SIDES = Object.values(Position);
 
 export interface SimNodeOverlay {
-  tone: 'entry' | 'crit' | 'warn' | 'breach' | 'ok' | 'info' | 'dim' | 'conditional' | 'dos' | 'resilience';
+  tone:
+    | 'entry'
+    | 'crit'
+    | 'warn'
+    | 'breach'
+    | 'ok'
+    | 'info'
+    | 'dim'
+    | 'unk'
+    | 'conditional'
+    | 'dos'
+    | 'resilience';
   badge?: string;
   subtitle?: string;
   activePulse?: 'breach' | 'blocked';
@@ -60,6 +71,7 @@ interface SimNodeData {
   category: string;
   layerColor?: string;
   overlay?: SimNodeOverlay;
+  selected?: boolean;
 }
 
 function SimNode({ data }: NodeProps) {
@@ -67,10 +79,11 @@ function SimNode({ data }: NodeProps) {
   const accent = d.layerColor ?? getComponentLayerColor(d.typeKey, d.category);
   const toneClass = d.overlay ? ` sim-tone-${d.overlay.tone}` : '';
   const pulseClass = d.overlay?.activePulse ? ` sim-pulse-${d.overlay.activePulse}` : '';
+  const selectedClass = d.selected ? ' sim-node-selected' : '';
 
   return (
     <div
-      className={`sim-node${toneClass}${pulseClass}`}
+      className={`sim-node${toneClass}${pulseClass}${selectedClass}`}
       style={{ '--node-accent': accent } as React.CSSProperties}
     >
       {SIDES.map((side) => <Handle key={side} type="target" position={side} id={`${side}-t`} className="studio-handle" />)}
@@ -216,12 +229,15 @@ interface SimulationGraphPreviewProps {
   overlays: Record<string, SimNodeOverlay>;
   highlightEdgeIds: Set<string>;
   blockedEdgeIds?: Set<string>;
+  edgeLabelsById?: Record<string, string>;
+  selectedNodeId?: string | null;
   animatedFlows?: AnimatedAttackFlowEdgeSpec[];
   showAttackerOrigin?: boolean;
   attackerOriginActive?: boolean;
   attackerOriginLabel?: string;
   highlightEdgeColor?: string;
   legend: { tone: SimNodeOverlay['tone']; label: string }[];
+  nodeClickHint?: string;
   toolbarSlot?: ReactNode;
   onNodeClick?: (componentId: string) => void;
 }
@@ -232,12 +248,15 @@ function SimulationGraphInner({
   overlays,
   highlightEdgeIds,
   blockedEdgeIds,
+  edgeLabelsById,
+  selectedNodeId,
   animatedFlows,
   showAttackerOrigin = false,
   attackerOriginActive = false,
   attackerOriginLabel,
   highlightEdgeColor = 'var(--crit-strong)',
   legend,
+  nodeClickHint = 'Kliknij węzeł, aby przejść do jego parametrów w Edytorze',
   toolbarSlot,
   onNodeClick,
 }: SimulationGraphPreviewProps) {
@@ -275,12 +294,13 @@ function SimulationGraphInner({
       info: 1,
       resilience: 2,
       ok: 3,
-      warn: 4,
-      dos: 5,
-      conditional: 6,
-      breach: 7,
-      crit: 8,
-      entry: 9,
+      unk: 4,
+      warn: 5,
+      dos: 6,
+      conditional: 7,
+      breach: 8,
+      crit: 9,
+      entry: 10,
     };
     const merged: Record<string, SimNodeOverlay> = { ...overlays };
     for (const root of mainComponents) {
@@ -318,6 +338,7 @@ function SimulationGraphInner({
         category: t?.category ?? 'Custom',
         layerColor: getComponentLayerColor(c.type_key, t?.category, layersRegistry),
         overlay: effectiveOverlays[c.id],
+        selected: selectedNodeId === c.id,
       };
       return {
         id: c.id,
@@ -349,7 +370,7 @@ function SimulationGraphInner({
     }
 
     return baseNodes;
-  }, [displayComponents, typeMap, effectiveOverlays, showAttackerOrigin, attackerOriginActive, attackerOriginLabel, layersRegistry]);
+  }, [displayComponents, typeMap, effectiveOverlays, selectedNodeId, showAttackerOrigin, attackerOriginActive, attackerOriginLabel, layersRegistry]);
 
   const flowEdges = useMemo(() => {
     const toRoot = (id: string) => getMainGraphRepresentativeId(id, nodesById, typeMap);
@@ -376,12 +397,13 @@ function SimulationGraphInner({
       const weight = isHit ? 2 : isBlocked ? 1 : 0;
       if ((baseEdges.get(pairKey)?.data?.weight ?? -1) >= weight) continue;
       const color = isHit ? highlightEdgeColor : isBlocked ? 'var(--ok-strong)' : 'var(--border-strong)';
+      const customLabel = edgeLabelsById?.[e.id];
       baseEdges.set(pairKey, {
         id: e.id,
         source: src,
         target: tgt,
         type: 'attackPacket',
-        data: { weight, lane: 0, label: weight ? e.type_key : undefined },
+        data: { weight, lane: 0, label: customLabel ?? (weight ? e.type_key : undefined) },
         zIndex: weight,
         animated: isHit,
         markerEnd: {
@@ -440,7 +462,7 @@ function SimulationGraphInner({
         data: { ...edge.data!, lane },
       };
     }));
-  }, [model.relationships, nodesById, typeMap, flowNodes, highlightEdgeIds, blockedEdgeIds, animatedFlows, highlightEdgeColor]);
+  }, [model.relationships, nodesById, typeMap, flowNodes, highlightEdgeIds, blockedEdgeIds, edgeLabelsById, animatedFlows, highlightEdgeColor]);
 
   const focusedEdges = flowEdges.filter((edge) => edge.data.weight > 0);
   const focusedIds = new Set(focusedEdges.flatMap((edge) => [edge.source, edge.target]));
@@ -504,9 +526,10 @@ function SimulationGraphInner({
           </span>
         ))}
         <span className="muted-text" style={{ marginLeft: 'auto', fontSize: 11 }}>
-          {isEn
-            ? 'Click a node to inspect its parameters in the Editor'
-            : 'Kliknij węzeł, aby przejść do jego parametrów w Edytorze'}
+          {nodeClickHint ||
+            (isEn
+              ? 'Click a node to inspect its parameters in the Editor'
+              : 'Kliknij węzeł, aby przejść do jego parametrów w Edytorze')}
         </span>
       </div>
       <div className="sim-graph-canvas">

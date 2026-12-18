@@ -1,32 +1,43 @@
-"""Infrastructure failure & disaster simulation engine (cascade, HA/failover, RPO data loss, financial & legal impact)."""
+"""Infrastructure failure & disaster simulation engine (unified Failure Simulation Module).
+
+Preserves a single Simulation Engine & Failure Simulation Module with an extensible Strategy Pattern
+for propagation models (`deterministic_bfs`, `weighted_cascade`, `linear_threshold`), shared Boolean
+Dependency Rules (AND, OR, K-of-N, Quorum, Active/Standby), enhanced resilience evaluation,
+multidimensional ComponentState tracking, RPO/RTO/SLA/financial/legal impact analysis, and
+side-by-side multi-model comparison on a shared immutable topology.
+"""
 from __future__ import annotations
 
-import heapq
-from collections import defaultdict, deque
+import time
+from typing import Any
+
 from sqlalchemy.orm import Session
 
 from app.domain.cost_models import cost_model_summary, get_cost_model
-from app.domain.hierarchy import (
-    compute_parent_rollups,
-    get_hierarchy_rules,
-    is_internal_node,
-    resolve_stack_reference_node,
-)
+from app.domain.hierarchy import compute_parent_rollups, is_internal_node
 from app.domain.risk_calc import (
     estimate_component_data_exposure,
     estimate_legal_penalties,
     get_num,
 )
-from app.domain.schemas import Edge, FailureSimulationRequest
-from app.domain.semantics.relationship_contracts import (
-    EventClass,
-    PropagationOutcome,
-    evaluate_edge_propagation,
+from app.domain.schemas import (
+    FailureSimulationCompareRequest,
+    FailureSimulationRequest,
+    Model,
 )
 from app.domain.sim_engine.failure_modes import (
-    FailureDomain,
     build_legacy_failure_mode_meta,
     get_failure_mode,
+)
+from app.domain.sim_engine.failure_propagation import (
+    DEFAULT_FAILURE_PROPAGATION_REGISTRY,
+    DEFAULT_RELATION_TYPE_WEIGHTS,
+    SharedFailureTopology,
+    StrategyExecutionOutput,
+    build_run_context,
+    build_shared_topology,
+    resolve_propagation_params,
+    run_models_comparison,
 )
 from app.domain.sim_engine.propagation import AVAILABILITY_PROPAGATION_REL_KINDS
 from app.domain.validation import InvalidModel, validate_model
@@ -71,598 +82,40 @@ def _build_timeline_points(duration_hours: float) -> list[float]:
     return sorted(base)
 
 
-def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
-    types = validate_model(db, req.model)
-    nodes = {n.id: n for n in req.model.components}
+def list_failure_propagation_models() -> dict[str, Any]:
+    """Return metadata, parameter schemas, and default relation weights for registered propagation models."""
+    models = DEFAULT_FAILURE_PROPAGATION_REGISTRY.describe_all()
+    return {
+        "default_model_id": "deterministic_bfs",
+        "count": len(models),
+        "models": models,
+        "default_relation_type_weights": dict(sorted(DEFAULT_RELATION_TYPE_WEIGHTS.items())),
+        "dependency_operators": ["AND", "OR", "K_OF_N", "QUORUM", "ACTIVE_STANDBY"],
+    }
 
-    direct_ids = sorted(dict.fromkeys(cid for cid in req.failed_component_ids if cid in nodes))
-    if not direct_ids:
-        raise InvalidModel("Wybierz co najmniej jeden istniejący komponent do symulacji uszkodzenia.")
 
-    mode_def = get_failure_mode(req.failure_mode)
-    mode_info = mode_def.to_legacy_meta()
-
-    # Effective state of the 3 independent resilience mechanisms
-    # (Backwards compatible: if ha_works / replication_works are omitted, inherit failover_works)
-    ha_works = req.failover_works if req.ha_works is None else req.ha_works
-    failover_works = req.failover_works
-    replication_works = req.failover_works if req.replication_works is None else req.replication_works
-
-    # Build deterministic topology maps (including directed resilience edges & physical failure domains)
-    hosted_children: dict[str, list[str]] = defaultdict(list)
-    physical_dep_children: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
-    parent_children: dict[str, list[str]] = defaultdict(list)
-    host_of: dict[str, str] = {}
-    incoming_deps: dict[str, list] = defaultdict(list)
-    outgoing_routes: dict[str, list] = defaultdict(list)
-    failover_edges: dict[str, list] = defaultdict(list)
-    replication_edges: dict[str, list] = defaultdict(list)
-    backup_targets: dict[str, list[str]] = defaultdict(list)
-    explicit_failure_domains: dict[str, list[str]] = defaultdict(list)
-    indeterminate_checks: list[dict] = []
-    seen_indeterminate: set[tuple[str, str, str]] = set()
-
-    def _record_indeterminate(comp_id: str, check: str, missing_input: str, detail: str) -> None:
-        key = (comp_id, check, missing_input)
-        if key in seen_indeterminate:
-            return
-        seen_indeterminate.add(key)
-        indeterminate_checks.append(
-            {
-                "component_id": comp_id,
-                "check": check,
-                "missing_input": missing_input,
-                "status": "INDETERMINATE",
-                "detail": detail,
-            }
-        )
-
-    for n in sorted(req.model.components, key=lambda x: x.id):
-        if n.parent_id and n.parent_id in nodes:
-            parent_children[n.parent_id].append(n.id)
-        raw_fd = n.properties.get("failure_domain")
-        if isinstance(raw_fd, str) and raw_fd.strip():
-            explicit_failure_domains[raw_fd.strip()].append(n.id)
-        raw_fds = n.properties.get("failure_domains")
-        if isinstance(raw_fds, list):
-            for fd_item in raw_fds:
-                if isinstance(fd_item, str) and fd_item.strip():
-                    explicit_failure_domains[fd_item.strip()].append(n.id)
-
-    hosted_edge_id: dict[tuple[str, str], str] = {}
-    reverse_resilience_dependents: dict[str, set[str]] = defaultdict(set)
-    sorted_rels = sorted(req.model.relationships, key=lambda e: (e.source, e.target, e.type_key, e.id))
-    for e in sorted_rels:
-        if e.type_key == "HOSTED_ON":
-            hosted_children[e.target].append(e.source)
-            host_of[e.source] = e.target
-            hosted_edge_id.setdefault((e.source, e.target), e.id)
-            reverse_resilience_dependents[e.target].add(e.source)
-        elif e.type_key in ("POWERED_BY", "COOLED_BY"):
-            physical_dep_children[e.target].append((e.source, e.id, e.type_key))
-        elif e.type_key == "CONTAINS":
-            physical_dep_children[e.source].append((e.target, e.id, e.type_key))
-        elif e.type_key == "FAILOVER_TO":
-            # Directed primary -> standby failover contract (INFRA-105)
-            failover_edges[e.source].append(e)
-            reverse_resilience_dependents[e.target].add(e.source)
-        elif e.type_key == "REPLICATES_TO":
-            # Directed primary -> replica contract (INFRA-105)
-            replication_edges[e.source].append(e)
-            reverse_resilience_dependents[e.target].add(e.source)
-        elif e.type_key == "BACKED_UP_BY":
-            backup_targets[e.source].append(e.target)
-        elif e.type_key in CRITICAL_DEP_EDGES or e.type_key in SOFT_DEP_EDGES:
-            incoming_deps[e.target].append(e)
-            if e.type_key == "ROUTES_TO":
-                outgoing_routes[e.source].append(e)
-
-    # Synthesize virtual in-memory dependencies from enabled, required Technology Stack references
-    # (representation == "reference") so failure of a shared component (e.g. Windows Server) cascades
-    # to referencing apps while respecting HA/failover and ignoring disabled or optional plugin items.
-    nodes_by_uid = {n.component_uid: n for n in req.model.components if n.component_uid}
-    for n in sorted(req.model.components, key=lambda x: x.id):
-        rstack = n.properties.get("runtime_stack")
-        if not isinstance(rstack, list):
-            continue
-        for idx, item in enumerate(rstack):
-            if not isinstance(item, dict) or item.get("enabled") is False:
-                continue
-            if item.get("representation") != "reference":
-                continue
-            target_node = resolve_stack_reference_node(item.get("component_ref"), nodes, nodes_by_uid)
-            if target_node is None or target_node.id == n.id:
-                continue
-            ref_id = target_node.id
-            rel_kind = str(item.get("relation_kind") or "uses")
-            role = str(item.get("role") or "")
-            is_required = item.get("required")
-            if is_required is False:
-                continue
-            if role == "plugin" and is_required is not True:
-                continue
-            if rel_kind in ("runs_on", "requires", "based_on"):
-                dep_mode = "hard"
-            elif rel_kind == "uses" and is_required is True:
-                dep_mode = "soft"
-            else:
-                continue
-            item_id = str(item.get("id") or f"idx-{idx}")
-            incoming_deps[ref_id].append(
-                Edge(
-                    id=f"stack-ref:{n.id}:{item_id}",
-                    type_key="REQUIRES",
-                    source=n.id,
-                    target=ref_id,
-                    properties={
-                        "dependency_mode": dep_mode,
-                        "_from_stack_ref": True,
-                        "_stack_relation_kind": rel_kind,
-                        "_stack_item_name": str(item.get("name") or item.get("product_key") or item.get("key") or "stack"),
-                    },
-                )
-            )
-
-    # State per node: failed_direct | failed_cascade | degraded | protected_failover | healthy
-    state: dict[str, str] = {cid: "healthy" for cid in nodes}
-    reason: dict[str, str] = {}
-    protection_kind: dict[str, str] = {}
-    cascade_edges: set[str] = set()
-
-    # 1. Direct failures & missing required parameter checks (INFRA-103)
-    for cid in direct_ids:
-        for req_prop in mode_def.required_properties:
-            if nodes[cid].properties.get(req_prop) is None:
-                _record_indeterminate(
-                    cid,
-                    f"failure_mode.{mode_def.legacy_key}.required_property",
-                    req_prop,
-                    f"Missing required property '{req_prop}' on '{nodes[cid].name}' for mode '{mode_def.legacy_key}'.",
-                )
-        extra_notes: list[str] = []
-        rstack = nodes[cid].properties.get("runtime_stack")
-        if req.failure_mode == "network_partition" and isinstance(rstack, list):
-            if any(isinstance(i, dict) and i.get("key") == "mnesia" and i.get("enabled", True) for i in rstack):
-                extra_notes.append("ryzyko split-brain bazy metadanych Mnesia")
-        bp = nodes[cid].properties.get("logical_blueprint")
-        if req.failure_mode in ("crash_outage", "hardware_destruction") and isinstance(bp, dict):
-            bp_nodes = bp.get("nodes") if isinstance(bp.get("nodes"), list) else []
-            classic_q = sum(
-                1
-                for bn in bp_nodes
-                if isinstance(bn, dict)
-                and bn.get("kind") == "queue"
-                and isinstance(bn.get("config"), dict)
-                and bn["config"].get("queue_type") == "classic"
-            )
-            if classic_q > 0:
-                extra_notes.append(f"{classic_q} kol. classic narażonych na utratę wiadomości w locie")
-        suffix = f" [{'; '.join(extra_notes)}]" if extra_notes else ""
-        if mode_info["degrade_only"]:
-            state[cid] = "degraded"
-            reason[cid] = f"Bezpośrednia degradacja ({mode_info['label']}){suffix}"
-        else:
-            state[cid] = "failed_direct"
-            reason[cid] = f"Bezpośrednie uszkodzenie ({mode_info['label']}){suffix}"
-
-    # 2. Host, physical dependency, common-cause & parent cascade (INFRA-103 / INFRA-105)
-    # Degradation modes NOW propagate degradation down HOSTED_ON and parent_id instead of skipping them!
-    q = deque(direct_ids)
-    while q:
-        cur = q.popleft()
-        cur_is_degraded = state[cur] == "degraded"
-        target_child_state = "degraded" if cur_is_degraded else "failed_cascade"
-
-        for child in hosted_children.get(cur, ()):
-            if cur_is_degraded and not mode_def.propagates_hosted_degradation:
-                continue
-            if state[child] == "healthy":
-                state[child] = target_child_state
-                reason[child] = (
-                    f"Degradacja hosta nadrzędnego ({nodes[cur].name})"
-                    if cur_is_degraded
-                    else f"Awaria hosta nadrzędnego ({nodes[cur].name})"
-                )
-                rel_id = hosted_edge_id.get((child, cur))
-                if rel_id:
-                    cascade_edges.add(rel_id)
-                q.append(child)
-
-        for child, rel_id, rel_kind in physical_dep_children.get(cur, ()):
-            if state[child] == "healthy":
-                state[child] = target_child_state
-                reason[child] = (
-                    f"Degradacja domeny fizycznej {rel_kind} ({nodes[cur].name})"
-                    if cur_is_degraded
-                    else f"Wspólna awaria domeny fizycznej {rel_kind} ({nodes[cur].name})"
-                )
-                cascade_edges.add(rel_id)
-                q.append(child)
-
-        for child in parent_children.get(cur, ()):
-            if state[child] == "healthy":
-                state[child] = target_child_state
-                reason[child] = (
-                    f"Degradacja komponentu nadrzędnego ({nodes[cur].name})"
-                    if cur_is_degraded
-                    else f"Awaria komponentu nadrzędnego ({nodes[cur].name})"
-                )
-                q.append(child)
-
-        # Common-cause expansion for physical hardware failures across explicit failure_domain
-        if not cur_is_degraded and mode_def.failure_domain == FailureDomain.PHYSICAL:
-            cur_fds: list[str] = []
-            raw_fd = nodes[cur].properties.get("failure_domain")
-            if isinstance(raw_fd, str) and raw_fd.strip():
-                cur_fds.append(raw_fd.strip())
-            raw_fds = nodes[cur].properties.get("failure_domains")
-            if isinstance(raw_fds, list):
-                cur_fds.extend(str(item).strip() for item in raw_fds if isinstance(item, str) and item.strip())
-            for fd_name in sorted(set(cur_fds)):
-                for peer in explicit_failure_domains.get(fd_name, ()):
-                    if state[peer] == "healthy":
-                        state[peer] = "failed_cascade"
-                        reason[peer] = f"Wspólna domena awarii '{fd_name}' z {nodes[cur].name} (common-cause)"
-                        q.append(peer)
-
-    def _edge_blocks_failover(edge_obj) -> tuple[bool, str]:
-        eprops = edge_obj.properties or {}
-        if eprops.get("failover_mode") == "manual":
-            return True, "failover_mode=manual"
-        if eprops.get("fencing_enabled") is False:
-            return True, "fencing_enabled=false"
-        lag_ms = eprops.get("replication_lag_ms")
-        max_rpo_ms = eprops.get("max_rpo_ms")
-        if (
-            isinstance(lag_ms, (int, float))
-            and isinstance(max_rpo_ms, (int, float))
-            and float(lag_ms) > float(max_rpo_ms)
-        ):
-            return True, "replication_lag_exceeds_rpo"
-        return False, ""
-
-    def has_healthy_resilience(cid: str) -> tuple[bool, str, str]:
-        """Returns (protected, mechanism_kind, note) honoring directional A = P OR (R AND F AND E)."""
-        # 1) Active-Active HA (multi-replica cluster on a healthy host)
-        if ha_works:
-            replicas = nodes[cid].properties.get("replica_count", 1)
-            parent = host_of.get(cid) or nodes[cid].parent_id
-            host_failed = parent is not None and state.get(parent) in ("failed_direct", "failed_cascade")
-            if (
-                isinstance(replicas, (int, float))
-                and not isinstance(replicas, bool)
-                and replicas >= 2
-                and not host_failed
-                and req.failure_mode in ("crash_outage", "degradation_50pct")
-            ):
-                return True, "ha", f"Klaster HA (Active-Active ×{int(replicas)}) przejął ruch"
-
-        # 2) Directed Failover peer (primary --FAILOVER_TO--> standby)
-        if failover_works:
-            for fe in failover_edges.get(cid, ()):
-                peer_id = fe.target
-                if state.get(peer_id) != "healthy":
-                    continue
-                blocked, _why = _edge_blocks_failover(fe)
-                if blocked:
-                    continue
-                return True, "failover", f"Failover na węzeł zapasowy ({nodes[peer_id].name})"
-
-        # 3) Directed Data Replication peer promotion (primary --REPLICATES_TO--> replica)
-        if replication_works and req.failure_mode != "data_corruption":
-            for re_edge in replication_edges.get(cid, ()):
-                peer_id = re_edge.target
-                if state.get(peer_id) != "healthy":
-                    continue
-                blocked, _why = _edge_blocks_failover(re_edge)
-                if blocked:
-                    continue
-                return True, "replication", f"Promocja zdrowej repliki ({nodes[peer_id].name})"
-
-        return False, "", ""
-
-    # 3. Dependency & upward hierarchy propagation (O((V+E) log V) deterministic frontier worklist)
-    rank = {"healthy": 0, "protected_failover": 1, "degraded": 2, "failed_cascade": 3, "failed_direct": 4}
-    _PROPAGATING_STATES = ("failed_direct", "failed_cascade", "degraded")
-    dirty_upward: set[str] = {cid for cid, st in state.items() if st in _PROPAGATING_STATES}
-    dirty_deps: set[str] = {cid for cid in dirty_upward if cid in incoming_deps}
-
-    def _enqueue_dep_change(
-        changed_uid: str,
-        cur_tgt: str,
-        deps_heap: list[str],
-        in_dep_heap: set[str],
-        next_upward: set[str],
-        next_deps: set[str],
-    ) -> None:
-        if state[changed_uid] in _PROPAGATING_STATES:
-            next_upward.add(changed_uid)
-            if changed_uid in incoming_deps:
-                if changed_uid > cur_tgt:
-                    if changed_uid not in in_dep_heap:
-                        heapq.heappush(deps_heap, changed_uid)
-                        in_dep_heap.add(changed_uid)
-                else:
-                    next_deps.add(changed_uid)
-        for prim_id in reverse_resilience_dependents.get(changed_uid, ()):
-            if prim_id in incoming_deps and state[prim_id] in _PROPAGATING_STATES:
-                if prim_id > cur_tgt:
-                    if prim_id not in in_dep_heap:
-                        heapq.heappush(deps_heap, prim_id)
-                        in_dep_heap.add(prim_id)
-                else:
-                    next_deps.add(prim_id)
-
-    while dirty_upward or dirty_deps:
-        next_upward: set[str] = set()
-        next_deps: set[str] = set()
-
-        # 3a. Upward propagation from failed/degraded internal resources to their parent component
-        upward_heap = sorted(dirty_upward)
-        dirty_upward.clear()
-        in_up_heap = set(upward_heap)
-        while upward_heap:
-            cid = heapq.heappop(upward_heap)
-            in_up_heap.discard(cid)
-            st = state[cid]
-            if st not in _PROPAGATING_STATES:
-                continue
-            par_id = nodes[cid].parent_id
-            if not par_id or par_id not in nodes:
-                continue
-            if state[par_id] in ("failed_direct", "failed_cascade"):
-                continue
-            ch_type = types.get((nodes[cid].type_key, nodes[cid].type_version))
-            prop_mode = str(get_hierarchy_rules(ch_type).get("propagate_failure_to_parent") or "degraded")
-            if prop_mode == "none":
-                continue
-            new_par_st = "failed_cascade" if (prop_mode == "failed" and st != "degraded") else "degraded"
-            if rank[new_par_st] > rank[state[par_id]]:
-                state[par_id] = new_par_st
-                reason[par_id] = f"Propagacja awarii z zasobu wewnętrznego: {nodes[cid].name} ({st})"
-                if par_id > cid:
-                    if par_id not in in_up_heap:
-                        heapq.heappush(upward_heap, par_id)
-                        in_up_heap.add(par_id)
-                else:
-                    next_upward.add(par_id)
-                if par_id in incoming_deps:
-                    dirty_deps.add(par_id)
-                for prim_id in reverse_resilience_dependents.get(par_id, ()):
-                    if prim_id in incoming_deps and state[prim_id] in _PROPAGATING_STATES:
-                        dirty_deps.add(prim_id)
-
-        # 3b. Explicit dependency cascade propagation (canonical deterministic worklist order)
-        deps_heap = sorted(dirty_deps)
-        dirty_deps.clear()
-        in_dep_heap = set(deps_heap)
-
-        while deps_heap:
-            tgt_id = heapq.heappop(deps_heap)
-            in_dep_heap.discard(tgt_id)
-            edges = incoming_deps[tgt_id]
-            tgt_state = state[tgt_id]
-            if tgt_state not in _PROPAGATING_STATES:
-                continue
-
-            ha_ok, mech_kind, ha_note = has_healthy_resilience(tgt_id)
-
-            for e in edges:
-                src_id = e.source
-                if state[src_id] in ("failed_direct", "failed_cascade"):
-                    continue
-
-                impact_prop = e.properties.get("failure_impact")
-                if impact_prop == "none":
-                    continue
-
-                dep_mode = e.properties.get("dependency_mode")
-
-                # Multi-backend ROUTES_TO redundancy group (OR / K_OF_N + CAPACITY, INFRA-105)
-                if e.type_key == "ROUTES_TO" and len(outgoing_routes.get(src_id, ())) >= 2 and dep_mode != "and":
-                    route_targets = [re_obj.target for re_obj in outgoing_routes[src_id]]
-                    healthy_t = [t for t in route_targets if state.get(t) in ("healthy", "protected_failover")]
-                    degraded_t = [t for t in route_targets if state.get(t) == "degraded"]
-                    min_k_raw = nodes[src_id].properties.get("min_healthy_targets", 1)
-                    min_k = int(min_k_raw) if isinstance(min_k_raw, (int, float)) and min_k_raw >= 1 else 1
-                    usable_count = len(healthy_t) + len(degraded_t)
-                    if usable_count >= min_k:
-                        edge_demands = [
-                            float(re_obj.properties["requests_per_second"])
-                            for re_obj in outgoing_routes[src_id]
-                            if isinstance(re_obj.properties.get("requests_per_second"), (int, float))
-                            and not isinstance(re_obj.properties.get("requests_per_second"), bool)
-                            and float(re_obj.properties["requests_per_second"]) > 0
-                        ]
-                        demand_raw = (
-                            sum(edge_demands)
-                            if edge_demands
-                            else (
-                                nodes[src_id].properties.get("requests_per_second")
-                                or nodes[src_id].properties.get("required_rps")
-                                or nodes[src_id].properties.get("peak_rps")
-                            )
-                        )
-                        if isinstance(demand_raw, (int, float)) and float(demand_raw) > 0:
-                            caps_present = True
-                            total_cap = 0.0
-                            for tid in healthy_t:
-                                cap = nodes[tid].properties.get("requests_per_second")
-                                if isinstance(cap, (int, float)) and float(cap) >= 0:
-                                    total_cap += float(cap)
-                                else:
-                                    caps_present = False
-                            for tid in degraded_t:
-                                cap = nodes[tid].properties.get("requests_per_second")
-                                if isinstance(cap, (int, float)) and float(cap) >= 0:
-                                    total_cap += float(cap) * 0.5
-                                else:
-                                    caps_present = False
-                            if not caps_present:
-                                _record_indeterminate(
-                                    src_id,
-                                    "routes_to.capacity",
-                                    "requests_per_second",
-                                    f"Missing requests_per_second on surviving ROUTES_TO targets of '{nodes[src_id].name}'.",
-                                )
-                                new_st = "protected_failover" if len(healthy_t) >= min_k else "degraded"
-                                new_reason = (
-                                    f"Ruch przekierowany na sprawne backendy ({len(healthy_t)}/{len(route_targets)}; pojemność nieznana)"
-                                )
-                            elif total_cap < float(demand_raw):
-                                new_st = "degraded"
-                                new_reason = (
-                                    f"Przeciążenie ocalałych backendów ROUTES_TO ({total_cap:.0f} < {float(demand_raw):.0f} req/s)"
-                                )
-                            else:
-                                new_st = "protected_failover"
-                                new_reason = (
-                                    f"Redundancja ROUTES_TO ({len(healthy_t)}/{len(route_targets)} sprawnych, "
-                                    f"pojemność {total_cap:.0f} >= {float(demand_raw):.0f} req/s)"
-                                )
-                        elif len(healthy_t) >= min_k:
-                            new_st = "protected_failover"
-                            new_reason = (
-                                f"Redundancja ROUTES_TO ({len(healthy_t)}/{len(route_targets)} sprawnych backendów)"
-                            )
-                        else:
-                            new_st = "degraded"
-                            new_reason = f"Wszystkie aktywne backendy ROUTES_TO zdegradowane ({len(degraded_t)}/{len(route_targets)})"
-                    else:
-                        new_st = "failed_cascade"
-                        new_reason = (
-                            f"Utrata redundancji ROUTES_TO ({usable_count}/{len(route_targets)} < min {min_k})"
-                        )
-
-                    if rank[new_st] > rank[state[src_id]]:
-                        state[src_id] = new_st
-                        reason[src_id] = new_reason
-                        if new_st == "protected_failover":
-                            protection_kind[src_id] = "ha"
-                        else:
-                            protection_kind.pop(src_id, None)
-                        cascade_edges.add(e.id)
-                        _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
-                    continue
-
-                # AUTHENTICATES_VIA honors fail_closed contract (INFRA-105 / INFRA-61)
-                if e.type_key == "AUTHENTICATES_VIA":
-                    auth_dec = evaluate_edge_propagation(
-                        "AUTHENTICATES_VIA", EventClass.AVAILABILITY_LOSS, e.properties
-                    )
-                    if auth_dec.outcome == PropagationOutcome.INDETERMINATE:
-                        _record_indeterminate(
-                            src_id,
-                            "authenticates_via.fail_closed",
-                            "fail_closed",
-                            auth_dec.rationale,
-                        )
-                    if ha_ok and tgt_state != "degraded":
-                        new_st = "protected_failover"
-                        new_reason = f"{ha_note} (AUTHENTICATES_VIA -> {nodes[tgt_id].name})"
-                    elif auth_dec.outcome == PropagationOutcome.DEGRADES_ONLY or tgt_state == "degraded":
-                        new_st = "degraded"
-                        new_reason = f"Degradacja uwierzytelniania (fail_closed=false -> {nodes[tgt_id].name})"
-                    else:
-                        new_st = "failed_cascade"
-                        new_reason = f"Blokada uwierzytelniania (fail_closed -> {nodes[tgt_id].name})"
-
-                    if rank[new_st] > rank[state[src_id]]:
-                        state[src_id] = new_st
-                        reason[src_id] = new_reason
-                        if new_st == "protected_failover":
-                            protection_kind[src_id] = mech_kind
-                        else:
-                            protection_kind.pop(src_id, None)
-                        cascade_edges.add(e.id)
-                        _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
-                    continue
-
-                # Disk exhaustion read-only partial degradation: WRITES_TO/READS_WRITES fail, READS_FROM degrades
-                if (
-                    req.failure_mode == "disk_exhaustion"
-                    and tgt_id in direct_ids
-                    and e.type_key in ("WRITES_TO", "READS_WRITES")
-                ):
-                    new_st = "protected_failover" if ha_ok else "failed_cascade"
-                    new_reason = (
-                        f"{ha_note} (blokada zapisu na {nodes[tgt_id].name})"
-                        if ha_ok
-                        else f"Utrata zapisu ({e.type_key} -> {nodes[tgt_id].name}: dysk w trybie read-only)"
-                    )
-                    if rank[new_st] > rank[state[src_id]]:
-                        state[src_id] = new_st
-                        reason[src_id] = new_reason
-                        if new_st == "protected_failover":
-                            protection_kind[src_id] = mech_kind
-                        else:
-                            protection_kind.pop(src_id, None)
-                        cascade_edges.add(e.id)
-                        _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
-                    continue
-
-                raw_fns = e.properties.get("functions")
-                resilience_fn_names: list[str] = []
-                if isinstance(raw_fns, list):
-                    for fn in raw_fns:
-                        if not isinstance(fn, dict) or fn.get("enabled") is False:
-                            continue
-                        if fn.get("key") in (
-                            "circuit_breaker",
-                            "graceful_degradation",
-                            "response_cache",
-                            "read_replica_fallback",
-                            "dlx_routing",
-                        ):
-                            resilience_fn_names.append(str(fn.get("name") or fn.get("key")))
-
-                # Determine new state for dependent src_id
-                is_stack_ref = bool(e.properties.get("_from_stack_ref"))
-                stack_rel_label = str(e.properties.get("_stack_relation_kind") or "requires")
-                if ha_ok and tgt_state != "degraded":
-                    new_st = "protected_failover"
-                    new_reason = (
-                        f"{ha_note} (referencja stosu {stack_rel_label} → {nodes[tgt_id].name})"
-                        if is_stack_ref
-                        else f"{ha_note} (zależność {e.type_key} → {nodes[tgt_id].name})"
-                    )
-                elif (
-                    e.type_key in SOFT_DEP_EDGES
-                    or impact_prop == "degraded"
-                    or dep_mode in ("soft", "async_buffered")
-                    or bool(resilience_fn_names)
-                    or tgt_state == "degraded"
-                ):
-                    new_st = "degraded"
-                    guard_note = f" (ochrona: {', '.join(resilience_fn_names)})" if resilience_fn_names else (
-                        f" (tryb zależności: {dep_mode})" if dep_mode in ("soft", "async_buffered") else ""
-                    )
-                    new_reason = (
-                        f"Degradacja referencji stosu ({stack_rel_label}) → {nodes[tgt_id].name}{guard_note}"
-                        if is_stack_ref
-                        else f"Degradacja wskutek {e.type_key} → {nodes[tgt_id].name}{guard_note}"
-                    )
-                else:
-                    new_st = "failed_cascade"
-                    new_reason = (
-                        f"Kaskadowa awaria referencji stosu ({stack_rel_label}) → {nodes[tgt_id].name}"
-                        if is_stack_ref
-                        else f"Kaskadowa awaria zależności {e.type_key} → {nodes[tgt_id].name}"
-                    )
-
-                if rank[new_st] > rank[state[src_id]]:
-                    state[src_id] = new_st
-                    reason[src_id] = new_reason
-                    if new_st == "protected_failover":
-                        protection_kind[src_id] = mech_kind
-                    else:
-                        protection_kind.pop(src_id, None)
-                    if not is_stack_ref:
-                        cascade_edges.add(e.id)
-                    _enqueue_dep_change(src_id, tgt_id, deps_heap, in_dep_heap, next_upward, next_deps)
-
-        dirty_upward = next_upward
-        dirty_deps = next_deps
+def _assemble_failure_result(
+    *,
+    model: Model,
+    topology: SharedFailureTopology,
+    req: FailureSimulationRequest,
+    strat_out: StrategyExecutionOutput,
+    ha_works: bool,
+    failover_works: bool,
+    replication_works: bool,
+    mode_info: dict[str, Any],
+) -> dict[str, Any]:
+    """Assemble the unified Simulation Result contract combining propagation output + impact/financial analysis."""
+    nodes = topology.nodes
+    types = topology.types
+    direct_ids = list(strat_out.direct_failure_ids)
+    state = strat_out.state
+    degradation = strat_out.degradation
+    reason = strat_out.reason
+    protection_kind = strat_out.protection_kind
+    cascade_edges = strat_out.cascade_edges
+    model_id = strat_out.model_descriptor.id
+    use_continuous_degradation_cost = model_id in ("weighted_cascade", "linear_threshold")
 
     # Determine effective outage duration
     if req.duration_hours is not None:
@@ -679,7 +132,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
     cm_tag = f" [model: {cm['short_name']}]" if cm["key"] != "ponemon_ibm" else ""
 
     # Financial, Data Loss (RPO) & Legal calculation
-    def compute_costs_for_duration(hours: float) -> dict:
+    def compute_costs_for_duration(hours: float) -> dict[str, Any]:
         downtime_loss = 0.0
         sla_penalty = 0.0
         replacement_cost = 0.0
@@ -688,10 +141,10 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
         reputational_loss = 0.0
         lost_records_total = 0
         permanent_data_loss = False
-        per_component: list[dict] = []
-        data_loss_events: list[dict] = []
+        per_component: list[dict[str, Any]] = []
+        data_loss_events: list[dict[str, Any]] = []
         impacted_for_legal: list[tuple] = []
-        ledger_raw: list[dict] = []
+        ledger_raw: list[dict[str, Any]] = []
 
         def add_ledger(
             category: str,
@@ -721,11 +174,58 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                 }
             )
 
-        for cid, st in state.items():
+        for cid in topology.node_ids:
+            st = state[cid]
             node = nodes[cid]
             ctype = types[(node.type_key, node.type_version)]
             p = node.properties
             if st == "healthy":
+                continue
+
+            comp_det = strat_out.component_details[cid]
+            deg_val = round(float(degradation.get(cid, 0.0)), 4)
+
+            if st == "indeterminate":
+                # Do NOT fabricate downtime/SLA/replacement financial losses for unconverged nodes
+                par_node = nodes.get(node.parent_id) if node.parent_id else None
+                per_component.append(
+                    {
+                        "component_id": cid,
+                        "component_name": node.name,
+                        "type_key": node.type_key,
+                        "category": ctype.category,
+                        "parent_id": node.parent_id,
+                        "parent_name": par_node.name if par_node else None,
+                        "is_internal": is_internal_node(node, types),
+                        "status": st,
+                        "degradation": deg_val,
+                        "state_changed_iteration": comp_det.state_changed_iteration,
+                        "protection_kind": None,
+                        "threshold_crossed": (
+                            comp_det.threshold_evaluation.threshold_crossed
+                            if comp_det.threshold_evaluation
+                            else None
+                        ),
+                        "total_dependency_impact": (
+                            round(comp_det.threshold_evaluation.total_dependency_impact, 4)
+                            if comp_det.threshold_evaluation
+                            else None
+                        ),
+                        "dimensions": comp_det.final_dimensions,
+                        "reason": reason.get(cid, ""),
+                        "causes": comp_det.causes,
+                        "rto_minutes": p.get("rto_minutes"),
+                        "rpo_minutes": p.get("rpo_minutes"),
+                        "mttr_hours": p.get("mttr_hours"),
+                        "backup_status": "n/a",
+                        "lost_records": 0,
+                        "downtime_loss_pln": 0.0,
+                        "sla_penalty_pln": 0.0,
+                        "replacement_cost_pln": 0.0,
+                        "data_loss_cost_pln": 0.0,
+                        "total_loss_pln": 0.0,
+                    }
+                )
                 continue
 
             impacted_for_legal.append((node, ctype.category))
@@ -737,13 +237,18 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             emp_rate = get_num(p, "avg_employee_hourly_cost_pln", 120.0 if team_sz > 0 else 0.0)
             team_idle_rate = team_sz * emp_rate
 
-            degraded_mult = req.degraded_impact_pct / 100.0
+            degraded_mult = (
+                max(0.0, min(1.0, deg_val))
+                if (use_continuous_degradation_cost and deg_val > 0.0)
+                else (req.degraded_impact_pct / 100.0)
+            )
             if st in ("failed_direct", "failed_cascade"):
                 dt_mult = 1.0
                 dt_state_note = "100% niedostępność"
             elif st == "degraded":
                 dt_mult = degraded_mult
-                dt_state_note = f"{req.degraded_impact_pct}% (degradacja wydajności)"
+                pct_lbl = int(round(degraded_mult * 100))
+                dt_state_note = f"{pct_lbl}% (degradacja wydajności)"
             else:
                 pkind = protection_kind.get(cid, "failover")
                 if pkind == "ha":
@@ -760,7 +265,9 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             c_downtime_base = round(dt_rate * hours * dt_mult * cm["downtime_mult"], 2)
             c_team_idle = round(team_idle_rate * hours * dt_mult * cm["downtime_mult"], 2)
             c_downtime = round(c_downtime_base + c_team_idle, 2)
-            c_sla = round(sla_rate * hours * (1.0 if st in ("failed_direct", "failed_cascade") else 0.0) * cm["sla_mult"], 2)
+            c_sla = round(
+                sla_rate * hours * (1.0 if st in ("failed_direct", "failed_cascade") else 0.0) * cm["sla_mult"], 2
+            )
             if c_downtime_base > 0:
                 dt_m = f" × {cm['downtime_mult']:.2f}" if abs(cm["downtime_mult"] - 1.0) > 1e-3 else ""
                 rate_note = "" if dt_decl > 0 else " (utracony przychód)"
@@ -782,7 +289,9 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     cid,
                     node.name,
                     f"Bezczynność zespołu {node.name} ({team_sz} os. × {hours_lbl})",
-                    f"{team_sz} os. × {emp_rate:,.0f} PLN/h × {hours_lbl} × {dt_state_note}{dt_m}{cm_tag}".replace(",", " "),
+                    f"{team_sz} os. × {emp_rate:,.0f} PLN/h × {hours_lbl} × {dt_state_note}{dt_m}{cm_tag}".replace(
+                        ",", " "
+                    ),
                     "calculated",
                     c_team_idle,
                 )
@@ -857,13 +366,15 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             c_data_loss = 0.0
             comp_lost_records = 0
             backup_status = "n/a"
-            if mode_info["data_loss_risk"] and st in ("failed_direct", "failed_cascade") and (
-                ctype.category in ("Database", "Storage", "Cache") or get_num(p, "records_count") > 0
+            if (
+                mode_info["data_loss_risk"]
+                and st in ("failed_direct", "failed_cascade")
+                and (ctype.category in ("Database", "Storage", "Cache") or get_num(p, "records_count") > 0)
             ):
-                ext_backups = backup_targets.get(cid, [])
+                ext_backups = topology.backup_targets.get(cid, ())
                 surviving_ext = [b for b in ext_backups if state.get(b) == "healthy"]
                 surviving_replicas = (
-                    [r.target for r in replication_edges.get(cid, ()) if state.get(r.target) == "healthy"]
+                    [r.target for r in topology.replication_edges.get(cid, ()) if state.get(r.target) == "healthy"]
                     if replication_works and req.failure_mode != "data_corruption"
                     else []
                 )
@@ -896,7 +407,9 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                         cid,
                         node.name,
                         f"Utrata danych z okna RPO ({int(rpo_min)} min) na {node.name}",
-                        f"Utracono ~{comp_lost_records:,} rek. z okna RPO {int(rpo_min)} min (koszt odtworzenia / rekordy){cm_tag}".replace(",", " "),
+                        f"Utracono ~{comp_lost_records:,} rek. z okna RPO {int(rpo_min)} min (koszt odtworzenia / rekordy){cm_tag}".replace(
+                            ",", " "
+                        ),
                         "calculated",
                         c_data_loss,
                     )
@@ -904,7 +417,10 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     permanent_data_loss = True
                     exp = estimate_component_data_exposure(node, ctype.category, exposure_ratio=1.0)
                     comp_lost_records = exp["exposed_records"]
-                    c_data_loss = round(max(exp["breach_cost_pln"], get_num(p, "data_size_gb", 0.0) * 350.0, 25_000.0) * cm["data_mult"], 2)
+                    c_data_loss = round(
+                        max(exp["breach_cost_pln"], get_num(p, "data_size_gb", 0.0) * 350.0, 25_000.0) * cm["data_mult"],
+                        2,
+                    )
                     backup_status = "BRAK sprawnego backupu - trwała utrata danych!"
                     add_ledger(
                         "data_loss",
@@ -912,7 +428,9 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                         cid,
                         node.name,
                         f"Trwała utrata danych na {node.name} (brak sprawnego backupu)",
-                        f"Brak ocalałej kopii zapasowej → utrata {comp_lost_records:,} rek. / {get_num(p, 'data_size_gb', 0.0)} GB{cm_tag}".replace(",", " "),
+                        f"Brak ocalałej kopii zapasowej → utrata {comp_lost_records:,} rek. / {get_num(p, 'data_size_gb', 0.0)} GB{cm_tag}".replace(
+                            ",", " "
+                        ),
                         "calculated",
                         c_data_loss,
                     )
@@ -976,7 +494,22 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                     "parent_name": par_node.name if par_node else None,
                     "is_internal": is_internal_node(node, types),
                     "status": st,
+                    "degradation": deg_val,
+                    "state_changed_iteration": comp_det.state_changed_iteration,
+                    "protection_kind": protection_kind.get(cid) or None,
+                    "threshold_crossed": (
+                        comp_det.threshold_evaluation.threshold_crossed
+                        if comp_det.threshold_evaluation
+                        else None
+                    ),
+                    "total_dependency_impact": (
+                        round(comp_det.threshold_evaluation.total_dependency_impact, 4)
+                        if comp_det.threshold_evaluation
+                        else None
+                    ),
+                    "dimensions": comp_det.final_dimensions,
                     "reason": reason.get(cid, ""),
+                    "causes": comp_det.causes,
                     "rto_minutes": p.get("rto_minutes"),
                     "rpo_minutes": p.get("rpo_minutes"),
                     "mttr_hours": p.get("mttr_hours"),
@@ -1022,7 +555,7 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             )
         legal["total_expected_pln"] = adj_legal_expected
 
-        cost_ledger: list[dict] = []
+        cost_ledger: list[dict[str, Any]] = []
         running = 0.0
         for idx, entry in enumerate(ledger_raw, start=1):
             running = round(running + entry["amount_pln"], 2)
@@ -1056,7 +589,9 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
                 "legal_penalty_expected_pln": legal["total_expected_pln"],
                 "legal_penalty_max_pln": legal["total_max_pln"],
                 "total_expected_loss_pln": total_loss,
-                "total_worst_case_loss_pln": round(total_loss - legal["total_expected_pln"] + legal["total_max_pln"], 2),
+                "total_worst_case_loss_pln": round(
+                    total_loss - legal["total_expected_pln"] + legal["total_max_pln"], 2
+                ),
             },
             "per_component": per_component,
             "data_loss_events": data_loss_events,
@@ -1068,7 +603,6 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
 
     main_res = compute_costs_for_duration(duration_hours)
 
-    # Adaptive time escalation curve tailored to the simulated duration scale
     timeline = []
     for h in _build_timeline_points(duration_hours):
         step = compute_costs_for_duration(float(h))
@@ -1084,11 +618,11 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
         )
 
     # Resilience recommendations
-    recommendations: list[dict] = []
+    recommendations: list[dict[str, Any]] = []
     failed_cascade_count = sum(1 for s in state.values() if s == "failed_cascade")
     if failed_cascade_count > 0:
         for cid in direct_ids:
-            if not failover_edges.get(cid) and not replication_edges.get(cid):
+            if not topology.failover_edges.get(cid) and not topology.replication_edges.get(cid):
                 recommendations.append(
                     {
                         "priority": "HIGH",
@@ -1129,14 +663,45 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
             }
         )
 
-    status_rank = {"failed_direct": 0, "failed_cascade": 1, "degraded": 2, "protected_failover": 3}
+    status_rank = {
+        "failed_direct": 0,
+        "failed_cascade": 1,
+        "degraded": 2,
+        "indeterminate": 3,
+        "protected_failover": 4,
+    }
     per_comp_sorted = sorted(
         main_res["per_component"],
         key=lambda x: (status_rank.get(x["status"], 9), -x["total_loss_pln"], x["component_name"]),
     )
 
-    parent_rollups = compute_parent_rollups(req.model, types, failure_states=state)
+    parent_rollups = compute_parent_rollups(model, types, failure_states=state)
+
+    direct_failed_count = sum(1 for s in state.values() if s == "failed_direct")
+    degraded_count = sum(1 for s in state.values() if s == "degraded")
+    protected_count = sum(1 for s in state.values() if s == "protected_failover")
+    healthy_count = sum(1 for s in state.values() if s == "healthy")
+    indeterminate_count = sum(1 for s in state.values() if s == "indeterminate")
+    total_nodes = len(topology.node_ids)
+    blast_radius_count = direct_failed_count + failed_cascade_count + degraded_count
+    blast_radius_pct = round((blast_radius_count / total_nodes) * 100.0, 2) if total_nodes > 0 else 0.0
+
+    impacted_degs = [
+        degradation[cid]
+        for cid in topology.node_ids
+        if state[cid] in ("failed_direct", "failed_cascade", "degraded")
+    ]
+    avg_degradation = round(sum(impacted_degs) / len(impacted_degs), 4) if impacted_degs else 0.0
+    max_degradation = round(max(impacted_degs), 4) if impacted_degs else 0.0
+    affected_biz_count = sum(
+        1
+        for cid in topology.node_ids
+        if topology.node_categories.get(cid) == "Business"
+        and state[cid] in ("failed_direct", "failed_cascade", "degraded")
+    )
+
     return {
+        # Legacy & core fields (100% backward compatible)
         "failure_mode": req.failure_mode,
         "failure_mode_label": mode_info["label"],
         "failure_mode_definition": mode_info,
@@ -1145,13 +710,14 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
         "ha_works": ha_works,
         "failover_works": failover_works,
         "replication_works": replication_works,
-        "indeterminate_checks": indeterminate_checks,
+        "indeterminate_checks": strat_out.indeterminate_checks,
         "summary": {
-            "direct_failed_count": sum(1 for s in state.values() if s == "failed_direct"),
+            "direct_failed_count": direct_failed_count,
             "cascade_failed_count": failed_cascade_count,
-            "degraded_count": sum(1 for s in state.values() if s == "degraded"),
-            "protected_failover_count": sum(1 for s in state.values() if s == "protected_failover"),
-            "healthy_count": sum(1 for s in state.values() if s == "healthy"),
+            "degraded_count": degraded_count,
+            "protected_failover_count": protected_count,
+            "healthy_count": healthy_count,
+            "indeterminate_count": indeterminate_count,
             "lost_records_total": main_res["lost_records_total"],
             "permanent_data_loss": main_res["permanent_data_loss"],
         },
@@ -1164,10 +730,168 @@ def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict:
         "recommendations": recommendations,
         "parent_rollups": parent_rollups,
         "graph_overlay": {
-            "failed_direct_ids": [cid for cid, s in state.items() if s == "failed_direct"],
-            "failed_cascade_ids": [cid for cid, s in state.items() if s == "failed_cascade"],
-            "degraded_ids": [cid for cid, s in state.items() if s == "degraded"],
-            "protected_ids": [cid for cid, s in state.items() if s == "protected_failover"],
+            "failed_direct_ids": [cid for cid in topology.node_ids if state[cid] == "failed_direct"],
+            "failed_cascade_ids": [cid for cid in topology.node_ids if state[cid] == "failed_cascade"],
+            "degraded_ids": [cid for cid in topology.node_ids if state[cid] == "degraded"],
+            "protected_ids": [cid for cid in topology.node_ids if state[cid] == "protected_failover"],
+            "indeterminate_ids": [cid for cid in topology.node_ids if state[cid] == "indeterminate"],
             "cascade_edge_ids": sorted(cascade_edges),
+            "degradation_by_id": {
+                cid: round(degradation[cid], 4)
+                for cid in topology.node_ids
+                if degradation[cid] > 0.0 or state[cid] != "healthy"
+            },
+            "edge_weights_by_id": {eid: round(w, 4) for eid, w in sorted(strat_out.edge_weights_used.items())},
+            "iteration_by_id": {
+                cid: strat_out.component_details[cid].state_changed_iteration
+                for cid in topology.node_ids
+                if strat_out.component_details[cid].state_changed_iteration is not None
+            },
+            "protection_kind_by_id": dict(sorted(protection_kind.items())),
         },
+        # Extended unified Simulation Result contract (Sections 10 & 11)
+        "propagation_model": {
+            "id": strat_out.model_descriptor.id,
+            "name": strat_out.model_descriptor.name,
+            "version": strat_out.model_descriptor.version,
+            "variant": strat_out.model_variant,
+            "short_description": strat_out.model_descriptor.short_description,
+            "classical_basis": strat_out.model_descriptor.classical_basis,
+            "infratwin_adaptation": strat_out.model_descriptor.infratwin_adaptation,
+            "parameters": strat_out.params.to_dict(),
+            "limitations": list(strat_out.model_descriptor.limitations),
+            "assumptions": list(strat_out.model_descriptor.assumptions),
+        },
+        "initial_state_id": strat_out.initial_state_id,
+        "direct_failure_sources": direct_ids,
+        "component_states": {
+            cid: strat_out.component_details[cid].to_dict() for cid in topology.node_ids
+        },
+        "causal_graph": {
+            "edges": [rec.to_dict() for rec in strat_out.causal_edges],
+            "cyclic_component_ids": sorted(topology.cyclic_node_ids),
+        },
+        "iterations": [snap.to_dict() for snap in strat_out.iterations],
+        "convergence": strat_out.convergence.to_dict(),
+        "metrics": {
+            "computation_time_ms": strat_out.computation_time_ms,
+            "evaluated_edges_count": strat_out.evaluated_edges_count,
+            "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+            "simulated_time_ms": None,
+            "estimated_outage_duration_hours": duration_hours,
+            "blast_radius_count": blast_radius_count,
+            "blast_radius_pct": blast_radius_pct,
+            "avg_degradation": avg_degradation,
+            "max_degradation": max_degradation,
+            "affected_business_services_count": affected_biz_count,
+            "indeterminate_count": indeterminate_count,
+        },
+        "config_provenance": strat_out.config_provenance,
+        "warnings": strat_out.warnings,
     }
+
+
+def simulate_failure_on_topology(
+    topology: SharedFailureTopology,
+    req: FailureSimulationRequest,
+) -> dict[str, Any]:
+    """Run a single failure simulation against a pre-built immutable `SharedFailureTopology`."""
+    direct_ids = tuple(sorted(dict.fromkeys(cid for cid in req.failed_component_ids if cid in topology.nodes)))
+    if not direct_ids:
+        raise InvalidModel("Wybierz co najmniej jeden istniejący komponent do symulacji uszkodzenia.")
+
+    mode_def = get_failure_mode(req.failure_mode)
+    mode_info = mode_def.to_legacy_meta()
+
+    ha_works = req.failover_works if req.ha_works is None else req.ha_works
+    failover_works = req.failover_works
+    replication_works = req.failover_works if req.replication_works is None else req.replication_works
+
+    try:
+        resolved_params = resolve_propagation_params(
+            req.propagation_model,
+            req.propagation_params,
+            source_degradation_override=req.source_degradation,
+            compatibility_mode_override=req.compatibility_mode,
+        )
+    except ValueError as exc:
+        raise InvalidModel(str(exc)) from exc
+
+    ctx = build_run_context(
+        topology,
+        direct_failure_ids=direct_ids,
+        failure_mode_def=mode_def,
+        ha_works=ha_works,
+        failover_works=failover_works,
+        replication_works=replication_works,
+        degraded_impact_pct=req.degraded_impact_pct,
+        params=resolved_params,
+        scenario_dependency_groups=tuple(req.dependency_groups),
+    )
+
+    strategy = DEFAULT_FAILURE_PROPAGATION_REGISTRY.get(req.propagation_model)
+    strat_out = strategy.propagate(topology, ctx)
+
+    return _assemble_failure_result(
+        model=req.model,
+        topology=topology,
+        req=req,
+        strat_out=strat_out,
+        ha_works=ha_works,
+        failover_works=failover_works,
+        replication_works=replication_works,
+        mode_info=mode_info,
+    )
+
+
+def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict[str, Any]:
+    """Validate infrastructure model and execute failure simulation with the chosen propagation model."""
+    types = validate_model(db, req.model)
+    topology = build_shared_topology(req.model, types)
+    return simulate_failure_on_topology(topology, req)
+
+
+def compare_failure_simulations(db: Session, req: FailureSimulationCompareRequest) -> dict[str, Any]:
+    """Run multiple failure propagation models on one shared immutable topology and compare outcomes."""
+    types = validate_model(db, req.model)
+    t_prep0 = time.perf_counter()
+    topology = build_shared_topology(req.model, types)
+    prep_ms = (time.perf_counter() - t_prep0) * 1000.0
+
+    # Ensure unique model keys even if the user compares two parameter sets of the same model_id
+    used_keys: dict[str, int] = {}
+    specs = []
+    for item in req.models:
+        count = used_keys.get(item.model_id, 0) + 1
+        used_keys[item.model_id] = count
+        model_key = item.model_id if count == 1 else f"{item.model_id}#{count}"
+        desc = DEFAULT_FAILURE_PROPAGATION_REGISTRY.get(item.model_id).descriptor()
+        label = item.label or (desc.name if count == 1 else f"{desc.name} ({count})")
+
+        single_req = FailureSimulationRequest(
+            model=req.model,
+            failed_component_ids=list(req.failed_component_ids),
+            failure_mode=req.failure_mode,
+            duration_hours=req.duration_hours,
+            ha_works=req.ha_works,
+            failover_works=req.failover_works,
+            replication_works=req.replication_works,
+            degraded_impact_pct=req.degraded_impact_pct,
+            cost_model=req.cost_model,
+            propagation_model=item.model_id,
+            propagation_params=item.params,
+            dependency_groups=list(req.dependency_groups),
+            source_degradation=req.source_degradation,
+            compatibility_mode=item.compatibility_mode,
+        )
+
+        def _make_runner(bound_req: FailureSimulationRequest):
+            return lambda shared_topo: simulate_failure_on_topology(shared_topo, bound_req)
+
+        specs.append((model_key, label, _make_runner(single_req)))
+
+    return run_models_comparison(
+        topology=topology,
+        model_specs=specs,
+        topology_prep_time_ms=prep_ms,
+    )
