@@ -627,6 +627,7 @@ NON_CONTAINERIZABLE_TYPES: frozenset[str] = frozenset(
         "proxmox_storage",
         "ceph_storage",
         "nfs_nas",
+        "storage",
         "storage_basic",
         "object_storage",
         "backup_storage",

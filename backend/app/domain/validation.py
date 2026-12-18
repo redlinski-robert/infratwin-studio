@@ -1015,6 +1015,26 @@ def validate_model(db: Session, model: Model) -> dict[tuple[str, int], Component
                         f"{node.name}: runtime_stack[{idx}].component_ref_uid does not match target component '{target_node.id}'"
                     )
 
+        dep_groups = node.properties.get("dependency_groups")
+        if isinstance(dep_groups, list):
+            for grp_idx, grp in enumerate(dep_groups):
+                if not isinstance(grp, dict):
+                    continue
+                gid = grp.get("group_id", grp_idx)
+                for list_field in ("member_ids", "standby_ids"):
+                    refs = grp.get(list_field)
+                    if not isinstance(refs, list):
+                        continue
+                    for ref_id in refs:
+                        if ref_id not in nodes:
+                            raise InvalidModel(
+                                f"{node.name}: dependency_groups['{gid}'].{list_field} references missing component '{ref_id}'"
+                            )
+                        if ref_id == node.id:
+                            raise InvalidModel(
+                                f"{node.name}: dependency_groups['{gid}'].{list_field} cannot reference the component itself"
+                            )
+
         if node.parent_id is not None:
             if node.parent_id == node.id:
                 raise InvalidModel(f"{node.name}: component cannot be its own parent")

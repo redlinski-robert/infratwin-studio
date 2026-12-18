@@ -132,7 +132,7 @@
       storage_gb: { type: number, title: Przestrzeń dyskowa, minimum: 0, x-unit: GB, x-profile: resource }
       data_size_gb: { type: number, title: Rozmiar danych, minimum: 0, x-unit: GB, x-profile: workload }
       monthly_growth_gb: { type: number, title: Przyrost/mies., minimum: 0, x-unit: GB/mies., x-profile: workload }
-      backup_enabled: { type: boolean, title: Backup automatyczny, default: true, x-profile: availability }
+      backup_enabled: { type: boolean, title: Backup automatyczny, x-profile: availability }
       rpo_minutes: { type: number, title: RPO, minimum: 0, x-unit: min, x-profile: availability }
       rto_minutes: { type: number, title: RTO, minimum: 0, x-unit: min, x-profile: availability }
       replica_count: { type: integer, title: Multi-AZ / Repliki, minimum: 0, default: 2, x-profile: availability }
@@ -144,6 +144,11 @@
   label: Managed Kubernetes (EKS / AKS / GKE)
   category: Platform
   resource_role: provider
+  blueprint_domain: kubernetes
+  hierarchy_rules:
+    allowed_child_types: [k8s_node, k8s_namespace, k8s_deployment, k8s_pod, k8s_service, k8s_persistent_volume]
+    group_field: namespace
+    default_group: default
   schema:
     type: object
     additionalProperties: false

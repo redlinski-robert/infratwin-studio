@@ -60,9 +60,9 @@
         x-profile: configuration
       storage_gb: { type: number, title: Zajęta przestrzeń, minimum: 0, x-unit: GB, x-profile: resource }
       retention_days: { type: integer, title: Retencja artefaktów, minimum: 0, default: 180, x-unit: dni, x-profile: configuration }
-      xray_scan_enabled: { type: boolean, title: Skanowanie bezpieczeństwa (Xray / SCA), default: true, x-profile: security }
-      immutable_releases: { type: boolean, title: Niezmienność wydań (Immutable), default: true, x-profile: security }
-      anonymous_access: { type: boolean, title: Dostęp anonimowy (Read/Pull), default: false, x-profile: security }
+      xray_scan_enabled: { type: boolean, title: Skanowanie bezpieczeństwa (Xray / SCA), x-profile: security }
+      immutable_releases: { type: boolean, title: Niezmienność wydań (Immutable), x-profile: security }
+      anonymous_access: { type: boolean, title: Dostęp anonimowy (Read/Pull), x-profile: security }
 
 - key: artifactory_repo_remote
   version: 1
@@ -94,9 +94,9 @@
         x-profile: configuration
       upstream_url: { type: string, title: Adres upstream (URL), x-profile: network }
       cache_ttl_hours: { type: integer, title: TTL pamięci podręcznej, minimum: 0, default: 24, x-unit: h, x-profile: configuration }
-      verify_tls: { type: boolean, title: Weryfikacja certyfikatu TLS upstream, default: true, x-profile: security }
-      xray_scan_enabled: { type: boolean, title: Skanowanie bezpieczeństwa (Xray / SCA), default: true, x-profile: security }
-      anonymous_access: { type: boolean, title: Dostęp anonimowy, default: false, x-profile: security }
+      verify_tls: { type: boolean, title: Weryfikacja certyfikatu TLS upstream, x-profile: security }
+      xray_scan_enabled: { type: boolean, title: Skanowanie bezpieczeństwa (Xray / SCA), x-profile: security }
+      anonymous_access: { type: boolean, title: Dostęp anonimowy, x-profile: security }
 
 - key: artifactory_repo_virtual
   version: 1
@@ -127,7 +127,7 @@
         default: docker
         x-profile: configuration
       default_deployment_repo: { type: string, title: Domyślne repozytorium publikacji, x-profile: configuration }
-      anonymous_access: { type: boolean, title: Dostęp anonimowy, default: false, x-profile: security }
+      anonymous_access: { type: boolean, title: Dostęp anonimowy, x-profile: security }
 
 # --- Zasoby wewnętrzne: RabbitMQ ---
 - key: rabbitmq_vhost
@@ -160,7 +160,7 @@
         enum: [quorum, classic, stream]
         default: quorum
         x-profile: configuration
-      strict_isolation: { type: boolean, title: Ścisła izolacja uprawnień vhost, default: true, x-profile: security }
+      strict_isolation: { type: boolean, title: Ścisła izolacja uprawnień vhost, x-profile: security }
       max_connections: { type: integer, title: Limit połączeń vhost, minimum: 0, x-profile: configuration }
 
 - key: rabbitmq_exchange
@@ -193,8 +193,8 @@
         enum: [topic, direct, fanout, headers]
         default: topic
         x-profile: configuration
-      durable: { type: boolean, title: Durable (trwały), default: true, x-profile: availability }
-      auto_delete: { type: boolean, title: Auto-delete, default: false, x-profile: configuration }
+      durable: { type: boolean, title: Durable (trwały), x-profile: availability }
+      auto_delete: { type: boolean, title: Auto-delete, x-profile: configuration }
       alternate_exchange: { type: string, title: Alternate Exchange (AE), x-profile: availability }
 
 - key: rabbitmq_queue
@@ -228,7 +228,7 @@
         enum: [quorum, classic, stream]
         default: quorum
         x-profile: availability
-      durable: { type: boolean, title: Durable (trwała), default: true, x-profile: availability }
+      durable: { type: boolean, title: Durable (trwała), x-profile: availability }
       max_length: { type: integer, title: Maks. długość kolejki, minimum: 0, default: 100000, x-profile: configuration }
       ttl_ms: { type: integer, title: Message TTL, minimum: 0, default: 86400000, x-unit: ms, x-profile: configuration }
       dead_letter_exchange: { type: string, title: Dead-Letter Exchange (DLX), x-profile: availability }
@@ -271,7 +271,7 @@
       dead_letter_exchange: { type: string, title: Dead-Letter Exchange (DLX), x-profile: availability }
       routing_key: { type: string, title: Klucz routingu DLX, x-profile: configuration }
       alternate_exchange: { type: string, title: Alternate Exchange (AE), x-profile: availability }
-      guest_user_enabled: { type: boolean, title: Konto guest aktywne (niezalecane), default: false, x-profile: security }
+      guest_user_enabled: { type: boolean, title: Konto guest aktywne (niezalecane), x-profile: security }
 
 # --- Zasoby wewnętrzne: PostgreSQL ---
 - key: pg_database
@@ -302,8 +302,8 @@
       encoding: { type: string, title: Kodowanie znaków, default: "UTF8", x-profile: configuration }
       data_size_gb: { type: number, title: Rozmiar bazy, minimum: 0, x-unit: GB, x-profile: workload }
       monthly_growth_gb: { type: number, title: Przyrost miesięczny, minimum: 0, x-unit: GB/mies., x-profile: workload }
-      backup_enabled: { type: boolean, title: Backup / PITR aktywny, default: true, x-profile: availability }
-      encryption_at_rest: { type: boolean, title: Szyfrowanie danych w spoczynku, default: true, x-profile: security }
+      backup_enabled: { type: boolean, title: Backup / PITR aktywny, x-profile: availability }
+      encryption_at_rest: { type: boolean, title: Szyfrowanie danych w spoczynku, x-profile: security }
 
 - key: pg_schema
   version: 1
@@ -330,8 +330,8 @@
       description: { type: string, title: Opis, x-profile: identity }
       database_name: { type: string, title: Baza danych, default: "app_db", x-profile: configuration }
       owner: { type: string, title: Właściciel schematu, x-profile: identity }
-      row_level_security: { type: boolean, title: Row-Level Security (RLS), default: true, x-profile: security }
-      public_create_revoked: { type: boolean, title: Odebrano CREATE na public, default: true, x-profile: security }
+      row_level_security: { type: boolean, title: Row-Level Security (RLS), x-profile: security }
+      public_create_revoked: { type: boolean, title: Odebrano CREATE na public, x-profile: security }
 
 - key: pg_table
   version: 1
@@ -358,8 +358,8 @@
       database_name: { type: string, title: Baza danych, default: "app_db", x-profile: configuration }
       schema_name: { type: string, title: Schemat, default: "public", x-profile: configuration }
       data_size_gb: { type: number, title: Rozmiar tabeli, minimum: 0, x-unit: GB, x-profile: workload }
-      row_level_security: { type: boolean, title: Row-Level Security (RLS), default: false, x-profile: security }
-      encrypted_columns: { type: boolean, title: Szyfrowanie kolumn wrażliwych, default: false, x-profile: security }
+      row_level_security: { type: boolean, title: Row-Level Security (RLS), x-profile: security }
+      encrypted_columns: { type: boolean, title: Szyfrowanie kolumn wrażliwych, x-profile: security }
       partitioned: { type: boolean, title: Partycjonowanie tabeli, default: false, x-profile: configuration }
 
 - key: pg_role
@@ -385,10 +385,10 @@
     properties:
       description: { type: string, title: Opis, x-profile: identity }
       database_name: { type: string, title: Baza danych, default: "app_db", x-profile: configuration }
-      superuser: { type: boolean, title: Uprawnienia SUPERUSER, default: false, x-profile: security }
-      can_login: { type: boolean, title: Możliwość logowania (LOGIN), default: true, x-profile: security }
-      read_only: { type: boolean, title: Tylko do odczytu, default: false, x-profile: security }
-      ssl_only: { type: boolean, title: Wymagane połączenie SSL/TLS, default: true, x-profile: security }
+      superuser: { type: boolean, title: Uprawnienia SUPERUSER, x-profile: security }
+      can_login: { type: boolean, title: Możliwość logowania (LOGIN), x-profile: security }
+      read_only: { type: boolean, title: Tylko do odczytu, x-profile: security }
+      ssl_only: { type: boolean, title: Wymagane połączenie SSL/TLS, x-profile: security }
       connection_limit: { type: integer, title: Limit połączeń roli, minimum: 0, x-profile: configuration }
 
 # --- Zasoby wewnętrzne: Kubernetes ---
@@ -400,7 +400,7 @@
   presentation_scope: blueprint_only
   blueprint_domain: kubernetes
   hierarchy_rules:
-    allowed_parent_types: [kubernetes, openshift]
+    allowed_parent_types: [kubernetes, managed_k8s]
     default_parent_type: kubernetes
     allowed_child_types: [k8s_deployment, k8s_pod, k8s_service]
     group_field: namespace
@@ -416,7 +416,7 @@
     properties:
       description: { type: string, title: Opis, x-profile: identity }
       namespace: { type: string, title: Nazwa Namespace, default: "default", x-profile: configuration }
-      network_policy_enabled: { type: boolean, title: NetworkPolicy (Default Deny), default: true, x-profile: security }
+      network_policy_enabled: { type: boolean, title: NetworkPolicy (Default Deny), x-profile: security }
       pod_security_standard:
         type: string
         title: Pod Security Standard (PSS)
@@ -434,7 +434,7 @@
   presentation_scope: blueprint_only
   blueprint_domain: kubernetes
   hierarchy_rules:
-    allowed_parent_types: [kubernetes, openshift, k8s_namespace]
+    allowed_parent_types: [kubernetes, managed_k8s, k8s_namespace]
     default_parent_type: kubernetes
     allowed_child_types: [k8s_pod]
     group_field: namespace
@@ -461,9 +461,9 @@
       replica_count: { type: integer, title: Repliki, minimum: 0, default: 2, x-profile: availability }
       cpu_cores: { type: number, title: Limit CPU, minimum: 0, x-unit: vCPU, x-profile: resource }
       memory_gb: { type: number, title: Limit RAM, minimum: 0, x-unit: GB, x-profile: resource }
-      run_as_non_root: { type: boolean, title: Uruchamiany jako non-root, default: true, x-profile: security }
-      read_only_root_fs: { type: boolean, title: System plików tylko do odczytu, default: true, x-profile: security }
-      privileged: { type: boolean, title: Kontener uprzywilejowany (privileged), default: false, x-profile: security }
+      run_as_non_root: { type: boolean, title: Uruchamiany jako non-root, x-profile: security }
+      read_only_root_fs: { type: boolean, title: System plików tylko do odczytu, x-profile: security }
+      privileged: { type: boolean, title: Kontener uprzywilejowany (privileged), x-profile: security }
 
 - key: k8s_pod
   version: 1
@@ -473,7 +473,7 @@
   presentation_scope: blueprint_only
   blueprint_domain: kubernetes
   hierarchy_rules:
-    allowed_parent_types: [kubernetes, openshift, k8s_namespace, k8s_deployment]
+    allowed_parent_types: [kubernetes, managed_k8s, k8s_namespace, k8s_deployment]
     default_parent_type: kubernetes
     group_field: namespace
     propagate_failure_to_parent: degraded
@@ -491,9 +491,9 @@
       namespace: { type: string, title: Namespace, default: "default", x-profile: configuration }
       image: { type: string, title: Obraz kontenera, x-profile: identity }
       service_account: { type: string, title: ServiceAccount, default: "default", x-profile: security }
-      privileged: { type: boolean, title: Privileged Pod, default: false, x-profile: security }
-      host_network: { type: boolean, title: HostNetwork włączone, default: false, x-profile: security }
-      run_as_non_root: { type: boolean, title: Uruchamiany jako non-root, default: true, x-profile: security }
+      privileged: { type: boolean, title: Privileged Pod, x-profile: security }
+      host_network: { type: boolean, title: HostNetwork włączone, x-profile: security }
+      run_as_non_root: { type: boolean, title: Uruchamiany jako non-root, x-profile: security }
 
 - key: k8s_service
   version: 1
@@ -503,7 +503,7 @@
   presentation_scope: blueprint_only
   blueprint_domain: kubernetes
   hierarchy_rules:
-    allowed_parent_types: [kubernetes, openshift, k8s_namespace]
+    allowed_parent_types: [kubernetes, managed_k8s, k8s_namespace]
     default_parent_type: kubernetes
     group_field: namespace
     propagate_failure_to_parent: degraded
@@ -526,8 +526,8 @@
         x-profile: network
       port: { type: integer, title: Port usługi, minimum: 1, maximum: 65535, default: 80, x-profile: network }
       target_port: { type: integer, title: Port docelowy (Pod), minimum: 1, maximum: 65535, default: 8080, x-profile: network }
-      exposed_public: { type: boolean, title: Ekspozycja publiczna (Ingress / LB), default: false, x-profile: security }
-      tls_enabled: { type: boolean, title: Szyfrowanie TLS, default: true, x-profile: security }
+      exposed_public: { type: boolean, title: Ekspozycja publiczna (Ingress / LB), x-profile: security }
+      tls_enabled: { type: boolean, title: Szyfrowanie TLS, x-profile: security }
 
 # --- Dodatkowe zasoby wewnętrzne: RabbitMQ ---
 - key: rabbitmq_stream
@@ -650,7 +650,7 @@
   presentation_scope: blueprint_only
   blueprint_domain: kubernetes
   hierarchy_rules:
-    allowed_parent_types: [kubernetes, managed_k8s, k8s_namespace]
+    allowed_parent_types: [kubernetes, managed_k8s]
     default_parent_type: kubernetes
     group_field: namespace
     propagate_failure_to_parent: degraded
@@ -731,7 +731,7 @@
         enum: [user, group, service_account]
         default: user
         x-profile: identity
-      privileged: { type: boolean, title: Uprawnienia administratora / sudo, default: false, x-profile: security }
+      privileged: { type: boolean, title: Uprawnienia administratora / sudo, x-profile: security }
 
 - key: os_network_interface
   version: 1
@@ -753,7 +753,7 @@
     additionalProperties: false
     properties:
       description: { type: string, title: Opis, x-profile: identity }
-      interface_name: { type: string, title: Nazwa interfejsu (np. eth0, Ethernet0), x-profile: network }
+      interface_name: { type: string, title: "Nazwa interfejsu (np. eth0, Ethernet0)", x-profile: network }
       ip_address: { type: string, title: Adres IP / CIDR, x-profile: network }
       vlan_id: { type: integer, title: VLAN ID, minimum: 1, maximum: 4094, x-profile: network }
 
@@ -917,7 +917,7 @@
     properties:
       description: { type: string, title: Opis, x-profile: identity }
       domain_name: { type: string, title: Domena, default: "corp.local", x-profile: identity }
-      enforced: { type: boolean, title: Wymuszona (Enforced), default: false, x-profile: security }
+      enforced: { type: boolean, title: Wymuszona (Enforced), x-profile: security }
 
 - key: ad_user_group
   version: 1
@@ -949,7 +949,7 @@
         enum: [user, security_group, gmsa]
         default: security_group
         x-profile: identity
-      privileged_tier0: { type: boolean, title: Uprawnienia Tier-0 / Domain Admin, default: false, x-profile: security }
+      privileged_tier0: { type: boolean, title: Uprawnienia Tier-0 / Domain Admin, x-profile: security }
 
 # --- Dodatkowe zasoby wewnętrzne: Proxmox VE ---
 - key: proxmox_backup
@@ -1103,7 +1103,7 @@
     properties:
       description: { type: string, title: Opis, x-profile: identity }
       vlan_id: { type: integer, title: VLAN ID, minimum: 0, maximum: 4095, x-profile: network }
-      promiscuous_mode: { type: boolean, title: Promiscuous Mode, default: false, x-profile: security }
+      promiscuous_mode: { type: boolean, title: Promiscuous Mode, x-profile: security }
 
 - key: esxi_resource_pool
   version: 1
@@ -1241,8 +1241,8 @@
     properties:
       description: { type: string, title: Opis, x-profile: identity }
       image: { type: string, title: Obraz OCI, x-profile: identity }
-      privileged: { type: boolean, title: Tryb privileged, default: false, x-profile: security }
-      run_as_non_root: { type: boolean, title: Użytkownik non-root, default: true, x-profile: security }
+      privileged: { type: boolean, title: Tryb privileged, x-profile: security }
+      run_as_non_root: { type: boolean, title: Użytkownik non-root, x-profile: security }
 
 - key: docker_network
   version: 1
@@ -1271,7 +1271,7 @@
         enum: [bridge, overlay, host, macvlan, none]
         default: bridge
         x-profile: network
-      internal_only: { type: boolean, title: Sieć wewnętrzna (internal), default: false, x-profile: security }
+      internal_only: { type: boolean, title: Sieć wewnętrzna (internal), x-profile: security }
 
 - key: docker_volume
   version: 1
