@@ -38,6 +38,7 @@ import type {
   BuiltinPresetDef,
   ComponentTypeDef,
   CustomLayerMembershipInput,
+  DependencyGroupHighlightScope,
   ImpactResult,
   InfraModel,
   LayerVisMode,
@@ -61,6 +62,7 @@ import {
 } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK, computeLayerCounts, DEFAULT_LAYER_COLOR, getComponentLayerColor } from '../utils/builtinLayers';
 import { computeNeighborhoodHighlight, resolveCrossLayerEdges } from '../utils/crossLayerEdges';
+import { buildEdgePropagationBadges } from '../utils/dependencyGroups';
 import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
 import {
   adaptAttackResultToContract,
@@ -171,6 +173,7 @@ interface GraphCanvasProps {
   onShowDependencies?: (nodeId: string) => void;
   onShowDependents?: (nodeId: string) => void;
   onRevealInExplorer?: (nodeId: string) => void;
+  highlightedDependencyGroup?: DependencyGroupHighlightScope | null;
   fitViewRequestNonce?: number;
 }
 
@@ -227,6 +230,7 @@ export function GraphCanvas({
   onShowDependencies,
   onShowDependents,
   onRevealInExplorer,
+  highlightedDependencyGroup = null,
   fitViewRequestNonce = 0,
 }: GraphCanvasProps) {
   const flow = useReactFlow();
@@ -912,6 +916,17 @@ export function GraphCanvas({
   }, [viewState.focusScope]);
 
   const effectiveHighlight = useMemo(() => {
+    if (highlightedDependencyGroup) {
+      return {
+        rootId: highlightedDependencyGroup.consumerId,
+        nodeIds: new Set<string>([
+          highlightedDependencyGroup.consumerId,
+          ...highlightedDependencyGroup.memberIds,
+          ...highlightedDependencyGroup.standbyIds,
+        ]),
+        edgeIds: new Set<string>(highlightedDependencyGroup.edgeIds),
+      };
+    }
     const fs = viewState.focusScope;
     if (fs && fs.componentId) {
       const includedSet = new Set(fs.includedIds ?? []);
@@ -930,7 +945,7 @@ export function GraphCanvas({
       return { rootId: fs.componentId, nodeIds, edgeIds };
     }
     return neighborhoodHighlight;
-  }, [viewState.focusScope, mainRelationships, neighborhoodHighlight]);
+  }, [highlightedDependencyGroup, viewState.focusScope, mainRelationships, neighborhoodHighlight]);
 
   const hiddenCount = useMemo(() => {
     let count = 0;
@@ -1327,8 +1342,12 @@ export function GraphCanvas({
             : styleDef.dashed || hasSoftGuard
               ? '6 4'
               : undefined;
+      const propagationBadges = ovEdge?.label
+        ? undefined
+        : buildEdgePropagationBadges(e, mainRelationships);
       const edgeData: StudioEdgeData = {
         label: ovEdge?.label ?? labelParts.join(' · '),
+        propagationBadges: propagationBadges && propagationBadges.length > 0 ? propagationBadges : undefined,
         isCrossLayer: resolved.isCrossLayer,
         isGhost: isCausalHit ? false : resolved.isGhost,
         edgeOpacity: isCausalHit ? 1 : isDimmed ? Math.min(resolved.opacity, 0.2) : resolved.opacity,

@@ -35,6 +35,7 @@ import type {
   BlueprintEditorTab,
   ComponentNode,
   ComponentTypeDef,
+  DependencyGroupHighlightScope,
   EventExplorerPreset,
   ImpactResult,
   InfraModel,
@@ -51,6 +52,10 @@ import type {
   TwinEntity,
   WorkspaceTab,
 } from './types/infratwin';
+import {
+  cleanupDependencyGroupReferences,
+  findComponentsReferencingInDepGroups,
+} from './utils/dependencyGroups';
 import { downloadTextFile } from './utils/format';
 import { getBlueprintOwnerId, getDescendants } from './utils/hierarchy';
 import {
@@ -117,6 +122,7 @@ export function App() {
   const [graphExplorerOpen, setGraphExplorerOpen] = useState(false);
   const [graphState, setGraphState] = useState('');
   const [activeImpact, setActiveImpact] = useState<ImpactResult | null>(null);
+  const [highlightedDepGroup, setHighlightedDepGroup] = useState<DependencyGroupHighlightScope | null>(null);
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
   const [eventExplorerPreset, setEventExplorerPreset] = useState<EventExplorerPreset | null>(null);
@@ -150,6 +156,7 @@ export function App() {
 
   useEffect(() => {
     setDismissedInspectorSelection(null);
+    setHighlightedDepGroup(null);
   }, [selectionKey]);
 
   const closeInspector = () => {
@@ -434,6 +441,10 @@ export function App() {
             );
           })
         : [];
+    const depGroupReferencingComponents =
+      selection.kind === 'node'
+        ? findComponentsReferencingInDepGroups(model.components, candidateRemoveIds)
+        : [];
     const remove = () => {
       mutateModel((m) => {
         if (selection.kind === 'edge') {
@@ -446,36 +457,38 @@ export function App() {
             removeRefs.add(comp.component_uid);
           }
         }
+        const remainingAfterStack = m.components
+          .filter((node) => !removeIds.has(node.id))
+          .map((node) => {
+            const rawStack = node.properties.runtime_stack;
+            if (!Array.isArray(rawStack)) return node;
+            const rstack = rawStack as RuntimeStackItem[];
+            const cleaned: RuntimeStackItem[] = rstack.filter(
+              (item) =>
+                !(
+                  item &&
+                  typeof item === 'object' &&
+                  item.representation === 'reference' &&
+                  typeof item.component_ref === 'string' &&
+                  removeRefs.has(item.component_ref)
+                )
+            );
+            if (cleaned.length === rstack.length) return node;
+            return {
+              ...node,
+              properties: { ...node.properties, runtime_stack: cleaned },
+            };
+          });
+        const cleanedDepGroups = cleanupDependencyGroupReferences(remainingAfterStack, removeIds);
         return {
           ...m,
-          components: m.components
-            .filter((node) => !removeIds.has(node.id))
-            .map((node) => {
-              const rawStack = node.properties.runtime_stack;
-              if (!Array.isArray(rawStack)) return node;
-              const rstack = rawStack as RuntimeStackItem[];
-              const cleaned: RuntimeStackItem[] = rstack.filter(
-                (item) =>
-                  !(
-                    item &&
-                    typeof item === 'object' &&
-                    item.representation === 'reference' &&
-                    typeof item.component_ref === 'string' &&
-                    removeRefs.has(item.component_ref)
-                  )
-              );
-              if (cleaned.length === rstack.length) return node;
-              return {
-                ...node,
-                properties: { ...node.properties, runtime_stack: cleaned },
-              };
-            }),
+          components: cleanedDepGroups.components,
           relationships: m.relationships.filter((edge) => !removeIds.has(edge.source) && !removeIds.has(edge.target)),
         };
       });
       setSelection(null);
     };
-    if (descendants.length || referencingComponents.length) {
+    if (descendants.length || referencingComponents.length || depGroupReferencingComponents.length) {
       const name = model.components.find((node) => node.id === selection.id)?.name ?? selection.id;
       const parts: string[] = [];
       if (descendants.length) {
@@ -486,6 +499,14 @@ export function App() {
         const suffix = referencingComponents.length > 5 ? ` (+${referencingComponents.length - 5})` : '';
         parts.push(
           `referencje w stosie technologicznym ${referencingComponents.length} komponentów (${refNames}${suffix})`
+        );
+      }
+      if (depGroupReferencingComponents.length) {
+        const grpNames = depGroupReferencingComponents.slice(0, 5).map((c) => c.name).join(', ');
+        const suffix =
+          depGroupReferencingComponents.length > 5 ? ` (+${depGroupReferencingComponents.length - 5})` : '';
+        parts.push(
+          `referencje w grupach zależności ${depGroupReferencingComponents.length} komponentów (${grpNames}${suffix})`
         );
       }
       setDialog({
@@ -1019,6 +1040,7 @@ export function App() {
               onShowDependencies={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependencies')}
               onShowDependents={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependents')}
               onRevealInExplorer={navCtrl.handleRevealInExplorer}
+              highlightedDependencyGroup={highlightedDepGroup}
               fitViewRequestNonce={fitViewRequestNonce}
             />
 
@@ -1059,6 +1081,37 @@ export function App() {
                   ),
                 }));
               }}
+              onPatchEdgesBatch={(updates: Array<{ id: string; patch: Partial<RelationshipEdge> }>) => {
+                if (updates.length === 0) return;
+                mutateModel((m) => {
+                  const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+                  return {
+                    ...m,
+                    relationships: m.relationships.map((e) => {
+                      const patch = patchMap.get(e.id);
+                      return patch ? { ...e, ...patch } : e;
+                    }),
+                  };
+                });
+              }}
+              onPatchNodeAndEdges={(
+                nodeId: string,
+                nodePatch: Partial<ComponentNode>,
+                edgeUpdates: Array<{ id: string; patch: Partial<RelationshipEdge> }>
+              ) => {
+                mutateModel((m) => {
+                  const patchMap = new Map(edgeUpdates.map((u) => [u.id, u.patch]));
+                  return {
+                    ...m,
+                    components: m.components.map((n) => (n.id === nodeId ? { ...n, ...nodePatch } : n)),
+                    relationships: m.relationships.map((e) => {
+                      const patch = patchMap.get(e.id);
+                      return patch ? { ...e, ...patch } : e;
+                    }),
+                  };
+                });
+              }}
+              onHoverDependencyGroup={setHighlightedDepGroup}
               onDeleteSelected={deleteSelected}
               onHighlightImpact={handleHighlightImpact}
               onClearImpact={() => setActiveImpact(null)}

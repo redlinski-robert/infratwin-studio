@@ -8,6 +8,7 @@ import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from '@xyf
 export interface StudioEdgeData {
   [key: string]: unknown;
   label?: string;
+  propagationBadges?: string[];
   isCrossLayer?: boolean;
   isGhost?: boolean;
   edgeOpacity?: number;
@@ -100,6 +101,12 @@ export const StudioEdge = memo(function StudioEdge({
               </span>
             )}
             <span>{d.label}</span>
+            {d.propagationBadges &&
+              d.propagationBadges.map((badge, idx) => (
+                <span key={`${badge}-${idx}`} className="edge-prop-badge-pill">
+                  {badge}
+                </span>
+              ))}
           </div>
         </EdgeLabelRenderer>
       )}

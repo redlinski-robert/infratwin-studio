@@ -615,11 +615,32 @@ export interface CustomPortConfig {
   preferredRelTypes?: string[];
 }
 
+export interface ComponentDependencyGroupProp {
+  group_id: string;
+  operator: DependencyGroupOperator;
+  member_ids: string[];
+  minimum_required?: number;
+  quorum_size?: number;
+  standby_ids?: string[];
+  required?: boolean;
+  allow_degraded_member?: boolean;
+  weight?: number;
+}
+
+export interface DependencyGroupHighlightScope {
+  consumerId: string;
+  groupId: string;
+  memberIds: string[];
+  standbyIds: string[];
+  edgeIds: string[];
+}
+
 export type ComponentPropValue =
   | PropValue
   | RuntimeStackItem[]
   | LogicalBlueprint
   | CustomPortConfig[]
+  | ComponentDependencyGroupProp[]
   | string[]
   | Record<string, unknown>;
 
