@@ -12,6 +12,8 @@ Checks:
      npm lockfileVersion >= 3.
   4. Time-boxed VEX exceptions in .github/security/trivyignore.yaml (non-expired expired_at).
   5. Frontend Caddyfile hardening: forbid HTML/template parsing directives ('templates', 'browse').
+  6. Dependabot policy (.github/dependabot.yml): version 2, cooldown >= 7d per ecosystem,
+     no invalid semver-*-days on non-SemVer ecosystems (docker/docker-compose/github-actions).
 """
 from __future__ import annotations
 
@@ -281,6 +283,70 @@ def check_caddyfile(errors: list[str], caddyfile_path: Path | None = None) -> No
             )
 
 
+def check_dependabot_policy(errors: list[str], dependabot_path: Path | None = None) -> None:
+    path = dependabot_path or (REPO_ROOT / ".github" / "dependabot.yml")
+    if not path.is_file():
+        errors.append(".github/dependabot.yml: missing Dependabot configuration")
+        return
+    rel = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
+    text = path.read_text(encoding="utf-8")
+    if not re.search(r"^version:\s*2\s*$", text, re.M):
+        errors.append(f"{rel}: must declare 'version: 2'")
+
+    # Parse per-ecosystem blocks starting at `  - package-ecosystem:`
+    blocks: list[tuple[str, list[str]]] = []
+    current_eco: str | None = None
+    current_lines: list[str] = []
+    for raw_line in text.splitlines():
+        m_eco = re.match(r"^\s*-\s+package-ecosystem:\s*['\"]?([a-z0-9_-]+)['\"]?", raw_line)
+        if m_eco:
+            if current_eco is not None:
+                blocks.append((current_eco, current_lines))
+            current_eco = m_eco.group(1)
+            current_lines = [raw_line]
+        elif current_eco is not None:
+            current_lines.append(raw_line)
+    if current_eco is not None:
+        blocks.append((current_eco, current_lines))
+
+    if not blocks:
+        errors.append(f"{rel}: no package-ecosystem entries found under updates:")
+        return
+
+    non_semver_ecosystems = {"docker", "docker-compose", "github-actions"}
+    semver_ecosystems = {"npm", "pip", "uv"}
+
+    for idx, (eco, blines) in enumerate(blocks, start=1):
+        btext = "\n".join(blines)
+        m_def = re.search(r"^\s+default-days:\s*(\d+)\s*$", btext, re.M)
+        if not m_def:
+            errors.append(f"{rel}: update block #{idx} ({eco}) must declare cooldown 'default-days' (>= 7)")
+        elif int(m_def.group(1)) < 7:
+            errors.append(
+                f"{rel}: update block #{idx} ({eco}) has default-days={m_def.group(1)} (< 7 minimum baseline)"
+            )
+
+        if eco in non_semver_ecosystems:
+            if re.search(r"^\s+semver-(?:major|minor|patch)-days:", btext, re.M):
+                errors.append(
+                    f"{rel}: update block #{idx} ({eco}) must not use semver-*-days "
+                    "(unsupported for non-SemVer ecosystems; use default-days)"
+                )
+        elif eco in semver_ecosystems:
+            for key, min_days in (
+                ("semver-major-days", 14),
+                ("semver-minor-days", 7),
+                ("semver-patch-days", 7),
+            ):
+                m_val = re.search(rf"^\s+{key}:\s*(\d+)\s*$", btext, re.M)
+                if not m_val:
+                    errors.append(f"{rel}: update block #{idx} ({eco}) missing cooldown '{key}'")
+                elif int(m_val.group(1)) < min_days:
+                    errors.append(
+                        f"{rel}: update block #{idx} ({eco}) has {key}={m_val.group(1)} (< {min_days})"
+                    )
+
+
 def main() -> int:
     errors: list[str] = []
     check_workflows(errors)
@@ -289,6 +355,7 @@ def main() -> int:
     check_lockfiles(errors)
     check_trivy_exceptions(errors)
     check_caddyfile(errors)
+    check_dependabot_policy(errors)
 
     if errors:
         print("Supply-chain policy check FAILED:", file=sys.stderr)

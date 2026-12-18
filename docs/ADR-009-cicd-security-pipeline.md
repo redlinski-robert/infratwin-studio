@@ -118,6 +118,10 @@ flowchart TB
   3. `full-history-gitleaks` (co tydzień) - Gitleaks z `fetch-depth: 0` po pełnej historii Git.
   4. `deep-sast` (co tydzień) - pełny Semgrep (`WARNING` + `ERROR`) oraz opcjonalnie CodeQL (Python + JS/TS) dla międzyplikowej analizy przepływu danych (taint analysis).
 
+#### 2.5. `.github/dependabot.yml` oraz `.github/workflows/dependabot-auto-merge.yml` (Zarządzanie zależnościami z cooldownem)
+- **Polityka cooldownu anty-0-day / anty-supply-chain:** dla ekosystemów SemVer (`npm` w `/frontend` i `/tests/e2e`, `pip` w `/backend`): `semver-major-days: 30`, `semver-minor-days: 14`, `semver-patch-days: 7`; dla `docker` i `docker-compose`: `default-days: 7`; dla `github-actions`: `default-days: 14`. Aktualizacje bezpieczeństwa (`security-updates`) pomijają cooldown automatycznie, aby nie opóźniać łatek znanych CVE.
+- **Automatyczne scalanie po przejściu wymaganych bramek:** `dependabot-auto-merge.yml` (trigger `pull_request` bez `pull_request_target` i bez checkoutu kodu PR) uruchamia `dependabot/fetch-metadata` (przypięty po 40-znakowym SHA) i włącza natywny `gh pr merge --auto --squash` wyłącznie dla aktualizacji `patch`, `minor`, `security` oraz odświeżeń digestów. Aktualizacje `major` nigdy nie są auto-scalane (wymagają ręcznego przeglądu po 30-dniowym cooldownie). Faktyczne scalenie wykonuje GitHub dopiero po przejściu wymaganych bramek Branch Protection (`CI Gate`).
+
 ### 3. Warstwy bezpieczeństwa i polityka wyjątków
 
 | Warstwa | Narzędzia | Zasada egzekwowania |
