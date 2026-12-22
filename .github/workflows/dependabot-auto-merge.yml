@@ -32,6 +32,7 @@ jobs:
       - name: Decide auto-merge eligibility (never auto-merge breaking major updates)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
           ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
@@ -60,5 +61,7 @@ jobs:
             gh pr review --approve "$PR_URL"
           fi
 
-          gh pr merge --auto --squash "$PR_URL"
+          gh pr merge --auto --squash \
+          --match-head-commit "$HEAD_SHA" \
+          "$PR_URL"
           echo "- Decision: **AUTO-MERGE ENABLED (squash)** — waiting for required Branch Protection checks (\`CI Gate\`)." >> "$GITHUB_STEP_SUMMARY"
