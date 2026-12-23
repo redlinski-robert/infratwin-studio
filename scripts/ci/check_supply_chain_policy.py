@@ -14,6 +14,9 @@ Checks:
   5. Frontend Caddyfile hardening: forbid HTML/template parsing directives ('templates', 'browse').
   6. Dependabot policy (.github/dependabot.yml): version 2, cooldown >= 7d per ecosystem,
      no invalid semver-*-days on non-SemVer ecosystems (docker/docker-compose/github-actions).
+  7. Release CD hardening policy (.github/workflows/release-cd.yml): no source_sha /
+     promote_production dispatch overrides, stable-only production gate, dual-path GitHub
+     Release gate, serialized channel concurrency, no image rebuilds, and release_gate.py wiring.
 """
 from __future__ import annotations
 
@@ -347,6 +350,75 @@ def check_dependabot_policy(errors: list[str], dependabot_path: Path | None = No
                     )
 
 
+def check_release_pipeline_policy(errors: list[str], release_workflow_path: Path | None = None) -> None:
+    path = release_workflow_path or (REPO_ROOT / ".github" / "workflows" / "release-cd.yml")
+    if not path.is_file():
+        errors.append(".github/workflows/release-cd.yml: missing release-cd workflow")
+        return
+    rel = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
+    text = path.read_text(encoding="utf-8")
+
+    # 1. Forbidden manual dispatch override parameters
+    for forbidden_input in ("source_sha", "promote_production"):
+        if re.search(rf"^\s+{forbidden_input}\s*:", text, re.M):
+            errors.append(
+                f"{rel}: forbidden workflow_dispatch input '{forbidden_input}' "
+                "(existing Git tag must be the single source of truth)"
+            )
+    if not re.search(r"^\s+release_tag\s*:", text, re.M):
+        errors.append(f"{rel}: workflow_dispatch must declare required 'release_tag' input")
+
+    # 2. Build Once, Promote Many (never rebuild container images in release-cd)
+    if re.search(r"docker/build-push-action|\bdocker\s+(?:buildx\s+)?build\b", text):
+        errors.append(f"{rel}: release-cd must not rebuild container images (Build Once, Promote Many)")
+
+    # 3. Mandatory Release Gate and minimal actions: read permission
+    if not re.search(r"^\s+actions:\s*read\s*$", text, re.M):
+        errors.append(f"{rel}: verify-release-candidate must declare minimal 'actions: read' for Release Gate")
+    if "scripts/ci/release_gate.py verify-gate" not in text:
+        errors.append(f"{rel}: missing mandatory Release Gate invocation ('scripts/ci/release_gate.py verify-gate')")
+    if "scripts/ci/release_gate.py publish-release" not in text and "--verify-tag" not in text:
+        errors.append(f"{rel}: GitHub Release publication must enforce '--verify-tag'")
+
+    # 4. Production job gated exclusively on stable releases with environment: production
+    m_prod = re.search(r"^  promote-production:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    if not m_prod:
+        errors.append(f"{rel}: missing 'promote-production' job")
+    else:
+        prod_block = m_prod.group(1)
+        if "needs.verify-release-candidate.outputs.is_prerelease == 'false'" not in prod_block:
+            errors.append(f"{rel}: promote-production must be gated exclusively on is_prerelease == 'false'")
+        if not re.search(r"^\s+environment:\s*production\s*$", prod_block, re.M):
+            errors.append(f"{rel}: promote-production must target 'environment: production'")
+        if "concurrency:" not in prod_block:
+            errors.append(f"{rel}: promote-production must declare serialized channel concurrency")
+
+    # 5. Staging promotion must serialize shared :staging channel updates
+    m_stg = re.search(r"^  promote-staging:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    if not m_stg:
+        errors.append(f"{rel}: missing 'promote-staging' job")
+    else:
+        stg_block = m_stg.group(1)
+        if "concurrency:" not in stg_block:
+            errors.append(f"{rel}: promote-staging must declare serialized channel concurrency")
+
+    # 6. publish-github-release must account for both RC (prod skipped) and Stable (prod success)
+    m_pub = re.search(r"^  publish-github-release:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    if not m_pub:
+        errors.append(f"{rel}: missing 'publish-github-release' job")
+    else:
+        pub_block = m_pub.group(1)
+        for req_need in ("verify-release-candidate", "promote-staging", "promote-production"):
+            if req_need not in pub_block:
+                errors.append(f"{rel}: publish-github-release must depend on '{req_need}'")
+        if re.search(r"^\s+if:\s*success\(\)\s*$", pub_block, re.M):
+            errors.append(f"{rel}: publish-github-release must not use bare 'if: success()' (breaks RC pre-releases)")
+        if "needs.promote-production.result == 'skipped'" not in pub_block:
+            errors.append(f"{rel}: publish-github-release must support RC path (promote-production == skipped)")
+        if "needs.promote-production.result == 'success'" not in pub_block:
+            errors.append(f"{rel}: publish-github-release must require promote-production == success for stable")
+
+
 def main() -> int:
     errors: list[str] = []
     check_workflows(errors)
@@ -356,6 +428,7 @@ def main() -> int:
     check_trivy_exceptions(errors)
     check_caddyfile(errors)
     check_dependabot_policy(errors)
+    check_release_pipeline_policy(errors)
 
     if errors:
         print("Supply-chain policy check FAILED:", file=sys.stderr)
