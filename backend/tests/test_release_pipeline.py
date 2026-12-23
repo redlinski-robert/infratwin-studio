@@ -1234,8 +1234,22 @@ def test_github_api_client_rejects_missing_token_and_non_https():
     mod = _load_ci_module("release_gate")
     with pytest.raises(mod.ReleaseGateError, match="token"):
         mod.GitHubApiClient(token="")
-    with pytest.raises(mod.ReleaseGateError, match="HTTPS"):
+    with pytest.raises(mod.ReleaseGateError, match="Unsupported GitHub API URL"):
         mod.GitHubApiClient(token="ghs_test", api_url="http://api.github.com")
+    with pytest.raises(mod.ReleaseGateError, match="Unsupported GitHub API URL"):
+        mod.GitHubApiClient(token="ghs_test", api_url="https://evil.example.com")
+
+    client = mod.GitHubApiClient(token="ghs_test")
+    # Relative API paths reject traversal, absolute URLs, and disallowed characters.
+    for bad_path in (
+        "https://evil.example.com/repos/a/b",
+        "//evil.example.com/repos/a/b",
+        "repos/a/b/../../admin",
+        "/repos/a/b",
+        "repos/a/b\nX-Injected: 1",
+    ):
+        with pytest.raises(mod.ReleaseGateError):
+            client._build_url(bad_path)
 
     # Redirect handler strips Authorization across hosts and rejects http:// redirects.
     handler = mod._SafeHttpsRedirectHandler()
@@ -1253,12 +1267,35 @@ def test_github_api_client_rejects_missing_token_and_non_https():
     with pytest.raises(mod.ReleaseGateError, match="non-HTTPS redirect"):
         handler.redirect_request(req, None, 302, "Found", {}, "http://objects.githubusercontent.com/insecure")
 
-    # Verify HTTPError handling path cleanly converts non-200 into ReleaseGateError.
-    client = mod.GitHubApiClient(token="ghs_test")
-
+    # Verify URLError handling path cleanly converts network error into ReleaseGateError.
     def fake_open(_req, timeout=20.0):
         raise urllib.error.URLError("network down")
 
     client._opener.open = fake_open  # type: ignore[method-assign]
     with pytest.raises(mod.ReleaseGateError, match="GitHub API request failed"):
         client.get_json_optional("repos/a/b/releases/tags/v0.3.0")
+
+    # Verify integer pagination never follows an arbitrary host from Link header.
+    seen_paths: list[str] = []
+
+    def fake_get_json_with_headers(rel_path: str):
+        seen_paths.append(rel_path)
+        if len(seen_paths) == 1:
+            return (
+                {"jobs": [{"id": 1}]},
+                {"link": '<https://evil.example.com/pwn?page=2>; rel="next"'},
+            )
+        return ({"jobs": [{"id": 2}]}, {})
+
+    client.get_json_with_headers = fake_get_json_with_headers  # type: ignore[method-assign]
+    items = client.get_paginated("repos/a/b/actions/runs/1/jobs?per_page=100", items_key="jobs")
+    assert items == [{"id": 1}, {"id": 2}]
+    assert seen_paths == [
+        "repos/a/b/actions/runs/1/jobs?per_page=100",
+        "repos/a/b/actions/runs/1/jobs?per_page=100&page=2",
+    ]
+
+    # Verify format_github_outputs rejects newlines and formats cleanly.
+    assert mod.format_github_outputs({"release_tag": "v0.3.0"}) == "release_tag=v0.3.0\n"
+    with pytest.raises(mod.ReleaseGateError, match="Unsafe newline"):
+        mod.format_github_outputs({"release_tag": "v0.3.0\nfoo=bar"})

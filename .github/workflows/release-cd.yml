@@ -91,7 +91,24 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_API_URL: ${{ github.api_url }}
-        run: python scripts/ci/release_gate.py verify-gate --repo-dir .
+        run: python scripts/ci/release_gate.py verify-gate --repo-dir . --github-output >> "$GITHUB_OUTPUT"
+
+      - name: Record Release Gate summary
+        env:
+          RELEASE_TAG: ${{ steps.gate.outputs.release_tag }}
+          IS_PRERELEASE: ${{ steps.gate.outputs.is_prerelease }}
+          SOURCE_COMMIT_SHA: ${{ steps.gate.outputs.source_commit_sha }}
+          CI_RUN_ID: ${{ steps.gate.outputs.ci_run_id }}
+          INTEGRATION_RUN_ID: ${{ steps.gate.outputs.integration_run_id }}
+        run: |
+          {
+            echo "## Release Gate Passed (${RELEASE_TAG})"
+            echo ""
+            echo "- Commit SHA (on \`origin/main\`): \`${SOURCE_COMMIT_SHA}\`"
+            echo "- Prerelease: \`${IS_PRERELEASE}\`"
+            echo "- Verified \`ci.yml\` run: \`${CI_RUN_ID}\`"
+            echo "- Verified \`integration-and-supply-chain.yml\` run: \`${INTEGRATION_RUN_ID}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -112,7 +129,8 @@ jobs:
             --backend-name "$BACKEND_NAME" \
             --frontend-name "$FRONTEND_NAME" \
             --short-sha "$SHORT_SHA" \
-            --release-tag "$RELEASE_TAG"
+            --release-tag "$RELEASE_TAG" \
+            --github-output >> "$GITHUB_OUTPUT"
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
@@ -258,13 +276,14 @@ jobs:
           RELEASE_TAG: ${{ needs.verify-release-candidate.outputs.release_tag }}
           IS_PRERELEASE: ${{ needs.verify-release-candidate.outputs.is_prerelease }}
         run: |
+          set -euo pipefail
           python scripts/ci/release_gate.py promote-staging \
             --backend-name "$BACKEND_NAME" \
             --frontend-name "$FRONTEND_NAME" \
             --backend-digest "$BACKEND_DIGEST" \
             --frontend-digest "$FRONTEND_DIGEST" \
             --release-tag "$RELEASE_TAG" \
-            --is-prerelease "$IS_PRERELEASE"
+            --is-prerelease "$IS_PRERELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   promote-production:
     name: Promote verified stable digests to GHCR Production (manual approval)
@@ -324,13 +343,14 @@ jobs:
           RELEASE_TAG: ${{ needs.verify-release-candidate.outputs.release_tag }}
           IS_PRERELEASE: ${{ needs.verify-release-candidate.outputs.is_prerelease }}
         run: |
+          set -euo pipefail
           python scripts/ci/release_gate.py promote-production \
             --backend-name "$BACKEND_NAME" \
             --frontend-name "$FRONTEND_NAME" \
             --backend-digest "$BACKEND_DIGEST" \
             --frontend-digest "$FRONTEND_DIGEST" \
             --release-tag "$RELEASE_TAG" \
-            --is-prerelease "$IS_PRERELEASE"
+            --is-prerelease "$IS_PRERELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   publish-github-release:
     name: Publish GitHub Release with SBOM and signed checksums
@@ -388,6 +408,7 @@ jobs:
           BACKEND_REF: ${{ needs.verify-release-candidate.outputs.backend_ref }}
           FRONTEND_REF: ${{ needs.verify-release-candidate.outputs.frontend_ref }}
         run: |
+          set -euo pipefail
           python scripts/ci/release_gate.py publish-release \
             --repo "$REPO" \
             --release-tag "$RELEASE_TAG" \
@@ -395,4 +416,4 @@ jobs:
             --source-commit-sha "$SOURCE_COMMIT_SHA" \
             --backend-ref "$BACKEND_REF" \
             --frontend-ref "$FRONTEND_REF" \
-            --bundle-dir "$RUNNER_TEMP/release-bundle"
+            --bundle-dir "$RUNNER_TEMP/release-bundle" | tee -a "$GITHUB_STEP_SUMMARY"
