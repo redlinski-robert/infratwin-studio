@@ -66,7 +66,7 @@ test.describe('InfraTwin Studio RBAC Mode E2E (INFRA-5)', () => {
     // Verify Alice's bearer token gets 403 on Project Beta API
     const aliceToken = await page.evaluate(() => sessionStorage.getItem('infratwin_session_token') || '');
     expect(aliceToken.length).toBeGreaterThan(10);
-    const crossRead = await request.get(`/api/v1/projects/${projB.id}/environments`, {
+    const crossRead = await request.get(`/api/v1/projects/${projB.id}/twins`, {
       headers: { Authorization: `Bearer ${aliceToken}` },
     });
     expect(crossRead.status()).toBe(403);
@@ -100,7 +100,7 @@ test.describe('InfraTwin Studio RBAC Mode E2E (INFRA-5)', () => {
 
     const bobToken = await page.evaluate(() => sessionStorage.getItem('infratwin_session_token'));
     expect(bobToken).toBeTruthy();
-    const bobCrossRead = await request.get(`/api/v1/projects/${projA.id}/environments`, {
+    const bobCrossRead = await request.get(`/api/v1/projects/${projA.id}/twins`, {
       headers: { Authorization: `Bearer ${bobToken}` },
     });
     expect(bobCrossRead.status()).toBe(403);
