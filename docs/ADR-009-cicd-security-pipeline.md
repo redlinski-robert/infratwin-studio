@@ -54,12 +54,16 @@ flowchart TB
         BUILD --> FUZZ
     end
 
-    subgraph CD["3. release-cd.yml (tag v* / workflow_dispatch)"]
-        VER["verify-attestations\n(cosign / gh attestation verify @sha256)"]
-        STG["deploy-staging\n(backup -> alembic upgrade -> deploy -> smoke)"]
-        PROD["deploy-production\n(manual approval -> backup -> migrate -> deploy -> smoke)"]
-        REL["publish-github-release\n(changelog, SBOM, SHA256SUMS, digesty)"]
-        VER --> STG --> PROD --> REL
+    subgraph CD["3. release-cd.yml (tag v* / workflow_dispatch z main)"]
+        VER["verify-release-candidate\n(Release Gate: SemVer, tag w origin, main ancestry,\nCI Gate + Integration API, Cosign/SLSA/SBOM, Trivy SBOM)"]
+        STG["promote-staging (GHCR)\n(environment: staging, serializacja :staging;\ndla RC także niezmienny :<release_tag>)"]
+        PROD["promote-production (GHCR, tylko stable)\n(manual approval, re-weryfikacja atestacji,\nserializacja :<release_tag> + :latest)"]
+        REL["publish-github-release\n(--verify-tag, bez nadpisywania;\nRC po staging | Stable po production)"]
+        VER --> STG
+        STG --> PROD
+        VER --> REL
+        STG --> REL
+        PROD --> REL
     end
 
     subgraph NIGHTLY["4. nightly-security.yml (cron dzienny / tygodniowy)"]
@@ -101,14 +105,33 @@ flowchart TB
   4. `e2e-rbac-security` - uruchomienie przenośnego skryptu `scripts/ci/run_rbac_e2e.py` (dwuetapowy bootstrap: seed użytkowników i projektów w `single_user` -> przełączenie na `INFRATWIN_AUTH_MODE=rbac` z losowym `INFRATWIN_SECRETS_KEY` -> `alembic check` -> Playwright `tests/e2e/specs/rbac.spec.ts`).
   5. `api-fuzz-smoke` - uruchomienie efemerycznego `compose.fuzz.yml` (`tmpfs`, `INFRATWIN_ENV=fuzz`, jednorazowe poświadczenia w pamięci, guard `/health/ready`) oraz Schemathesis OpenAPI 3.1 (`--hypothesis-max-examples 5`).
 
-#### 2.3. `.github/workflows/release-cd.yml` (CD: Staging -> Production)
-- **Wyzwalacze:** `push` tagów `v*.*.*` (oraz `v*.*.*-rc*`) i ręczny `workflow_dispatch`.
-- **Zasada promocji:** brak ponownego `docker build`; promowane są wyłącznie digesty `@sha256:` zweryfikowane przez `integration-and-supply-chain.yml`.
-- **Etapy:**
-  1. `verify-attestations` - weryfikacja podpisów (`cosign verify` / `gh attestation verify`) oraz świeży `trivy sbom` przed wydaniem.
-  2. `deploy-staging` (`environment: staging`) - backup DB -> jednorazowy kontener `migrate` (`alembic upgrade head`) -> wdrożenie po `@sha256:` -> smoke `/health/ready` i weryfikacja projekcji Neo4j.
-  3. `deploy-production` (`environment: production` z wymaganym **manual approval** w GitHub Environments) - ponowna weryfikacja digestu -> backup DB -> `alembic upgrade head` (wzorzec *expand-and-contract* umożliwiający bezpieczny rollback kodu) -> wdrożenie -> smoke i ścieżka rollbacku do poprzedniego digestu.
-  4. `publish-github-release` (`permissions: contents: write`) - publikacja GitHub Release z changelogiem, plikami CycloneDX SBOM, `SHA256SUMS` (podpisanymi przez Sigstore) oraz referencjami do digestów obrazów.
+#### 2.3. `.github/workflows/release-cd.yml` (Release Gate, promocja GHCR i publikacja wydania)
+- **Wyzwalacze:**
+  - `push` tagów `v*` (wersje stabilne `vX.Y.Z` oraz Release Candidate `vX.Y.Z-rc.N` zgodne ze ścisłym SemVer 2.0.0 bez metadanych `+build`).
+  - Ręczny `workflow_dispatch` wyłącznie z parametrem `release_tag` (usunięto `source_sha` i `promote_production`, aby źródłem prawdy był wyłącznie istniejący tag Git) oraz twardą blokadą gałęzi wywołującej przed checkoutem (dozwolone wyłącznie `refs/heads/main`).
+- **Zasada promocji (Build Once, Promote Many):** brak ponownego `docker build`; promowane są wyłącznie niezmienne digesty `@sha256:` zbudowane, przetestowane i podpisane przez `integration-and-supply-chain.yml` na `main`.
+- **Uprawnienia minimalne:** top-level `permissions: {}`; każdy job deklaruje minimalny zestaw uprawnień (`verify-release-candidate`: `contents: read`, `actions: read`, `packages: read`, `attestations: read`; `promote-staging`: `contents: read`, `packages: write`; `promote-production`: `contents: read`, `packages: write`, `attestations: read`; `publish-github-release`: `contents: write`, `id-token: write`).
+- **Rozróżnienie promocji GHCR od fizycznego wdrożenia na infrastrukturę:**
+  - `.github/workflows/release-cd.yml` realizuje **promocję artefaktów i obrazów w GHCR** (tagi kanałowe `:staging`, `:latest` oraz niezmienne tagi wersjonowane `:<release_tag>`) oraz publikację artefaktów wydawniczych (`compose.release.yml`, `release-digests.json`, CycloneDX SBOM, podpisane `SHA256SUMS`).
+  - **Fizyczne wdrożenie na docelową infrastrukturę** (kopia zapasowa PostgreSQL, uruchomienie migracji `alembic upgrade head`, restart usług z użyciem digestów z `compose.release.yml` oraz weryfikacja `/health/ready`) **nie jest wykonywane przez `release-cd.yml`** i stanowi odrębny etap operacyjny/infrastrukturalny (szczegóły w [RELEASE_PROCESS.md](RELEASE_PROCESS.md)).
+- **Etapy i zależności jobów (`scripts/ci/release_gate.py`):**
+  1. `verify-release-candidate` (obowiązkowa **Release Gate**, zasada *fail-closed*):
+     - blokuje `workflow_dispatch` z gałęzi innych niż `refs/heads/main` przed checkoutem,
+     - waliduje ścisły SemVer 2.0.0, potwierdza istnienie tagu w zdalnym `origin` (`git ls-remote`), dereferencjonuje annotated/lightweight tags do pełnego 40-znakowego SHA commita i wymaga przynależności commita do historii `origin/main` (`git merge-base --is-ancestor`),
+     - weryfikuje przez GitHub Actions API (`actions: read`) pomyślne zakończenie najnowszych uruchomień `ci.yml` (wszystkie 10 jobów, w tym `CI Gate`) oraz `integration-and-supply-chain.yml` (wszystkie 5 jobów) dla dokładnie tego SHA na gałęzi `main` (odrzuca uruchomienia z PR, innych commitów oraz pominięte wymagane joby),
+     - rozwiązuje niezmienne digesty `@sha256:` obrazów `sha-<12hex>`, wcześnie blokuje próbę nadpisania istniejącego tagu wersjonowanego innym digestem, weryfikuje podpisy Cosign OIDC powiązane z dokładnym commit SHA (`--certificate-github-workflow-sha`), atestacje SLSA Provenance i CycloneDX SBOM oraz etykiety OCI (`org.opencontainers.image.revision`, `org.opencontainers.image.source`),
+     - wykonuje świeży skan `trivy sbom --severity CRITICAL` i buduje paczkę artefaktów (`release-bundle-<tag>-attempt-<N>` dla bezpiecznego ponawiania w `actions/upload-artifact@v4`).
+  2. `promote-staging` (`environment: staging`, `concurrency: release-cd-channel-staging`):
+     - serializuje aktualizację wspólnego tagu `:staging` dla obu obrazów (`backend`, `frontend`) bez ryzyka rozjazdu wersji (split-brain),
+     - dla wersji prerelease dodatkowo tworzy niezmienny tag wersjonowany `:<release_tag>` (blokując nadpisanie innym digestem, a przy identycznym digescie zachowując idempotentność). Nigdy nie modyfikuje `:latest`.
+  3. `promote-production` (`needs: [verify-release-candidate, promote-staging]`, `if: needs.verify-release-candidate.outputs.is_prerelease == 'false'`, `environment: production` z wymaganym **manual approval**, `concurrency: release-cd-channel-production`):
+     - uruchamia się **wyłącznie dla wersji stabilnych**,
+     - ponownie weryfikuje podpisy Cosign oraz atestacje SLSA/SBOM po zatwierdzeniu produkcyjnym,
+     - atomowo sprawdza niezmienność tagów `:<release_tag>` obu obrazów przed modyfikacją jakiegokolwiek tagu, po czym promuje `:<release_tag>` oraz serializowany kanał `:latest` w GHCR.
+  4. `publish-github-release` (`needs: [verify-release-candidate, promote-staging, promote-production]`):
+     - obsługuje obie ścieżki: **Pre-release** (`is_prerelease == 'true'` i `promote-production == 'skipped'`) oraz **Stable Release** (`is_prerelease == 'false'` i `promote-production == 'success'`), przy wymaganiu `!cancelled()`, `verify-release-candidate == 'success'` oraz `promote-staging == 'success'`,
+     - używa `gh release create --verify-tag` (bez `--target` i bez `--clobber`), nigdy nie tworzy brakujących tagów Git ani nie nadpisuje istniejącego wydania; przy ponownym uruchomieniu dla już istniejącego kompletnego wydania o zgodnych digestach wykonuje bezpieczny idempotentny no-op, a przy rozbieżności digestów, flagi `prerelease`, braku plików lub istnieniu draftu przerywa pracę (*fail-closed*).
+- **Kontrola współbieżności i ograniczenia kanałów współdzielonych:** workflow używa dwupoziomowej współbieżności — grupy `release-cd-run-<tag>` (eliminującej wyścig między `push` a `workflow_dispatch` dla tego samego tagu) oraz osobnych grup kanałowych `release-cd-channel-staging` i `release-cd-channel-production` (`cancel-in-progress: false`). Wdrożenia produkcyjne powinny korzystać z jawnych digestów `@sha256:` z `compose.release.yml` / `release-digests.json` zamiast ruchomego tagu `:latest` (szczegółowa analiza ryzyk równoległej promocji w [RELEASE_PROCESS.md](RELEASE_PROCESS.md)).
 
 #### 2.4. `.github/workflows/nightly-security.yml` (Continuous Security)
 - **Wyzwalacze:** codzienny cron (`03:00 UTC`), tygodniowy cron (`04:00 UTC` w niedzielę), `workflow_dispatch`.
@@ -158,7 +181,7 @@ flowchart TB
 
 1. **Widoczność repozytorium i publikacja raportów SARIF/CodeQL:** `infratwin-studio` jest repozytorium publicznym (bezpłatne GitHub Code Scanning / SARIF i CodeQL). Kroki `upload-sarif` zachowują `continue-on-error: true` oraz równoległy upload artefaktów, dzięki czemu pipeline pozostaje odporny na ewentualną zmianę widoczności repozytorium.
 2. **Format lockfile'a Pythona:** zastosowano `uv pip compile --universal --generate-hashes --python-version 3.12 --exclude-newer "7 days"` generujący uniwersalne `backend/requirements-lock.txt` oraz `backend/requirements-dev-lock.txt`, instalowane przez standardowe `pip install --require-hashes --no-deps` (zero dodatkowej zależności runtime w kontenerach i CI).
-3. **Cel wdrożeniowy `release-cd.yml`:** pierwsza iteracja CD realizuje weryfikację podpisów Cosign i atestacji SLSA/SBOM, świeży skan `trivy sbom` (`HIGH+CRITICAL` w raportach SARIF, twarda blokada na `CRITICAL` do czasu upstreamowego rebuilda binarki Go w oficjalnym obrazie `caddy:2-alpine` dla `CVE-2026-78661`; obraz `backend` ma już 0 naprawialnych `HIGH`/`CRITICAL`), bezbuildową promocję digestów `@sha256:` w GHCR (`staging` -> manual approval `production`), generację manifestu `compose.release.yml` oraz publikację GitHub Release z CycloneDX SBOM i podpisanym `SHA256SUMS`. Podpięcie docelowego hosta/klastra (SSH/Compose lub Kubernetes) pozostaje krokiem konfiguracji środowisk `staging`/`production`.
+3. **Cel wdrożeniowy `release-cd.yml` (promocja GHCR vs fizyczne wdrożenie):** wdrożony pipeline `release-cd.yml` (utwardzony o `scripts/ci/release_gate.py`) realizuje obowiązkową bramkę wydawniczą (SemVer, istnienie tagu w `origin`, przynależność do `origin/main`, zielony `ci.yml` + `CI Gate` i `integration-and-supply-chain.yml` dla tego samego SHA), weryfikację podpisów Cosign OIDC (z `--certificate-github-workflow-sha`), atestacji SLSA/SBOM i etykiet OCI, świeży skan `trivy sbom` (twarda blokada `CRITICAL`), bezbuildową, serializowaną i chronioną przed nadpisaniem promocję digestów `@sha256:` w GHCR (`staging` dla RC i stable; `production` z manual approval wyłącznie dla stable), generację manifestu `compose.release.yml` + `release-digests.json` oraz idempotentną publikację GitHub Release (`--verify-tag`, bez nadpisywania istniejących wydań) z CycloneDX SBOM i podpisanym `SHA256SUMS`. Fizyczne wdrożenie na host/klaster (backup PostgreSQL, `alembic upgrade head`, rollout kontenerów z `compose.release.yml`, smoke `/health/ready`) pozostaje odrębnym procesem operacyjnym opisanym w [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
 ## Plan wdrożenia (3 iteracje)
 

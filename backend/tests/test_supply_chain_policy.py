@@ -64,3 +64,53 @@ def test_dependabot_policy_rejects_missing_file_and_invalid_version(tmp_path: Pa
     ver_errors: list[str] = []
     mod.check_dependabot_policy(ver_errors, dependabot_path=bad_ver)
     assert any("version: 2" in err for err in ver_errors)
+
+
+def test_release_pipeline_policy_rejects_forbidden_inputs_rebuild_and_broken_gates(tmp_path: Path):
+    mod = _load_script_module("check_supply_chain_policy")
+    bad_rel = tmp_path / "release-cd.yml"
+    bad_rel.write_text(
+        """name: Bad Release
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        required: true
+      source_sha:
+        required: false
+      promote_production:
+        required: false
+permissions: {}
+jobs:
+  verify-release-candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - run: docker build .
+  promote-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo staging
+  promote-production:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo prod
+  publish-github-release:
+    needs: [verify-release-candidate, promote-production]
+    if: success()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo publish
+""",
+        encoding="utf-8",
+    )
+    errors: list[str] = []
+    mod.check_release_pipeline_policy(errors, release_workflow_path=bad_rel)
+    joined = "\n".join(errors)
+    assert "source_sha" in joined
+    assert "promote_production" in joined
+    assert "must not rebuild" in joined
+    assert "actions: read" in joined
+    assert "is_prerelease == 'false'" in joined
+    assert "environment: production" in joined
+    assert "bare 'if: success()'" in joined
+
