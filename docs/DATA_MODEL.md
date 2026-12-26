@@ -2,8 +2,7 @@
 
 ```mermaid
 erDiagram
- PROJECT ||--o{ ENVIRONMENT : contains
- ENVIRONMENT ||--o{ DIGITAL_TWIN : contains
+ PROJECT ||--o{ DIGITAL_TWIN : contains
  DIGITAL_TWIN ||--o{ COMPONENT : contains
  DIGITAL_TWIN ||--o{ RELATIONSHIP : contains
  DIGITAL_TWIN ||--o{ SNAPSHOT : versions
@@ -16,8 +15,7 @@ erDiagram
 | Encja | Klucz | Znaczenie |
 |---|---|---|
 | projects | id UUID string | Projekt |
-| environments | id UUID string | Opcjonalna historyczna grupa wariantów (DOM-01 / DOM-05) |
-| digital_twins | id UUID string | Wariant modelu przypisany bezpośrednio do projektu (`project_id`) i `revision` |
+| digital_twins | id UUID string | Wariant modelu przypisany bezpośrednio do projektu (`project_id`) i `revision` (przestarzała tabela `environments` została usunięta w migracji `0021`) |
 | project_components | uid UUID string | Trwała tożsamość zasobu w projekcie (`component_uid`), współdzielona między wariantami |
 | component_types | key, version | Katalog niezmiennych definicji JSON Schema, kategoria, rola zasobowa |
 | components | twin_id, id | Instancja w wariancie, `component_uid`, typ+wersja, JSONB parametrów, layout x/y |
@@ -76,9 +74,8 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | Endpoint | Funkcja |
 |---|---|
 | GET/POST /api/v1/projects | lista/utworzenie projektu |
-| GET/POST /api/v1/projects/{id}/environments | środowiska |
-| GET/POST /api/v1/environments/{id}/twins | warianty modeli |
-| PUT/DELETE /api/v1/{projects\|environments\|twins}/{id} | zmiana nazwy/usunięcie |
+| GET/POST /api/v1/projects/{id}/twins | warianty modeli przypisane bezpośrednio do projektu |
+| PUT/DELETE /api/v1/{projects\|twins}/{id} | zmiana nazwy/usunięcie |
 | GET/POST /api/v1/registry/components | typy komponentów |
 | GET /api/v1/registry/relationships | typy relacji |
 | GET/PUT /api/v1/twins/{id}/model | odczyt/zapis całego modelu |

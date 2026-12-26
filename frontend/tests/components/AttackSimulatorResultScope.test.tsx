@@ -631,7 +631,7 @@ function makeDistinctGlobalResult(): AttackSimulationResult {
       ranking_ms: 2.4,
       model_version: '0.1',
       methodology_version: '2.0.0',
-      engine_version: '0.2.0',
+      engine_version: '0.3.0-rc.1',
       simulation_mode: 'deterministic',
       evaluated_stages: ['topology', 'attack_step'],
       search_options: {

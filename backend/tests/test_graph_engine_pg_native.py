@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from app.core.config import get_graph_engine
+from app.core.config import APP_VERSION, get_graph_engine
 from app.core.structured_logging import sanitize_details
 from app.domain.graph_engine import (
     PreparedGraphSnapshot,
@@ -357,7 +357,7 @@ def test_pg_native_bind_key_connection_parity_post_commit_invalidation_and_lifec
             "auth_mode": "single_user",
             "environment": "dev",
             "graph_engine": "pg_native",
-            "app_version": "0.2.0-dev",
+            "app_version": APP_VERSION,
             "auto_create_schema": True,
         },
     )

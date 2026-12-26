@@ -15,6 +15,7 @@ on:
           - daily
           - weekly
           - all
+          # [LEGACY / ONE-OFF MAINTENANCE] Remove once old nightly-*/semgrep-deep Code Scanning analyses are purged.
           - cleanup-stale-sarif
 
 permissions:
@@ -307,8 +308,9 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
 
+  # [LEGACY / ONE-OFF MAINTENANCE] Manual purge helper for retired nightly-*/semgrep-deep SARIF categories.
   cleanup-stale-sarif:
-    name: Purge legacy nightly-* Code Scanning configurations on main
+    name: "[Legacy/One-Off] Purge stale nightly-* Code Scanning configurations on main"
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'cleanup-stale-sarif'
     runs-on: ubuntu-latest
     timeout-minutes: 5

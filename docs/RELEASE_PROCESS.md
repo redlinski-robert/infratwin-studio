@@ -66,7 +66,7 @@ Każdy błąd API, brak tokena, niejednoznaczny błąd rejestru GHCR lub niespó
   - brak tagu → tag zostaje utworzony i zweryfikowany po zapisie,
   - istniejący tag ma **ten sam** digest `@sha256:` → bezpieczny no-op (idempotentne ponowienie),
   - istniejący tag ma **inny** digest lub odczyt kończy się błędem autoryzacji/sieci → twarda blokada (*fail-closed*) przed modyfikacją któregokolwiek tagu (w tym `:latest`).
-- **Ochrona GitHub Release:** publikacja używa `gh release create --verify-tag` (bez `--target` i bez `--clobber`). Przy ponownym uruchomieniu:
+- **Ochrona GitHub Release:** publikacja używa `gh release create --verify-tag` (bez `--target` i bez `--clobber`). Jeśli w repozytorium istnieje plik `docs/releases/<release_tag>.md`, jego treść (Release Notes oraz znane ograniczenia) jest automatycznie dołączana nad sekcją *Release Provenance*, digestów `@sha256:` i artefaktów supply chain. Przy ponownym uruchomieniu:
   - jeśli opublikowane wydanie już istnieje, nie jest draftem, flaga `prerelease` się zgadza, obecne są wszystkie 6 wymaganych zasobów, a `release-digests.json` w wydaniu zawiera identyczne digesty i commit SHA → bezpieczny no-op bez nadpisywania,
   - jeśli istniejące wydanie jest niekompletne, jest draftem lub wskazuje inne digesty → twarda blokada (*fail-closed*).
 - Nazwa artefaktu paczki wydawniczej zawiera numer próby (`release-bundle-<tag>-attempt-<N>`), co eliminuje kolizje przy ponawianiu nieudanych uruchomień w `actions/upload-artifact@v4`.

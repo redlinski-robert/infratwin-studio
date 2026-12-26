@@ -1255,6 +1255,27 @@ def _verify_existing_release_matches(
         )
 
 
+def resolve_curated_release_notes(repo_dir: Path, release_tag: str) -> str | None:
+    """Safely load curated release notes from `<repo_dir>/docs/releases/<tag>.md` if present.
+
+    Matches strictly against directory-listed regular `.md` files so tag input is never joined
+    directly into a filesystem path.
+    """
+    clean_tag, _ = validate_semver_tag(release_tag)
+    expected_name = f"{clean_tag}.md"
+    notes_dir = (repo_dir / "docs" / "releases").resolve()
+    if not notes_dir.is_dir():
+        return None
+    for candidate in sorted(notes_dir.iterdir(), key=lambda p: p.name):
+        if candidate.is_file() and not candidate.is_symlink() and candidate.name == expected_name:
+            resolved_candidate = candidate.resolve()
+            if resolved_candidate.parent != notes_dir:
+                continue
+            content = resolved_candidate.read_text(encoding="utf-8").strip()
+            return content or None
+    return None
+
+
 def publish_github_release(
     *,
     api: GitHubApiClient,
@@ -1265,6 +1286,7 @@ def publish_github_release(
     backend_ref: str,
     frontend_ref: str,
     bundle_dir: Path,
+    repo_dir: Path | None = None,
     runner: CommandRunner | None = None,
 ) -> str:
     """Publish GitHub Release with `--verify-tag` or safely no-op if an identical verified release exists."""
@@ -1335,7 +1357,8 @@ def publish_github_release(
             f"Failed to sign SHA256SUMS with Cosign: {(sign_res.stderr or sign_res.stdout).strip()}"
         )
 
-    notes_text = (
+    curated_notes = resolve_curated_release_notes(repo_dir, clean_tag) if repo_dir is not None else None
+    provenance_notes = (
         f"## Release Provenance\n"
         f"- Tag: `{clean_tag}`\n"
         f"- Verified `main` commit: `{clean_sha}`\n"
@@ -1349,6 +1372,7 @@ def publish_github_release(
         f"- Release digest manifest (`release-digests.json`)\n"
         f"- Signed checksums (`SHA256SUMS`, `SHA256SUMS.sigstore.json`)\n"
     )
+    notes_text = f"{curated_notes}\n\n---\n\n{provenance_notes}" if curated_notes else provenance_notes
     (bundle_dir / "release-notes.md").write_text(notes_text, encoding="utf-8")
 
     cmd = [
@@ -1436,6 +1460,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pub.add_argument("--backend-ref", required=True)
     p_pub.add_argument("--frontend-ref", required=True)
     p_pub.add_argument("--bundle-dir", type=Path, required=True)
+    p_pub.add_argument("--repo-dir", type=Path, default=Path("."))
 
     args = parser.parse_args(argv)
 
@@ -1560,6 +1585,7 @@ def main(argv: list[str] | None = None) -> int:
                 backend_ref=args.backend_ref,
                 frontend_ref=args.frontend_ref,
                 bundle_dir=args.bundle_dir,
+                repo_dir=args.repo_dir,
             )
             if outcome == "existing_verified":
                 print(

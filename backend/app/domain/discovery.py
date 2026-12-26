@@ -27,6 +27,7 @@ import httpx
 import yaml
 from sqlalchemy.orm import Session
 
+from app.core.config import APP_VERSION
 from app.core.security import reject_control_chars, validate_outbound_url
 from app.domain.discovery_ansible import extract_ansible_discovery
 from app.domain.discovery_inventory import InventoryResource, InventoryRoute, preview_inventory, preview_inventory_routes
@@ -792,7 +793,7 @@ def _fetch_live_api(connector: str, req: DiscoveryInput) -> ProxmoxDiscovery | R
     except ValueError as exc:
         raise InvalidModel(str(exc)) from exc
 
-    headers = {"User-Agent": "InfraTwin-Studio-Discovery/0.3", "Accept": "application/json"}
+    headers = {"User-Agent": f"InfraTwin-Studio-Discovery/{APP_VERSION}", "Accept": "application/json"}
     auth = None
     if req.auth_type == "basic" and req.username:
         auth = (req.username, req.password or "")

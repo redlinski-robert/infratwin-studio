@@ -435,7 +435,7 @@ function makeSampleAnalysis(): AttackPathAnalysisResult {
       ranking_ms: 0.2,
       model_version: '0.1',
       methodology_version: '2.0.0',
-      engine_version: '0.2.0',
+      engine_version: '0.3.0-rc.1',
       simulation_mode: 'deterministic',
       evaluated_stages: ['topology', 'threat_findings', 'blast_radius'],
       assumptions: [],

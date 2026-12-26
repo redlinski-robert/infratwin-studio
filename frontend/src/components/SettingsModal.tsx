@@ -77,8 +77,10 @@ const SECTIONS: { id: SettingsSectionId; icon: ReactNode }[] = [
 
 const HIDDEN_SETTING_KEYS = new Set(['general.ui_mode', 'workspaces.default_workspace']);
 
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.3.0-rc.1';
+
 const THIRD_PARTY_NOTICES = [
-  { name: 'InfraTwin Studio', license: 'Copyright 2026 Robert Redliński', scope: 'Core platform' },
+  { name: `InfraTwin Studio v${APP_VERSION}`, license: 'Apache-2.0 · Copyright 2026 Robert Redliński', scope: 'Core platform' },
   { name: 'React & React DOM', license: 'MIT License', scope: 'Frontend UI runtime' },
   { name: '@xyflow/react', license: 'MIT License', scope: 'Graph canvas renderer' },
   { name: 'lucide-react', license: 'ISC License', scope: 'Icon set' },
