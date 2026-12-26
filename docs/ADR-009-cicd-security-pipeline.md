@@ -1,6 +1,6 @@
 # ADR-009: Docelowa architektura pipeline'u CI/CD, bramek bezpieczeństwa i łańcucha dostaw
 
-Status: Implemented (Review Pending - INFRA-418, INFRA-419, INFRA-420)  
+Status: Implemented (`INFRA-418..420`, PR `#10`, `#24`, `#42`; Neo4j usunięte w ADR-012, `.github/renovate.json` zastąpione przez `.github/dependabot.yml`)  
 Data: 2026-12-06  
 Powiązane decyzje i zadania: ADR-001 (modularny monolit), ADR-005 (bezpieczeństwo), INFRA-4 / INFRA-10..13 (Etap 2 QA), INFRA-5 (RBAC E2E), INFRA-55 (DEV/STAGING), INFRA-81 (SEC-VAL-01), INFRA-82 (QA-FUZZ-01), INFRA-366 (`perf_gate`), INFRA-418..420 (wdrożenie ADR-009).
 
@@ -30,7 +30,7 @@ flowchart TB
         BE["backend-fast\n(Ruff S, pytest unit/security/perf)"]
         FE["frontend-fast\n(npm ci --ignore-scripts, Vitest, build)"]
         SAST["sast-and-pr-sca\n(Semgrep, Trivy fs, dependency-review)"]
-        DB["db-migrations-integration\n(PG 17 + Neo4j 5.26, alembic check, tests_integration)"]
+        DB["db-migrations-integration\n(PG 17 pg_native, alembic check, tests_integration)"]
         IMG["container-build-scan\n(Buildx + Trivy image)"]
         GATE["ci-gate\n(jedyny wymagany check Branch Protection)"]
         H --> GATE
@@ -91,7 +91,7 @@ flowchart TB
   3. `backend-fast` - Python 3.12, deterministyczna instalacja z lockfile (`--require-hashes`), `ruff check` (`E9,F,B,S`), `pytest` (`backend/tests/`, w tym markery `security` i `perf_gate`) z publikacją artefaktu `backend-junit.xml`.
   4. `frontend-fast` - Node 22, `npm ci --ignore-scripts`, Vitest, `tsc --noEmit && vite build`, walidacja lockfile'a `tests/e2e/package-lock.json`.
   5. `sast-and-pr-sca` - Semgrep (`p/python`, `p/typescript`, `p/react`, `p/security-audit` + własne reguły InfraTwin), Trivy `fs` (`vuln,misconfig,license` przy `--ignore-unfixed`, raport SARIF `HIGH+CRITICAL` i twarda blokada na `CRITICAL`), `actions/dependency-review-action` na diff PR (`fail-on-severity: high`).
-  6. `db-migrations-integration` - uruchamiany przy zmianach w `backend/**` oraz zawsze na `main`; korzysta z usług `postgres:17-alpine` i `neo4j:5.26-community` do weryfikacji `alembic upgrade head`, `alembic check` oraz `pytest backend/tests_integration`.
+  6. `db-migrations-integration` - uruchamiany przy zmianach w `backend/**` oraz zawsze na `main`; korzysta z usługi `postgres:17-alpine` (`pg_native`, po usunięciu Neo4j w ADR-012 Etap 3) do weryfikacji `alembic upgrade head`, `alembic check` oraz `pytest backend/tests_integration`.
   7. `container-build-scan` - Buildx z odczytem cache `type=gha` (zapis cache wyłącznie na `push` do `main`, co chroni przed cache poisoning z PR-ów) dla `backend` i `frontend` (bez pusha) oraz `trivy image` (SARIF `HIGH+CRITICAL`, blokada `CRITICAL`).
   8. `ci-gate` (`if: always()`, `needs: [...]`) - jedyny wymagany check w Branch Protection; akceptuje `success` oraz `skipped` (dla jobów z path-filterem), odrzuca `failure` i `cancelled`.
 
@@ -151,7 +151,7 @@ flowchart TB
 |---|---|---|
 | **Secrets** | Pre-commit Gitleaks (`--staged`) + GitHub Push Protection + CI Gitleaks | Zapobieganie przed pushem; każdy wykryty sekret blokuje PR i wymaga rotacji |
 | **SAST** | Ruff (`E9,F,B,S`) + Semgrep (w tym reguły InfraTwin dla Cypher/YAML/RBAC/XSS) + opcjonalny CodeQL | `ERROR` blokuje PR; `WARNING` raportowane w SARIF / Job Summary |
-| **SCA & Licencje** | Lockfile'e z hashami + Trivy (`vuln,license`) + `dependency-review-action` + Renovate (`minimumReleaseAge: "7 days"`) | Raport SARIF `HIGH+CRITICAL`, blokada `CRITICAL` w Trivy (obraz `backend` = 0 naprawialnych `HIGH`/`CRITICAL`; w `frontend` 1 upstreamowe `HIGH` w binarce `caddy` kompensowane strażnikiem `Caddyfile`), `dependency-review` blokuje `HIGH` w diff PR oraz niezatwierdzone licencje copyleft; 7-dniowy cooldown dla nowych wersji paczek |
+| **SCA & Licencje** | Lockfile'e z hashami + Trivy (`vuln,license`) + `dependency-review-action` + Dependabot (`.github/dependabot.yml`, cooldown `7d/14d/30d`) | Raport SARIF `HIGH+CRITICAL`, blokada `CRITICAL` w Trivy (obraz `backend` = 0 naprawialnych `HIGH`/`CRITICAL`; w `frontend` 1 upstreamowe `HIGH` w binarce `caddy` kompensowane strażnikiem `Caddyfile`), `dependency-review` blokuje `HIGH` w diff PR oraz niezatwierdzone licencje copyleft; cooldown 7–30 dni dla aktualizacji nie-bezpieczeństwowych |
 | **Supply Chain & SBOM** | Trivy/Syft CycloneDX SBOM + `actions/attest-sbom` + `actions/attest-build-provenance` + Cosign keyless OIDC | Atestacje przypięte do digestu `@sha256:` w GHCR; weryfikowane przed deployem |
 | **IaC, Kontenery i CI** | `actionlint`, `zizmor`, `hadolint`, Trivy `misconfig` | Pinowanie SHA/digestów, non-root, brak sekretów w `ARG`/`ENV`; znany wyjątek `AVD-DS-0002` (Caddy na porcie `:80`) rozliczany przez czasowy wpis w `.github/security/trivyignore.yaml` lub migrację na nieuprzywilejowany port wewnętrzny (`:8080`) |
 | **DAST, Fuzzing & RBAC** | Schemathesis OpenAPI 3.1 + OWASP ZAP Baseline + Playwright `rbac.spec.ts` | Wykrywanie błędów 5xx, BOLA/IDOR, naruszeń izolacji projektów i regresji nagłówków CSP/CORS |
@@ -167,14 +167,14 @@ flowchart TB
 
 ### Pozytywne
 - Koniec z duplikacją i rozjeżdżaniem się bramek bezpieczeństwa między lokalnymi skryptami PowerShell a `.github/workflows/ci.yml`.
-- Kluczowe testy bezpieczeństwa domenowego (`alembic check`, PG 17 + Neo4j 5.26, `rbac.spec.ts`, Schemathesis, ZAP) stają się powtarzalnymi, nieomijalnymi bramkami CI.
+- Kluczowe testy bezpieczeństwa domenowego (`alembic check`, PG 17 `pg_native`, `rbac.spec.ts`, Schemathesis, ZAP) stają się powtarzalnymi, nieomijalnymi bramkami CI.
 - Szybkie PR-y (3-6 min) nie są blokowane przez ciężki stack E2E/fuzzing, który uruchamia się asynchronicznie po merge'u do `main` lub na żądanie (`full-qa`).
 - Każde wydanie ma kryptograficznie zweryfikowany łańcuch dowodowy: niezmienny `@sha256:` digest, podpis Sigstore, SLSA Provenance oraz CycloneDX SBOM z możliwością codziennego reskanowania pod nowe CVE.
 - Zmniejszenie obciążenia lokalnych stacji roboczych (profil `lite`).
 
 ### Koszty i kompromisy
-- Konieczność utrzymywania hashowanych lockfile'i Pythona (`backend/requirements-lock.txt`, `backend/requirements-dev-lock.txt`) i okresowego odświeżania przypiętych digestów obrazów (mitigowane przez Renovate z 7-dniowym cooldownem).
-- Wyższe zużycie minut GitHub Actions (szczególnie w jobach z PG 17, Neo4j 5.26 i Playwright) - ograniczane przez path-filtery, cache Buildx `type=gha` i rozdzielenie Poziomu 1 od Poziomu 2/4.
+- Konieczność utrzymywania hashowanych lockfile'i Pythona (`backend/requirements-lock.txt`, `backend/requirements-dev-lock.txt`) i okresowego odświeżania przypiętych digestów obrazów (mitigowane przez Dependabot z cooldownem 7–30 dni).
+- Wyższe zużycie minut GitHub Actions (szczególnie w jobach z PG 17 i Playwright) - ograniczane przez path-filtery, cache Buildx `type=gha` i rozdzielenie Poziomu 1 od Poziomu 2/4.
 - Testy `e2e-and-oracles`, `e2e-rbac-security` i `api-fuzz-smoke` działają domyślnie post-merge na `main` (lub na żądanie przez etykietę `full-qa`), co wymaga dyscypliny szybkiego reagowania na czerwony build na `main` (docelowo możliwe podpięcie GitHub Merge Queue).
 
 ## Rozstrzygnięte decyzje wdrożeniowe
@@ -187,4 +187,4 @@ flowchart TB
 
 1. **Etap 1 (PR 1) - Utwardzenie `ci.yml` i deterministyczne zależności:** lockfile Pythona, `npm ci --ignore-scripts` w `frontend/Dockerfile`, `.github/security/*`, `pipeline-hygiene`, eksport raportów/SARIF, `dependency-review-action`, `db-migrations-integration` (PG 17 + Neo4j 5.26 + `alembic check`) oraz agregator `ci-gate`.
 2. **Etap 2 (PR 2) - `integration-and-supply-chain.yml` i konsolidacja QA:** przeniesienie `compose.fuzz.yml`, dodanie `scripts/ci/run_rbac_e2e.py` i `scripts/ci/run_schemathesis.py`, publikacja do GHCR + CycloneDX SBOM + SLSA Provenance + Cosign + Playwright/Oracles/ZAP/Schemathesis; odchudzenie zduplikowanych skryptów w `infratwin-qa-infrastructure`.
-3. **Etap 3 (PR 3) - `release-cd.yml`, `nightly-security.yml` i Renovate:** promocja digestów `@sha256:` (Staging -> manual approval -> Prod), GitHub Release z SBOM i `SHA256SUMS`, nocne reskany CVE z SBOM-u oraz `.github/renovate.json` z `minimumReleaseAge: "7 days"`.
+3. **Etap 3 (PR 3 + PR `#24` / `#42`) - `release-cd.yml`, `nightly-security.yml` i Dependabot:** promocja digestów `@sha256:` (Staging -> manual approval -> Prod), GitHub Release z SBOM i `SHA256SUMS`, nocne reskany CVE z SBOM-u oraz natywny `.github/dependabot.yml` + `dependabot-auto-merge.yml` (pierwotny szablon `.github/renovate.json` usunięty jako nieaktywny i zastąpiony przez Dependabot).

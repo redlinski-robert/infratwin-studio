@@ -570,12 +570,12 @@ def _cleanup_bench_project(project_id: str) -> None:
 def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
     proj_id, warm_twin_id = _init_bench_db()
     try:
-        return _run_benchmarks_inner(proj_id=proj_id, env_id=env_id, warm_twin_id=warm_twin_id, quick=quick)
+        return _run_benchmarks_inner(proj_id=proj_id, warm_twin_id=warm_twin_id, quick=quick)
     finally:
         _cleanup_bench_project(proj_id)
 
 
-def _run_benchmarks_inner(*, proj_id: str, env_id: str, warm_twin_id: str, quick: bool) -> dict[str, Any]:
+def _run_benchmarks_inner(*, proj_id: str, warm_twin_id: str, quick: bool) -> dict[str, Any]:
     n_prop = 200 if quick else 500
     n_ev_nodes = 100 if quick else 200
     n_rules = 25 if quick else 40

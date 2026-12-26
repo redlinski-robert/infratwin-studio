@@ -34,13 +34,15 @@ keywords = ["secrets_key", "master_key", "fernet_key"]
 description = "Explicit non-secret placeholders and isolated local test defaults"
 paths = [
   '''^\.env\.example$''',
+  # Historical Git-history allowlist entry (do not remove; required for fetch-depth: 0 scans).
   '''^\.env\.playground\.example$''',
 ]
 regexes = [
   '''TestPgPass2026LocalSafe''',
-  '''TestNeoPass2026LocalSafe''',
   '''TestSecretsMasterKey2026LocalSafe''',
   '''change_this_postgres_password_2026''',
+  # Historical Git-history allowlist entries for removed Neo4j/playground fixtures (do not remove; required for fetch-depth: 0 scans).
+  '''TestNeoPass2026LocalSafe''',
   '''change_this_neo4j_password_2026''',
   '''change_this_playground_pg_password_2026''',
   '''change_this_playground_neo4j_password_2026''',
