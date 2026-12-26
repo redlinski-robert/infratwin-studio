@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.audit import get_audit_write_failure_count
-from app.core.config import get_app_env, get_graph_engine
+from app.core.config import APP_VERSION, get_app_env, get_graph_engine
 from app.persistence.db import get_db
 
 router = APIRouter(tags=["health"])
@@ -21,6 +21,7 @@ def ready(db: Session = Depends(get_db)):
     graph_engine = get_graph_engine()
     return {
         "status": "ok",
+        "version": APP_VERSION,
         "postgresql": "ready",
         "graph": "pg_native",
         "graph_engine": graph_engine,

@@ -1299,3 +1299,51 @@ def test_github_api_client_rejects_missing_token_and_non_https():
     assert mod.format_github_outputs({"release_tag": "v0.3.0"}) == "release_tag=v0.3.0\n"
     with pytest.raises(mod.ReleaseGateError, match="Unsafe newline"):
         mod.format_github_outputs({"release_tag": "v0.3.0\nfoo=bar"})
+
+
+def test_publish_release_prepends_curated_release_notes_when_present(tmp_path: Path):
+    mod = _load_ci_module("release_gate")
+    release_tag = "v0.3.0-rc.1"
+    bundle = _create_bundle(tmp_path, release_tag, is_prerelease=True)
+
+    repo_dir = tmp_path / "repo"
+    notes_dir = repo_dir / "docs" / "releases"
+    notes_dir.mkdir(parents=True)
+    (notes_dir / f"{release_tag}.md").write_text(
+        "# InfraTwin Studio v0.3.0-rc.1\n\n## Znane ograniczenia\n- Test RC limitation\n",
+        encoding="utf-8",
+    )
+
+    def create_runner(cmd: list[str], cwd: Path | None):
+        if cmd[0] == "cosign" and cmd[1] == "sign-blob":
+            assert cwd is not None
+            (cwd / "SHA256SUMS.sigstore.json").write_text('{"bundle":"ok"}\n', encoding="utf-8")
+        return mod.CommandResult(0, "https://github.com/example/release\n", "")
+
+    empty_api = FakeGitHubApi(optional_json={}, paginated={f"repos/{REPO}/releases?per_page=100": []})
+    outcome = mod.publish_github_release(
+        api=empty_api,
+        repo=REPO,
+        release_tag=release_tag,
+        is_prerelease=True,
+        source_commit_sha=SHA_MAIN,
+        backend_ref=f"{BE_NAME}@{BE_DIGEST_A}",
+        frontend_ref=f"{FE_NAME}@{FE_DIGEST_A}",
+        bundle_dir=bundle,
+        repo_dir=repo_dir,
+        runner=create_runner,
+    )
+    assert outcome == "created"
+    rendered = (bundle / "release-notes.md").read_text(encoding="utf-8")
+    assert rendered.startswith("# InfraTwin Studio v0.3.0-rc.1")
+    assert "## Znane ograniczenia" in rendered
+    assert "## Release Provenance" in rendered
+    assert rendered.index("## Znane ograniczenia") < rendered.index("## Release Provenance")
+
+    # Missing file for another tag falls back cleanly to None without error.
+    assert mod.resolve_curated_release_notes(repo_dir, "v0.9.9") is None
+    # Real repository curated notes for v0.3.0-rc.1 resolve cleanly.
+    repo_notes = mod.resolve_curated_release_notes(REPO_ROOT, "v0.3.0-rc.1")
+    assert repo_notes is not None
+    assert "Znane ograniczenia" in repo_notes
+

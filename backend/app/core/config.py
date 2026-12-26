@@ -6,7 +6,7 @@ import os
 log = logging.getLogger("infratwin.config")
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-APP_VERSION = "0.2.0-dev"
+APP_VERSION = "0.3.0-rc.1"
 MODEL_SCHEMA_VERSION = "0.1"
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./infratwin.db")

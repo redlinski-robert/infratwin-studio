@@ -12,7 +12,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import NVD_API_KEY, VULN_FETCH_TIMEOUT_SEC
+from app.core.config import APP_VERSION, NVD_API_KEY, VULN_FETCH_TIMEOUT_SEC
 from app.core.security import validate_safe_http_url
 from app.domain.schemas import Model, VulnerabilityCreate, VulnerabilitySyncRequest
 from app.domain.validation import validate_model
@@ -36,7 +36,7 @@ CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_v
 NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 OSV_API_URL = "https://api.osv.dev/v1/query"
 
-USER_AGENT = "InfraTwin-Studio/0.3 (+https://github.com/infratwin)"
+USER_AGENT = f"InfraTwin-Studio/{APP_VERSION} (+https://github.com/redlinski-robert/infratwin-studio)"
 
 # Product intelligence mapping: InfraTwin component type_key -> real feed identifiers
 PRODUCT_CATALOG: dict[str, dict[str, Any]] = {
