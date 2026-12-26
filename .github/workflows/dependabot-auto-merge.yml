@@ -1,4 +1,4 @@
-name: Dependabot Auto-Merge
+name: Dependabot Sync and Auto-Merge
 
 on:
   pull_request:
@@ -13,34 +13,184 @@ concurrency:
 
 jobs:
   auto-merge:
-    name: Evaluate and enable auto-merge for safe Dependabot PRs
+    name: Sync coupled dependencies and evaluate safe Dependabot auto-merge
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.repository == 'redlinski-robert/infratwin-studio'
+      github.repository == 'redlinski-robert/infratwin-studio' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
     steps:
+      - name: Checkout trusted main scripts (never execute PR code)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          path: trusted-main
+          persist-credentials: false
+
+      - name: Checkout Dependabot PR data worktree (data only, no credentials persisted)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-worktree
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
       - name: Fetch Dependabot metadata
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Decide auto-merge eligibility (never auto-merge breaking major updates)
+      - name: Check dependency consistency and synchronize coupled pins in PR
+        id: sync
         env:
+          SYNC_TOKEN: ${{ secrets.DEPENDABOT_SYNC_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          contracts="trusted-main/scripts/ci/dependency_contracts.yml"
+          before_json="$RUNNER_TEMP/consistency-before.json"
+          sync_json="$RUNNER_TEMP/sync-result.json"
+
+          if python trusted-main/scripts/ci/check_dependency_consistency.py \
+            --repo-root pr-worktree \
+            --contracts "$contracts" \
+            --json-out "$before_json" \
+            --summary-file "$GITHUB_STEP_SUMMARY"; then
+            echo "consistency_ok=true" >> "$GITHUB_OUTPUT"
+            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_failed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Attempt deterministic synchronization ONLY if all consistency errors are auto-syncable.
+          can_sync="$(python -c 'import json, sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print("true" if d["summary"].get("all_errors_syncable") else "false")' "$before_json")"
+          if [ "$can_sync" != "true" ]; then
+            echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
+            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+            echo "Non-syncable dependency contract violation detected; blocking auto-merge." >&2
+            exit 1
+          fi
+
+          # Guard against infinite sync commit loops.
+          last_msg="$(git -C pr-worktree log -1 --format=%s)"
+          case "$last_msg" in
+            "chore(deps-sync):"*)
+              echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
+              echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
+              echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+              echo "Sync loop guard triggered: last commit is already a deps-sync commit." >&2
+              exit 1
+              ;;
+          esac
+
+          if ! python trusted-main/scripts/ci/sync_dependency_versions.py \
+            --repo-root pr-worktree \
+            --contracts "$contracts" \
+            --json-out "$sync_json"; then
+            echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
+            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+            echo "Coupled dependency synchronization failed; blocking auto-merge." >&2
+            exit 1
+          fi
+
+          # Re-validate consistency after sync before committing anything.
+          if ! python trusted-main/scripts/ci/check_dependency_consistency.py \
+            --repo-root pr-worktree \
+            --contracts "$contracts" \
+            --summary-file "$GITHUB_STEP_SUMMARY"; then
+            echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
+            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+            echo "Post-sync dependency consistency verification failed; refusing to push." >&2
+            exit 1
+          fi
+
+          changed="$(git -C pr-worktree status --porcelain)"
+          if [ -z "$changed" ]; then
+            echo "consistency_ok=true" >> "$GITHUB_OUTPUT"
+            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_failed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          actual_head="$(git -C pr-worktree rev-parse HEAD)"
+          if [ "$actual_head" != "$HEAD_SHA" ]; then
+            echo "Worktree HEAD ${actual_head} does not match expected PR HEAD ${HEAD_SHA}; aborting push." >&2
+            exit 1
+          fi
+
+          PUSH_TOKEN="${SYNC_TOKEN:-$GH_TOKEN}"
+          if [ -z "$PUSH_TOKEN" ]; then
+            echo "Missing token to push dependency sync commit; blocking auto-merge." >&2
+            exit 1
+          fi
+
+          git -C pr-worktree config user.name "github-actions[bot]"
+          git -C pr-worktree config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C pr-worktree add -u
+          git -C pr-worktree commit -m "chore(deps-sync): synchronize coupled dependency image pins and digests"
+
+          askpass="$RUNNER_TEMP/git-askpass-deps-sync.sh"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "x-access-token" ;;
+            *) printf '%s\n' "$PUSH_TOKEN" ;;
+          esac
+          EOF
+          chmod 0700 "$askpass"
+
+          if ! PUSH_TOKEN="$PUSH_TOKEN" GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 \
+            git -C pr-worktree push origin "HEAD:refs/heads/${HEAD_REF}"; then
+            echo "Failed pushing synchronized commit to ${HEAD_REF} (configure Dependabot secret DEPENDABOT_SYNC_TOKEN with contents:write + pull_requests:write + workflows:write); blocking auto-merge." >&2
+            exit 1
+          fi
+
+          echo "consistency_ok=true" >> "$GITHUB_OUTPUT"
+          echo "sync_pushed=true" >> "$GITHUB_OUTPUT"
+          echo "sync_failed=false" >> "$GITHUB_OUTPUT"
+          echo "- Sync action: **PUSHED SYNCHRONIZATION COMMIT** to \`${HEAD_REF}\`; waiting for fresh \`CI Gate\` on new SHA before auto-merge." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Decide auto-merge eligibility (fail-closed; never auto-merge major or unsynced PRs)
+        if: steps.sync.outputs.sync_pushed != 'true'
+        env:
+          SYNC_TOKEN: ${{ secrets.DEPENDABOT_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          PREV_VERSION: ${{ steps.metadata.outputs.previous-version }}
+          NEW_VERSION: ${{ steps.metadata.outputs.new-version }}
           ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
           DEP_GROUP: ${{ steps.metadata.outputs.dependency-group }}
           ALERT_STATE: ${{ steps.metadata.outputs.alert-state }}
           AUTO_APPROVE: ${{ vars.DEPENDABOT_AUTO_APPROVE }}
+          CONSISTENCY_OK: ${{ steps.sync.outputs.consistency_ok }}
+          SYNC_FAILED: ${{ steps.sync.outputs.sync_failed }}
         run: |
+          set -euo pipefail
           {
             echo "## Dependabot Auto-Merge Evaluation"
             echo ""
@@ -51,17 +201,48 @@ jobs:
             echo "- Dependencies: \`${DEP_NAMES:-n/a}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$UPDATE_TYPE" = "version-update:semver-major" ]; then
-            echo "- Decision: **MANUAL REVIEW REQUIRED** (major version bump is never auto-merged; 30-day cooldown applied)." >> "$GITHUB_STEP_SUMMARY"
-            echo "Skipping auto-merge for semver-major update."
+          decision_json="$RUNNER_TEMP/automerge-decision.json"
+          python trusted-main/scripts/ci/sync_dependency_versions.py \
+            --evaluate-automerge \
+            --pr-author "$PR_AUTHOR" \
+            --repository "$REPO" \
+            --head-repo "$HEAD_REPO" \
+            --base-ref "$BASE_REF" \
+            --head-ref "$HEAD_REF" \
+            --head-sha "$HEAD_SHA" \
+            --evaluated-sha "$HEAD_SHA" \
+            --ci-conclusion "success" \
+            --ci-gate-conclusion "success" \
+            --consistency-ok "$CONSISTENCY_OK" \
+            --sync-failed "$SYNC_FAILED" \
+            --update-type "$UPDATE_TYPE" \
+            --previous-version "$PREV_VERSION" \
+            --new-version "$NEW_VERSION" \
+            --alert-state "$ALERT_STATE" \
+            --ecosystem "$ECOSYSTEM" \
+            --json-out "$decision_json" || true
+
+          decision="$(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["decision"])' "$decision_json")"
+          reasons="$(python -c 'import json, sys; print("; ".join(json.load(open(sys.argv[1], encoding="utf-8"))["reasons"]))' "$decision_json")"
+
+          if [ "$decision" = "MANUAL_REVIEW" ]; then
+            echo "- Decision: **MANUAL REVIEW REQUIRED** — ${reasons}" >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping auto-merge: ${reasons}"
             exit 0
           fi
 
+          if [ "$decision" != "AUTO_MERGE" ]; then
+            echo "- Decision: **BLOCKED** — ${reasons}" >> "$GITHUB_STEP_SUMMARY"
+            echo "Auto-merge blocked: ${reasons}" >&2
+            exit 1
+          fi
+
+          export GH_TOKEN="${SYNC_TOKEN:-$GH_TOKEN}"
           if [ "$AUTO_APPROVE" = "true" ]; then
             gh pr review --approve "$PR_URL"
           fi
 
           gh pr merge --auto --squash \
-          --match-head-commit "$HEAD_SHA" \
-          "$PR_URL"
-          echo "- Decision: **AUTO-MERGE ENABLED (squash)** — waiting for required Branch Protection checks (\`CI Gate\`)." >> "$GITHUB_STEP_SUMMARY"
+            --match-head-commit "$HEAD_SHA" \
+            "$PR_URL"
+          echo "- Decision: **AUTO-MERGE ENABLED (squash, pinned to \`${HEAD_SHA}\`)** — waiting for required Branch Protection check (\`CI Gate\`)." >> "$GITHUB_STEP_SUMMARY"

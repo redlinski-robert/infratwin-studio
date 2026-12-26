@@ -82,6 +82,16 @@ REQUIRED_CI_JOBS = frozenset(
         "CI Gate",
     }
 )
+# PR-only impact jobs in `ci.yml` are allowed to be `skipped` on `main` runs because their
+# full equivalents are strictly required (`completed/success`) in `integration-and-supply-chain.yml`.
+PR_ONLY_CI_JOBS = frozenset(
+    {
+        "Impact E2E verification (Playwright)",
+        "Impact API fuzz smoke (Schemathesis)",
+        "Impact DAST baseline (OWASP ZAP)",
+        "Impact Cosign sign and verify test artifact",
+    }
+)
 
 REQUIRED_INTEGRATION_WORKFLOW = "integration-and-supply-chain.yml"
 REQUIRED_INTEGRATION_JOBS = frozenset(
@@ -91,6 +101,11 @@ REQUIRED_INTEGRATION_JOBS = frozenset(
         "RBAC security E2E (IDOR/BOLA isolation)",
         "OpenAPI 3.1 fuzz smoke (Schemathesis)",
         "Generate CycloneDX SBOM, SLSA Provenance, Cosign signatures and promote main tag",
+    }
+)
+PR_ONLY_INTEGRATION_JOBS = frozenset(
+    {
+        "Prepare PR full-qa verification (read-only)",
     }
 )
 ALLOWED_WORKFLOW_FILES: dict[str, str] = {
@@ -649,6 +664,7 @@ def verify_workflow_gate(
     commit_sha: str,
     workflow_file: str,
     required_jobs: frozenset[str],
+    pr_only_skippable_jobs: frozenset[str] = frozenset(),
     target_branch: str = TARGET_MAIN_BRANCH,
 ) -> dict[str, Any]:
     """Verify the latest eligible `main` workflow run for `commit_sha` passed with all required jobs."""
@@ -729,6 +745,8 @@ def verify_workflow_gate(
         if not j_name:
             raise ReleaseGateError(f"Release Gate failed: unnamed job in '{allowed_wf}' run id={run_id}.")
         seen_jobs.add(j_name)
+        if j_status == "completed" and j_conclusion == "skipped" and j_name in pr_only_skippable_jobs and j_name not in required_jobs:
+            continue
         if j_status != "completed" or j_conclusion != "success":
             non_success_jobs.append(f"{j_name} ({j_status}/{j_conclusion})")
 
@@ -767,6 +785,7 @@ def verify_required_workflows(
         commit_sha=commit_sha,
         workflow_file=REQUIRED_CI_WORKFLOW,
         required_jobs=REQUIRED_CI_JOBS,
+        pr_only_skippable_jobs=PR_ONLY_CI_JOBS,
     )
     integration_summary = verify_workflow_gate(
         api=api,
@@ -774,6 +793,7 @@ def verify_required_workflows(
         commit_sha=commit_sha,
         workflow_file=REQUIRED_INTEGRATION_WORKFLOW,
         required_jobs=REQUIRED_INTEGRATION_JOBS,
+        pr_only_skippable_jobs=PR_ONLY_INTEGRATION_JOBS,
     )
     return {
         "ci": ci_summary,

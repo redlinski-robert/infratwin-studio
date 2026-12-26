@@ -100,11 +100,12 @@ updates:
           - "minor"
           - "patch"
 
-  # 4. Container base images in backend/Dockerfile and frontend/Dockerfile (pinned @sha256:)
+  # 4. Container base images in backend/Dockerfile, frontend/Dockerfile, and scripts/ci/schemathesis.Dockerfile (pinned @sha256:)
   - package-ecosystem: "docker"
     directories:
       - "/backend"
       - "/frontend"
+      - "/scripts/ci"
     schedule:
       interval: "weekly"
       day: "monday"

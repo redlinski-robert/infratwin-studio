@@ -21,6 +21,13 @@ jobs:
     timeout-minutes: 5
     outputs:
       backend: ${{ steps.scope.outputs.backend }}
+      run_db_integration: ${{ steps.scope.outputs.run_db_integration }}
+      run_e2e_impact: ${{ steps.scope.outputs.run_e2e_impact }}
+      e2e_mode: ${{ steps.scope.outputs.e2e_mode }}
+      run_api_fuzz: ${{ steps.scope.outputs.run_api_fuzz }}
+      run_dast_zap: ${{ steps.scope.outputs.run_dast_zap }}
+      run_cosign_verify: ${{ steps.scope.outputs.run_cosign_verify }}
+      required_jobs: ${{ steps.scope.outputs.required_jobs }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -28,25 +35,26 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Determine whether backend DB integration is required
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Analyze dependency and code test impact
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "backend=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
+          if [ "$EVENT_NAME" = "pull_request" ] && ! git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
             git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           fi
-          changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
-          if printf '%s\n' "$changed" | grep -Eq '^(backend/|compose\.ya?ml|compose\.test\.yml|\.github/workflows/ci\.yml)'; then
-            echo "backend=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "backend=false" >> "$GITHUB_OUTPUT"
-          fi
+          python scripts/ci/test_impact_analysis.py analyze \
+            --repo-root . \
+            --event-name "$EVENT_NAME" \
+            --base-ref "origin/${BASE_REF:-main}" \
+            --github-output >> "$GITHUB_OUTPUT"
 
   pipeline-hygiene:
     name: Pipeline, Dockerfile and supply-chain hygiene
@@ -65,6 +73,12 @@ jobs:
 
       - name: Enforce supply-chain and pinning policy
         run: python scripts/ci/check_supply_chain_policy.py
+
+      - name: Enforce dependency consistency contracts
+        run: >-
+          python scripts/ci/check_dependency_consistency.py
+          --format text
+          --summary-file "$GITHUB_STEP_SUMMARY"
 
       - name: Lint GitHub Actions workflows with actionlint
         run: |
@@ -296,7 +310,7 @@ jobs:
   db-migrations-integration:
     name: PostgreSQL 17 migrations and integration (pg_native)
     needs: [detect-changes]
-    if: github.event_name != 'pull_request' || needs.detect-changes.outputs.backend == 'true'
+    if: github.event_name != 'pull_request' || needs.detect-changes.outputs.run_db_integration == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -462,6 +476,208 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  e2e-impact:
+    name: Impact E2E verification (Playwright)
+    needs: [detect-changes, pipeline-hygiene]
+    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.run_e2e_impact == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Start isolated local TEST stack
+        run: docker compose -p infratwin-test -f compose.test.yml up -d --build --wait --wait-timeout 180
+
+      - name: Capture DB hygiene baseline
+        run: |
+          python scripts/ci/check_db_hygiene.py snapshot \
+            --compose-project infratwin-test \
+            --compose-file compose.test.yml \
+            --out "$RUNNER_TEMP/db-hygiene-baseline.json"
+
+      - name: Run Playwright E2E impact suite
+        env:
+          E2E_MODE: ${{ needs.detect-changes.outputs.e2e_mode }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-impact-reports"
+          chmod 0777 "$RUNNER_TEMP/e2e-impact-reports"
+          if [ "$E2E_MODE" = "full" ]; then
+            pw_cmd='set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts'
+          else
+            pw_cmd='set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts'
+          fi
+          docker run --rm --ipc=host --network infratwin-test_test-net \
+            -v "$GITHUB_WORKSPACE/tests/e2e:/source:ro" \
+            -v "$RUNNER_TEMP/e2e-impact-reports:/reports" \
+            -e INFRATWIN_BASE_URL=http://frontend-test \
+            -e PW_RESULTS_DIR=/reports/test-results \
+            -e PW_HTML_REPORT=/reports/playwright-html \
+            -e PW_JUNIT_REPORT=/reports/playwright-junit.xml \
+            mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5 \
+            bash -lc "$pw_cmd"
+
+      - name: Verify post-test DB hygiene
+        run: |
+          python scripts/ci/check_db_hygiene.py verify \
+            --compose-project infratwin-test \
+            --compose-file compose.test.yml \
+            --baseline "$RUNNER_TEMP/db-hygiene-baseline.json"
+
+      - name: Tear down local TEST stack
+        if: always()
+        run: docker compose -p infratwin-test -f compose.test.yml down -v --remove-orphans
+
+      - name: Run RBAC Playwright E2E suite (full E2E impact)
+        if: needs.detect-changes.outputs.e2e_mode == 'full'
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-impact-rbac"
+          chmod 0777 "$RUNNER_TEMP/e2e-impact-rbac"
+          python scripts/ci/run_rbac_e2e.py --report-dir "$RUNNER_TEMP/e2e-impact-rbac"
+
+      - name: Upload PR E2E impact reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-e2e-impact-reports
+          path: |
+            ${{ runner.temp }}/e2e-impact-reports
+            ${{ runner.temp }}/e2e-impact-rbac
+          if-no-files-found: ignore
+          retention-days: 14
+
+  api-fuzz-impact:
+    name: Impact API fuzz smoke (Schemathesis)
+    needs: [detect-changes, pipeline-hygiene]
+    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.run_api_fuzz == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Run Schemathesis smoke fuzz against ephemeral stack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-fuzz-reports"
+          chmod 0777 "$RUNNER_TEMP/pr-fuzz-reports"
+          python scripts/ci/run_schemathesis.py \
+            --max-examples 5 \
+            --junit-path "$RUNNER_TEMP/pr-fuzz-reports/schemathesis-pr-junit.xml"
+
+      - name: Upload PR Schemathesis JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-schemathesis-impact-junit
+          path: ${{ runner.temp }}/pr-fuzz-reports/schemathesis-pr-junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  dast-zap-impact:
+    name: Impact DAST baseline (OWASP ZAP)
+    needs: [detect-changes, pipeline-hygiene]
+    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.run_dast_zap == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Start isolated local TEST stack for ZAP
+        run: docker compose -p infratwin-test -f compose.test.yml up -d --build --wait --wait-timeout 180
+
+      - name: Run OWASP ZAP Baseline scan
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-zap-reports"
+          chmod 0777 "$RUNNER_TEMP/pr-zap-reports"
+          docker run --rm --network infratwin-test_test-net \
+            -v "$RUNNER_TEMP/pr-zap-reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://frontend-test -I \
+            -r zap-baseline.html -J zap-baseline.json -w zap-baseline.md
+
+      - name: Tear down local TEST stack
+        if: always()
+        run: docker compose -p infratwin-test -f compose.test.yml down -v --remove-orphans
+
+      - name: Upload PR ZAP reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-zap-impact-reports
+          path: ${{ runner.temp }}/pr-zap-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
+  cosign-verify-impact:
+    name: Impact Cosign sign and verify test artifact
+    needs: [detect-changes, pipeline-hygiene]
+    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.run_cosign_verify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Sign and verify ephemeral test artifact offline
+        env:
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/cosign-smoke"
+          mkdir -p "$work"
+          cd "$work"
+          cosign version
+          COSIGN_PASSWORD="" cosign generate-key-pair
+          printf 'infratwin-cosign-smoke-%s\n' "$GIT_SHA" > test-artifact.txt
+          COSIGN_PASSWORD="" cosign sign-blob --yes \
+            --key cosign.key \
+            --tlog-upload=false \
+            --offline \
+            --output-signature test-artifact.txt.sig \
+            test-artifact.txt
+          cosign verify-blob \
+            --key cosign.pub \
+            --signature test-artifact.txt.sig \
+            --offline \
+            --insecure-ignore-tlog \
+            test-artifact.txt
+          printf 'tampered\n' >> test-artifact.txt
+          if cosign verify-blob \
+            --key cosign.pub \
+            --signature test-artifact.txt.sig \
+            --offline \
+            --insecure-ignore-tlog \
+            test-artifact.txt >/dev/null 2>&1; then
+            echo "ERROR: tampered test artifact unexpectedly passed Cosign verification" >&2
+            exit 1
+          fi
+          echo "Cosign sign/verify smoke + tamper-rejection PASSED."
+
   ci-gate:
     name: CI Gate
     if: always()
@@ -474,36 +690,25 @@ jobs:
       - sast-and-pr-sca
       - db-migrations-integration
       - container-build-scan
+      - e2e-impact
+      - api-fuzz-impact
+      - dast-zap-impact
+      - cosign-verify-impact
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Evaluate required job outcomes
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Evaluate required job outcomes (reject SKIPPED on mandatory checks)
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-
-          needs = json.loads(os.environ["NEEDS_JSON"])
-          skippable = {"db-migrations-integration"}
-          failed = []
-          lines = ["## CI Gate Summary", "", "| Job | Result |", "|---|---|"]
-          for name, info in sorted(needs.items()):
-              result = info.get("result", "unknown")
-              lines.append(f"| `{name}` | `{result}` |")
-              if result == "success":
-                  continue
-              if result == "skipped" and name in skippable:
-                  continue
-              failed.append(f"{name}={result}")
-
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              with open(summary_path, "a", encoding="utf-8") as fh:
-                  fh.write("\n".join(lines) + "\n")
-
-          if failed:
-              print("CI Gate failed: " + ", ".join(failed), file=sys.stderr)
-              sys.exit(1)
-          print("CI Gate passed.")
-          PY
+          REQUIRED_JOBS_JSON: ${{ needs.detect-changes.outputs.required_jobs }}
+        run: python scripts/ci/test_impact_analysis.py evaluate-gate
