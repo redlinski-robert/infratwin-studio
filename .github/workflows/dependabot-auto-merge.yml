@@ -64,23 +64,27 @@ jobs:
           before_json="$RUNNER_TEMP/consistency-before.json"
           sync_json="$RUNNER_TEMP/sync-result.json"
 
+          emit_sync_outputs() {
+            {
+              echo "consistency_ok=$1"
+              echo "sync_pushed=$2"
+              echo "sync_failed=$3"
+            } >> "$GITHUB_OUTPUT"
+          }
+
           if python trusted-main/scripts/ci/check_dependency_consistency.py \
             --repo-root pr-worktree \
             --contracts "$contracts" \
             --json-out "$before_json" \
             --summary-file "$GITHUB_STEP_SUMMARY"; then
-            echo "consistency_ok=true" >> "$GITHUB_OUTPUT"
-            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
-            echo "sync_failed=false" >> "$GITHUB_OUTPUT"
+            emit_sync_outputs true false false
             exit 0
           fi
 
           # Attempt deterministic synchronization ONLY if all consistency errors are auto-syncable.
           can_sync="$(python -c 'import json, sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print("true" if d["summary"].get("all_errors_syncable") else "false")' "$before_json")"
           if [ "$can_sync" != "true" ]; then
-            echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
-            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
-            echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+            emit_sync_outputs false false true
             echo "Non-syncable dependency contract violation detected; blocking auto-merge." >&2
             exit 1
           fi
@@ -89,9 +93,7 @@ jobs:
           last_msg="$(git -C pr-worktree log -1 --format=%s)"
           case "$last_msg" in
             "chore(deps-sync):"*)
-              echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
-              echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
-              echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+              emit_sync_outputs false false true
               echo "Sync loop guard triggered: last commit is already a deps-sync commit." >&2
               exit 1
               ;;
@@ -101,9 +103,7 @@ jobs:
             --repo-root pr-worktree \
             --contracts "$contracts" \
             --json-out "$sync_json"; then
-            echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
-            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
-            echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+            emit_sync_outputs false false true
             echo "Coupled dependency synchronization failed; blocking auto-merge." >&2
             exit 1
           fi
@@ -113,18 +113,14 @@ jobs:
             --repo-root pr-worktree \
             --contracts "$contracts" \
             --summary-file "$GITHUB_STEP_SUMMARY"; then
-            echo "consistency_ok=false" >> "$GITHUB_OUTPUT"
-            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
-            echo "sync_failed=true" >> "$GITHUB_OUTPUT"
+            emit_sync_outputs false false true
             echo "Post-sync dependency consistency verification failed; refusing to push." >&2
             exit 1
           fi
 
           changed="$(git -C pr-worktree status --porcelain)"
           if [ -z "$changed" ]; then
-            echo "consistency_ok=true" >> "$GITHUB_OUTPUT"
-            echo "sync_pushed=false" >> "$GITHUB_OUTPUT"
-            echo "sync_failed=false" >> "$GITHUB_OUTPUT"
+            emit_sync_outputs true false false
             exit 0
           fi
 
@@ -162,9 +158,7 @@ jobs:
             exit 1
           fi
 
-          echo "consistency_ok=true" >> "$GITHUB_OUTPUT"
-          echo "sync_pushed=true" >> "$GITHUB_OUTPUT"
-          echo "sync_failed=false" >> "$GITHUB_OUTPUT"
+          emit_sync_outputs true true false
           echo "- Sync action: **PUSHED SYNCHRONIZATION COMMIT** to \`${HEAD_REF}\`; waiting for fresh \`CI Gate\` on new SHA before auto-merge." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Decide auto-merge eligibility (fail-closed; never auto-merge major or unsynced PRs)
