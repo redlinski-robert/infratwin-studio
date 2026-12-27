@@ -330,11 +330,13 @@ def test_required_workflow_job_names_stay_synced_with_ci_and_integration_workflo
                 expected_ci.add(name.replace("${{ matrix.target }}", target))
         else:
             expected_ci.add(name)
-    assert mod.REQUIRED_CI_JOBS == frozenset(expected_ci)
+    assert mod.REQUIRED_CI_JOBS.isdisjoint(mod.PR_ONLY_CI_JOBS)
+    assert (mod.REQUIRED_CI_JOBS | mod.PR_ONLY_CI_JOBS) == frozenset(expected_ci)
 
     int_wf = _load_workflow("integration-and-supply-chain.yml")
     expected_int = {job["name"] for job in int_wf["jobs"].values()}
-    assert mod.REQUIRED_INTEGRATION_JOBS == frozenset(expected_int)
+    assert mod.REQUIRED_INTEGRATION_JOBS.isdisjoint(mod.PR_ONLY_INTEGRATION_JOBS)
+    assert (mod.REQUIRED_INTEGRATION_JOBS | mod.PR_ONLY_INTEGRATION_JOBS) == frozenset(expected_int)
 
 
 def test_release_cd_workflow_outputs_step_ids_and_template_injection_safety():

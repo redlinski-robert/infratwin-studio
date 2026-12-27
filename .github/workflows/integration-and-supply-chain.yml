@@ -17,12 +17,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  prepare-pr-qa:
+    name: Prepare PR full-qa verification (read-only)
+    if: >-
+      github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'full-qa') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-qa')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      pushed: ${{ steps.mode.outputs.pushed }}
+    steps:
+      - name: Confirm read-only PR full-qa mode (no GHCR publish permissions)
+        id: mode
+        run: |
+          echo "pushed=false" >> "$GITHUB_OUTPUT"
+          echo "PR full-qa runs with read-only permissions; images are built locally inside Compose."
+
   build-publish-candidates:
     name: Build immutable candidate images
-    if: >-
-      github.event_name != 'pull_request' ||
-      (contains(github.event.pull_request.labels.*.name, 'full-qa') &&
-      (github.event.action != 'labeled' || github.event.label.name == 'full-qa'))
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -230,7 +246,11 @@ jobs:
 
   e2e-and-oracles:
     name: Reference oracles, Playwright E2E and OWASP ZAP Baseline
-    needs: [build-publish-candidates]
+    needs: [build-publish-candidates, prepare-pr-qa]
+    if: >-
+      !cancelled() &&
+      ((needs.build-publish-candidates.result == 'success' && needs.prepare-pr-qa.result == 'skipped') ||
+      (needs.prepare-pr-qa.result == 'success' && needs.build-publish-candidates.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -298,7 +318,7 @@ jobs:
             -e PW_RESULTS_DIR=/reports/test-results \
             -e PW_HTML_REPORT=/reports/playwright-html \
             -e PW_JUNIT_REPORT=/reports/playwright-junit.xml \
-            mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5 \
+            mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe \
             bash -lc 'set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts'
 
       - name: Verify post-test DB hygiene (zero leftover test records)
@@ -336,7 +356,11 @@ jobs:
 
   e2e-rbac-security:
     name: RBAC security E2E (IDOR/BOLA isolation)
-    needs: [build-publish-candidates]
+    needs: [build-publish-candidates, prepare-pr-qa]
+    if: >-
+      !cancelled() &&
+      ((needs.build-publish-candidates.result == 'success' && needs.prepare-pr-qa.result == 'skipped') ||
+      (needs.prepare-pr-qa.result == 'success' && needs.build-publish-candidates.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -384,7 +408,11 @@ jobs:
 
   api-fuzz-smoke:
     name: OpenAPI 3.1 fuzz smoke (Schemathesis)
-    needs: [build-publish-candidates]
+    needs: [build-publish-candidates, prepare-pr-qa]
+    if: >-
+      !cancelled() &&
+      ((needs.build-publish-candidates.result == 'success' && needs.prepare-pr-qa.result == 'skipped') ||
+      (needs.prepare-pr-qa.result == 'success' && needs.build-publish-candidates.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

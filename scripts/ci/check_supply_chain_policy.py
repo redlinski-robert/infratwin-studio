@@ -321,6 +321,13 @@ def check_dependabot_policy(errors: list[str], dependabot_path: Path | None = No
 
     for idx, (eco, blines) in enumerate(blocks, start=1):
         btext = "\n".join(blines)
+        if eco == "docker":
+            for req_dir in ("/backend", "/frontend", "/scripts/ci"):
+                if f'"{req_dir}"' not in btext and f"'{req_dir}'" not in btext and f"- {req_dir}" not in btext:
+                    errors.append(
+                        f"{rel}: docker update block #{idx} must cover directory '{req_dir}' "
+                        "(prevents base image drift across backend, frontend, and schemathesis Dockerfiles)"
+                    )
         m_def = re.search(r"^\s+default-days:\s*(\d+)\s*$", btext, re.M)
         if not m_def:
             errors.append(f"{rel}: update block #{idx} ({eco}) must declare cooldown 'default-days' (>= 7)")
@@ -419,6 +426,43 @@ def check_release_pipeline_policy(errors: list[str], release_workflow_path: Path
             errors.append(f"{rel}: publish-github-release must require promote-production == success for stable")
 
 
+def check_pr_least_privilege_policy(errors: list[str]) -> None:
+    """Ensure PR CI never requests publish/write repo permissions and auto-merge stays fail-closed."""
+    ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    if ci_path.is_file():
+        ci_text = ci_path.read_text(encoding="utf-8")
+        if re.search(r"^\s+packages:\s*write\b", ci_text, re.M):
+            errors.append(".github/workflows/ci.yml: PR CI workflow must not declare 'packages: write'")
+        if re.search(r"^\s+contents:\s*write\b", ci_text, re.M):
+            errors.append(".github/workflows/ci.yml: PR CI workflow must not declare 'contents: write'")
+        if "scripts/ci/check_dependency_consistency.py" not in ci_text:
+            errors.append(".github/workflows/ci.yml: missing dependency consistency contract check")
+        if "scripts/ci/test_impact_analysis.py" not in ci_text:
+            errors.append(".github/workflows/ci.yml: missing Test Impact Analysis & CI Gate evaluator")
+
+    int_path = REPO_ROOT / ".github" / "workflows" / "integration-and-supply-chain.yml"
+    if int_path.is_file():
+        int_text = int_path.read_text(encoding="utf-8")
+        m_bpc = re.search(r"^  build-publish-candidates:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", int_text, re.M | re.S)
+        if m_bpc and "github.event_name != 'pull_request'" not in m_bpc.group(1):
+            errors.append(
+                ".github/workflows/integration-and-supply-chain.yml: build-publish-candidates (packages: write) "
+                "must be restricted to non-PR runs (github.event_name != 'pull_request')"
+            )
+
+    am_path = REPO_ROOT / ".github" / "workflows" / "dependabot-auto-merge.yml"
+    if am_path.is_file():
+        am_text = am_path.read_text(encoding="utf-8")
+        if re.search(r"^\s*workflow_run\s*:", am_text, re.M):
+            errors.append(".github/workflows/dependabot-auto-merge.yml: avoid 'workflow_run' trigger (zizmor dangerous-triggers)")
+        if "--match-head-commit" not in am_text:
+            errors.append(".github/workflows/dependabot-auto-merge.yml: gh pr merge must enforce '--match-head-commit'")
+        if "head.repo.full_name == github.repository" not in am_text:
+            errors.append(
+                ".github/workflows/dependabot-auto-merge.yml: must verify 'head.repo.full_name == github.repository'"
+            )
+
+
 def main() -> int:
     errors: list[str] = []
     check_workflows(errors)
@@ -429,6 +473,7 @@ def main() -> int:
     check_caddyfile(errors)
     check_dependabot_policy(errors)
     check_release_pipeline_policy(errors)
+    check_pr_least_privilege_policy(errors)
 
     if errors:
         print("Supply-chain policy check FAILED:", file=sys.stderr)
