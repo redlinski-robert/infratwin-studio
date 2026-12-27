@@ -28,7 +28,7 @@ x-backend-test: &backend-test
 
 services:
   postgres-test:
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     labels:
       com.infratwin.env: test
     environment:
