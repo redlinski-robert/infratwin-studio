@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # still referenced by schemathesis 3.39.x / hypothesis-jsonschema during strategy generation.
 RUN pip install --no-cache-dir --default-timeout=60 --retries=5 \
         "schemathesis==3.39.16" \
-        "hypothesis==6.170.24" \
+        "hypothesis==6.173.2" \
     && useradd -m fuzzuser
 USER fuzzuser
 ENTRYPOINT ["st"]
