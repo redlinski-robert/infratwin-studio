@@ -658,21 +658,18 @@ jobs:
           COSIGN_PASSWORD="" cosign sign-blob --yes \
             --key cosign.key \
             --tlog-upload=false \
-            --offline \
             --output-signature test-artifact.txt.sig \
             test-artifact.txt
           cosign verify-blob \
             --key cosign.pub \
             --signature test-artifact.txt.sig \
-            --offline \
-            --insecure-ignore-tlog \
+            --insecure-ignore-tlog=true \
             test-artifact.txt
           printf 'tampered\n' >> test-artifact.txt
           if cosign verify-blob \
             --key cosign.pub \
             --signature test-artifact.txt.sig \
-            --offline \
-            --insecure-ignore-tlog \
+            --insecure-ignore-tlog=true \
             test-artifact.txt >/dev/null 2>&1; then
             echo "ERROR: tampered test artifact unexpectedly passed Cosign verification" >&2
             exit 1
