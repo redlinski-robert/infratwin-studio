@@ -39,6 +39,7 @@ SCRIPTS_CI = REPO_ROOT / "scripts" / "ci"
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
+DIGEST_152 = "sha256:" + "5" * 64
 DIGEST_166 = "sha256:" + "6" * 64
 DIGEST_PG_NEW = "sha256:" + "9" * 64
 DIGEST_PY_NEW = "sha256:" + "7" * 64
@@ -115,6 +116,25 @@ def _bump_playwright_in_fixture(repo: Path, new_version: str) -> None:
     lock_p.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
 
+def _set_playwright_images_in_fixture(repo: Path, version: str, digest: str) -> None:
+    tag = f"v{version}-noble"
+    for rel in (".github/workflows/ci.yml", ".github/workflows/integration-and-supply-chain.yml"):
+        p = repo / rel
+        updated = re.sub(
+            r"mcr\.microsoft\.com/playwright:v[0-9.]+-noble@sha256:[0-9a-f]{64}",
+            f"mcr.microsoft.com/playwright:{tag}@{digest}",
+            p.read_text(encoding="utf-8"),
+        )
+        p.write_text(updated, encoding="utf-8")
+    rbac_p = repo / "scripts/ci/run_rbac_e2e.py"
+    rbac_updated = re.sub(
+        r'"mcr\.microsoft\.com/playwright:v[0-9.]+-noble"(\s*)"@sha256:[0-9a-f]{64}"',
+        rf'"mcr.microsoft.com/playwright:{tag}"\1"@{digest}"',
+        rbac_p.read_text(encoding="utf-8"),
+    )
+    rbac_p.write_text(rbac_updated, encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # 1. Consistent versions & stdlib YAML <-> PyYAML equivalence
 # ---------------------------------------------------------------------------
@@ -163,7 +183,11 @@ def test_playwright_152_to_166_regression_detect_sync_idempotent_and_gate(tmp_pa
     syncer = _load_ci_module("sync_dependency_versions")
     tia = _load_ci_module("test_impact_analysis")
 
-    # Simulate Dependabot PR bumping @playwright/test 1.52.0 -> 1.66.0 while images stay on v1.52.0-noble.
+    # Seed baseline at Playwright 1.52.0 (both lockfile and container images), then simulate
+    # a Dependabot PR bumping @playwright/test 1.52.0 -> 1.66.0 while images stay on v1.52.0-noble.
+    _bump_playwright_in_fixture(repo, "1.52.0")
+    _set_playwright_images_in_fixture(repo, "1.52.0", DIGEST_152)
+    assert checker.check_consistency(repo_root=repo).ok
     _bump_playwright_in_fixture(repo, "1.66.0")
 
     # (a) Consistency check MUST fail and flag all 3 stale image locations as syncable.
@@ -294,8 +318,11 @@ def test_invalid_digest_rejected_by_checker_and_syncer(tmp_path: Path):
     # Strip @sha256 digest from integration workflow -> checker MUST fail.
     wf_p = repo / ".github/workflows/integration-and-supply-chain.yml"
     wf_p.write_text(
-        wf_p.read_text(encoding="utf-8").replace(
-            "@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5", ""
+        re.sub(
+            r"(mcr\.microsoft\.com/playwright:v[0-9.]+-noble)@sha256:[0-9a-f]{64}",
+            r"\1",
+            wf_p.read_text(encoding="utf-8"),
+            count=1,
         ),
         encoding="utf-8",
     )
@@ -304,7 +331,7 @@ def test_invalid_digest_rejected_by_checker_and_syncer(tmp_path: Path):
     assert any("digest" in f.message.lower() for f in rep.findings if f.severity == "ERROR")
 
     # Registry returning malformed digest MUST fail sync closed without mutating files.
-    _bump_playwright_in_fixture(repo, "1.66.0")
+    _bump_playwright_in_fixture(repo, "1.98.0")
     res_bad = syncer.sync_dependencies(
         repo_root=repo,
         digest_resolver=lambda _r, _t: "sha256:not-a-valid-64-hex-digest",
@@ -330,7 +357,7 @@ def test_missing_image_for_version_fails_sync_closed(tmp_path: Path):
 def test_registry_outage_fails_sync_closed_with_zero_mutations(tmp_path: Path):
     repo = _clone_contract_fixture_repo(tmp_path)
     syncer = _load_ci_module("sync_dependency_versions")
-    _bump_playwright_in_fixture(repo, "1.66.0")
+    _bump_playwright_in_fixture(repo, "1.98.0")
     ci_before = (repo / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
     def outage_resolver(repo_name: str, tag: str) -> str:
@@ -354,15 +381,18 @@ def test_multiple_dependencies_changed_in_one_pr_sync_and_impact(tmp_path: Path)
     syncer = _load_ci_module("sync_dependency_versions")
     tia = _load_ci_module("test_impact_analysis")
 
-    # Change 1: Playwright 1.52.0 -> 1.66.0
+    # Change 1: Playwright 1.52.0 -> 1.66.0 (seed images at 1.52.0 so drift is always reproduced)
+    _set_playwright_images_in_fixture(repo, "1.52.0", DIGEST_152)
     _bump_playwright_in_fixture(repo, "1.66.0")
 
     # Change 2: PostgreSQL digest refreshed in compose.yaml (leaving compose.test.yml, compose.fuzz.yml, ci.yml stale)
     compose_p = repo / "compose.yaml"
     compose_p.write_text(
-        compose_p.read_text(encoding="utf-8").replace(
-            "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73",
+        re.sub(
+            r"postgres:17-alpine@sha256:[0-9a-f]{64}",
             f"postgres:17-alpine@{DIGEST_PG_NEW}",
+            compose_p.read_text(encoding="utf-8"),
+            count=1,
         ),
         encoding="utf-8",
     )
@@ -370,9 +400,10 @@ def test_multiple_dependencies_changed_in_one_pr_sync_and_impact(tmp_path: Path)
     # Change 3: Python base image digest refreshed in backend/Dockerfile (leaving schemathesis.Dockerfile stale)
     be_df = repo / "backend/Dockerfile"
     be_df.write_text(
-        be_df.read_text(encoding="utf-8").replace(
-            "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+        re.sub(
+            r"python:3\.12-slim@sha256:[0-9a-f]{64}",
             f"python:3.12-slim@{DIGEST_PY_NEW}",
+            be_df.read_text(encoding="utf-8"),
         ),
         encoding="utf-8",
     )
@@ -380,7 +411,7 @@ def test_multiple_dependencies_changed_in_one_pr_sync_and_impact(tmp_path: Path)
     # Change 4: Hypothesis bumped in backend/requirements-dev-lock.txt (leaving schemathesis.Dockerfile stale)
     dev_lock = repo / "backend/requirements-dev-lock.txt"
     dev_lock.write_text(
-        dev_lock.read_text(encoding="utf-8").replace("hypothesis==6.170.24", "hypothesis==6.171.0"),
+        re.sub(r"hypothesis==[^\s\\]+", "hypothesis==6.171.0", dev_lock.read_text(encoding="utf-8"), count=1),
         encoding="utf-8",
     )
 
@@ -474,16 +505,17 @@ def test_consistency_catches_lock_parity_action_drift_unregistered_image_and_neo
     # (a) Python prod vs dev lock mismatch
     dev_lock = repo / "backend/requirements-dev-lock.txt"
     dev_lock.write_text(
-        dev_lock.read_text(encoding="utf-8").replace("fastapi==0.165.0", "fastapi==0.166.0"),
+        re.sub(r"fastapi==[^\s\\]+", "fastapi==0.999.0", dev_lock.read_text(encoding="utf-8"), count=1),
         encoding="utf-8",
     )
     # (b) GitHub Action SHA drift across workflows
     rel_wf = repo / ".github/workflows/release-cd.yml"
     rel_wf.write_text(
-        rel_wf.read_text(encoding="utf-8").replace(
-            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0",
-            f"actions/checkout@{SHA_B} # v4.4.1",
-            1,
+        re.sub(
+            r"actions/checkout@[0-9a-f]{40} # v[^\n]+",
+            f"actions/checkout@{SHA_B} # v4.99.9",
+            rel_wf.read_text(encoding="utf-8"),
+            count=1,
         ),
         encoding="utf-8",
     )
@@ -517,9 +549,12 @@ def test_online_action_sha_comment_mismatch_fails():
             if t["repository"] == repo_name and t["tag"] == tag:
                 return t["digest"]
         if repo_name == "mcr.microsoft.com/playwright":
-            return "sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5"
+            pw_refs = checker._extract_text_images_for_repo(REPO_ROOT / ".github/workflows/ci.yml", repo_name)
+            return checker.split_image_ref(pw_refs[0])[2]
         if repo_name == "postgres":
-            return "sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+            pg_ref = checker._extract_compose_service_image(REPO_ROOT / "compose.yaml", "postgres")
+            assert pg_ref is not None
+            return checker.split_image_ref(pg_ref)[2]
         raise AssertionError(f"Unexpected digest lookup {repo_name}:{tag}")
 
     def fake_action_mismatch(action_repo: str, tag: str) -> str:
@@ -555,7 +590,7 @@ def test_sync_refuses_major_postgres_or_out_of_range_hypothesis(tmp_path: Path):
     )
     dev_lock = repo / "backend/requirements-dev-lock.txt"
     dev_lock.write_text(
-        dev_lock.read_text(encoding="utf-8").replace("hypothesis==6.170.24", "hypothesis==7.0.0"),
+        re.sub(r"hypothesis==[^\s\\]+", "hypothesis==7.0.0", dev_lock.read_text(encoding="utf-8"), count=1),
         encoding="utf-8",
     )
     res = syncer.sync_dependencies(repo_root=repo)

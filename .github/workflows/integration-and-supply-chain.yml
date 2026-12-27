@@ -318,7 +318,7 @@ jobs:
             -e PW_RESULTS_DIR=/reports/test-results \
             -e PW_HTML_REPORT=/reports/playwright-html \
             -e PW_JUNIT_REPORT=/reports/playwright-junit.xml \
-            mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5 \
+            mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe \
             bash -lc 'set -e; mkdir /tmp/e2e; cp /source/package*.json /source/playwright.config.ts /tmp/e2e/; cp -r /source/specs /tmp/e2e/; cd /tmp/e2e; npm ci --ignore-scripts --no-audit --no-fund; npm test -- specs/smoke.spec.ts specs/workspace.spec.ts specs/regression.spec.ts'
 
       - name: Verify post-test DB hygiene (zero leftover test records)

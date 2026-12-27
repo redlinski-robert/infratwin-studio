@@ -586,7 +586,8 @@ def sync_dependencies(
                     changed_files=(),
                     errors=(f"Refusing path outside repository root: {rel}",),
                 )
-            target_path.write_text(content, encoding="utf-8")
+            with target_path.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content)
 
     return SyncResult(
         ok=True,
