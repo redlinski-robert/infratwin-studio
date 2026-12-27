@@ -914,3 +914,49 @@ def test_release_gate_accepts_skipped_pr_only_jobs_on_main_but_rejects_skipped_r
             repo="redlinski-robert/infratwin-studio",
             commit_sha=SHA_A,
         )
+
+
+def test_extract_changed_pip_packages_and_cli_summary_file(tmp_path: Path):
+    tia = _load_ci_module("test_impact_analysis")
+    diff_lines = [
+        "+pytest==9.0.1",
+        "-fastapi[standard]>=0.115,<0.120",
+        "+ruff~=0.9.5",
+        "+httpx!=0.27.0",
+        "+uvicorn >0.30",
+        "-pydantic <3.0",
+        "+-r requirements.txt",
+        "+# comment line",
+        "+    --hash=sha256:0123456789abcdef",
+    ]
+    extracted = tia._extract_changed_pip_packages(diff_lines)
+    assert extracted == {"pytest", "fastapi", "ruff", "httpx", "uvicorn", "pydantic"}
+
+    summary_path = tmp_path / "summary.md"
+    rc_an = tia.main(
+        [
+            "analyze",
+            "--event-name",
+            "pull_request",
+            "--changed-files",
+            "docs/README.md",
+            "--summary-file",
+            str(summary_path),
+        ]
+    )
+    assert rc_an == 0
+    rc_gate = tia.main(
+        [
+            "evaluate-gate",
+            "--needs-json",
+            json.dumps({"detect-changes": {"result": "success"}, "pipeline-hygiene": {"result": "success"}}),
+            "--required-jobs-json",
+            json.dumps(["detect-changes", "pipeline-hygiene"]),
+            "--summary-file",
+            str(summary_path),
+        ]
+    )
+    assert rc_gate == 0
+    content = summary_path.read_text(encoding="utf-8")
+    assert "## Test Impact Analysis" in content
+    assert "## CI Gate Summary: PASS" in content

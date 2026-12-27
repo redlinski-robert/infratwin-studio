@@ -32,7 +32,8 @@ from check_dependency_consistency import normalize_pkg_name  # noqa: E402
 REPO_ROOT = SCRIPT_DIR.parents[1]
 
 DIFF_FILE_HEADER_RE = re.compile(r"^\+\+\+ b/(.+)$")
-PIP_DIFF_PKG_RE = re.compile(r"^[+-]([A-Za-z0-9_.-]+)(?:==|>=|<=|>|<|~=|\s|\[)")
+PIP_PKG_NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)")
+PIP_SPEC_FOLLOWERS = ("==", ">=", "<=", "!=", "~=", ">", "<", "[", " ", "\t")
 NPM_DIFF_PKG_RE = re.compile(r'^[+-]\s*"(?:node_modules/)?((?:@[a-z0-9._-]+/)?[a-z0-9._-]+)"\s*:')
 WORKFLOW_ACTION_DIFF_RE = re.compile(r"^[+-]\s*-?\s*uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
 
@@ -118,10 +119,13 @@ def _split_patch_by_file(diff_text: str) -> dict[str, list[str]]:
 def _extract_changed_pip_packages(diff_lines: list[str]) -> set[str]:
     pkgs: set[str] = set()
     for line in diff_lines:
-        if "--hash=" in line or line[1:].lstrip().startswith("#"):
+        if not line or line[0] not in ("+", "-"):
             continue
-        m = PIP_DIFF_PKG_RE.match(line)
-        if m:
+        body = line[1:]
+        if "--hash=" in body or body.lstrip().startswith("#"):
+            continue
+        m = PIP_PKG_NAME_RE.match(body)
+        if m and body[m.end() :].startswith(PIP_SPEC_FOLLOWERS):
             pkgs.add(normalize_pkg_name(m.group(1)))
     return pkgs
 
@@ -743,12 +747,9 @@ def main(argv: list[str] | None = None) -> int:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(dataclasses.asdict(plan), indent=2) + "\n", encoding="utf-8")
 
-        summary_target = args.summary_file or (
-            Path(os.environ["GITHUB_STEP_SUMMARY"]) if os.environ.get("GITHUB_STEP_SUMMARY") else None
-        )
-        if summary_target is not None:
-            summary_target.parent.mkdir(parents=True, exist_ok=True)
-            with summary_target.open("a", encoding="utf-8") as fh:
+        if args.summary_file is not None:
+            args.summary_file.parent.mkdir(parents=True, exist_ok=True)
+            with args.summary_file.open("a", encoding="utf-8") as fh:
                 fh.write(_format_impact_markdown(plan))
 
         if not args.github_output:
@@ -768,12 +769,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         ev = evaluate_ci_gate(needs, req_jobs)
-        summary_target = args.summary_file or (
-            Path(os.environ["GITHUB_STEP_SUMMARY"]) if os.environ.get("GITHUB_STEP_SUMMARY") else None
-        )
-        if summary_target is not None:
-            summary_target.parent.mkdir(parents=True, exist_ok=True)
-            with summary_target.open("a", encoding="utf-8") as fh:
+        if args.summary_file is not None:
+            args.summary_file.parent.mkdir(parents=True, exist_ok=True)
+            with args.summary_file.open("a", encoding="utf-8") as fh:
                 fh.write(_format_gate_markdown(ev))
 
         if not ev.passed:

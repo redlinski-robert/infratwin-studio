@@ -54,6 +54,7 @@ jobs:
             --repo-root . \
             --event-name "$EVENT_NAME" \
             --base-ref "origin/${BASE_REF:-main}" \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
             --github-output >> "$GITHUB_OUTPUT"
 
   pipeline-hygiene:
@@ -711,4 +712,6 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           REQUIRED_JOBS_JSON: ${{ needs.detect-changes.outputs.required_jobs }}
-        run: python scripts/ci/test_impact_analysis.py evaluate-gate
+        run: >-
+          python scripts/ci/test_impact_analysis.py evaluate-gate
+          --summary-file "$GITHUB_STEP_SUMMARY"
