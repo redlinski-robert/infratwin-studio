@@ -13,7 +13,7 @@ from app.persistence.models import (
     AuditLog,
     ComponentDimensionMembership,
     DeploymentStage,
-    Outbox,
+    GraphRevision,
     ProjectMembership,
     TrustBoundary,
     User,
@@ -98,9 +98,9 @@ def test_infra189_infra195_full_six_role_rbac_matrix_layout_scope_export_import(
     uid_app = loaded["model"]["components"][0]["component_uid"]
     hdrs = _setup_six_roles(client, monkeypatch, pid, "m6")
 
-    # 1. PUT /twins/{id}/layout requires model:write (only devops, architect, admin allowed) + AuditLog, 0 rev bump, 0 Outbox
+    # 1. PUT /twins/{id}/layout requires model:write (only devops, architect, admin allowed) + AuditLog, 0 rev bump, 0 GraphRevision rows
     with SessionLocal() as db:
-        outbox_before = len(list(db.scalars(select(Outbox).where(Outbox.twin_id == tid))))
+        revs_before = len(list(db.scalars(select(GraphRevision).where(GraphRevision.twin_id == tid))))
 
     for denied_role in ("viewer", "auditor", "security_analyst"):
         r = client.put(
@@ -121,13 +121,13 @@ def test_infra189_infra195_full_six_role_rbac_matrix_layout_scope_export_import(
         assert r.json()["updated_count"] == 1
 
     with SessionLocal() as db:
-        outbox_after = len(list(db.scalars(select(Outbox).where(Outbox.twin_id == tid))))
+        revs_after = len(list(db.scalars(select(GraphRevision).where(GraphRevision.twin_id == tid))))
         layout_audits = list(
             db.scalars(
                 select(AuditLog).where(AuditLog.project_id == pid, AuditLog.action == "twin.layout.update")
             )
         )
-    assert outbox_after == outbox_before
+    assert revs_after == revs_before
     assert len(layout_audits) == 3
 
     # 2. Viewer and auditor CAN still persist personal ViewLayout on their own private view, NOT on shared view

@@ -17,14 +17,6 @@ interface HierarchyBarProps {
   onDelete: (kind: 'projects' | 'twins', id: string) => void;
 }
 
-function formatTwinOptionLabel(twin: TwinEntity, allTwins: TwinEntity[]): string {
-  const hasDuplicateName = allTwins.filter((t) => t.name === twin.name).length > 1;
-  if (hasDuplicateName && twin.legacy_environment_name) {
-    return `${twin.name} [${twin.legacy_environment_name}]`;
-  }
-  return twin.name;
-}
-
 export function HierarchyBar({
   projects,
   twins,
@@ -56,7 +48,7 @@ export function HierarchyBar({
       kind: 'twin' as const,
       plural: 'twins' as const,
       label: t('hierarchy.variant'),
-      items: twins.map((t) => ({ id: t.id, label: formatTwinOptionLabel(t, twins) })),
+      items: twins.map((t) => ({ id: t.id, label: t.name })),
       value: tid,
       onChange: onSelectTwin,
       disabled: !pid,

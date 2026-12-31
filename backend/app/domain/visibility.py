@@ -1,7 +1,7 @@
 """Formal deterministic Visibility, Opacity, Lock Layer, ExplainVisibility & Cross-Layer Edge resolver (INFRA-155, INFRA-156, INFRA-157, INFRA-196).
 
 Guarantees:
-- 100% pure & side-effect free: NEVER mutates components, relationships, twin.revision, or outbox.
+- 100% pure & side-effect free: NEVER mutates components, relationships, twin.revision, or graph_revisions.
 - Strictly permutation-invariant over layer order: sorting layers in any permutation yields identical results.
 - Namespace separation: built-in layers and custom layers (keyed by layer_id) NEVER collide or shadow each other;
   within a single custom layer, `exclude` deterministically overrides `include` regardless of row order.

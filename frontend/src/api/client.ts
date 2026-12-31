@@ -9,8 +9,14 @@ import type {
   ApplicationEnvironmentView,
   ApplicationItem,
   ApplyManualAiUpdates,
+  AttackPathAnalysisRequest,
+  AttackPathAnalysisResult,
   AttackSimulationRequest,
   AttackSimulationResult,
+  CriterionDefinitionItem,
+  SingleAttackPathEvaluateRequest,
+  SinglePathEvaluationResult,
+  ThreatAssessmentAttackPathsRequest,
   AuditChainVerifyReport,
   AuditLogEntry,
   BuiltinLayersRegistryResponse,
@@ -35,12 +41,14 @@ import type {
   DiscoveryInventoryRelationshipChange,
   DiscoveryProbeRequest,
   DiscoveryProbeResult,
-  EnvironmentDiffResult,
   EventCorrelationResponse,
   EventExplorerItem,
   EventExplorerMeta,
   EventExplorerQueryParams,
   EventExplorerResponse,
+  FailurePropagationModelsResponse,
+  FailureSimulationCompareRequest,
+  FailureSimulationCompareResult,
   FailureSimulationRequest,
   FailureSimulationResult,
   HierarchyProjectTree,
@@ -54,6 +62,7 @@ import type {
   ImpactResult,
   InfraModel,
   LayerDefinitionItem,
+  LayoutAlgorithm,
   LocationItem,
   ManualHealthCheckResponse,
   ManualListResponse,
@@ -75,6 +84,7 @@ import type {
   ProxmoxObservation,
   RelationshipTypeDef,
   ResourceGroupItem,
+  RuntimeStackItem,
   SecretMeta,
   SecurityCatalogResponse,
   SecurityControlInstanceItem,
@@ -85,6 +95,7 @@ import type {
   SecurityZoneItem,
   SnapshotSummary,
   SystemItem,
+  TechnologyCatalogResponse,
   TemplateFull,
   TemplateSummary,
   ThreatAssessmentDetail,
@@ -97,6 +108,7 @@ import type {
   UserViewPreferenceItem,
   ViewDefinitionItem,
   ViewLayoutEntryItem,
+  ViewLayoutResponse,
   VulnerabilityCreatePayload,
   VulnerabilityItem,
   VulnerabilityListResponse,
@@ -249,17 +261,6 @@ export const api = {
   runProjectMigrationBackfill: (projectId: string) =>
     request<unknown>(`/projects/${projectId}/migration/backfill`, 'POST'),
 
-  listEnvironments: (projectId: string) =>
-    request<NamedEntity[]>(`/projects/${projectId}/environments`),
-  createEnvironment: (projectId: string, name: string) =>
-    request<NamedEntity>(`/projects/${projectId}/environments`, 'POST', { name }),
-  renameEnvironment: (id: string, name: string) =>
-    request<NamedEntity>(`/environments/${id}`, 'PUT', { name }),
-  deleteEnvironment: (id: string) => request<void>(`/environments/${id}`, 'DELETE'),
-
-  listTwins: (envId: string) => request<TwinEntity[]>(`/environments/${envId}/twins`),
-  createTwin: (envId: string, name: string) =>
-    request<TwinEntity>(`/environments/${envId}/twins`, 'POST', { name }),
   renameTwin: (id: string, name: string) =>
     request<TwinEntity>(`/twins/${id}`, 'PUT', { name }),
   deleteTwin: (id: string) => request<void>(`/twins/${id}`, 'DELETE'),
@@ -271,6 +272,25 @@ export const api = {
   listRelationshipTypes: () => request<RelationshipTypeDef[]>('/registry/relationships'),
   listTypeMisconfigs: (typeKey: string) =>
     request<MisconfigCatalogItem[]>(`/registry/misconfigs/${encodeURIComponent(typeKey)}`),
+  getTechnologyCatalog: () =>
+    request<TechnologyCatalogResponse>('/registry/technology-catalog'),
+  resolveTechnologyStack: (payload: {
+    type_key: string;
+    product_version?: string | null;
+    enabled_roles?: string[];
+    include_optional?: boolean;
+  }) =>
+    request<{
+      product_key: string;
+      product_version?: string | null;
+      profile_status: 'complete' | 'incomplete';
+      incomplete_reason?: string | null;
+      catalog_version: number;
+      items: RuntimeStackItem[];
+      conditional_notes: string[];
+      capabilities: string[];
+      additional_child_types: string[];
+    }>('/registry/technology-stack/resolve', 'POST', payload),
 
   // Model & Serialization
   getModel: (twinId: string) =>
@@ -293,10 +313,6 @@ export const api = {
     request<InfraModel>(`/twins/${twinId}/snapshots/${snapshotId}`),
   diffModels: (base: InfraModel, target: InfraModel) =>
     request<DiffResult>('/models/diff', 'POST', { base, target }),
-  diffEnvironments: (baseEnvId: string, targetEnvId: string) =>
-    request<EnvironmentDiffResult>(
-      `/environments/${encodeURIComponent(baseEnvId)}/diff/${encodeURIComponent(targetEnvId)}`
-    ),
 
   // Analysis & Graph
   analyzeModel: (model: InfraModel) => request<AnalysisReport>('/analysis', 'POST', model),
@@ -354,8 +370,20 @@ export const api = {
   // Attack & Failure Simulations
   runAttackSimulation: (payload: AttackSimulationRequest) =>
     request<AttackSimulationResult>('/simulations/attack', 'POST', payload),
+  listAttackPathCriteria: () =>
+    request<{ domain: string; count: number; criteria: CriterionDefinitionItem[] }>(
+      '/simulations/attack-paths/criteria'
+    ),
+  runAttackPathAnalysis: (payload: AttackPathAnalysisRequest) =>
+    request<AttackPathAnalysisResult>('/simulations/attack-paths', 'POST', payload),
+  evaluateSingleAttackPath: (payload: SingleAttackPathEvaluateRequest) =>
+    request<SinglePathEvaluationResult>('/simulations/attack-paths/evaluate', 'POST', payload),
+  listFailurePropagationModels: () =>
+    request<FailurePropagationModelsResponse>('/simulations/failure/models'),
   runFailureSimulation: (payload: FailureSimulationRequest) =>
     request<FailureSimulationResult>('/simulations/failure', 'POST', payload),
+  compareFailureSimulations: (payload: FailureSimulationCompareRequest) =>
+    request<FailureSimulationCompareResult>('/simulations/failure/compare', 'POST', payload),
 
   // IaC Import, Compatibility Evaluation & Export (Docker Compose, Kubernetes, Terraform, Native Component Config)
   importIac: (payload: {
@@ -474,6 +502,16 @@ export const api = {
   getThreatDiagram: (twinId: string, assessmentId: string, includeInternal = true) =>
     request<ThreatDiagramPayload>(
       `/twins/${twinId}/security/assessments/${assessmentId}/diagram?include_internal_resources=${includeInternal ? 'true' : 'false'}`
+    ),
+  analyzeThreatAssessmentAttackPaths: (
+    twinId: string,
+    assessmentId: string,
+    payload: ThreatAssessmentAttackPathsRequest
+  ) =>
+    request<AttackPathAnalysisResult>(
+      `/twins/${twinId}/security/assessments/${assessmentId}/attack-paths`,
+      'POST',
+      payload
     ),
   diffThreatAssessments: (twinId: string, baseId: string, targetId: string) =>
     request<SecurityDiffResponse>(`/twins/${twinId}/security/assessments/${baseId}/diff/${targetId}`),
@@ -832,11 +870,11 @@ export const api = {
       views_created: number;
     }>(`/projects/${projectId}/views/import`, 'POST', payload),
   getViewLayout: (projectId: string, viewId: string) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`
     ),
   saveViewLayout: (projectId: string, viewId: string, entries: ViewLayoutEntryItem[]) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`,
       'PUT',
       { entries }
@@ -857,10 +895,10 @@ export const api = {
       }[];
       remove_component_uids?: string[];
       camera?: { x: number; y: number; zoom: number };
-      layout_algorithm?: import('../types/infratwin').LayoutAlgorithm;
+      layout_algorithm?: LayoutAlgorithm;
     }
   ) =>
-    request<import('../types/infratwin').ViewLayoutResponse>(
+    request<ViewLayoutResponse>(
       `/projects/${projectId}/views/${viewId}/layout`,
       'PATCH',
       payload

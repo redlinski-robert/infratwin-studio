@@ -1,8 +1,8 @@
 # Eksperymentalny widok 3D warstw infrastruktury (Exploded Layer View)
 
-- **Branch eksperymentalny:** `experiment/3d-layer-view`
-- **Punkt bazowy (`main`):** `f2e68fca98435c931619e141a12501160c214266` (`merge(frontend): merge refactor/unify-layer-colors into main`)
-- **Status:** Prototyp badawczy (wyłączalny flagą w Ustawieniach, brak automatycznego merge do `main`)
+- **Pochodzenie:** pierwotny branch eksperymentalny `experiment/3d-layer-view`, scalony do `main` w PR `#12` (`2f1ab7c`)
+- **Punkt bazowy eksperymentu (`main`):** `f2e68fca98435c931619e141a12501160c214266` (`merge(frontend): merge refactor/unify-layer-colors into main`)
+- **Status:** Funkcja eksperymentalna w `main` (wyłączalna flagą `visualization.experimental_3d_layer_view` w Ustawieniach)
 - **Zgodność architektoniczna:** **ADR-007** (*One Infrastructure Model, Multiple Visual Representations* — 4 warstwy odpowiedzialności i 16 niezmienników niezależności widoku)
 
 ---

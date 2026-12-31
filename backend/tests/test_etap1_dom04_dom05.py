@@ -18,20 +18,24 @@ def test_dom05_direct_project_twins_hierarchy_and_security_report_without_enviro
     assert t1.status_code == 201, t1.text
     twin = t1.json()
     assert twin["project_id"] == pid
-    assert twin["environment_id"] is None
-    assert twin["legacy_environment_name"] is None
+    assert "environment_id" not in twin
+    assert "legacy_environment_name" not in twin
+
+    # Legacy /environments routes are retired (404)
+    assert client.get(f"{P}/projects/{pid}/environments").status_code == 404
+    assert client.post(f"{P}/projects/{pid}/environments", json={"name": "DEV"}).status_code == 404
 
     # Duplicate direct variant name within same project returns 409
     dup = client.post(f"{P}/projects/{pid}/twins", json={"name": "Baseline"})
     assert dup.status_code == 409
 
-    # Direct listing & hierarchy/tree expose twins directly under Project without requiring environments
+    # Direct listing & hierarchy/tree expose twins directly under Project without legacy environments
     listed = client.get(f"{P}/projects/{pid}/twins").json()
     assert [x["id"] for x in listed] == [twin["id"]]
 
     tree = client.get(f"{P}/hierarchy/tree").json()
     proj_node = next(p for p in tree if p["id"] == pid)
-    assert proj_node["environments"] == []
+    assert "environments" not in proj_node
     assert [t["id"] for t in proj_node["twins"]] == [twin["id"]]
 
     # Save v0.1 model & run threat assessment + security report cleanly without any Environment
@@ -214,11 +218,9 @@ def test_dom04_durable_project_identity_sharing_collision_detection_and_cross_pr
 def test_dom05_migration_dry_run_and_idempotent_backfill_preserve_snapshots_and_collisions(client):
     proj = client.post(f"{P}/projects", json={"name": "LegacyMigCorp"}).json()
     pid = proj["id"]
-    env_dev = client.post(f"{P}/projects/{pid}/environments", json={"name": "DEV"}).json()
-    env_prod = client.post(f"{P}/projects/{pid}/environments", json={"name": "PROD"}).json()
 
-    t_dev = client.post(f"{P}/environments/{env_dev['id']}/twins", json={"name": "Baseline"}).json()
-    t_prod = client.post(f"{P}/environments/{env_prod['id']}/twins", json={"name": "Baseline"}).json()
+    t_dev = client.post(f"{P}/projects/{pid}/twins", json={"name": "Baseline-DEV"}).json()
+    t_prod = client.post(f"{P}/projects/{pid}/twins", json={"name": "Baseline-PROD"}).json()
 
     shared_shape = {
         "schema_version": "0.1",
@@ -245,11 +247,12 @@ def test_dom05_migration_dry_run_and_idempotent_backfill_preserve_snapshots_and_
     assert dry1["ready_for_cutover"] is False
     assert dry1["summary"]["unmapped_components"] == 2
     assert dry1["summary"]["snapshots_preserved"] == 1
-    assert len(dry1["duplicate_twin_names"]) == 1
-    assert len(dry1["unresolved_legacy_environments"]) == 2
-    assert len(dry1["blocking_reasons"]) >= 2
+    assert dry1["summary"]["legacy_environments_count"] == 0
+    assert dry1["duplicate_twin_names"] == []
+    assert dry1["unresolved_legacy_environments"] == []
+    assert len(dry1["blocking_reasons"]) == 1
 
-    # First backfill creates 2 distinct non-merged identities for colliding `db-01` across DEV & PROD
+    # First backfill creates 2 distinct non-merged identities for colliding `db-01` across variants
     bf1 = client.post(f"{P}/projects/{pid}/migration/backfill").json()
     assert bf1["identities_created"] == 2
     assert bf1["collisions_preserved"] == 1
@@ -260,6 +263,7 @@ def test_dom05_migration_dry_run_and_idempotent_backfill_preserve_snapshots_and_
     assert bf2["already_mapped"] == 2
 
     dry2 = client.get(f"{P}/projects/{pid}/migration/dry-run").json()
+    assert dry2["ready_for_cutover"] is True
     assert dry2["summary"]["unmapped_components"] == 0
     assert dry2["summary"]["mapped_components"] == 2
     assert dry2["summary"]["snapshots_preserved"] == 1

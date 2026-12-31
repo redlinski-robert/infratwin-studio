@@ -4,7 +4,7 @@ Single source of truth loaded from `backend/registry/views/builtin_overlays.yaml
 Guarantees:
 - Protected built-in overlay keys cannot be overwritten via POST /overlays or /views/import
 - Built-in overlays can be safely cloned as customizable user/project templates
-- Server-side read-only overlay evaluation NEVER mutates domain model, twin.revision, or Neo4j outbox
+- Server-side read-only overlay evaluation NEVER mutates domain model, twin.revision, or graph history
 - Missing data is explicitly represented as `unknown` (NEVER coerced to 0 PLN or green OK)
 - Planned overlays requiring future models (INFRA-113, INFRA-115) return `planned_unavailable` with zero fake metrics
 - FinOps Cost Overlay deduplicates components by durable `component_uid` (zero double counting)

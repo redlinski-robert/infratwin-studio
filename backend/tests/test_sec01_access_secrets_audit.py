@@ -25,10 +25,9 @@ def test_sec01_single_user_default_vault_redaction_and_audit(client):
     assert st.json()["auth_mode"] == "single_user"
     assert st.json()["actor"]["is_admin"] is True
 
-    # Create project, env, twin
+    # Create project and direct twin
     proj = client.post(f"{P}/projects", json={"name": "Solo-Project"}).json()
-    env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"{P}/environments/{env['id']}/twins", json={"name": "Baseline"}).json()
+    twin = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "Baseline"}).json()
 
     # Store encrypted secret in Vault; REST API must NEVER return plaintext or ciphertext
     raw_secret = "PVEAPIToken=root@pam!audit=9f8e7d6c-super-secret-value"
@@ -138,12 +137,10 @@ def test_sec01_rbac_two_projects_two_roles_isolation_and_audit(client, monkeypat
     ).json()
 
     proj_a = client.post(f"{P}/projects", json={"name": "Project-Alpha"}).json()
-    env_a = client.post(f"{P}/projects/{proj_a['id']}/environments", json={"name": "PROD"}).json()
-    twin_a = client.post(f"{P}/environments/{env_a['id']}/twins", json={"name": "AlphaTwin"}).json()
+    twin_a = client.post(f"{P}/projects/{proj_a['id']}/twins", json={"name": "AlphaTwin"}).json()
 
     proj_b = client.post(f"{P}/projects", json={"name": "Project-Beta"}).json()
-    env_b = client.post(f"{P}/projects/{proj_b['id']}/environments", json={"name": "PROD"}).json()
-    twin_b = client.post(f"{P}/environments/{env_b['id']}/twins", json={"name": "BetaTwin"}).json()
+    twin_b = client.post(f"{P}/projects/{proj_b['id']}/twins", json={"name": "BetaTwin"}).json()
 
     # Create a secret in Project B
     sec_b = client.post(
@@ -325,8 +322,7 @@ def test_infra5_single_user_logs_warning_without_secrets_key(monkeypatch, caplog
 @pytest.mark.security
 def test_infra5_export_redaction_covers_json_yaml_iac_and_security_reports(client):
     proj = client.post(f"{P}/projects", json={"name": "Redaction-Check"}).json()
-    env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"{P}/environments/{env['id']}/twins", json={"name": "Baseline"}).json()
+    twin = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "Baseline"}).json()
 
     leaked_tokens = [
         "sk-live-secret-token-abcdef1234567890",

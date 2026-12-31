@@ -97,12 +97,10 @@ def test_infra74_every_api_v1_route_enforces_actor_auth():
 def test_infra74_security_router_rbac_matrix_and_cross_project_isolation(client, monkeypatch):
     # Bootstrap two projects, twins, snapshots, assessments, findings, boundaries, controls, evidences, tests, reports
     proj_a = client.post(f"{P}/projects", json={"name": "Sec-Alpha"}).json()
-    env_a = client.post(f"{P}/projects/{proj_a['id']}/environments", json={"name": "PROD"}).json()
-    twin_a = client.post(f"{P}/environments/{env_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
+    twin_a = client.post(f"{P}/projects/{proj_a['id']}/twins", json={"name": "Alpha-Twin"}).json()
 
     proj_b = client.post(f"{P}/projects", json={"name": "Sec-Beta"}).json()
-    env_b = client.post(f"{P}/projects/{proj_b['id']}/environments", json={"name": "PROD"}).json()
-    twin_b = client.post(f"{P}/environments/{env_b['id']}/twins", json={"name": "Beta-Twin"}).json()
+    twin_b = client.post(f"{P}/projects/{proj_b['id']}/twins", json={"name": "Beta-Twin"}).json()
 
     assert client.put(
         f"{P}/twins/{twin_a['id']}/model",

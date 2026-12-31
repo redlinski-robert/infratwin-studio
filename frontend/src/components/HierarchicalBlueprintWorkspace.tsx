@@ -35,6 +35,7 @@ import type {
   RelationshipEdge,
   RelationshipTypeDef,
   RabbitMQRoute,
+  RuntimeStackItem,
 } from '../types/infratwin';
 import { ENUM_LABELS } from '../utils/format';
 import {
@@ -49,6 +50,7 @@ interface HierarchicalBlueprintWorkspaceProps {
   initialChildId?: string;
   initialFieldKey?: string;
   parentType: ComponentTypeDef;
+  enabledRoles?: string[];
   allTypes: ComponentTypeDef[];
   relationshipTypes: RelationshipTypeDef[];
   draftModel: InfraModel;
@@ -193,6 +195,11 @@ const CROSS_REL_TYPES = [
   'CONNECTS_TO',
   'AUTHENTICATES_VIA',
   'REPLICATES_TO',
+  'PUBLISHES_TO',
+  'CONSUMES_FROM',
+  'USES',
+  'BASED_ON',
+  'PROVIDES',
 ];
 
 export function HierarchicalBlueprintWorkspace({
@@ -200,6 +207,7 @@ export function HierarchicalBlueprintWorkspace({
   initialChildId,
   initialFieldKey,
   parentType,
+  enabledRoles,
   allTypes,
   relationshipTypes,
   draftModel,
@@ -230,8 +238,8 @@ export function HierarchicalBlueprintWorkspace({
   );
 
   const allowedChildTypes = useMemo(
-    () => getAllowedChildTypes(parentType, allTypes),
-    [parentType, allTypes]
+    () => getAllowedChildTypes(parentType, allTypes, enabledRoles),
+    [parentType, allTypes, enabledRoles]
   );
 
   const descendants = useMemo(
@@ -583,13 +591,39 @@ export function HierarchicalBlueprintWorkspace({
   const handleDeleteChild = (childId: string) => {
     const nested = getDescendants(childId, draftModel.components);
     const removeIds = new Set<string>([childId, ...nested.map((d) => d.id)]);
-    onChangeDraftModel((m) => ({
-      ...m,
-      components: m.components.filter((c) => !removeIds.has(c.id)),
-      relationships: m.relationships.filter(
-        (e) => !removeIds.has(e.source) && !removeIds.has(e.target)
-      ),
-    }));
+    onChangeDraftModel((m) => {
+      const removeRefs = new Set<string>(removeIds);
+      for (const comp of m.components) {
+        if (removeIds.has(comp.id) && comp.component_uid) {
+          removeRefs.add(comp.component_uid);
+        }
+      }
+      return {
+        ...m,
+        components: m.components
+          .filter((c) => !removeIds.has(c.id))
+          .map((c) => {
+            const rawStack = c.properties.runtime_stack;
+            if (!Array.isArray(rawStack)) return c;
+            const rstack = rawStack as RuntimeStackItem[];
+            const cleaned: RuntimeStackItem[] = rstack.filter(
+              (item) =>
+                !(
+                  item &&
+                  typeof item === 'object' &&
+                  item.representation === 'reference' &&
+                  typeof item.component_ref === 'string' &&
+                  removeRefs.has(item.component_ref)
+                )
+            );
+            if (cleaned.length === rstack.length) return c;
+            return { ...c, properties: { ...c.properties, runtime_stack: cleaned } };
+          }),
+        relationships: m.relationships.filter(
+          (e) => !removeIds.has(e.source) && !removeIds.has(e.target)
+        ),
+      };
+    });
     setSelectedChildId(null);
   };
 
@@ -896,14 +930,27 @@ export function HierarchicalBlueprintWorkspace({
           <div className="bp-details-form">
             <div className="bp-panel-head">
               <strong>{selectedChildType.label}</strong>
-              <button
-                type="button"
-                className="icon-btn icon-btn-danger"
-                title="Usuń zasób wewnętrzny"
-                onClick={() => handleDeleteChild(selectedChild.id)}
-              >
-                <Trash2 size={13} />
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {onJumpToBlueprint &&
+                  selectedChildType.presentation_scope !== 'blueprint_only' && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      title="Otwórz Stos technologiczny i Blueprint tego komponentu"
+                      onClick={() => onJumpToBlueprint(selectedChild.id)}
+                    >
+                      <ExternalLink size={12} /> Otwórz Blueprint
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-danger"
+                  title="Usuń zasób wewnętrzny"
+                  onClick={() => handleDeleteChild(selectedChild.id)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
 
             <label className="prop-field">

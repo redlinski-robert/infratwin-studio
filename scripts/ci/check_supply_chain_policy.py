@@ -12,6 +12,11 @@ Checks:
      npm lockfileVersion >= 3.
   4. Time-boxed VEX exceptions in .github/security/trivyignore.yaml (non-expired expired_at).
   5. Frontend Caddyfile hardening: forbid HTML/template parsing directives ('templates', 'browse').
+  6. Dependabot policy (.github/dependabot.yml): version 2, cooldown >= 7d per ecosystem,
+     no invalid semver-*-days on non-SemVer ecosystems (docker/docker-compose/github-actions).
+  7. Release CD hardening policy (.github/workflows/release-cd.yml): no source_sha /
+     promote_production dispatch overrides, stable-only production gate, dual-path GitHub
+     Release gate, serialized channel concurrency, no image rebuilds, and release_gate.py wiring.
 """
 from __future__ import annotations
 
@@ -281,6 +286,183 @@ def check_caddyfile(errors: list[str], caddyfile_path: Path | None = None) -> No
             )
 
 
+def check_dependabot_policy(errors: list[str], dependabot_path: Path | None = None) -> None:
+    path = dependabot_path or (REPO_ROOT / ".github" / "dependabot.yml")
+    if not path.is_file():
+        errors.append(".github/dependabot.yml: missing Dependabot configuration")
+        return
+    rel = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
+    text = path.read_text(encoding="utf-8")
+    if not re.search(r"^version:\s*2\s*$", text, re.M):
+        errors.append(f"{rel}: must declare 'version: 2'")
+
+    # Parse per-ecosystem blocks starting at `  - package-ecosystem:`
+    blocks: list[tuple[str, list[str]]] = []
+    current_eco: str | None = None
+    current_lines: list[str] = []
+    for raw_line in text.splitlines():
+        m_eco = re.match(r"^\s*-\s+package-ecosystem:\s*['\"]?([a-z0-9_-]+)['\"]?", raw_line)
+        if m_eco:
+            if current_eco is not None:
+                blocks.append((current_eco, current_lines))
+            current_eco = m_eco.group(1)
+            current_lines = [raw_line]
+        elif current_eco is not None:
+            current_lines.append(raw_line)
+    if current_eco is not None:
+        blocks.append((current_eco, current_lines))
+
+    if not blocks:
+        errors.append(f"{rel}: no package-ecosystem entries found under updates:")
+        return
+
+    non_semver_ecosystems = {"docker", "docker-compose", "github-actions"}
+    semver_ecosystems = {"npm", "pip", "uv"}
+
+    for idx, (eco, blines) in enumerate(blocks, start=1):
+        btext = "\n".join(blines)
+        if eco == "docker":
+            for req_dir in ("/backend", "/frontend", "/scripts/ci"):
+                if f'"{req_dir}"' not in btext and f"'{req_dir}'" not in btext and f"- {req_dir}" not in btext:
+                    errors.append(
+                        f"{rel}: docker update block #{idx} must cover directory '{req_dir}' "
+                        "(prevents base image drift across backend, frontend, and schemathesis Dockerfiles)"
+                    )
+        m_def = re.search(r"^\s+default-days:\s*(\d+)\s*$", btext, re.M)
+        if not m_def:
+            errors.append(f"{rel}: update block #{idx} ({eco}) must declare cooldown 'default-days' (>= 7)")
+        elif int(m_def.group(1)) < 7:
+            errors.append(
+                f"{rel}: update block #{idx} ({eco}) has default-days={m_def.group(1)} (< 7 minimum baseline)"
+            )
+
+        if eco in non_semver_ecosystems:
+            if re.search(r"^\s+semver-(?:major|minor|patch)-days:", btext, re.M):
+                errors.append(
+                    f"{rel}: update block #{idx} ({eco}) must not use semver-*-days "
+                    "(unsupported for non-SemVer ecosystems; use default-days)"
+                )
+        elif eco in semver_ecosystems:
+            for key, min_days in (
+                ("semver-major-days", 14),
+                ("semver-minor-days", 7),
+                ("semver-patch-days", 7),
+            ):
+                m_val = re.search(rf"^\s+{key}:\s*(\d+)\s*$", btext, re.M)
+                if not m_val:
+                    errors.append(f"{rel}: update block #{idx} ({eco}) missing cooldown '{key}'")
+                elif int(m_val.group(1)) < min_days:
+                    errors.append(
+                        f"{rel}: update block #{idx} ({eco}) has {key}={m_val.group(1)} (< {min_days})"
+                    )
+
+
+def check_release_pipeline_policy(errors: list[str], release_workflow_path: Path | None = None) -> None:
+    path = release_workflow_path or (REPO_ROOT / ".github" / "workflows" / "release-cd.yml")
+    if not path.is_file():
+        errors.append(".github/workflows/release-cd.yml: missing release-cd workflow")
+        return
+    rel = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
+    text = path.read_text(encoding="utf-8")
+
+    # 1. Forbidden manual dispatch override parameters
+    for forbidden_input in ("source_sha", "promote_production"):
+        if re.search(rf"^\s+{forbidden_input}\s*:", text, re.M):
+            errors.append(
+                f"{rel}: forbidden workflow_dispatch input '{forbidden_input}' "
+                "(existing Git tag must be the single source of truth)"
+            )
+    if not re.search(r"^\s+release_tag\s*:", text, re.M):
+        errors.append(f"{rel}: workflow_dispatch must declare required 'release_tag' input")
+
+    # 2. Build Once, Promote Many (never rebuild container images in release-cd)
+    if re.search(r"docker/build-push-action|\bdocker\s+(?:buildx\s+)?build\b", text):
+        errors.append(f"{rel}: release-cd must not rebuild container images (Build Once, Promote Many)")
+
+    # 3. Mandatory Release Gate and minimal actions: read permission
+    if not re.search(r"^\s+actions:\s*read\s*$", text, re.M):
+        errors.append(f"{rel}: verify-release-candidate must declare minimal 'actions: read' for Release Gate")
+    if "scripts/ci/release_gate.py verify-gate" not in text:
+        errors.append(f"{rel}: missing mandatory Release Gate invocation ('scripts/ci/release_gate.py verify-gate')")
+    if "scripts/ci/release_gate.py publish-release" not in text and "--verify-tag" not in text:
+        errors.append(f"{rel}: GitHub Release publication must enforce '--verify-tag'")
+
+    # 4. Production job gated exclusively on stable releases with environment: production
+    m_prod = re.search(r"^  promote-production:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    if not m_prod:
+        errors.append(f"{rel}: missing 'promote-production' job")
+    else:
+        prod_block = m_prod.group(1)
+        if "needs.verify-release-candidate.outputs.is_prerelease == 'false'" not in prod_block:
+            errors.append(f"{rel}: promote-production must be gated exclusively on is_prerelease == 'false'")
+        if not re.search(r"^\s+environment:\s*production\s*$", prod_block, re.M):
+            errors.append(f"{rel}: promote-production must target 'environment: production'")
+        if "concurrency:" not in prod_block:
+            errors.append(f"{rel}: promote-production must declare serialized channel concurrency")
+
+    # 5. Staging promotion must serialize shared :staging channel updates
+    m_stg = re.search(r"^  promote-staging:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    if not m_stg:
+        errors.append(f"{rel}: missing 'promote-staging' job")
+    else:
+        stg_block = m_stg.group(1)
+        if "concurrency:" not in stg_block:
+            errors.append(f"{rel}: promote-staging must declare serialized channel concurrency")
+
+    # 6. publish-github-release must account for both RC (prod skipped) and Stable (prod success)
+    m_pub = re.search(r"^  publish-github-release:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    if not m_pub:
+        errors.append(f"{rel}: missing 'publish-github-release' job")
+    else:
+        pub_block = m_pub.group(1)
+        for req_need in ("verify-release-candidate", "promote-staging", "promote-production"):
+            if req_need not in pub_block:
+                errors.append(f"{rel}: publish-github-release must depend on '{req_need}'")
+        if re.search(r"^\s+if:\s*success\(\)\s*$", pub_block, re.M):
+            errors.append(f"{rel}: publish-github-release must not use bare 'if: success()' (breaks RC pre-releases)")
+        if "needs.promote-production.result == 'skipped'" not in pub_block:
+            errors.append(f"{rel}: publish-github-release must support RC path (promote-production == skipped)")
+        if "needs.promote-production.result == 'success'" not in pub_block:
+            errors.append(f"{rel}: publish-github-release must require promote-production == success for stable")
+
+
+def check_pr_least_privilege_policy(errors: list[str]) -> None:
+    """Ensure PR CI never requests publish/write repo permissions and auto-merge stays fail-closed."""
+    ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    if ci_path.is_file():
+        ci_text = ci_path.read_text(encoding="utf-8")
+        if re.search(r"^\s+packages:\s*write\b", ci_text, re.M):
+            errors.append(".github/workflows/ci.yml: PR CI workflow must not declare 'packages: write'")
+        if re.search(r"^\s+contents:\s*write\b", ci_text, re.M):
+            errors.append(".github/workflows/ci.yml: PR CI workflow must not declare 'contents: write'")
+        if "scripts/ci/check_dependency_consistency.py" not in ci_text:
+            errors.append(".github/workflows/ci.yml: missing dependency consistency contract check")
+        if "scripts/ci/test_impact_analysis.py" not in ci_text:
+            errors.append(".github/workflows/ci.yml: missing Test Impact Analysis & CI Gate evaluator")
+
+    int_path = REPO_ROOT / ".github" / "workflows" / "integration-and-supply-chain.yml"
+    if int_path.is_file():
+        int_text = int_path.read_text(encoding="utf-8")
+        m_bpc = re.search(r"^  build-publish-candidates:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", int_text, re.M | re.S)
+        if m_bpc and "github.event_name != 'pull_request'" not in m_bpc.group(1):
+            errors.append(
+                ".github/workflows/integration-and-supply-chain.yml: build-publish-candidates (packages: write) "
+                "must be restricted to non-PR runs (github.event_name != 'pull_request')"
+            )
+
+    am_path = REPO_ROOT / ".github" / "workflows" / "dependabot-auto-merge.yml"
+    if am_path.is_file():
+        am_text = am_path.read_text(encoding="utf-8")
+        if re.search(r"^\s*workflow_run\s*:", am_text, re.M):
+            errors.append(".github/workflows/dependabot-auto-merge.yml: avoid 'workflow_run' trigger (zizmor dangerous-triggers)")
+        if "--match-head-commit" not in am_text:
+            errors.append(".github/workflows/dependabot-auto-merge.yml: gh pr merge must enforce '--match-head-commit'")
+        if "head.repo.full_name == github.repository" not in am_text:
+            errors.append(
+                ".github/workflows/dependabot-auto-merge.yml: must verify 'head.repo.full_name == github.repository'"
+            )
+
+
 def main() -> int:
     errors: list[str] = []
     check_workflows(errors)
@@ -289,6 +471,9 @@ def main() -> int:
     check_lockfiles(errors)
     check_trivy_exceptions(errors)
     check_caddyfile(errors)
+    check_dependabot_policy(errors)
+    check_release_pipeline_policy(errors)
+    check_pr_least_privilege_policy(errors)
 
     if errors:
         print("Supply-chain policy check FAILED:", file=sys.stderr)

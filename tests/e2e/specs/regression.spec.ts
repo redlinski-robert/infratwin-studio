@@ -49,15 +49,9 @@ async function createHierarchy(
   expect(pRes.status()).toBe(201);
   const project = await pRes.json();
 
-  const eRes = await request.post(`/api/v1/projects/${project.id}/environments`, {
-    data: { name: 'TEST' },
-  });
-  expect(eRes.status()).toBe(201);
-  const env = await eRes.json();
-
   const twins: { id: string; name: string }[] = [];
   for (const name of twinNames) {
-    const tRes = await request.post(`/api/v1/environments/${env.id}/twins`, {
+    const tRes = await request.post(`/api/v1/projects/${project.id}/twins`, {
       data: { name },
     });
     expect(tRes.status()).toBe(201);
@@ -520,7 +514,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await page.getByRole('button', { name: 'Symuluj uszkodzenie' }).click();
       const graph = page.locator('.sim-graph-box');
       await expect(graph.getByText('Unrelated cache')).toBeVisible();
-      await graph.getByRole('checkbox', { name: 'Tylko przebieg' }).check();
+      await graph.getByRole('checkbox', { name: 'Tylko aktywny przebieg' }).check();
       await expect(graph.getByText('Core database')).toBeVisible();
       await expect(graph.getByText('Unrelated cache')).toHaveCount(0);
 
@@ -529,7 +523,7 @@ test.describe('InfraTwin Studio Stage 2 Regression E2E (TEST stack)', () => {
       await page.getByRole('button', { name: 'Uruchom symulację ataku' }).click();
       const gateway = graph.locator('.react-flow__node[data-id="gateway"]');
       await expect(gateway).toBeVisible();
-      await graph.getByRole('checkbox', { name: 'Układ z architektury' }).check();
+      await graph.getByRole('checkbox', { name: 'Pozycje z Edytora' }).check();
       await expect(gateway).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 80, 80)');
     } finally {
       await request.delete(`/api/v1/projects/${project.id}`);

@@ -200,7 +200,7 @@ def _clear_dangling_default_prefs(
         pref.default_view_id = None
 
 
-# ================= In-Place Presentation Layout Update (Decoupled from twin.revision / Outbox) =================
+# ================= In-Place Presentation Layout Update (Decoupled from twin.revision / GraphRevision) =================
 
 
 @router.put("/twins/{twin_id}/layout")
@@ -210,7 +210,7 @@ def put_twin_layout(
     db: Session = Depends(get_db),
     access: tuple[Actor, Twin, str] = require_twin_access("model:write"),
 ):
-    """VIEW-ARCH-04: Save shared presentation x/y layout coordinates without incrementing twin.revision or emitting Outbox.
+    """VIEW-ARCH-04: Save shared presentation x/y layout coordinates without incrementing twin.revision or GraphRevision.
 
     Requires `model:write` because this mutates shared `Component.layout` visible to all project members.
     Read-only roles (`viewer`, `auditor`) persist personal layouts via `PUT /projects/{id}/views/{view_id}/layout`.
@@ -1502,7 +1502,7 @@ def evaluate_twin_overlay_endpoint(
     db: Session = Depends(get_db),
     actor: Actor = Depends(get_current_actor),
 ):
-    """VIEW-OVL-01..21: Read-only deterministic server-side built-in overlay evaluator (0 revision bump, 0 outbox)."""
+    """VIEW-OVL-01..21: Read-only deterministic server-side built-in overlay evaluator (0 revision bump, 0 GraphRevision)."""
     require_project_permission(db, actor, project_id, "view:read")
     if body.overlay_key.startswith("sec_"):
         require_project_permission(db, actor, project_id, "security:read", resource_type="overlay")
@@ -1712,6 +1712,11 @@ def visualize_twin_simulation_endpoint(
                 ha_works=body.ha_works,
                 failover_works=body.failover_works,
                 replication_works=body.replication_works,
+                propagation_model=body.propagation_model,
+                propagation_params=body.propagation_params,
+                dependency_groups=body.dependency_groups,
+                source_degradation=body.source_degradation,
+                compatibility_mode=body.compatibility_mode,
             )
             raw_res = simulate_failure(db, sim_req_fail)
             sim_output = build_simulation_visualization_from_failure(
@@ -1725,7 +1730,7 @@ def visualize_twin_simulation_endpoint(
                 boundary_policy=body.boundary_policy,
                 scope_warnings=scope_warnings,
             )
-    except InvalidModel as exc:
+    except (InvalidModel, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     freshness = evaluate_simulation_freshness(

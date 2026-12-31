@@ -992,8 +992,7 @@ def test_canonical_json_schemas_valid_draft202012_and_manifest_cache_key():
 def test_project_simulation_api_twin_snapshot_replay_and_revision_isolation(client):
     """Verify POST /execute (twin & snapshot), GET /executions, Twin.revision immutability, and post-edit replay."""
     p = client.post("/api/v1/projects", json={"name": "SimRuntimeProj"}).json()
-    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
-    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "CoreTwin"}).json()
+    t = client.post(f"/api/v1/projects/{p['id']}/twins", json={"name": "CoreTwin"}).json()
 
     model_payload = {
         "schema_version": "0.1",
@@ -1087,12 +1086,10 @@ def test_project_simulation_api_twin_snapshot_replay_and_revision_isolation(clie
 def test_project_simulation_api_cross_project_rbac_isolation(client, monkeypatch):
     """Verify RBAC permission enforcement and strict cross-project isolation on simulation runtime routes."""
     p_a = client.post("/api/v1/projects", json={"name": "ProjAlpha"}).json()
-    e_a = client.post(f"/api/v1/projects/{p_a['id']}/environments", json={"name": "PROD"}).json()
-    t_a = client.post(f"/api/v1/environments/{e_a['id']}/twins", json={"name": "TwinA"}).json()
+    t_a = client.post(f"/api/v1/projects/{p_a['id']}/twins", json={"name": "TwinA"}).json()
 
     p_b = client.post("/api/v1/projects", json={"name": "ProjBeta"}).json()
-    e_b = client.post(f"/api/v1/projects/{p_b['id']}/environments", json={"name": "PROD"}).json()
-    t_b = client.post(f"/api/v1/environments/{e_b['id']}/twins", json={"name": "TwinB"}).json()
+    t_b = client.post(f"/api/v1/projects/{p_b['id']}/twins", json={"name": "TwinB"}).json()
 
     cross_res = client.post(
         f"/api/v1/projects/{p_a['id']}/simulations/execute",
@@ -1341,8 +1338,7 @@ def test_rev05_rev06_rev13_limits_tracemalloc_preflight_db_release_and_dedup(cli
     from sqlalchemy import select
 
     p = client.post("/api/v1/projects", json={"name": "Rev0506Proj"}).json()
-    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
-    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "CapTwin"}).json()
+    t = client.post(f"/api/v1/projects/{p['id']}/twins", json={"name": "CapTwin"}).json()
     assert (
         client.put(
             f"/api/v1/twins/{t['id']}/model",
@@ -1515,8 +1511,7 @@ def test_rev07_rev08_rev09_mapping_cache_keys_digests_errors_and_partial_state(c
     long_db_id = "very-long-database-component-identifier-exceeding-36-chars"
     long_api_id = "very-long-api-service-identifier-also-exceeding-36-chars"
     p = client.post("/api/v1/projects", json={"name": "Rev07LongUidProj"}).json()
-    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
-    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "LongUidTwin"}).json()
+    t = client.post(f"/api/v1/projects/{p['id']}/twins", json={"name": "LongUidTwin"}).json()
     assert (
         client.put(
             f"/api/v1/twins/{t['id']}/model",
@@ -1897,8 +1892,7 @@ def test_new02_new03_new05_new06_new07_new09_new10_remediation_regressions(clien
     assert len(long_db) == 75 and len(long_api) == 75 and len(long_web) == 75
 
     p = client.post("/api/v1/projects", json={"name": "NewFindingsProj"}).json()
-    e = client.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "PROD"}).json()
-    t = client.post(f"/api/v1/environments/{e['id']}/twins", json={"name": "LongIdTwin"}).json()
+    t = client.post(f"/api/v1/projects/{p['id']}/twins", json={"name": "LongIdTwin"}).json()
     assert (
         client.put(
             f"/api/v1/twins/{t['id']}/model",
@@ -2151,3 +2145,16 @@ def test_final_review_p2_p3_strict_affected_lossless_input_digest_and_tuple_free
     assert isinstance(rel_view["properties"]["items"], tuple)
     with pytest.raises(TypeError):
         rel_view["properties"]["items"][0]["nested"] = "TAMPERED"
+
+
+@pytest.mark.regression
+def test_get_process_rss_bytes_concurrent_platform_safety():
+    """H3 regression: _get_process_rss_bytes uses 64-bit safe Win32 ctypes handles and works concurrently."""
+    import sys
+    from app.domain.sim_engine.runtime import _get_process_rss_bytes
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _i: _get_process_rss_bytes(), range(32)))
+
+    if sys.platform.startswith("linux") or sys.platform == "win32":
+        assert all(isinstance(r, int) and r > 0 for r in results), f"Expected positive RSS ints, got {results[:4]}"

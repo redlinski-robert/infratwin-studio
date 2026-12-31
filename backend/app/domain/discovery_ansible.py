@@ -81,11 +81,16 @@ def _facts_properties(facts: dict) -> tuple[dict, list[dict]]:
             {
                 "id": "rt-py-ansible",
                 "key": "python_runtime",
+                "product_key": "python_runtime",
                 "name": "Python Runtime (CPython)",
                 "role": "runtime",
+                "representation": "embedded",
+                "relation_kind": "installed",
+                "origin": "discovered",
                 "version": py_ver,
+                "product_version": py_ver,
                 "enabled": True,
-                "patch_level": "outdated" if py_ver.startswith(("3.8", "3.9", "3.10")) else "up_to_date",
+                "patch_level": "outdated" if py_ver.startswith(("3.8", "3.9", "3.10")) else "unknown",
                 "cve_product": "python_runtime",
             }
         )
@@ -95,11 +100,16 @@ def _facts_properties(facts: dict) -> tuple[dict, list[dict]]:
             {
                 "id": "rt-openssl-ansible",
                 "key": "openssl",
+                "product_key": "openssl",
                 "name": "OpenSSL (TLS / Crypto)",
                 "role": "crypto",
+                "representation": "embedded",
+                "relation_kind": "installed",
+                "origin": "discovered",
                 "version": ov,
+                "product_version": ov,
                 "enabled": True,
-                "patch_level": "eol" if ov.startswith("1.") else "up_to_date",
+                "patch_level": "eol" if ov.startswith("1.") else "unknown",
                 "cve_product": "openssl",
             }
         )
@@ -109,11 +119,16 @@ def _facts_properties(facts: dict) -> tuple[dict, list[dict]]:
             {
                 "id": "rt-erlang-ansible",
                 "key": "erlang_otp",
+                "product_key": "erlang_otp",
                 "name": "Erlang/OTP Runtime",
                 "role": "runtime",
+                "representation": "embedded",
+                "relation_kind": "installed",
+                "origin": "discovered",
                 "version": ev,
+                "product_version": ev,
                 "enabled": True,
-                "patch_level": "outdated" if ev.startswith(("24.", "25.")) else "up_to_date",
+                "patch_level": "outdated" if ev.startswith(("24.", "25.")) else "unknown",
                 "cve_product": "erlang_otp",
             }
         )

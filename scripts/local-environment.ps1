@@ -31,7 +31,8 @@ if ($Profile -eq 'dev') {
 if ($Action -eq 'start' -and $Profile -eq 'staging' -and -not (Test-Path -LiteralPath $envFile)) {
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     try {
-        $lines = foreach ($key in 'POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'INFRATWIN_SECRETS_KEY') {
+        $keys = @('POSTGRES_PASSWORD', 'INFRATWIN_SECRETS_KEY')
+        $lines = foreach ($key in $keys) {
             $bytes = New-Object byte[] 32
             $rng.GetBytes($bytes)
             "$key=$([BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())"
@@ -56,8 +57,8 @@ $variables = @{
     INFRATWIN_LOCAL_SITE = "${scheme}://$site"
     INFRATWIN_LOCAL_PORT = "$port"
     INFRATWIN_LOCAL_TARGET = "$target"
+    GRAPH_ENGINE = 'pg_native'
     POSTGRES_PASSWORD = $null
-    NEO4J_PASSWORD = $null
     INFRATWIN_SECRETS_KEY = $null
     INFRATWIN_AUTH_MODE = $null
 }
@@ -82,7 +83,7 @@ try {
     switch ($Action) {
         'config' { Invoke-Compose config --quiet }
         'start' {
-            Invoke-Compose up -d --build --wait --wait-timeout 180
+            Invoke-Compose up -d --build --remove-orphans --wait --wait-timeout 180
             Write-Host $origin
         }
         'stop' { Invoke-Compose stop }

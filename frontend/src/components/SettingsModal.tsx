@@ -77,13 +77,15 @@ const SECTIONS: { id: SettingsSectionId; icon: ReactNode }[] = [
 
 const HIDDEN_SETTING_KEYS = new Set(['general.ui_mode', 'workspaces.default_workspace']);
 
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.3.0-rc.1';
+
 const THIRD_PARTY_NOTICES = [
-  { name: 'InfraTwin Studio', license: 'Copyright 2026 Robert Redliński', scope: 'Core platform' },
+  { name: `InfraTwin Studio v${APP_VERSION}`, license: 'Apache-2.0 · Copyright 2026 Robert Redliński', scope: 'Core platform' },
   { name: 'React & React DOM', license: 'MIT License', scope: 'Frontend UI runtime' },
   { name: '@xyflow/react', license: 'MIT License', scope: 'Graph canvas renderer' },
   { name: 'lucide-react', license: 'ISC License', scope: 'Icon set' },
   { name: 'FastAPI / Pydantic / SQLAlchemy', license: 'MIT License', scope: 'Backend API & ORM' },
-  { name: 'PostgreSQL 17 / Neo4j 5.26 Community', license: 'PostgreSQL / GPLv3', scope: 'Local-first storage & graph projection' },
+  { name: 'PostgreSQL 17 + Python Native Graph Engine', license: 'PostgreSQL / Apache-2.0', scope: 'Local-first storage & synchronous in-process graph queries (ADR-012)' },
 ];
 
 function applySettingLocally(key: string, value: unknown, explicit = true): void {

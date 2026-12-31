@@ -4,8 +4,75 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, AliasChoices, Field, StringConstraints
 from app.core.security import validate_safe_multiline_text, validate_safe_single_line_text
 from app.domain.base_schemas import StrictModel
+from app.domain.failure_propagation_schemas import (
+    CompatibilityMode,
+    DependencyGroupRuleInput,
+    FailurePropagationParamsInput,
+    PropagationModelId,
+)
 
 _SAFE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]+$"
+
+ALLOWED_STACK_ROLES: tuple[str, ...] = (
+    "runtime",
+    "metadata_db",
+    "crypto",
+    "plugin",
+    "extension",
+    "library",
+    "operating_system",
+    "kernel",
+    "hypervisor",
+    "container_runtime",
+    "filesystem",
+    "system_service",
+    "driver",
+    "cluster_manager",
+    "management_service",
+    "shell",
+    "protocol",
+)
+ALLOWED_STACK_REPRESENTATIONS: tuple[str, ...] = ("embedded", "reference")
+ALLOWED_STACK_RELATION_KINDS: tuple[str, ...] = (
+    "bundled",
+    "installed",
+    "requires",
+    "runs_on",
+    "based_on",
+    "uses",
+)
+ALLOWED_STACK_ORIGINS: tuple[str, ...] = ("template", "manual", "discovered", "imported")
+ALLOWED_STACK_PATCH_LEVELS: tuple[str, ...] = (
+    "up_to_date",
+    "minor_lag",
+    "outdated",
+    "eol",
+    "unknown",
+)
+
+StackRoleLiteral = Literal[
+    "runtime",
+    "metadata_db",
+    "crypto",
+    "plugin",
+    "extension",
+    "library",
+    "operating_system",
+    "kernel",
+    "hypervisor",
+    "container_runtime",
+    "filesystem",
+    "system_service",
+    "driver",
+    "cluster_manager",
+    "management_service",
+    "shell",
+    "protocol",
+]
+StackRepresentationLiteral = Literal["embedded", "reference"]
+StackRelationKindLiteral = Literal["bundled", "installed", "requires", "runs_on", "based_on", "uses"]
+StackOriginLiteral = Literal["template", "manual", "discovered", "imported"]
+StackPatchLevelLiteral = Literal["up_to_date", "minor_lag", "outdated", "eol", "unknown"]
 
 Name = Annotated[
     str,
@@ -86,6 +153,15 @@ class TypeInput(Strict):
     ] | None = None
     hierarchy_rules: dict = Field(default_factory=dict)
     schema_: dict = Field(alias="schema")
+
+
+class ResolveTechnologyStackRequest(Strict):
+    type_key: TypeKey
+    product_version: SafeOptionalLine120 | None = None
+    enabled_roles: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")]] = Field(
+        default_factory=list, max_length=30
+    )
+    include_optional: bool = True
 
 
 class Position(Strict):
@@ -176,6 +252,90 @@ class VulnerabilitySyncRequest(Strict):
     max_per_product: int = Field(default=8, ge=1, le=30)
 
 
+class AttackPathSearchOptionsInput(Strict):
+    max_depth: int = Field(default=6, ge=1, le=15)
+    max_expansions: int = Field(default=2000, ge=10, le=50_000)
+    max_candidates: int = Field(default=200, ge=1, le=2_000)
+    max_slack_hops: int = Field(default=2, ge=0, le=6)
+    max_visits_per_node: int = Field(default=8, ge=1, le=64)
+    max_wall_time_ms: int | None = Field(default=5000, ge=50, le=60_000)
+    max_memory_mb: int | None = Field(default=256, ge=16, le=2048)
+    include_blocked: bool = False
+    include_conditional: bool = True
+    diversity_enabled: bool = False
+    diversity_max_similarity: float = Field(default=0.70, ge=0.0, le=1.0)
+
+
+class CustomWeightsInput(Strict):
+    name: SafeShortLabel = "Custom Weighted Score"
+    weights: dict[str, float] = Field(min_length=1, max_length=30)
+    missing_data_policy: Literal["renormalize_available", "exclude_incomplete", "penalize_missing"] = "renormalize_available"
+    min_weight_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class AttackPathAnalysisRequest(Strict):
+    model: Model
+    twin_id: str | None = Field(default=None, max_length=36)
+    assessment_id: str | None = Field(default=None, max_length=36)
+    snapshot_id: str | None = Field(default=None, max_length=36)
+    entry_component_ids: list[str] = Field(default_factory=list, max_length=100)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    selected_cve_ids: list[str] = Field(default_factory=list, max_length=200)
+    include_misconfigurations: bool = True
+    attack_profile: Literal[
+        "opportunistic", "ransomware", "apt_data_exfiltration", "supply_chain_insider"
+    ] = "apt_data_exfiltration"
+    attacker_skill: Literal["low", "medium", "high", "nation_state"] = "high"
+    detection_hours: float | None = Field(default=None, ge=0.01, le=8760)
+    outage_hours: float | None = Field(default=None, ge=0.0, le=8760)
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    criteria: list[str] | None = Field(default=None, max_length=30)
+    top_k: int = Field(default=5, ge=1, le=20)
+    custom_weights: CustomWeightsInput | None = None
+    search_options: AttackPathSearchOptionsInput = Field(default_factory=AttackPathSearchOptionsInput)
+
+
+class SingleAttackPathEvaluateRequest(Strict):
+    """Evaluate additional metrics/consequences for ONE Individual Attack Scenario without re-running path search."""
+
+    model: Model
+    node_ids: list[str] = Field(min_length=1, max_length=20)
+    edge_ids: list[str] = Field(default_factory=list, max_length=19)
+    edge_types: list[str] | None = Field(default=None, max_length=19)
+    expected_path_id: str | None = Field(default=None, max_length=80)
+    twin_id: str | None = Field(default=None, max_length=36)
+    assessment_id: str | None = Field(default=None, max_length=36)
+    snapshot_id: str | None = Field(default=None, max_length=36)
+    selected_cve_ids: list[str] = Field(default_factory=list, max_length=200)
+    include_misconfigurations: bool = True
+    attack_profile: Literal[
+        "opportunistic", "ransomware", "apt_data_exfiltration", "supply_chain_insider"
+    ] = "apt_data_exfiltration"
+    attacker_skill: Literal["low", "medium", "high", "nation_state"] = "high"
+    detection_hours: float | None = Field(default=None, ge=0.01, le=8760)
+    outage_hours: float | None = Field(default=None, ge=0.0, le=8760)
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    criteria: list[str] | None = Field(default=None, max_length=30)
+
+
+class ThreatAssessmentAttackPathsRequest(Strict):
+    include_internal_resources: bool = True
+    entry_component_ids: list[str] = Field(default_factory=list, max_length=100)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    attack_profile: Literal[
+        "opportunistic", "ransomware", "apt_data_exfiltration", "supply_chain_insider"
+    ] = "apt_data_exfiltration"
+    attacker_skill: Literal["low", "medium", "high", "nation_state"] = "high"
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    criteria: list[str] | None = Field(default=None, max_length=30)
+    top_k: int = Field(default=5, ge=1, le=20)
+    custom_weights: CustomWeightsInput | None = None
+    search_options: AttackPathSearchOptionsInput = Field(default_factory=AttackPathSearchOptionsInput)
+
+
 class AttackSimulationRequest(Strict):
     model: Model
     entry_component_ids: list[str] = Field(default_factory=list, max_length=100)
@@ -190,6 +350,16 @@ class AttackSimulationRequest(Strict):
     max_hops: int = Field(default=6, ge=1, le=15)
     cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
     simulation_mode: Literal["deterministic", "legacy_heuristic"] = "deterministic"
+    # Optional backward-compatible multi-criteria attack path analysis extensions
+    include_path_analysis: bool = False
+    twin_id: str | None = Field(default=None, max_length=36)
+    assessment_id: str | None = Field(default=None, max_length=36)
+    snapshot_id: str | None = Field(default=None, max_length=36)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    criteria: list[str] | None = Field(default=None, max_length=30)
+    top_k: int = Field(default=5, ge=1, le=20)
+    custom_weights: CustomWeightsInput | None = None
+    search_options: AttackPathSearchOptionsInput | None = None
 
 
 class FailureSimulationRequest(Strict):
@@ -206,12 +376,50 @@ class FailureSimulationRequest(Strict):
         "iam_outage",
         "certificate_expiration",
     ] = "crash_outage"
-    duration_hours: float | None = Field(default=None, ge=0.01, le=8760)
+    duration_hours: float | None = Field(default=None, ge=0.01, le=8760, allow_inf_nan=False)
     ha_works: bool | None = None
     failover_works: bool = True
     replication_works: bool | None = None
     degraded_impact_pct: int = Field(default=35, ge=5, le=95)
     cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    # Extensible failure propagation model selection & parameters (backward-compatible defaults)
+    propagation_model: PropagationModelId = "deterministic_bfs"
+    propagation_params: FailurePropagationParamsInput | None = None
+    dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
+    source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
+    compatibility_mode: CompatibilityMode = "standard"
+
+
+class FailureModelCompareSpec(Strict):
+    model_id: PropagationModelId
+    label: SafeShortLabel | None = None
+    params: FailurePropagationParamsInput | None = None
+    compatibility_mode: CompatibilityMode = "standard"
+
+
+class FailureSimulationCompareRequest(Strict):
+    model: Model
+    failed_component_ids: list[str] = Field(min_length=1, max_length=200)
+    failure_mode: Literal[
+        "crash_outage",
+        "hardware_destruction",
+        "degradation_50pct",
+        "network_partition",
+        "data_corruption",
+        "disk_exhaustion",
+        "dns_failure",
+        "iam_outage",
+        "certificate_expiration",
+    ] = "crash_outage"
+    duration_hours: float | None = Field(default=None, ge=0.01, le=8760, allow_inf_nan=False)
+    ha_works: bool | None = None
+    failover_works: bool = True
+    replication_works: bool | None = None
+    degraded_impact_pct: int = Field(default=35, ge=5, le=95)
+    cost_model: Literal["ponemon_ibm", "fair_ale", "conservative_direct", "worst_case_stress"] = "ponemon_ibm"
+    dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
+    source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
+    models: list[FailureModelCompareSpec] = Field(min_length=2, max_length=6)
 
 
 class IacImportRequest(Strict):

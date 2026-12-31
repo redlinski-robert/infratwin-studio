@@ -2,8 +2,7 @@
 
 ```mermaid
 erDiagram
- PROJECT ||--o{ ENVIRONMENT : contains
- ENVIRONMENT ||--o{ DIGITAL_TWIN : contains
+ PROJECT ||--o{ DIGITAL_TWIN : contains
  DIGITAL_TWIN ||--o{ COMPONENT : contains
  DIGITAL_TWIN ||--o{ RELATIONSHIP : contains
  DIGITAL_TWIN ||--o{ SNAPSHOT : versions
@@ -16,22 +15,21 @@ erDiagram
 | Encja | Klucz | Znaczenie |
 |---|---|---|
 | projects | id UUID string | Projekt |
-| environments | id UUID string | Opcjonalna historyczna grupa wariantów (DOM-01 / DOM-05) |
-| digital_twins | id UUID string | Wariant modelu przypisany bezpośrednio do projektu (`project_id`), `revision` i `graph_revision` |
+| digital_twins | id UUID string | Wariant modelu przypisany bezpośrednio do projektu (`project_id`) i `revision` (przestarzała tabela `environments` została usunięta w migracji `0021`) |
 | project_components | uid UUID string | Trwała tożsamość zasobu w projekcie (`component_uid`), współdzielona między wariantami |
 | component_types | key, version | Katalog niezmiennych definicji JSON Schema, kategoria, rola zasobowa |
 | components | twin_id, id | Instancja w wariancie, `component_uid`, typ+wersja, JSONB parametrów, layout x/y |
 | relationship_types | key | Typ i schemat parametrów relacji |
 | relationships | twin_id, id | Źródło, cel, typ, parametry JSONB |
-| snapshots | id UUID string | Niezmienny zapis modelu i rewizji |
-| outbox_events | id integer | Zadanie projekcji grafu (także po usunięciu modelu) |
+| snapshots | id UUID string | Niezmienny nazwany zapis modelu i rewizji (wstecznie kompatybilny) |
+| graph_revisions | twin_id, revision | Skompresowana historia `P07` (checkpoint co `k=25` + przyrostowe delty `json+zlib` + `noop` po SHA-256, ADR-012 Etap 2) |
 | infrastructure_observations | id UUID string | Obserwacje i dowody w granicach `project_id` (7 atrybutów: źródło, czas, zakres, dowód, aktualność, weryfikacja, niepewność) |
 | vulnerability_instances | id UUID string | Trwałe instancje podatności (`project_id`, `component_uid`, `cve_id`) ze statusem VEX, rozdzielone od stanu komponentu |
 | misconfiguration_instances | id UUID string | Trwałe instancje błędów konfiguracji (`project_id`, `component_uid`, `misconfiguration_code`), rozdzielone od stanu komponentu |
 
 Klucze obce relacji złożone z `twin_id` oraz ID komponentu zapobiegają łączeniu różnych modeli. Model ma maksymalnie 2000 komponentów i 10000 relacji. W każdym modelu nazwa komponentu i trójka (source,target,type_key) są unikalne. Nie ma globalnej unikalności ID instancji między wariantami, co umożliwia łatwe klonowanie.
 
-Neo4j: `(:Component {twin_id,component_id,name,type_key,type_version,properties_json})-[:RELATES_TO {id,kind,properties_json}]->(:Component)`. `kind` zawiera semantyczny typ relacji. JSON przechowywany jako tekst; Neo4j nie przechowuje map jako wartości właściwości. To projekcja, nie pełny magazyn analityczny.
+Silnik grafowy (`GRAPH_ENGINE=pg_native`, ADR-012): buduje i keszuje indeksowany graf w pamięci Pythona kluczowany parą `(twin_id, revision)` bezpośrednio z tabel PostgreSQL (`components`, `relationships`, `component_types`, `graph_revisions`), zapewniając natychmiastową spójność bez zewnętrznej bazy grafowej ani asynchronicznej projekcji.
 
 ## Konwencje parametrów
 
@@ -39,8 +37,11 @@ Neo4j: `(:Component {twin_id,component_id,name,type_key,type_version,properties_
 - `monthly_cost_pln`, `setup_cost_pln`: koszty bezpośrednie, deklarowane dla całego węzła, nie jednej repliki. Nie wpisuj tej samej pozycji kosztowej na hoście i usłudze.
 - `replica_count` jest deklaracją; silnik nie mnoży zasobów ani kosztów automatycznie. Instancje z osobnymi zasobami modeluj jako oddzielne węzły.
 - Brak pola: wartość nieznana. 0: jawne zero. Nieznane wartości są liczone osobno w analizie.
-- `HOSTED_ON`: zasób korzystający → bezpośredni dostawca zasobów. `CONTAINS`: rodzic → dziecko. `PART_OF`: dziecko → rodzic. `REQUIRES`: zależny → wymagany.
-- `failure_impact` i parametry ruchu są na razie wyłącznie deklaracjami, nie symulacją.
+- `HOSTED_ON`: zasób korzystający → bezpośredni dostawca zasobów (rzeczywista zależność wykonawcza 1:1; nie służy wyłącznie do grupowania wizualnego — do hierarchii zawierania służy `parent_id`). `DEPLOYED_ON`: przypisanie wdrożeniowe 1..N do platformy wykonawczej. `CONTAINS`: rodzic → dziecko. `PART_OF`: dziecko → rodzic. `REQUIRES`: zależny → wymagany.
+- **Rozróżnienie `Blueprint` vs `Template` (ADR-011):** `Blueprint` oznacza wewnętrzną topologię i zagnieżdżone zasoby pojedynczego komponentu (`Component` z `presentation_scope: blueprint_only`, brak osobnej tabeli `Resource`), natomiast `Template` oznacza wielokrotnego użytku szablon całego projektu/topologii (`backend/templates/*.json`).
+- **Role `provider` i transparentny rollup alokacji:** systemy operacyjne (`ubuntu`, `debian`, `almalinux`, `windows_server`) i platformy uruchomieniowe (`docker`, `podman`, `kubernetes`) są domyślnie opisywane w `runtime_stack` (kontekst technologiczny bez `resource_role`), a gdy są modelowane jako samodzielne komponenty (np. na potrzeby symulacji awarii), mają `resource_role: "provider"` (spójnie z `managed_k8s`). W analizie zasobów rozróżniamy `capacity`, `direct_allocations`, `effective_allocations` i `utilization_pct`: pośredni `provider` bez zadeklarowanej pojemności dla danej metryki jest **transparentny** (przekazuje alokacje dzieci wyżej), natomiast `provider` z zadeklarowaną pojemnością zatrzymuje agregację (brak podwójnego zliczania w hierarchii `physical_server → hypervisor → VM → OS → container runtime → aplikacja`).
+- **Logika trójwartościowa 3VL (ADR-006):** brak pola boolowskiego bezpieczeństwa/dostępności oraz `patch_level: "unknown"` oznaczają stan `UNKNOWN`, nigdy `false` ani `true`. Jawne wartości domyślne w JSON Schema są dozwolone wyłącznie dla jednoznacznych, neutralnych flag konfiguracyjnych (np. `pg_table.partitioned`, `proxmox_snapshot.include_ram`, `windows_server_role.enabled`).
+- `failure_impact` i parametry ruchu są deklaracjami modelu; dla modeli propagacji awarii (`weighted_cascade`, `linear_threshold`, `deterministic_bfs`) obsługiwane są opcjonalne pola na komponentach (`failure_domain`, `failure_domains`, `degradation_threshold`, `failure_threshold`, `quorum_size`, `min_healthy_targets`, `dependency_groups`) oraz na relacjach (`dependency_weight` w `[0, 1]`, `dependency_group`, `dependency_operator` ∈ `AND|OR|K_OF_N|QUORUM|ACTIVE_STANDBY`, `minimum_required`, `replication_lag_ms`, `max_rpo_ms`, `replication_state`) — z jawną walidacją wartości skończonych (odrzucanie `NaN`/`Infinity`) oraz regułą `degradation_threshold <= failure_threshold`.
 
 ## API
 
@@ -73,9 +74,8 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | Endpoint | Funkcja |
 |---|---|
 | GET/POST /api/v1/projects | lista/utworzenie projektu |
-| GET/POST /api/v1/projects/{id}/environments | środowiska |
-| GET/POST /api/v1/environments/{id}/twins | warianty modeli |
-| PUT/DELETE /api/v1/{projects\|environments\|twins}/{id} | zmiana nazwy/usunięcie |
+| GET/POST /api/v1/projects/{id}/twins | warianty modeli przypisane bezpośrednio do projektu |
+| PUT/DELETE /api/v1/{projects\|twins}/{id} | zmiana nazwy/usunięcie |
 | GET/POST /api/v1/registry/components | typy komponentów |
 | GET /api/v1/registry/relationships | typy relacji |
 | GET/PUT /api/v1/twins/{id}/model | odczyt/zapis całego modelu |
@@ -83,6 +83,15 @@ Vhost jest potomkiem brokera. Kolejka, exchange lub polityka należą do vhosta.
 | GET/POST /api/v1/twins/{id}/snapshots | lista/zapis snapshotu |
 | GET /api/v1/twins/{id}/snapshots/{sid} | odczyt snapshotu |
 | POST /api/v1/analysis | walidacja i analiza deklarowanego modelu |
-| GET /api/v1/twins/{id}/graph | graf Neo4j po synchronizacji |
+| GET /api/v1/twins/{id}/graph | graf zależności (synchronicznie z PostgreSQL w trybie `pg_native`, opcjonalny parametr `?revision=N`, ADR-012) |
+| GET /api/v1/twins/{id}/revisions | lista metadanych historii `P07` (`checkpoint`/`delta`/`noop`, SHA-256, kompresja) |
+| GET /api/v1/twins/{id}/revisions/{rev} | rekonstrukcja i weryfikacja SHA-256 modelu dla historycznej rewizji `rev` |
+| GET /api/v1/twins/{id}/revisions/deltas | strumień delt przyrostowych od `since_revision` (wykrywanie luk i granic checkpointów) |
+| GET /api/v1/simulations/attack-paths/criteria | katalog zarejestrowanych kryteriów wielokryterialnego rankingu ścieżek (jednostki, kierunek, metodologia, ograniczenia) |
+| POST /api/v1/simulations/attack-paths | wielokryterialna analiza ścieżek ataku (wspólna kolekcja `paths`, niezależne rankingi Top-K `1–20`, custom weights, strict/diverse, metadane kompletności) |
+| POST /api/v1/twins/{id}/security/assessments/{aid}/attack-paths | wielokryterialna analiza ścieżek wzbogacona o ustalenia i kontrole aktywnego `ThreatAssessment` (RBAC per projekt) |
+| GET /api/v1/simulations/failure/models | katalog zarejestrowanych modeli propagacji awarii (`deterministic_bfs`, `weighted_cascade`, `linear_threshold`), ich schematów parametrów, domyślnych wag relacji i ograniczeń |
+| POST /api/v1/simulations/failure | symulacja awarii i propagacji dla wybranego modelu (`propagation_model`, `propagation_params`, `dependency_groups`, `compatibility_mode`) ze wspólnym kontraktem wynikowym i wyjaśnialnością |
+| POST /api/v1/simulations/failure/compare | porównanie wielu modeli propagacji na jednej współdzielonej niemodyfikowalnej topologii i identycznym stanie początkowym (tabela metryk + różnice per komponent + overlay grafu) |
 
 Wymiana modeli: zobacz `examples/modular-web-app.json`. Plik przenosi instancje i relacje, nie własne definicje typów; przed importem trzeba zarejestrować wymagane typy i wersje. Przenoszenie całego workspace i katalogu jest osobnym przyszłym formatem archiwum.

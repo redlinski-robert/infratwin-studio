@@ -74,29 +74,29 @@ def test_edge_case_property_limits_and_invalid_internals(client):
 
 
 @pytest.mark.edge_case
-def test_edge_case_missing_resources_404_and_empty_env_diff(client):
+def test_edge_case_missing_resources_404_and_empty_twin_diff(client):
     assert client.get(f"{P}/twins/non-existent-id/model").status_code == 404
     assert client.get(f"{P}/templates/non-existent-template").status_code == 404
     assert client.delete(f"{P}/misconfigurations/NON_EXISTENT_CODE").status_code == 404
     assert client.post(f"{P}/misconfigurations/NON_EXISTENT_CODE/reset").status_code == 404
 
-    # Comparing two completely empty environments should succeed cleanly with zero deltas
+    # Comparing two completely empty variants should succeed cleanly with zero deltas
     proj = client.post(f"{P}/projects", json={"name": "EmptyDiffProj"}).json()
-    e1 = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
-    e2 = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    diff = client.get(f"{P}/environments/{e1['id']}/diff/{e2['id']}")
+    t1 = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "DEV"}).json()
+    t2 = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "PROD"}).json()
+    diff = client.get(f"{P}/twins/{t1['id']}/diff/{t2['id']}")
     assert diff.status_code == 200
     body = diff.json()
-    assert body["summary"]["variants_paired"] == 0
+    assert body["summary"]["components_added"] == 0
     assert body["deltas"]["monthly_cost_pln"] == 0
 
 
 @pytest.mark.edge_case
-def test_edge_case_duplicate_project_and_environment_names_409(client):
+def test_edge_case_duplicate_project_and_twin_names_409(client):
     p = client.post(f"{P}/projects", json={"name": "UniqueCorp"})
     assert p.status_code == 201
     assert client.post(f"{P}/projects", json={"name": "UniqueCorp"}).status_code == 409
 
     pid = p.json()["id"]
-    assert client.post(f"{P}/projects/{pid}/environments", json={"name": "TEST"}).status_code == 201
-    assert client.post(f"{P}/projects/{pid}/environments", json={"name": "TEST"}).status_code == 409
+    assert client.post(f"{P}/projects/{pid}/twins", json={"name": "TEST"}).status_code == 201
+    assert client.post(f"{P}/projects/{pid}/twins", json={"name": "TEST"}).status_code == 409

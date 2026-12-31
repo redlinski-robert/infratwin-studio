@@ -38,6 +38,7 @@ import type {
   BuiltinPresetDef,
   ComponentTypeDef,
   CustomLayerMembershipInput,
+  DependencyGroupHighlightScope,
   ImpactResult,
   InfraModel,
   LayerVisMode,
@@ -61,6 +62,7 @@ import {
 } from '../state/workspaceStore';
 import { BUILTIN_LAYERS_FALLBACK, computeLayerCounts, DEFAULT_LAYER_COLOR, getComponentLayerColor } from '../utils/builtinLayers';
 import { computeNeighborhoodHighlight, resolveCrossLayerEdges } from '../utils/crossLayerEdges';
+import { buildEdgePropagationBadges } from '../utils/dependencyGroups';
 import { evaluateBuiltinOverlay } from '../utils/overlayEngine';
 import {
   adaptAttackResultToContract,
@@ -102,6 +104,7 @@ import { HostGroupNode } from './HostGroupNode';
 import { InfraNode, type InfraNodeData, type NodeLayerIndicator } from './InfraNode';
 import { LayerPanel } from './LayerPanel';
 import { OverlayPanel } from './OverlayPanel';
+import { RelationshipsPanel } from './RelationshipsPanel';
 import { StudioEdge, type StudioEdgeData } from './StudioEdge';
 
 const NODE_TYPES = {
@@ -170,6 +173,7 @@ interface GraphCanvasProps {
   onShowDependencies?: (nodeId: string) => void;
   onShowDependents?: (nodeId: string) => void;
   onRevealInExplorer?: (nodeId: string) => void;
+  highlightedDependencyGroup?: DependencyGroupHighlightScope | null;
   fitViewRequestNonce?: number;
 }
 
@@ -226,6 +230,7 @@ export function GraphCanvas({
   onShowDependencies,
   onShowDependents,
   onRevealInExplorer,
+  highlightedDependencyGroup = null,
   fitViewRequestNonce = 0,
 }: GraphCanvasProps) {
   const flow = useReactFlow();
@@ -536,8 +541,21 @@ export function GraphCanvas({
 
   // VIEW-MS-B: Deterministic built-in layer counts, visibility, opacity, locks, cross-layer edges & neighborhood
   const layerCounts = useMemo(
-    () => computeLayerCounts(mainComponents, typeMap, viewState.builtinLayersRegistry, viewState.customMembershipsByUid),
-    [mainComponents, typeMap, viewState.builtinLayersRegistry, viewState.customMembershipsByUid],
+    () =>
+      computeLayerCounts(
+        mainComponents,
+        typeMap,
+        viewState.builtinLayersRegistry,
+        viewState.customMembershipsByUid,
+        viewState.showOnlyPrimaryLayer
+      ),
+    [
+      mainComponents,
+      typeMap,
+      viewState.builtinLayersRegistry,
+      viewState.customMembershipsByUid,
+      viewState.showOnlyPrimaryLayer,
+    ],
   );
 
   // VIEW-MS-C2 (INFRA-169): Active multidimensional SimulationVisualizationOutput & freshness check
@@ -634,6 +652,7 @@ export function GraphCanvas({
       vulnMatch: vulnMatch ?? simCacheBucket?.vulnMatch ?? null,
       securityAssessment: simCacheBucket?.securityAssessment ?? null,
       attackResult: simCacheBucket?.attackResult ?? null,
+      selectedAttackPathId: simCacheBucket?.selectedAttackPathId ?? null,
       failureResult: simCacheBucket?.failureResult ?? null,
       baselineAttackResult: simCacheBucket?.baselineAttackResult ?? null,
       baselineFailureResult: simCacheBucket?.baselineFailureResult ?? null,
@@ -755,6 +774,7 @@ export function GraphCanvas({
         cveNodeIds: cveNodeIdsSet,
         registry: viewState.builtinLayersRegistry,
         customMembershipsByUid: viewState.customMembershipsByUid,
+        primaryLayerOnly: viewState.showOnlyPrimaryLayer,
       }),
     [
       mainComponents,
@@ -781,6 +801,7 @@ export function GraphCanvas({
       cveNodeIdsSet,
       viewState.builtinLayersRegistry,
       viewState.customMembershipsByUid,
+      viewState.showOnlyPrimaryLayer,
     ]
   );
 
@@ -826,6 +847,19 @@ export function GraphCanvas({
     return { mainRelationships: active, suppressedHostRelationships: suppressed };
   }, [domainModel.relationships, mainComponentIds, groupByHost, is3DMode]);
 
+  const edgeCountsByType = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const rel of mainRelationships) {
+      counts.set(rel.type_key, (counts.get(rel.type_key) ?? 0) + 1);
+    }
+    return counts;
+  }, [mainRelationships]);
+
+  const hiddenEdgeTypesSet = useMemo(
+    () => new Set(viewState.layer3d.hiddenEdgeTypes),
+    [viewState.layer3d.hiddenEdgeTypes]
+  );
+
   const crossLayerEdgesResult = useMemo(
     () =>
       resolveCrossLayerEdges({
@@ -836,6 +870,7 @@ export function GraphCanvas({
         visibilityByNode,
         edgeMode: viewState.edgeVisibilityMode,
         selectedEdgeTypes: new Set(viewState.selectedEdgeTypes),
+        hiddenEdgeTypes: hiddenEdgeTypesSet,
         selectedComponentIds: effectiveSelectedForEdges,
         edgeOpacity: viewState.elementOpacity.edges,
         labelOpacity: viewState.elementOpacity.labels,
@@ -850,12 +885,16 @@ export function GraphCanvas({
       visibilityByNode,
       viewState.edgeVisibilityMode,
       viewState.selectedEdgeTypes,
+      hiddenEdgeTypesSet,
       effectiveSelectedForEdges,
       viewState.elementOpacity.edges,
       viewState.elementOpacity.labels,
       viewState.globalGhostOpacity,
     ]
   );
+
+  const relationshipsFiltered =
+    viewState.edgeVisibilityMode !== 'all' || viewState.layer3d.hiddenEdgeTypes.length > 0;
 
   const neighborhoodHighlight = useMemo(
     () =>
@@ -877,6 +916,17 @@ export function GraphCanvas({
   }, [viewState.focusScope]);
 
   const effectiveHighlight = useMemo(() => {
+    if (highlightedDependencyGroup) {
+      return {
+        rootId: highlightedDependencyGroup.consumerId,
+        nodeIds: new Set<string>([
+          highlightedDependencyGroup.consumerId,
+          ...highlightedDependencyGroup.memberIds,
+          ...highlightedDependencyGroup.standbyIds,
+        ]),
+        edgeIds: new Set<string>(highlightedDependencyGroup.edgeIds),
+      };
+    }
     const fs = viewState.focusScope;
     if (fs && fs.componentId) {
       const includedSet = new Set(fs.includedIds ?? []);
@@ -895,7 +945,7 @@ export function GraphCanvas({
       return { rootId: fs.componentId, nodeIds, edgeIds };
     }
     return neighborhoodHighlight;
-  }, [viewState.focusScope, mainRelationships, neighborhoodHighlight]);
+  }, [highlightedDependencyGroup, viewState.focusScope, mainRelationships, neighborhoodHighlight]);
 
   const hiddenCount = useMemo(() => {
     let count = 0;
@@ -1292,8 +1342,12 @@ export function GraphCanvas({
             : styleDef.dashed || hasSoftGuard
               ? '6 4'
               : undefined;
+      const propagationBadges = ovEdge?.label
+        ? undefined
+        : buildEdgePropagationBadges(e, mainRelationships);
       const edgeData: StudioEdgeData = {
         label: ovEdge?.label ?? labelParts.join(' · '),
+        propagationBadges: propagationBadges && propagationBadges.length > 0 ? propagationBadges : undefined,
         isCrossLayer: resolved.isCrossLayer,
         isGhost: isCausalHit ? false : resolved.isGhost,
         edgeOpacity: isCausalHit ? 1 : isDimmed ? Math.min(resolved.opacity, 0.2) : resolved.opacity,
@@ -1785,6 +1839,18 @@ export function GraphCanvas({
 
         {!docked && <button
           type="button"
+          className={`btn-xs${viewState.relationshipsPanelOpen || relationshipsFiltered ? ' btn-active' : ''}`}
+          disabled={!tid}
+          aria-pressed={viewState.relationshipsPanelOpen}
+          onClick={() => workspaceStore.toggleRelationshipsPanel()}
+          title={t('relationships.title')}
+          data-testid="toggle-relationships-panel-btn"
+        >
+          <Link2 size={12} /> {t('docks.relationships')}
+        </button>}
+
+        {!docked && <button
+          type="button"
           className={`btn-xs${viewState.overlayPanelOpen || activeOverlayEval ? ' btn-active' : ''}`}
           disabled={!tid}
           aria-pressed={viewState.overlayPanelOpen}
@@ -1980,6 +2046,7 @@ export function GraphCanvas({
                   vulnMatch={vulnMatch ?? simCacheBucket?.vulnMatch ?? null}
                   securityAssessment={simCacheBucket?.securityAssessment ?? null}
                   attackResult={simCacheBucket?.attackResult ?? null}
+                  selectedAttackPathId={simCacheBucket?.selectedAttackPathId ?? null}
                   failureResult={simCacheBucket?.failureResult ?? null}
                   activeImpact={activeImpact ?? simCacheBucket?.activeImpact ?? null}
                   hasLatestSim={Boolean(activeSimOutput)}
@@ -2350,6 +2417,18 @@ export function GraphCanvas({
                 setFitLayer3DNonce((n) => n + 1);
               }}
               onClose={() => workspaceStore.setLayerPanelOpen(false)}
+            />, dockHost
+          )}
+
+          {viewState.relationshipsPanelOpen && renderViewDock(
+            <RelationshipsPanel
+              rtypes={rtypes}
+              edgeCountsByType={edgeCountsByType}
+              visibleEdgeCount={crossLayerEdgesResult.edges.length}
+              totalEdgeCount={mainRelationships.length}
+              hasSelectedComponent={selection?.kind === 'node'}
+              is3DMode={is3DMode}
+              onClose={() => workspaceStore.setRelationshipsPanelOpen(false)}
             />, dockHost
           )}
 

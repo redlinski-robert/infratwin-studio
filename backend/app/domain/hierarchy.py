@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from typing import Any
 
 from app.domain.schemas import Edge, Model, Node
@@ -46,6 +46,25 @@ def get_hierarchy_rules(ctype: ComponentType | None) -> dict[str, Any]:
 def is_internal_node(node: Node, types: dict[tuple[str, int], ComponentType]) -> bool:
     scope = get_presentation_scope(types.get((node.type_key, node.type_version)))
     return scope == "blueprint_only" or (node.parent_id is not None and scope != "both")
+
+
+def resolve_stack_reference_node(
+    ref: Any,
+    nodes_by_id: dict[str, Node],
+    nodes_by_uid: dict[str, Node] | None = None,
+) -> Node | None:
+    """Resolve a Technology Stack `component_ref` consistently by component ID or durable component_uid."""
+    if not isinstance(ref, str):
+        return None
+    ref_key = ref.strip()
+    if not ref_key:
+        return None
+    target = nodes_by_id.get(ref_key)
+    if target is not None:
+        return target
+    if nodes_by_uid is not None:
+        return nodes_by_uid.get(ref_key)
+    return None
 
 
 def get_ancestor_chain(node_id: str, nodes: dict[str, Node]) -> list[str]:
@@ -295,7 +314,7 @@ def bridge_legacy_logical_blueprints(
     """Idempotently migrate `properties.logical_blueprint` nodes & wires into first-class child components.
 
     Existing models with legacy `logical_blueprint` continue to work seamlessly while gaining
-    first-class child components, cross-blueprint edges, Neo4j projection, and granular diffing.
+    first-class child components, cross-blueprint edges, graph projection, and granular diffing.
     """
     types_by_key: dict[str, ComponentType] = {k: t for (k, _v), t in types.items()}
     new_components: list[Node] = list(model.components)
@@ -540,8 +559,25 @@ def compute_parent_rollups(
                     cross_edges_by_parent[anc] += 1
 
     rollups: dict[str, dict[str, Any]] = {}
-    for parent_id, node in nodes.items():
-        descendants = get_descendants(parent_id, nodes)
+    if not direct_children:
+        return rollups
+
+    def _descendants_from_index(pid: str) -> list[Node]:
+        out: list[Node] = []
+        seen: set[str] = {pid}
+        q: deque[Node] = deque(direct_children.get(pid, ()))
+        while q:
+            cur = q.popleft()
+            if cur.id in seen:
+                continue
+            seen.add(cur.id)
+            out.append(cur)
+            q.extend(direct_children.get(cur.id, ()))
+        return out
+
+    for parent_id in direct_children:
+        node = nodes[parent_id]
+        descendants = _descendants_from_index(parent_id)
         if not descendants:
             continue
 

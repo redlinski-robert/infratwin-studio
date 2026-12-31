@@ -1,19 +1,140 @@
 export type PropValue = string | number | boolean;
 
-export type RuntimeSubRole = 'runtime' | 'metadata_db' | 'crypto' | 'plugin' | 'extension' | 'library';
+export type RuntimeSubRole =
+  | 'runtime'
+  | 'metadata_db'
+  | 'crypto'
+  | 'plugin'
+  | 'extension'
+  | 'library'
+  | 'operating_system'
+  | 'kernel'
+  | 'hypervisor'
+  | 'container_runtime'
+  | 'filesystem'
+  | 'system_service'
+  | 'driver'
+  | 'cluster_manager'
+  | 'management_service'
+  | 'shell'
+  | 'protocol';
+
+export type StackRepresentation = 'embedded' | 'reference';
+
+export type StackRelationKind =
+  | 'bundled'
+  | 'installed'
+  | 'requires'
+  | 'runs_on'
+  | 'based_on'
+  | 'uses';
+
+export type StackOrigin = 'template' | 'manual' | 'discovered' | 'imported';
+
+export type StackPatchLevel = 'up_to_date' | 'minor_lag' | 'outdated' | 'eol' | 'unknown';
 
 export interface RuntimeStackItem {
   id: string;
   key: string;
+  product_key?: string;
   name: string;
   role: RuntimeSubRole;
-  version: string;
+  version: string | null;
+  product_version?: string | null;
+  catalog_version?: number | null;
+  representation?: StackRepresentation;
+  component_ref?: string | null;
+  component_ref_uid?: string | null;
+  relation_kind?: StackRelationKind;
+  origin?: StackOrigin;
+  required?: boolean;
   enabled: boolean;
-  patch_level: 'up_to_date' | 'minor_lag' | 'outdated' | 'eol';
+  patch_level: StackPatchLevel;
+  version_constraint?: string | null;
+  capabilities?: string[];
   cve_product?: string;
   port?: number;
   failure_note?: string;
   notes?: string;
+}
+
+export interface TechnologyKnownVersion {
+  version: string;
+  patch_level: StackPatchLevel;
+  note?: string;
+}
+
+export interface TechnologyCatalogItem {
+  product_key: string;
+  name: string;
+  default_role: RuntimeSubRole;
+  category: string;
+  standalone_component_type?: string | null;
+  cve_product?: string | null;
+  default_port?: number | null;
+  installable: boolean;
+  known_versions: TechnologyKnownVersion[];
+  failure_note?: string | null;
+}
+
+export interface TechnologyCatalogResponse {
+  schema_version: string;
+  catalog_version: number;
+  roles: Record<string, { label: string; label_en?: string; description?: string }>;
+  relation_kinds: Record<string, { label: string; label_en?: string; description?: string }>;
+  technologies: TechnologyCatalogItem[];
+}
+
+export interface TechnologyStackSpec {
+  product_key: string;
+  name: string;
+  role: RuntimeSubRole;
+  relation_kind: StackRelationKind;
+  required: boolean;
+  enabled: boolean;
+  representation: StackRepresentation;
+  when_product_version?: string | null;
+  version_constraint?: string | null;
+  capabilities?: string[];
+  cve_product?: string | null;
+  port?: number | null;
+  failure_note?: string | null;
+  notes?: string | null;
+}
+
+export interface ComponentRoleExtension {
+  key: string;
+  label_pl: string;
+  label_en: string;
+  capabilities: string[];
+  additional_child_types: string[];
+  additional_stack_items: TechnologyStackSpec[];
+}
+
+export interface VersionCompatibilityRule {
+  product_version: string;
+  stack_product_key: string;
+  required_stack_version: string;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+export interface ComponentTechnologyProfile {
+  product_key: string;
+  catalog_version: number;
+  component_type_version: number;
+  category?: string | null;
+  profile_status: 'complete' | 'incomplete';
+  incomplete_reason?: string | null;
+  compatible_component_types: string[];
+  capabilities: string[];
+  requires_host_os: boolean;
+  recommended_host_types: string[];
+  managed_resources: string[];
+  default_stack: TechnologyStackSpec[];
+  optional_stack: TechnologyStackSpec[];
+  optional_roles: ComponentRoleExtension[];
+  version_compatibility_rules: VersionCompatibilityRule[];
 }
 
 export type BlueprintPinType = 'message' | 'dlx' | 'policy' | 'data' | 'route' | 'auth';
@@ -494,11 +615,32 @@ export interface CustomPortConfig {
   preferredRelTypes?: string[];
 }
 
+export interface ComponentDependencyGroupProp {
+  group_id: string;
+  operator: DependencyGroupOperator;
+  member_ids: string[];
+  minimum_required?: number;
+  quorum_size?: number;
+  standby_ids?: string[];
+  required?: boolean;
+  allow_degraded_member?: boolean;
+  weight?: number;
+}
+
+export interface DependencyGroupHighlightScope {
+  consumerId: string;
+  groupId: string;
+  memberIds: string[];
+  standbyIds: string[];
+  edgeIds: string[];
+}
+
 export type ComponentPropValue =
   | PropValue
   | RuntimeStackItem[]
   | LogicalBlueprint
   | CustomPortConfig[]
+  | ComponentDependencyGroupProp[]
   | string[]
   | Record<string, unknown>;
 
@@ -525,7 +667,7 @@ export interface ComponentVersionSpec {
   version: string;
   label: string;
   lifecycle: 'latest' | 'supported' | 'outdated' | 'eol';
-  patch_level: 'up_to_date' | 'minor_lag' | 'outdated' | 'eol';
+  patch_level: StackPatchLevel;
   eol_date: string | null;
   release_year: number;
   requirements: Record<string, PropValue>;
@@ -538,6 +680,14 @@ export type PresentationScope = 'main_graph' | 'blueprint_only' | 'both';
 export interface HierarchyRules {
   allowed_parent_types?: string[];
   allowed_child_types?: string[];
+  required_parent_roles?: Record<string, string> | string[];
+  role_extensions?: Record<
+    string,
+    {
+      allowed_child_types?: string[];
+      capabilities?: string[];
+    }
+  >;
   default_parent_type?: string;
   group_field?: string;
   default_group?: string;
@@ -625,6 +775,7 @@ export interface ComponentTypeDef {
   versions?: ComponentVersionSpec[];
   doc_url?: string;
   iac_profile?: ComponentTypeIacProfile;
+  technology_profile?: ComponentTechnologyProfile;
 }
 
 export interface RelationshipTypeDef {
@@ -690,8 +841,6 @@ export interface NamedEntity {
 
 export interface TwinEntity extends NamedEntity {
   project_id?: string;
-  environment_id?: string | null;
-  legacy_environment_name?: string | null;
   revision: number;
   graph_revision: number;
 }
@@ -711,7 +860,10 @@ export interface ProviderReport {
   name: string;
   type_key: string;
   capacity: Record<string, number | null>;
+  has_declared_capacity?: Record<string, boolean>;
   direct_allocations: Record<string, MetricSum>;
+  effective_allocations?: Record<string, MetricSum>;
+  rolled_up_through?: Record<string, string[]>;
   utilization_pct: Record<string, number | null>;
   hosted_count: number;
   hosted_names: string[];
@@ -896,70 +1048,11 @@ export interface DiffResult {
   };
 }
 
-export interface HierarchyEnvironmentTree {
-  id: string;
-  name: string;
-  project_id: string;
-  twins: TwinEntity[];
-}
-
 export interface HierarchyProjectTree {
   id: string;
   name: string;
   description: string;
-  twins?: TwinEntity[];
-  environments: HierarchyEnvironmentTree[];
-}
-
-export interface EnvironmentDiffTotals {
-  variants?: number;
-  components: number;
-  relationships: number;
-  monthly_cost_pln: number;
-  setup_cost_pln: number;
-  cpu_cores: number;
-  memory_gb: number;
-  storage_gb: number;
-}
-
-export interface EnvironmentOnlyVariant extends TwinEntity {
-  totals: EnvironmentDiffTotals;
-}
-
-export interface EnvironmentPairedVariantDiff {
-  name: string;
-  base_twin: TwinEntity;
-  target_twin: TwinEntity;
-  paired_by: 'name' | 'single_variant' | string;
-  diff: DiffResult;
-}
-
-export interface EnvironmentDiffResult {
-  base_environment: { id: string; name: string; project_id: string; project_name: string };
-  target_environment: { id: string; name: string; project_id: string; project_name: string };
-  base_totals: EnvironmentDiffTotals;
-  target_totals: EnvironmentDiffTotals;
-  summary: {
-    variants_paired: number;
-    variants_only_in_base: number;
-    variants_only_in_target: number;
-    components_added: number;
-    components_removed: number;
-    components_modified: number;
-    relationships_added: number;
-    relationships_removed: number;
-    relationships_modified: number;
-  };
-  deltas: {
-    monthly_cost_pln: number;
-    setup_cost_pln: number;
-    cpu_cores: number;
-    memory_gb: number;
-    storage_gb: number;
-  };
-  paired_variants: EnvironmentPairedVariantDiff[];
-  only_in_base: EnvironmentOnlyVariant[];
-  only_in_target: EnvironmentOnlyVariant[];
+  twins: TwinEntity[];
 }
 
 export interface TemplateSummary {
@@ -987,7 +1080,7 @@ export interface ImpactEntry {
 }
 
 export interface ImpactResult {
-  source: 'neo4j' | 'postgresql';
+  source: 'postgresql';
   component_id: string;
   affected_components: ImpactEntry[];
   dependencies: ImpactEntry[];
@@ -1039,6 +1132,11 @@ export interface VulnerabilityItem {
   updated_at: string | null;
   match_reason?: string;
   matched_product_key?: string;
+  vulnerability_source?: 'component' | 'embedded_stack';
+  stack_item_id?: string | null;
+  stack_item_name?: string | null;
+  stack_item_role?: string | null;
+  stack_product_key?: string | null;
 }
 
 export interface VulnerabilitySyncRun {
@@ -1225,6 +1323,357 @@ export interface CostModelMeta {
   formula_summary: string;
 }
 
+export type AttackPathCriterionCategory =
+  | 'topological'
+  | 'security'
+  | 'consequence'
+  | 'economic'
+  | 'composite'
+  | 'resilience'
+  | 'operational';
+
+export type OptimizationDirection = 'minimize' | 'maximize';
+export type CriterionAvailabilityStatus = 'available' | 'partially_available' | 'not_evaluated' | 'unavailable';
+export type MetricPresence = 'available' | 'unavailable' | 'not_applicable' | 'unknown' | 'not_computed' | 'error';
+export type PathValidationStatus = 'model_allowed' | 'conditional' | 'blocked' | 'topological_only';
+export type MissingDataPolicy = 'renormalize_available' | 'exclude_incomplete' | 'penalize_missing';
+
+export interface AttackPathMetricValue {
+  criterion_id: string;
+  value: number | null;
+  presence: MetricPresence;
+  unit: string;
+  evaluation_method: string;
+  provider_module: string;
+  provenance: string[];
+  assumptions: string[];
+  warnings: string[];
+  unavailable_reason?: string | null;
+}
+
+export interface CriterionDefinitionItem {
+  id: string;
+  name: string;
+  name_en: string;
+  description: string;
+  description_en: string;
+  category: AttackPathCriterionCategory;
+  unit: string;
+  direction: OptimizationDirection;
+  supported_domains: string[];
+  required_inputs: string[];
+  provider_module: string;
+  evaluation_method: string;
+  methodology: string;
+  limitations: string[];
+  is_composite: boolean;
+  is_expensive: boolean;
+  correlation_group?: string | null;
+}
+
+export interface CriterionAvailabilityReport {
+  criterion_id: string;
+  name: string;
+  name_en: string;
+  description: string;
+  description_en: string;
+  category: AttackPathCriterionCategory;
+  unit: string;
+  direction: OptimizationDirection;
+  status: CriterionAvailabilityStatus;
+  available_count: number;
+  total_candidates: number;
+  reason?: string | null;
+  required_inputs: string[];
+  provider_module: string;
+  evaluation_method: string;
+  methodology: string;
+  limitations: string[];
+  is_composite: boolean;
+  correlation_group?: string | null;
+}
+
+export interface ScoreContribution {
+  criterion_id: string;
+  raw_value: number | null;
+  unit: string;
+  direction: OptimizationDirection;
+  normalized_value: number | null;
+  raw_weight: number;
+  normalized_weight: number;
+  effective_weight: number;
+  weighted_contribution: number | null;
+  normalization_method: string;
+  snapshot_comparable: boolean;
+  missing: boolean;
+  missing_reason?: string | null;
+}
+
+export interface RankedAttackPathEntry {
+  path_id: string;
+  rank: number;
+  criterion_id: string;
+  value: number;
+  unit: string;
+  direction: OptimizationDirection;
+  evaluation_status: string;
+  evaluation_method: string;
+  ranking_mode: 'strict' | 'diverse';
+  rationale: string;
+  tie_breaker_used?: string | null;
+  diversity_similarity_to_higher?: number | null;
+  contributions: ScoreContribution[];
+}
+
+export interface CriterionRankingResult {
+  criterion_id: string;
+  criterion_name: string;
+  criterion_name_en: string;
+  category: AttackPathCriterionCategory;
+  direction: OptimizationDirection;
+  unit: string;
+  availability: CriterionAvailabilityStatus;
+  unavailable_reason?: string | null;
+  ranking_mode: 'strict' | 'diverse';
+  diversity_max_similarity?: number | null;
+  top_k_requested: number;
+  total_eligible: number;
+  excluded_missing_count: number;
+  filtered_by_diversity_count: number;
+  items: RankedAttackPathEntry[];
+  normalization_notes: string[];
+  warnings: string[];
+  methodology: string;
+  limitations: string[];
+}
+
+export interface AttackPathStepDetail {
+  step_index: number;
+  source_id: string | null;
+  target_id: string;
+  edge_id: string | null;
+  edge_type: string;
+  stage: string;
+  step_status: 'allowed' | 'conditional' | 'blocked';
+  step_score?: number | null;
+  via_cves: string[];
+  via_misconfigs: string[];
+  applied_controls: string[];
+  blocking_reasons: string[];
+  missing_inputs: string[];
+  crosses_boundary: boolean;
+  rationale: string;
+}
+
+export interface AttackPathRegulatoryRegimeDetail {
+  regime: string;
+  name: string;
+  affected_components: string[];
+  potential_penalty_pln: number;
+  max_penalty_pln: number;
+  basis: string;
+  rationale: string;
+  formula?: string;
+}
+
+export interface AttackPathDataBreachDetail {
+  component_id: string;
+  component_name: string;
+  data_classification: string;
+  data_classification_label: string;
+  total_records: number;
+  exposed_records: number;
+  records_source: string;
+  cost_per_record_pln: number;
+  cost_source: string;
+  encryption_at_rest: boolean;
+  breach_cost_pln: number;
+}
+
+export interface AttackPathConsequenceSummary {
+  path_node_ids: string[];
+  compromised_node_ids?: string[];
+  conditional_node_ids?: string[];
+  blocked_node_ids?: string[];
+  consequence_node_ids: string[];
+  disrupted_business_ids: string[];
+  data_breach_node_ids: string[];
+  dos_only_node_ids: string[];
+  protected_by_resilience_ids: string[];
+  exposed_records?: number | null;
+  estimated_recovery_hours?: number | null;
+  scenario_loss_pln?: number | null;
+  estimated_scenario_loss_pln?: number | null;
+  downtime_cost_pln?: number | null;
+  recovery_cost_pln?: number | null;
+  data_breach_cost_pln?: number | null;
+  reputational_loss_pln?: number | null;
+  potential_regulatory_penalty_pln?: number | null;
+  potential_regulatory_penalty_max_pln?: number | null;
+  cost_model_key?: string | null;
+  affected_regimes: string[];
+  regulatory_regimes_detail?: AttackPathRegulatoryRegimeDetail[];
+  data_breaches_detail?: AttackPathDataBreachDetail[];
+}
+
+export interface AttackPathItem {
+  id: string;
+  snapshot_id?: string | null;
+  entry_component_id: string;
+  target_component_id: string;
+  node_ids: string[];
+  node_names: string[];
+  node_codes: string[];
+  edge_ids: string[];
+  edge_types: string[];
+  hop_count: number;
+  scenario_context: Record<string, unknown>;
+  validation_status: PathValidationStatus;
+  finding_references: string[];
+  control_references: string[];
+  metrics: Record<string, AttackPathMetricValue>;
+  evaluation_status: string;
+  evaluation_method: string;
+  evaluation_version: string;
+  evaluation_digest: string;
+  evidence_references: string[];
+  assumptions: string[];
+  warnings: string[];
+  steps: AttackPathStepDetail[];
+  consequences?: AttackPathConsequenceSummary | null;
+}
+
+export interface AttackPathSearchMetadata {
+  candidate_count: number;
+  evaluated_count: number;
+  allowed_count: number;
+  conditional_count: number;
+  blocked_count: number;
+  expansions: number;
+  search_complete: boolean;
+  ranking_scope: 'complete_bounded_search' | 'evaluated_candidates';
+  termination_reason: string;
+  depth_pruned: boolean;
+  slack_pruned: boolean;
+  visit_cap_pruned: boolean;
+  entry_count: number;
+  target_count: number;
+  entry_coverage: Record<string, { expansions: number; candidates: number }>;
+  wall_time_ms: number;
+  candidate_generation_ms: number;
+  evaluation_ms: number;
+  ranking_ms: number;
+  model_version: string;
+  methodology_version: string;
+  engine_version: string;
+  simulation_mode: string;
+  evaluated_stages: string[];
+  search_options?: AttackPathSearchOptions;
+  assumptions: string[];
+  warnings: string[];
+}
+
+export interface AttackPathAnalysisResult {
+  paths: Record<string, AttackPathItem>;
+  rankings: Record<string, CriterionRankingResult>;
+  criteria_catalog: CriterionAvailabilityReport[];
+  custom_weight_summary?: {
+    name: string;
+    raw_weights: Record<string, number>;
+    normalized_weights: Record<string, number>;
+    missing_data_policy: MissingDataPolicy;
+    min_weight_coverage: number;
+    correlation_warnings: string[];
+    normalization_notes: string[];
+  } | null;
+  metadata: AttackPathSearchMetadata;
+}
+
+export interface AttackPathSearchOptions {
+  max_depth?: number;
+  max_expansions?: number;
+  max_candidates?: number;
+  max_slack_hops?: number;
+  max_visits_per_node?: number;
+  max_wall_time_ms?: number | null;
+  max_memory_mb?: number | null;
+  include_blocked?: boolean;
+  include_conditional?: boolean;
+  diversity_enabled?: boolean;
+  diversity_max_similarity?: number;
+}
+
+export interface SingleAttackPathEvaluateRequest {
+  model: InfraModel;
+  node_ids: string[];
+  edge_ids: string[];
+  edge_types?: string[];
+  expected_path_id?: string;
+  twin_id?: string | null;
+  assessment_id?: string | null;
+  snapshot_id?: string | null;
+  selected_cve_ids?: string[];
+  include_misconfigurations?: boolean;
+  attack_profile?: AttackProfile;
+  attacker_skill?: AttackerSkill;
+  detection_hours?: number | null;
+  outage_hours?: number | null;
+  cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  criteria?: string[];
+}
+
+export interface SinglePathEvaluationResult {
+  path: AttackPathItem;
+  evaluated_stages: string[];
+  evaluation_ms: number;
+  snapshot_id?: string | null;
+  methodology_version: string;
+  warnings: string[];
+}
+
+export interface CustomWeightConfigInput {
+  name: string;
+  weights: Record<string, number>;
+  missing_data_policy?: MissingDataPolicy;
+  min_weight_coverage?: number;
+}
+
+export interface AttackPathAnalysisRequest {
+  model: InfraModel;
+  twin_id?: string | null;
+  assessment_id?: string | null;
+  snapshot_id?: string | null;
+  entry_component_ids?: string[];
+  target_component_ids?: string[];
+  selected_cve_ids?: string[];
+  include_misconfigurations?: boolean;
+  attack_profile?: AttackProfile;
+  attacker_skill?: AttackerSkill;
+  detection_hours?: number | null;
+  outage_hours?: number | null;
+  cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  criteria?: string[];
+  top_k?: number;
+  custom_weights?: CustomWeightConfigInput | null;
+  search_options?: AttackPathSearchOptions;
+}
+
+export interface ThreatAssessmentAttackPathsRequest {
+  include_internal_resources?: boolean;
+  entry_component_ids?: string[];
+  target_component_ids?: string[];
+  attack_profile?: AttackProfile;
+  attacker_skill?: AttackerSkill;
+  cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  criteria?: string[];
+  top_k?: number;
+  custom_weights?: CustomWeightConfigInput | null;
+  search_options?: AttackPathSearchOptions;
+}
+
 export interface AttackSimulationRequest {
   model: InfraModel;
   entry_component_ids: string[];
@@ -1236,6 +1685,16 @@ export interface AttackSimulationRequest {
   outage_hours?: number | null;
   max_hops?: number;
   cost_model?: CostModelKey;
+  simulation_mode?: 'deterministic' | 'legacy_heuristic';
+  include_path_analysis?: boolean;
+  twin_id?: string | null;
+  assessment_id?: string | null;
+  snapshot_id?: string | null;
+  target_component_ids?: string[];
+  criteria?: string[];
+  top_k?: number;
+  custom_weights?: CustomWeightConfigInput | null;
+  search_options?: AttackPathSearchOptions;
 }
 
 export interface AttackEntryPointReport {
@@ -1299,12 +1758,54 @@ export interface AttackCompromisedComponent {
   direct_loss_pln: number;
 }
 
+export interface AttackSimulationMethodology {
+  scope: string;
+  algorithm_name: string;
+  simulation_mode: string;
+  classification: string;
+  methodology_version: string;
+  max_hops: number;
+  entry_selection_mode: string;
+  entry_threshold: number;
+  lateral_threshold: number;
+  cost_model_key: string;
+  score_semantics: string;
+  is_calibrated_probability: boolean;
+  kill_chain_order_note: string;
+}
+
 export interface AttackSimulationResult {
   outcome: 'blocked' | 'partial' | 'compromised';
   outcome_label: string;
   attack_profile: AttackProfile;
   attack_profile_label: string;
   attacker_skill: AttackerSkill;
+  simulation_semantics?: {
+    mode: string;
+    classification: string;
+    cvss_used_as_probability: boolean;
+    compromise_floor_eliminated: boolean;
+    dos_separated_from_compromise: boolean;
+    heuristic_warning?: string | null;
+  };
+  methodology?: AttackSimulationMethodology;
+  availability_impacts?: {
+    component_id: string;
+    component_name: string;
+    cve_id: string;
+    title: string;
+    effect_classes?: string[];
+    affected_dimensions?: string[];
+    security_compromised?: boolean;
+    data_exfiltration_triggered?: boolean;
+  }[];
+  detection_only_skipped?: {
+    component_id: string;
+    component_name: string;
+    cve_id: string;
+    simulation_support: string;
+    reason?: string | null;
+  }[];
   cost_model?: CostModelMeta;
   summary: {
     entry_count: number;
@@ -1348,6 +1849,7 @@ export interface AttackSimulationResult {
     estimated_risk_reduction_pln: number;
   }[];
   parent_rollups?: Record<string, ParentRollup>;
+  attack_path_analysis?: AttackPathAnalysisResult | null;
   graph_overlay: {
     entry_ids: string[];
     breached_entry_ids: string[];
@@ -1367,7 +1869,78 @@ export type FailureMode =
   | 'hardware_destruction'
   | 'degradation_50pct'
   | 'network_partition'
-  | 'data_corruption';
+  | 'data_corruption'
+  | 'disk_exhaustion'
+  | 'dns_failure'
+  | 'iam_outage'
+  | 'certificate_expiration';
+
+export type PropagationModelId = 'deterministic_bfs' | 'weighted_cascade' | 'linear_threshold';
+export type AggregationMethod = 'maximum' | 'capped_sum' | 'multiplicative_complement';
+export type LinearThresholdVariant = 'extended_infrastructure' | 'classic_ltm';
+export type WeightNormalizationPolicy = 'none' | 'per_component' | 'per_group';
+export type CompatibilityMode = 'standard' | 'legacy_v1';
+export type DependencyGroupOperator = 'AND' | 'OR' | 'K_OF_N' | 'QUORUM' | 'ACTIVE_STANDBY';
+
+export interface ComponentThresholdOverride {
+  degradation_threshold?: number | null;
+  failure_threshold?: number | null;
+}
+
+export interface DependencyGroupRuleInput {
+  group_id: string;
+  consumer_id: string;
+  operator: DependencyGroupOperator;
+  member_ids: string[];
+  minimum_required?: number | null;
+  quorum_size?: number | null;
+  standby_ids?: string[];
+  required?: boolean;
+  allow_degraded_member?: boolean;
+  weight?: number | null;
+}
+
+export interface FailurePropagationParamsInput {
+  max_iterations?: number;
+  compatibility_mode?: CompatibilityMode;
+  source_degradation?: number | null;
+  default_dependency_weight?: number | null;
+  relation_type_weights?: Record<string, number>;
+  edge_weight_overrides?: Record<string, number>;
+  failure_threshold?: number | null;
+  min_degradation_threshold?: number | null;
+  aggregation_method?: AggregationMethod;
+  convergence_epsilon?: number;
+  degradation_threshold?: number | null;
+  component_thresholds?: Record<string, ComponentThresholdOverride>;
+  weight_normalization?: WeightNormalizationPolicy;
+  ltm_variant?: LinearThresholdVariant;
+}
+
+export interface FailurePropagationModelDescriptor {
+  id: PropagationModelId;
+  name: string;
+  version: string;
+  short_description: string;
+  applicability: string;
+  classical_basis: string;
+  infratwin_adaptation: string;
+  limitations: string[];
+  assumptions: string[];
+  default_parameters: Record<string, unknown>;
+  parameter_schema: Record<string, unknown>;
+  supports_partial_degradation: boolean;
+  supports_cycles: boolean;
+  deterministic: boolean;
+}
+
+export interface FailurePropagationModelsResponse {
+  default_model_id: PropagationModelId;
+  count: number;
+  models: FailurePropagationModelDescriptor[];
+  default_relation_type_weights: Record<string, number>;
+  dependency_operators: DependencyGroupOperator[];
+}
 
 export interface FailureSimulationRequest {
   model: InfraModel;
@@ -1379,6 +1952,168 @@ export interface FailureSimulationRequest {
   replication_works?: boolean;
   degraded_impact_pct?: number;
   cost_model?: CostModelKey;
+  propagation_model?: PropagationModelId;
+  propagation_params?: FailurePropagationParamsInput | null;
+  dependency_groups?: DependencyGroupRuleInput[];
+  source_degradation?: number | null;
+  compatibility_mode?: CompatibilityMode;
+}
+
+export interface FailureModelCompareSpec {
+  model_id: PropagationModelId;
+  label?: string | null;
+  params?: FailurePropagationParamsInput | null;
+  compatibility_mode?: CompatibilityMode;
+}
+
+export interface FailureSimulationCompareRequest {
+  model: InfraModel;
+  failed_component_ids: string[];
+  failure_mode: FailureMode;
+  duration_hours?: number | null;
+  ha_works?: boolean;
+  failover_works: boolean;
+  replication_works?: boolean;
+  degraded_impact_pct?: number;
+  cost_model?: CostModelKey;
+  dependency_groups?: DependencyGroupRuleInput[];
+  source_degradation?: number | null;
+  models: FailureModelCompareSpec[];
+}
+
+export type FailureNodeStatus =
+  | 'failed_direct'
+  | 'failed_cascade'
+  | 'degraded'
+  | 'protected_failover'
+  | 'healthy'
+  | 'indeterminate';
+
+export interface FailureContributingDependency {
+  component_id: string;
+  component_name: string;
+  edge_id: string | null;
+  relation_type: string;
+  source_status: FailureNodeStatus;
+  source_degradation: number;
+  raw_weight: number;
+  effective_weight: number;
+  weight_origin: string;
+  contribution: number;
+  role: string;
+  note?: string;
+}
+
+export interface FailureDependencyGroupOutcome {
+  group_id: string;
+  operator: DependencyGroupOperator;
+  required: boolean;
+  satisfied: boolean;
+  degraded_only: boolean;
+  usable_count: number;
+  healthy_count: number;
+  degraded_count: number;
+  failed_count: number;
+  required_count: number;
+  total_count: number;
+  member_ids: string[];
+  surviving_member_ids: string[];
+  failed_member_ids: string[];
+  shared_failure_domains: string[];
+  impact_contribution: number;
+  reason: string;
+}
+
+export interface FailureResilienceDetail {
+  protected: boolean;
+  mechanism: 'ha' | 'failover' | 'replication' | 'none';
+  degraded_failover: boolean;
+  residual_degradation: number;
+  standby_or_replica_ids: string[];
+  available_replica_count: number;
+  required_quorum: number | null;
+  quorum_satisfied: boolean | null;
+  shared_failure_domains: string[];
+  blocking_reasons: string[];
+  assumptions: string[];
+  summary: string;
+}
+
+export interface FailureThresholdDetail {
+  variant: string;
+  degradation_threshold: number;
+  degradation_threshold_origin: string;
+  failure_threshold: number;
+  failure_threshold_origin: string;
+  total_dependency_impact: number;
+  aggregation_method: string | null;
+  weight_normalization: string;
+  threshold_crossed: 'degradation' | 'failure' | null;
+}
+
+export interface FailureComponentExplainability {
+  component_id: string;
+  component_name: string;
+  status: FailureNodeStatus;
+  degradation: number;
+  state_changed_iteration: number | null;
+  primary_reason: string;
+  causes: string[];
+  contributing_dependencies: FailureContributingDependency[];
+  dependency_groups: FailureDependencyGroupOutcome[];
+  resilience_evaluation: FailureResilienceDetail | null;
+  threshold_evaluation: FailureThresholdDetail | null;
+  protection_kind: 'ha' | 'failover' | 'replication' | null;
+  in_cycle: boolean;
+  initial_dimensions: Record<string, string>;
+  final_dimensions: Record<string, string>;
+  config_provenance?: Record<string, string>;
+}
+
+export interface FailureCausalEdgeRecord {
+  edge_id: string;
+  source_id: string;
+  target_id: string;
+  cause_id: string;
+  victim_id: string;
+  relation_type: string;
+  weight: number;
+  weight_origin: string;
+  impact: number;
+  iteration: number;
+  role: string;
+}
+
+export interface FailureIterationSnapshot {
+  iteration: number;
+  changed_component_ids: string[];
+  active_edge_ids: string[];
+  max_degradation_delta: number;
+  transitions: {
+    component_id: string;
+    from_status?: FailureNodeStatus;
+    to_status?: FailureNodeStatus;
+    degradation?: number;
+    reason?: string;
+  }[];
+}
+
+export interface FailureConvergenceReport {
+  converged: boolean;
+  termination_status: 'CONVERGED' | 'FIXED_POINT' | 'MAX_ITERATIONS_REACHED' | 'OSCILLATION_DETECTED';
+  iterations_executed: number;
+  max_iterations: number;
+  epsilon: number;
+  final_max_delta: number;
+  unconverged_component_ids: string[];
+  warning: string | null;
+}
+
+export interface FailureWarningEntry {
+  code: string;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+  component_id?: string | null;
 }
 
 export interface FailureAffectedComponent {
@@ -1386,8 +2121,15 @@ export interface FailureAffectedComponent {
   component_name: string;
   type_key: string;
   category: string;
-  status: 'failed_direct' | 'failed_cascade' | 'degraded' | 'protected_failover' | 'healthy';
+  status: FailureNodeStatus;
+  degradation?: number;
+  state_changed_iteration?: number | null;
+  protection_kind?: 'ha' | 'failover' | 'replication' | null;
+  threshold_crossed?: 'none' | 'degradation' | 'failure' | null;
+  total_dependency_impact?: number | null;
+  dimensions?: Record<string, string>;
   reason: string;
+  causes?: string[];
   rto_minutes: number | null;
   rpo_minutes: number | null;
   mttr_hours: number | null;
@@ -1430,6 +2172,7 @@ export interface FailureSimulationResult {
     degraded_count: number;
     protected_failover_count: number;
     healthy_count: number;
+    indeterminate_count?: number;
     lost_records_total: number;
     permanent_data_loss: boolean;
   };
@@ -1458,13 +2201,143 @@ export interface FailureSimulationResult {
     detail: string;
   }[];
   parent_rollups?: Record<string, ParentRollup>;
+  attack_path_analysis?: AttackPathAnalysisResult | null;
   graph_overlay: {
     failed_direct_ids: string[];
     failed_cascade_ids: string[];
     degraded_ids: string[];
     protected_ids: string[];
+    indeterminate_ids?: string[];
     cascade_edge_ids: string[];
+    degradation_by_id?: Record<string, number>;
+    edge_weights_by_id?: Record<string, number>;
+    iteration_by_id?: Record<string, number>;
+    protection_kind_by_id?: Record<string, 'ha' | 'failover' | 'replication'>;
   };
+  propagation_model?: {
+    id: PropagationModelId;
+    name: string;
+    version: string;
+    variant: string;
+    short_description: string;
+    classical_basis: string;
+    infratwin_adaptation: string;
+    parameters: Record<string, unknown>;
+    limitations: string[];
+    assumptions: string[];
+  };
+  initial_state_id?: string;
+  direct_failure_sources?: string[];
+  component_states?: Record<string, FailureComponentExplainability>;
+  causal_graph?: {
+    edges: FailureCausalEdgeRecord[];
+    cyclic_component_ids: string[];
+  };
+  iterations?: FailureIterationSnapshot[];
+  convergence?: FailureConvergenceReport;
+  metrics?: {
+    computation_time_ms: number;
+    evaluated_edges_count: number;
+    iteration_time_semantics: string;
+    simulated_time_ms: number | null;
+    estimated_outage_duration_hours: number;
+    blast_radius_count: number;
+    blast_radius_pct: number;
+    avg_degradation: number;
+    max_degradation: number;
+    affected_business_services_count: number;
+    indeterminate_count: number;
+  };
+  config_provenance?: {
+    hierarchy: string[];
+    weights: {
+      explicit_property_count: number;
+      scenario_override_count: number;
+      default_count: number;
+    };
+    thresholds: {
+      explicit_property_count: number;
+      scenario_override_count: number;
+      default_count: number;
+    };
+    dependency_groups_count: number;
+  };
+  warnings?: FailureWarningEntry[];
+}
+
+export interface FailureCompareMetricRow {
+  model_key: string;
+  model_id: PropagationModelId;
+  label: string;
+  version: string;
+  variant?: string | null;
+  parameters: Record<string, unknown>;
+  direct_failed_count: number;
+  cascade_failed_count: number;
+  degraded_count: number;
+  protected_failover_count: number;
+  healthy_count: number;
+  indeterminate_count: number;
+  avg_degradation: number;
+  max_degradation: number;
+  affected_business_services_count: number;
+  blast_radius_count: number;
+  blast_radius_pct: number;
+  total_expected_loss_pln: number;
+  downtime_and_sla_pln: number;
+  iterations_count: number;
+  computation_time_ms: number;
+  evaluated_edges_count: number;
+  converged: boolean;
+  termination_status: string;
+}
+
+export interface FailureCompareComponentStateEntry {
+  label: string;
+  status: FailureNodeStatus;
+  degradation: number;
+  primary_reason: string;
+  state_changed_iteration: number | null;
+  threshold_crossed: string | null;
+  total_dependency_impact: number | null;
+}
+
+export interface FailureCompareComponentDiff {
+  component_id: string;
+  component_name: string;
+  category: string;
+  divergence_kind: 'status_divergence' | 'degradation_divergence';
+  max_degradation_spread: number;
+  states_by_model: Record<string, FailureCompareComponentStateEntry>;
+  explanation: string;
+}
+
+export interface FailureSimulationCompareResult {
+  initial_state_id: string;
+  topology_prep_time_ms: number;
+  models_compared: number;
+  comparison_table: FailureCompareMetricRow[];
+  component_diffs: FailureCompareComponentDiff[];
+  divergent_components_count: number;
+  total_components_count: number;
+  interpretation_note: string;
+  comparison_graph_overlay: {
+    divergent_ids: string[];
+    unanimous_failed_ids: string[];
+    unanimous_degraded_ids: string[];
+    unanimous_protected_ids: string[];
+    unanimous_healthy_ids: string[];
+    per_component_summary: Record<
+      string,
+      {
+        classification: string;
+        divergence_kind: string | null;
+        states_by_model: Record<string, FailureCompareComponentStateEntry>;
+        explanation: string;
+      }
+    >;
+  };
+  results_by_model: Record<string, FailureSimulationResult>;
 }
 
 export type AiProvider = 'local' | 'gemini' | 'openai_compatible';
@@ -1483,7 +2356,7 @@ export type AiUiContextKey =
   | 'iac'
   | 'analysis'
   | 'diff'
-  | 'neo4j'
+  | 'graph_explorer'
   | 'group_by_host'
   | 'bp_stack'
   | 'bp_logical'
@@ -1924,6 +2797,7 @@ export interface ThreatAttackPath {
   hop_count: number;
   finding_codes: string[];
   path_risk_score: number;
+  validation_status?: PathValidationStatus | string;
 }
 
 export interface ThreatDiagramPayload {
@@ -1934,6 +2808,7 @@ export interface ThreatDiagramPayload {
   edges: ThreatDiagramEdge[];
   boundaries: TrustBoundaryItem[];
   attack_paths: ThreatAttackPath[];
+  attack_path_analysis?: AttackPathAnalysisResult | null;
   mermaid: string;
 }
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import yaml
 from sqlalchemy.orm import Session
 from app.core.config import REGISTRY_DIR
+from app.domain.schemas import ALLOWED_STACK_PATCH_LEVELS
 from app.domain.validation import ALLOWED_DEPLOYMENT_MODES, ALLOWED_NETWORK_KINDS
 from app.persistence.models import ComponentType, RelationshipType
 
@@ -40,7 +41,7 @@ def _string(title: str, default: str | None = None, profile: str = "identity", d
     return out
 
 
-def _boolean(title: str, default: bool | None = False, profile: str = "availability", description: str | None = None):
+def _boolean(title: str, default: bool | None = None, profile: str = "availability", description: str | None = None):
     out: dict = {"type": "boolean", "title": title, "x-profile": profile}
     if default is not None:
         out["default"] = default
@@ -75,7 +76,7 @@ def _common_security_and_risk_props() -> dict:
         "backup_enabled": _boolean("Backup aktywny", default=None, profile="availability"),
         "patch_level": _enum(
             "Poziom aktualizacji (łatek)",
-            ["up_to_date", "minor_lag", "outdated", "eol"],
+            list(ALLOWED_STACK_PATCH_LEVELS),
             profile="security",
         ),
         "network_zone": _enum(
@@ -94,13 +95,54 @@ def _common_security_and_risk_props() -> dict:
             profile="security",
             description="Dla klocków Basic (np. Firewall Basic): włącz, aby uwzględniać typowe podatności CVE tej klasy sprzętu/usługi",
         ),
-        # Availability / MTTR
+        # Availability / MTTR & failure propagation parameters
         "mttr_hours": _num(
             "Średni czas naprawy (MTTR)",
             "h",
             profile="availability",
             description="Szacowany czas przywrócenia sprawności po awarii lub incydencie",
         ),
+        "failure_domain": _string(
+            "Domena awarii (Failure Domain)",
+            profile="availability",
+            description="Identyfikator fizycznej lub logicznej domeny awarii (np. rack-a, az-eu-1, power-feed-a)",
+        ),
+        "degradation_threshold": {
+            **_num(
+                "Próg degradacji (LTM / Weighted)",
+                maximum=1.0,
+                profile="availability",
+                description="Skumulowany wpływ zależności powodujący degradację komponentu (przedział 0..1, <= próg awarii)",
+            ),
+            "minimum": 0.0,
+        },
+        "failure_threshold": {
+            **_num(
+                "Próg pełnej awarii (LTM / Weighted)",
+                maximum=1.0,
+                profile="availability",
+                description="Skumulowany wpływ zależności powodujący pełną awarię komponentu (przedział 0..1)",
+            ),
+            "minimum": 0.0,
+        },
+        "quorum_size": {
+            **_num(
+                "Wymagane quorum",
+                integer=True,
+                profile="availability",
+                description="Minimalna liczba sprawnych węzłów lub replik wymagana do utrzymania quorum",
+            ),
+            "minimum": 1,
+        },
+        "min_healthy_targets": {
+            **_num(
+                "Min. liczba sprawnych backendów",
+                integer=True,
+                profile="availability",
+                description="Minimalna liczba sprawnych celów ROUTES_TO wymagana do utrzymania pełnej ciągłości",
+            ),
+            "minimum": 1,
+        },
         # Risk, Financial Losses, Data Breach & Legal Penalties
         "downtime_cost_per_hour_pln": _num(
             "Koszt godziny przestoju",
@@ -206,6 +248,9 @@ def _common_props_for_component(
             return pick(
                 "description",
                 "audit_logging",
+                "failure_domain",
+                "degradation_threshold",
+                "failure_threshold",
                 "data_classification",
                 "records_count",
                 "cost_per_leaked_record_pln",
@@ -222,6 +267,9 @@ def _common_props_for_component(
                 "tls_enabled",
                 "auth_required",
                 "monitoring_enabled",
+                "failure_domain",
+                "degradation_threshold",
+                "failure_threshold",
                 "downtime_cost_per_hour_pln",
                 "data_classification",
                 "records_count",
@@ -234,12 +282,18 @@ def _common_props_for_component(
                 "tls_enabled",
                 "auth_required",
                 "monitoring_enabled",
+                "failure_domain",
+                "degradation_threshold",
+                "failure_threshold",
                 "downtime_cost_per_hour_pln",
                 "data_classification",
                 "regulatory_regime",
             )
         return pick(
             "description",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "downtime_cost_per_hour_pln",
             "data_classification",
             "records_count",
@@ -250,6 +304,9 @@ def _common_props_for_component(
     if category == "Business":
         return pick(
             "description",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "monthly_cost_pln",
             "setup_cost_pln",
             "downtime_cost_per_hour_pln",
@@ -268,6 +325,9 @@ def _common_props_for_component(
     if key == "subnet":
         return pick(
             "description",
+            "failure_domain",
+            "degradation_threshold",
+            "failure_threshold",
             "monthly_cost_pln",
             "setup_cost_pln",
             "network_zone",
@@ -283,6 +343,11 @@ def _common_props_for_component(
         "monthly_cost_pln",
         "setup_cost_pln",
         "mttr_hours",
+        "failure_domain",
+        "degradation_threshold",
+        "failure_threshold",
+        "quorum_size",
+        "min_healthy_targets",
         "monitoring_enabled",
         "downtime_cost_per_hour_pln",
         "sla_penalty_per_hour_pln",
@@ -363,17 +428,7 @@ def _common_props_for_component(
         return pick(
             "version",
             "description",
-            "monthly_cost_pln",
-            "setup_cost_pln",
-            "mttr_hours",
-            "monitoring_enabled",
-            "downtime_cost_per_hour_pln",
-            "sla_penalty_per_hour_pln",
-            "replacement_cost_pln",
-            "incident_response_cost_pln",
-            "regulatory_regime",
-            "annual_revenue_pln",
-            "legal_penalty_max_pln",
+            *it_financial,
             "tls_enabled",
             "exposed_public",
             "auth_required",
@@ -645,7 +700,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         "max_connections": _num("Limit połączeń", integer=True, profile="configuration"),
         "queries_per_second": _num("Zapytania/s", "qps", profile="workload"),
         "read_ratio": _num("Udział odczytów", maximum=1, profile="workload"),
-        "backup_enabled": _boolean("Backup aktywny", profile="availability"),
+        "backup_enabled": _boolean("Backup aktywny", default=None, profile="availability"),
         "rpo_minutes": _num("RPO", "min", profile="availability"),
         "rto_minutes": _num("RTO", "min", profile="availability"),
         "replica_count": _num("Liczba replik", integer=True, default=1, profile="availability"),
@@ -654,21 +709,174 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         "bandwidth_mbps": _num("Przepustowość", "Mbps", profile="network"),
         "latency_ms": _num("Opóźnienie", "ms", profile="network"),
     }
-    security_defaults = {
-        "tls_enabled": _boolean("Szyfrowanie TLS", default=True, profile="security"),
-        "exposed_public": _boolean("Ekspozycja publiczna (Internet)", default=False, profile="security"),
-    }
 
     components: list[dict] = []
 
     BUILTIN_HIERARCHY_META: dict[str, dict] = {
-        "physical_server": {"presentation_scope": "both"},
-        "virtual_machine": {"presentation_scope": "both"},
+        "physical_server": {
+            "presentation_scope": "both",
+            "blueprint_domain": "compute_host",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "proxmox",
+                    "vmware_esxi",
+                    "hyperv",
+                    "windows_server",
+                    "ubuntu",
+                    "debian",
+                    "almalinux",
+                    "os_network_interface",
+                    "os_volume_mount",
+                ],
+            },
+        },
+        "virtual_machine": {
+            "presentation_scope": "both",
+            "blueprint_domain": "virtual_machine",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "windows_server",
+                    "ubuntu",
+                    "debian",
+                    "almalinux",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "hyperv_vhd",
+                    "hyperv_checkpoint",
+                    "proxmox_snapshot",
+                ],
+            },
+        },
+        "windows_server": {
+            "presentation_scope": "both",
+            "blueprint_domain": "windows_server",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "windows_server_role",
+                    "vmware_workstation",
+                    "docker",
+                ],
+                "role_extensions": {
+                    "ad_ds": {
+                        "allowed_child_types": ["active_directory", "ad_domain", "ad_ou", "ad_gpo", "ad_user_group"],
+                    },
+                    "dns": {
+                        "allowed_child_types": ["bind_dns"],
+                    },
+                    "dhcp": {
+                        "allowed_child_types": [],
+                    },
+                    "iis": {
+                        "allowed_child_types": [],
+                    },
+                    "hyper_v": {
+                        "allowed_child_types": ["hyperv", "virtual_machine", "hyperv_vswitch", "hyperv_vhd", "hyperv_checkpoint"],
+                    },
+                    "file_services": {
+                        "allowed_child_types": [],
+                    },
+                },
+            },
+        },
+        "ubuntu": {
+            "presentation_scope": "both",
+            "blueprint_domain": "linux_os",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "docker",
+                    "podman",
+                    "vmware_workstation",
+                ],
+            },
+        },
+        "debian": {
+            "presentation_scope": "both",
+            "blueprint_domain": "linux_os",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "docker",
+                    "podman",
+                    "vmware_workstation",
+                ],
+            },
+        },
+        "almalinux": {
+            "presentation_scope": "both",
+            "blueprint_domain": "linux_os",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "os_service",
+                    "os_user_group",
+                    "os_network_interface",
+                    "os_volume_mount",
+                    "os_scheduled_task",
+                    "docker",
+                    "podman",
+                    "vmware_workstation",
+                ],
+            },
+        },
+        "docker": {
+            "presentation_scope": "both",
+            "blueprint_domain": "docker",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "docker_container",
+                    "docker_network",
+                    "docker_volume",
+                    "docker_image",
+                    "docker_compose_app",
+                    "rabbitmq",
+                    "postgresql",
+                    "redis",
+                    "nginx",
+                    "fastapi",
+                    "backend",
+                    "microservice",
+                ],
+            },
+        },
+        "podman": {
+            "presentation_scope": "both",
+            "blueprint_domain": "docker",
+            "hierarchy_rules": {
+                "allowed_child_types": [
+                    "docker_container",
+                    "docker_network",
+                    "docker_volume",
+                    "docker_image",
+                    "docker_compose_app",
+                ],
+            },
+        },
         "rabbitmq": {
             "presentation_scope": "main_graph",
             "blueprint_domain": "rabbitmq",
             "hierarchy_rules": {
-                "allowed_child_types": ["rabbitmq_vhost", "rabbitmq_exchange", "rabbitmq_queue", "rabbitmq_policy"],
+                "allowed_child_types": [
+                    "rabbitmq_vhost",
+                    "rabbitmq_exchange",
+                    "rabbitmq_queue",
+                    "rabbitmq_stream",
+                    "rabbitmq_binding",
+                    "rabbitmq_policy",
+                    "rabbitmq_permission",
+                ],
                 "group_field": "vhost",
                 "default_group": "/prod",
             },
@@ -686,7 +894,14 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             "presentation_scope": "main_graph",
             "blueprint_domain": "kubernetes",
             "hierarchy_rules": {
-                "allowed_child_types": ["k8s_namespace", "k8s_deployment", "k8s_pod", "k8s_service"],
+                "allowed_child_types": [
+                    "k8s_node",
+                    "k8s_namespace",
+                    "k8s_deployment",
+                    "k8s_pod",
+                    "k8s_service",
+                    "k8s_persistent_volume",
+                ],
                 "group_field": "namespace",
                 "default_group": "default",
             },
@@ -724,7 +939,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("almalinux", "AlmaLinux"),
         ("windows_server", "Windows Server"),
     ]:
-        add(key, label, "Operating system", "logical", {"eol_date": _string("Data EOL (YYYY-MM)", profile="lifecycle")})
+        add(key, label, "Operating system", "provider", {"eol_date": _string("Data EOL (YYYY-MM)", profile="lifecycle")})
 
     for key, label in [
         ("postgresql", "PostgreSQL"),
@@ -734,7 +949,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("neo4j", "Neo4j"),
         ("mongodb", "MongoDB"),
     ]:
-        add(key, label, "Database", "consumer", {**resource, **database_props, **security_defaults})
+        add(key, label, "Database", "consumer", {**resource, **database_props})
 
     add(
         "redis",
@@ -758,7 +973,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("frontend", "Frontend"),
         ("microservice", "Mikroserwis"),
     ]:
-        add(key, label, "Application", "consumer", {**resource, **app_props, **security_defaults})
+        add(key, label, "Application", "consumer", {**resource, **app_props})
 
     for key, label in [
         ("nginx", "Nginx"),
@@ -768,7 +983,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("load_balancer", "Load balancer"),
         ("waf", "WAF"),
     ]:
-        add(key, label, "Network", "consumer", {**resource, **network_props, **security_defaults})
+        add(key, label, "Network", "consumer", {**resource, **network_props})
 
     add(
         "subnet",
@@ -798,7 +1013,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         ("podman", "Podman runtime"),
         ("kubernetes", "Kubernetes cluster"),
     ]:
-        add(key, label, "Platform", "logical", {"node_count": _num("Liczba węzłów", integer=True, profile="configuration")})
+        add(key, label, "Platform", "provider", {"node_count": _num("Liczba węzłów", integer=True, profile="configuration")})
 
     add("storage", "Block Storage", "Storage", "provider", {"storage_gb": _num("Pojemność", "GB", profile="resource"), "iops": _num("IOPS", profile="workload")})
     add("object_storage", "Object Storage (S3)", "Storage", "provider", {"storage_gb": _num("Pojemność", "GB", profile="resource"), "redundancy": _enum("Redundancja", ["LRS", "ZRS", "GRS"], profile="availability")})
@@ -833,6 +1048,37 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         },
     )
 
+    propagation_edge_props = {
+        "dependency_weight": {
+            **_num(
+                "Waga zależności (0..1)",
+                maximum=1.0,
+                profile="availability",
+                description="Siła wpływu zależności dla modeli Weighted Cascade i Linear Threshold (przedział 0..1)",
+            ),
+            "minimum": 0.0,
+        },
+        "dependency_group": _string(
+            "Grupa zależności (AND/OR/K-of-N)",
+            profile="availability",
+            description="Identyfikator logicznej grupy zależności na komponencie źródłowym",
+        ),
+        "dependency_operator": _enum(
+            "Operator zależności",
+            ["AND", "OR", "K_OF_N", "QUORUM", "ACTIVE_STANDBY"],
+            profile="availability",
+            description="Reguła logiczna dla grupy zależności (AND, OR, K_OF_N, QUORUM, ACTIVE_STANDBY)",
+        ),
+        "minimum_required": {
+            **_num(
+                "Minimalna liczba sprawnych (K w K-of-N)",
+                integer=True,
+                profile="availability",
+                description="Minimalna liczba sprawnych zależności w grupie K-of-N lub Quorum",
+            ),
+            "minimum": 1,
+        },
+    }
     base_edge = {
         "description": _string("Opis", profile="identity"),
         "dependency_mode": _enum(
@@ -842,6 +1088,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             description="hard = pełna awaria kaskadowa; soft/async_buffered = degradacja lub buforowanie przy awarii celu",
         ),
         "failure_impact": _enum("Skutek awarii celu", ["none", "degraded", "unavailable", "unknown"], profile="availability"),
+        **propagation_edge_props,
     }
     net_common = {
         "protocol": _string("Protokół", profile="network", description="np. HTTPS, gRPC, AMQPS, PostgreSQL, Redis, Kafka, TCP"),
@@ -925,6 +1172,13 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             **traffic_common,
             "replication_mode": _enum("Tryb replikacji", ["sync", "semi_sync", "async"], profile="availability"),
             "rpo_seconds": _num("RPO replikacji", "s", profile="availability"),
+            "replication_lag_ms": _num("Opóźnienie replikacji (lag)", "ms", profile="availability"),
+            "max_rpo_ms": _num("Maks. dopuszczalny lag RPO", "ms", profile="availability"),
+            "replication_state": _enum(
+                "Stan replikacji",
+                ["in_sync", "lagging", "split_brain", "broken"],
+                profile="availability",
+            ),
             "failover_mode": _enum("Tryb przełączania (Failover)", ["automatic", "quorum_raft", "manual"], profile="availability"),
             "healthcheck_interval_sec": _num("Interwał healthcheck", "s", profile="configuration"),
             "fencing_enabled": _boolean("Ochrona przed split-brain (Fencing/STONITH)", default=None, profile="availability"),
@@ -991,6 +1245,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             ),
             "resource_limits_enforced": _boolean("Wymuszone limity CPU/RAM", default=None, profile="configuration"),
             "non_root_runtime": _boolean("Uruchamianie bez uprawnień roota", default=None, profile="security"),
+            **propagation_edge_props,
         }
     )
     starts_after_schema = _schema(
@@ -1017,6 +1272,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
             "description": _string("Opis", profile="identity"),
             "redundant_feed": _boolean("Zasilanie/chłodzenie redundantne (A+B)", default=None, profile="availability"),
             "capacity_share_pct": _num("Udział pojemności", "%", maximum=100, profile="resource"),
+            **propagation_edge_props,
         }
     )
     sharing_schema = _schema(
@@ -1028,6 +1284,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                 ["shared_pool", "quota_enforced", "dedicated_slice"],
                 profile="security",
             ),
+            **propagation_edge_props,
         }
     )
     management_schema = _schema(
@@ -1039,7 +1296,7 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
                 ["declarative_gitops", "push_automation", "orchestrator", "manual_admin"],
                 profile="configuration",
             ),
-            "fail_safe_data_plane": _boolean("Ciągłość warstwy danych przy awarii panelu", default=True, profile="availability"),
+            "fail_safe_data_plane": _boolean("Ciągłość warstwy danych przy awarii panelu", default=None, profile="availability"),
         }
     )
 
@@ -1056,9 +1313,14 @@ def _build_default_catalog() -> tuple[list[dict], dict[str, dict]]:
         "SHARES_RESOURCE_WITH": sharing_schema,
         "REQUIRES": api_routing_schema,
         "OPTIONAL": api_routing_schema,
+        "BASED_ON": membership_schema,
+        "USES": api_routing_schema,
+        "PROVIDES": membership_schema,
         "CALLS_API": api_routing_schema,
         "CONNECTS_TO": api_routing_schema,
         "ROUTES_TO": routes_to_schema,
+        "PUBLISHES_TO": data_flow_schema,
+        "CONSUMES_FROM": data_flow_schema,
         "READS_FROM": data_flow_schema,
         "WRITES_TO": data_flow_schema,
         "READS_WRITES": data_flow_schema,

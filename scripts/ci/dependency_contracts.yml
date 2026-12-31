@@ -1,0 +1,352 @@
+# Central declarative dependency consistency, synchronization, and Test Impact Analysis
+# contract catalog for InfraTwin Studio (ADR-009).
+#
+# Design rules:
+# - Never duplicate package versions already governed by lockfiles (`package-lock.json`,
+#   `requirements-lock.txt`, `requirements-dev-lock.txt`, `compose.yaml`, Dockerfiles).
+# - Every container image reference MUST remain pinned by immutable `@sha256:` digest.
+# - Every allowed exception MUST declare an explicit rationale and ISO-8601 `expires_at`.
+# - Parsed with Python 3.12 stdlib (`scripts/ci/_ci_yaml.py`) and verified equivalent to
+#   `yaml.safe_load()` in unit tests.
+
+schema_version: 1
+
+lockfile_contracts:
+  python_backend:
+    prod_manifest: "backend/requirements.txt"
+    dev_manifest: "backend/requirements-dev.txt"
+    prod_lock: "backend/requirements-lock.txt"
+    dev_lock: "backend/requirements-dev-lock.txt"
+    require_prod_subset_exact: true
+    require_manifest_ranges_satisfied: true
+
+  frontend_npm:
+    manifest: "frontend/package.json"
+    lockfile: "frontend/package-lock.json"
+    min_lockfile_version: 3
+    require_manifest_ranges_satisfied: true
+
+  e2e_npm:
+    manifest: "tests/e2e/package.json"
+    lockfile: "tests/e2e/package-lock.json"
+    min_lockfile_version: 3
+    require_manifest_ranges_satisfied: true
+    exact_package_groups:
+      - ["@playwright/test", "playwright", "playwright-core"]
+
+coupled_contracts:
+  - id: "playwright"
+    description: "Playwright npm runner version must match official MCR Playwright container tag and verified @sha256 digest across all E2E workflows and scripts."
+    category: "test_framework"
+    mode: "package_to_image"
+    auto_sync: true
+    source_of_truth:
+      type: "npm_lock_package"
+      file: "tests/e2e/package-lock.json"
+      manifest: "tests/e2e/package.json"
+      package: "@playwright/test"
+    image:
+      repository: "mcr.microsoft.com/playwright"
+      tag_template: "v{version}-noble"
+      require_digest: true
+      require_identical_digest: true
+    targets:
+      - file: ".github/workflows/ci.yml"
+        kind: "text_image_ref"
+        repository: "mcr.microsoft.com/playwright"
+      - file: ".github/workflows/integration-and-supply-chain.yml"
+        kind: "text_image_ref"
+        repository: "mcr.microsoft.com/playwright"
+      - file: "scripts/ci/run_rbac_e2e.py"
+        kind: "python_image_ref"
+        repository: "mcr.microsoft.com/playwright"
+
+  - id: "postgres"
+    description: "PostgreSQL 17 Alpine image tag and @sha256 digest must stay identical across compose.yaml, compose.test.yml, compose.fuzz.yml, and ci.yml service container."
+    category: "infrastructure"
+    mode: "exact_image"
+    auto_sync: true
+    source_of_truth:
+      type: "compose_service_image"
+      file: "compose.yaml"
+      service: "postgres"
+    image:
+      repository: "postgres"
+      allowed_tag_regex: "^17-alpine$"
+      require_digest: true
+      require_identical_digest: true
+    targets:
+      - file: "compose.test.yml"
+        kind: "compose_service_image"
+        service: "postgres-test"
+        repository: "postgres"
+      - file: "compose.fuzz.yml"
+        kind: "compose_service_image"
+        service: "postgres-fuzz"
+        repository: "postgres"
+      - file: ".github/workflows/ci.yml"
+        kind: "workflow_service_image"
+        service: "postgres"
+        repository: "postgres"
+
+  - id: "python_runtime"
+    description: "Python 3.12 container base image digest and minor runtime series must stay aligned across Dockerfiles, ruff.toml, lockfile headers, and GitHub Actions setup-python steps."
+    category: "production"
+    mode: "dockerfile_image_and_minor"
+    auto_sync: true
+    source_of_truth:
+      type: "dockerfile_from"
+      file: "backend/Dockerfile"
+      repository: "python"
+    image:
+      repository: "python"
+      allowed_tag_regex: "^3\\.12-slim$"
+      require_digest: true
+      require_identical_digest: true
+    targets:
+      - file: "scripts/ci/schemathesis.Dockerfile"
+        kind: "dockerfile_from"
+        repository: "python"
+    runtime_version_targets:
+      - file: "backend/ruff.toml"
+        kind: "ruff_target_version"
+      - file: "backend/requirements-lock.txt"
+        kind: "uv_lock_python_version"
+      - file: "backend/requirements-dev-lock.txt"
+        kind: "uv_lock_python_version"
+      - file: ".github/workflows/ci.yml"
+        kind: "workflow_setup_python"
+      - file: ".github/workflows/integration-and-supply-chain.yml"
+        kind: "workflow_setup_python"
+      - file: ".github/workflows/nightly-security.yml"
+        kind: "workflow_setup_python"
+      - file: ".github/workflows/release-cd.yml"
+        kind: "workflow_setup_python"
+
+  - id: "node_runtime"
+    description: "Node.js major runtime version in ci.yml setup-node must match frontend/Dockerfile build stage base image."
+    category: "infrastructure"
+    mode: "dockerfile_major"
+    auto_sync: false
+    source_of_truth:
+      type: "dockerfile_from"
+      file: "frontend/Dockerfile"
+      repository: "node"
+    image:
+      repository: "node"
+      allowed_tag_regex: "^22-alpine$"
+      require_digest: true
+    runtime_version_targets:
+      - file: ".github/workflows/ci.yml"
+        kind: "workflow_setup_node"
+
+  - id: "caddy_runtime"
+    description: "Caddy reverse-proxy runtime base image in frontend/Dockerfile must stay pinned to Caddy 2 Alpine by @sha256 digest."
+    category: "production"
+    mode: "dockerfile_only"
+    auto_sync: false
+    source_of_truth:
+      type: "dockerfile_from"
+      file: "frontend/Dockerfile"
+      repository: "caddy"
+    image:
+      repository: "caddy"
+      allowed_tag_regex: "^2-alpine$"
+      require_digest: true
+
+  - id: "hypothesis_schemathesis"
+    description: "Hypothesis pinned in scripts/ci/schemathesis.Dockerfile must match backend/requirements-dev-lock.txt and stay within the compatible range for Schemathesis 3.39.x."
+    category: "test_framework"
+    mode: "pip_package_exact_and_range"
+    auto_sync: true
+    source_of_truth:
+      type: "pip_lock_package"
+      file: "backend/requirements-dev-lock.txt"
+      package: "hypothesis"
+    compatible_range: ">=6.112,<7"
+    companion_pins:
+      - file: "scripts/ci/schemathesis.Dockerfile"
+        package: "schemathesis"
+        compatible_range: ">=3.39,<4"
+    targets:
+      - file: "scripts/ci/schemathesis.Dockerfile"
+        kind: "dockerfile_pip_pin"
+        package: "hypothesis"
+
+# Canonical registry for CI/security tool container images invoked via `docker run`
+# (not managed by Dependabot). All occurrences across workflows must match identically.
+ci_tool_images:
+  - id: "trivy"
+    category: "security_tool"
+    repository: "aquasec/trivy"
+    tag: "0.62.1"
+    digest: "sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d"
+    auto_sync: true
+    files:
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/integration-and-supply-chain.yml"
+      - ".github/workflows/nightly-security.yml"
+      - ".github/workflows/release-cd.yml"
+
+  - id: "semgrep"
+    category: "security_tool"
+    repository: "semgrep/semgrep"
+    tag: "1.187.0"
+    digest: "sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062"
+    auto_sync: true
+    files:
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/nightly-security.yml"
+
+  - id: "gitleaks"
+    category: "security_tool"
+    repository: "zricethezav/gitleaks"
+    tag: "v8.24.2"
+    digest: "sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4"
+    auto_sync: true
+    files:
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/nightly-security.yml"
+
+  - id: "zaproxy"
+    category: "security_tool"
+    repository: "ghcr.io/zaproxy/zaproxy"
+    tag: "stable"
+    digest: "sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c"
+    auto_sync: true
+    channel_tag_exception: "zap-stable-channel-tag"
+    files:
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/integration-and-supply-chain.yml"
+
+  - id: "actionlint"
+    category: "infrastructure"
+    repository: "rhysd/actionlint"
+    tag: "1.7.7"
+    digest: "sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9"
+    auto_sync: true
+    files:
+      - ".github/workflows/ci.yml"
+
+  - id: "zizmor"
+    category: "infrastructure"
+    repository: "ghcr.io/zizmorcore/zizmor"
+    tag: "1.6.0"
+    digest: "sha256:c92dceb026c6858fd51814baf6b9bdc4328c0a36abf42dfa1bdc59f69a1deb77"
+    auto_sync: true
+    files:
+      - ".github/workflows/ci.yml"
+
+  - id: "hadolint"
+    category: "infrastructure"
+    repository: "hadolint/hadolint"
+    tag: "v2.12.0-alpine"
+    digest: "sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199"
+    auto_sync: true
+    files:
+      - ".github/workflows/ci.yml"
+
+github_actions:
+  require_sha40: true
+  require_version_comment: true
+  require_uniform_sha_per_repo: true
+  require_uniform_comment_per_repo: true
+  compatibility_groups:
+    - id: "github-artifacts-v4"
+      description: "upload-artifact and download-artifact must remain on compatible major v4."
+      actions: ["actions/upload-artifact", "actions/download-artifact"]
+      compatible_range: ">=4,<5"
+    - id: "github-attestations-v2"
+      description: "attest-build-provenance and attest-sbom must remain on compatible major v2."
+      actions: ["actions/attest-build-provenance", "actions/attest-sbom"]
+      compatible_range: ">=2,<3"
+    - id: "cosign-installer-v3"
+      description: "sigstore/cosign-installer stays on major v3 until manual verification of breaking CLI changes."
+      actions: ["sigstore/cosign-installer"]
+      compatible_range: ">=3,<4"
+    - id: "codeql-v3"
+      description: "All github/codeql-action sub-actions must remain on major v3 and share identical commit SHA."
+      actions: ["github/codeql-action"]
+      compatible_range: ">=3,<4"
+
+retired_dependencies:
+  - id: "neo4j"
+    reason: "Permanently removed from runtime, Compose, CI, and Python lockfiles per ADR-012 Stage 3 (migration 0020)."
+    forbidden_in_files:
+      - "compose.yaml"
+      - "compose.local.yaml"
+      - "compose.test.yml"
+      - "compose.fuzz.yml"
+      - "backend/requirements.txt"
+      - "backend/requirements-dev.txt"
+      - "backend/requirements-lock.txt"
+      - "backend/requirements-dev-lock.txt"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/integration-and-supply-chain.yml"
+      - ".github/workflows/release-cd.yml"
+    patterns:
+      - "\\bneo4j\\b"
+
+exceptions:
+  - id: "zap-stable-channel-tag"
+    target: "ghcr.io/zaproxy/zaproxy:stable"
+    reason: "Official OWASP ZAP container distribution publishes immutable releases under the :stable channel tag; immutability is guaranteed by the pinned @sha256 digest."
+    compensating_controls: "Pinned @sha256 digest verified in check_dependency_consistency.py and check_supply_chain_policy.py."
+    expires_at: "2027-06-01"
+
+  - id: "schemathesis-unhashed-pip"
+    target: "scripts/ci/schemathesis.Dockerfile"
+    reason: "Ephemeral CI-only OpenAPI fuzzer container pins exact schemathesis and hypothesis versions inside an isolated internal-only Docker network (fuzz-net) and is never shipped in production images."
+    compensating_controls: "Exact == pins, pinned python:3.12-slim@sha256 base image, non-root fuzzuser, internal: true network."
+    expires_at: "2027-06-01"
+
+  - id: "playwright-layer3d-experimental"
+    target: "tests/e2e/specs/layer3d.spec.ts"
+    reason: "Experimental WebGL 2.0 3D layer view is behind a feature flag and intentionally excluded from standard headless Chromium CI runs until promoted out of experimental status."
+    compensating_controls: "Covered by frontend Vitest unit/view suites (layer3dProjection.test.ts, layer3dView.test.tsx) and manual/local Playwright runs."
+    expires_at: "2027-06-01"
+
+  - id: "local-python-313-workstations"
+    target: "developer_workstations"
+    reason: "Local developer workstations and offline benchmarks may run Python 3.13 while CI, production Dockerfiles, universal uv lockfiles, and ruff.toml deterministically target Python 3.12."
+    compensating_controls: "CI and release builds always execute on pinned Python 3.12."
+    expires_at: "2027-06-01"
+
+  - id: "playwright-bundled-node"
+    target: "mcr.microsoft.com/playwright"
+    reason: "Official Microsoft Playwright container bundles its own tested Node.js runtime independently from frontend/Dockerfile (node:22-alpine)."
+    compensating_controls: "Official MCR image pinned by version tag and @sha256 digest matching tests/e2e/package-lock.json."
+    expires_at: "2027-06-01"
+
+# Declarative Test Impact Analysis rules (`scripts/ci/test_impact_analysis.py`).
+test_impact:
+  baseline_always_required_jobs:
+    - "detect-changes"
+    - "pipeline-hygiene"
+    - "secrets-scan"
+    - "backend-fast"
+    - "frontend-fast"
+    - "sast-and-pr-sca"
+    - "container-build-scan"
+
+  conditional_jobs:
+    - "db-migrations-integration"
+    - "e2e-impact"
+    - "api-fuzz-impact"
+    - "dast-zap-impact"
+    - "cosign-verify-impact"
+
+  pr_only_impact_jobs:
+    - "e2e-impact"
+    - "api-fuzz-impact"
+    - "dast-zap-impact"
+    - "cosign-verify-impact"
+
+  # Dependency category classification for fine-grained impact analysis.
+  dependency_categories:
+    backend_test_tools: ["pytest", "pytest-cov", "coverage", "pluggy", "iniconfig", "ruff", "colorama", "pygments", "packaging"]
+    backend_fuzz_tools: ["hypothesis", "sortedcontainers", "schemathesis"]
+    frontend_test_tools: ["vitest", "@vitest/expect", "@vitest/runner", "@vitest/snapshot", "@vitest/spy", "@vitest/utils", "@testing-library/react", "@testing-library/jest-dom", "@testing-library/dom", "@testing-library/user-event", "jsdom", "happy-dom"]
+    e2e_test_tools: ["@playwright/test", "playwright", "playwright-core"]
+    security_tools: ["aquasec/trivy", "semgrep/semgrep", "zricethezav/gitleaks", "ghcr.io/zaproxy/zaproxy", "github/codeql-action", "sigstore/cosign-installer", "actions/dependency-review-action"]
+    infrastructure_tools: ["postgres", "node", "rhysd/actionlint", "ghcr.io/zizmorcore/zizmor", "hadolint/hadolint", "actions/checkout", "actions/setup-python", "actions/setup-node", "actions/upload-artifact", "actions/download-artifact", "docker/setup-buildx-action", "docker/build-push-action", "docker/login-action", "dependabot/fetch-metadata"]

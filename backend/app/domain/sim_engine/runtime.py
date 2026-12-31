@@ -84,6 +84,38 @@ _TRACEMALLOC_ACTIVE_REFS = 0
 _TRACEMALLOC_STARTED_BY_RUNTIME = False
 
 
+if sys.platform == "win32":
+    from ctypes import wintypes as _wintypes
+
+    class _WinProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ("cb", _wintypes.DWORD),
+            ("PageFaultCount", _wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    _win_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _win_get_current_process = _win_kernel32.GetCurrentProcess
+    _win_get_current_process.argtypes = []
+    _win_get_current_process.restype = _wintypes.HANDLE
+
+    _win_psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    _win_get_process_memory_info = _win_psapi.GetProcessMemoryInfo
+    _win_get_process_memory_info.argtypes = [
+        _wintypes.HANDLE,
+        ctypes.POINTER(_WinProcessMemoryCounters),
+        _wintypes.DWORD,
+    ]
+    _win_get_process_memory_info.restype = _wintypes.BOOL
+
+
 def _get_process_rss_bytes() -> int | None:
     """Read current process resident memory (RSS / WorkingSetSize) in bytes without global side effects."""
     try:
@@ -93,24 +125,10 @@ def _get_process_rss_bytes() -> int | None:
                 if len(parts) >= 2:
                     return int(parts[1]) * int(os.sysconf("SC_PAGE_SIZE"))
         elif sys.platform == "win32":
-            class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
-                _fields_ = [
-                    ("cb", ctypes.c_ulong),
-                    ("PageFaultCount", ctypes.c_ulong),
-                    ("PeakWorkingSetSize", ctypes.c_size_t),
-                    ("WorkingSetSize", ctypes.c_size_t),
-                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                    ("PagefileUsage", ctypes.c_size_t),
-                    ("PeakPagefileUsage", ctypes.c_size_t),
-                ]
-
-            counters = _PROCESS_MEMORY_COUNTERS()
+            counters = _WinProcessMemoryCounters()
             counters.cb = ctypes.sizeof(counters)
-            handle = ctypes.windll.kernel32.GetCurrentProcess()
-            if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            handle = _win_get_current_process()
+            if _win_get_process_memory_info(handle, ctypes.byref(counters), counters.cb):
                 return int(counters.WorkingSetSize)
     except Exception:
         return None
@@ -292,7 +310,7 @@ def world_and_uid_map_from_domain_model(
         if rel_snap.type_key == "CONTAINS":
             explicit_contains_pairs.add((rel_snap.source_uid, rel_snap.target_uid))
 
-    # Materialize implicit parent_id hierarchy as canonical CONTAINS relationships (consistent with failure_sim & Neo4j)
+    # Materialize implicit parent_id hierarchy as canonical CONTAINS relationships (consistent with failure_sim & graph_engine)
     for node in sorted_nodes:
         if not node.parent_id:
             continue

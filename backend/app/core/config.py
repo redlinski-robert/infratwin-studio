@@ -6,7 +6,7 @@ import os
 log = logging.getLogger("infratwin.config")
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-APP_VERSION = "0.2.0-dev"
+APP_VERSION = "0.3.0-rc.1"
 MODEL_SCHEMA_VERSION = "0.1"
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./infratwin.db")
@@ -19,13 +19,24 @@ DB_MAX_OVERFLOW = max(0, int(os.getenv("INFRATWIN_DB_MAX_OVERFLOW", "10")))
 DB_POOL_TIMEOUT = max(1, int(os.getenv("INFRATWIN_DB_POOL_TIMEOUT", "30")))
 DB_POOL_RECYCLE = max(60, int(os.getenv("INFRATWIN_DB_POOL_RECYCLE", "1800")))
 
-NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
-NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
-NEO4J_MAX_CONNECTION_POOL_SIZE = max(1, int(os.getenv("INFRATWIN_NEO4J_POOL_SIZE", "16")))
-NEO4J_CONNECTION_ACQUISITION_TIMEOUT = float(
-    os.getenv("INFRATWIN_NEO4J_ACQUIRE_TIMEOUT_SEC", "10")
-)
+
+def _read_env_int(name: str, default: int, minimum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(minimum, int(raw.strip()))
+    except ValueError:
+        return default
+
+
+# ADR-012: PostgreSQL-native Python graph engine (legacy Neo4j engine retired in Stage 3).
+VALID_GRAPH_ENGINES = frozenset({"pg_native"})
+GRAPH_ENGINE = "pg_native"
+GRAPH_CACHE_MAX_ENTRIES = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_ENTRIES", 64, 1)
+GRAPH_CACHE_MAX_MB = _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", 64, 1)
+# ADR-012 Stage 2 (P07): Checkpoint interval k=25 from GRAPH-BENCH-02 Pareto knee.
+GRAPH_REVISION_CHECKPOINT_INTERVAL = _read_env_int("INFRATWIN_GRAPH_CHECKPOINT_INTERVAL", 25, 1)
 
 # INFRA-386: Bounded request body size guard (16 MiB default -> HTTP 413 Payload Too Large)
 MAX_REQUEST_BODY_BYTES = max(
@@ -82,6 +93,34 @@ def get_auth_mode() -> str:
     return mode if mode in ("single_user", "rbac") else "single_user"
 
 
+def get_graph_engine() -> str:
+    """Return active graph engine mode ('pg_native', ADR-012 Stage 3)."""
+    configured = os.getenv("GRAPH_ENGINE", "").strip().lower()
+    if configured and configured not in VALID_GRAPH_ENGINES:
+        log.warning(
+            "Ignoring unsupported GRAPH_ENGINE=%r; ADR-012 Stage 3 uses 'pg_native' exclusively.",
+            configured,
+        )
+    return GRAPH_ENGINE
+
+
+def get_graph_cache_max_entries() -> int:
+    """Return maximum number of revision-keyed graph snapshots held in process RAM."""
+    return _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_ENTRIES", GRAPH_CACHE_MAX_ENTRIES, 1)
+
+
+def get_graph_cache_max_bytes() -> int:
+    """Return approximate memory ceiling (in bytes) for process-local graph snapshot cache."""
+    return _read_env_int("INFRATWIN_GRAPH_CACHE_MAX_MB", GRAPH_CACHE_MAX_MB, 1) * 1024 * 1024
+
+
+def get_graph_checkpoint_interval() -> int:
+    """Return periodic full-checkpoint interval `k` for P07 graph_revisions (ADR-012 Stage 2)."""
+    return _read_env_int(
+        "INFRATWIN_GRAPH_CHECKPOINT_INTERVAL", GRAPH_REVISION_CHECKPOINT_INTERVAL, 1
+    )
+
+
 def get_max_request_body_bytes() -> int:
     """Read maximum allowed HTTP request body size dynamically (supports runtime/test env overrides)."""
     raw = os.getenv("INFRATWIN_MAX_REQUEST_BODY_BYTES")
@@ -91,16 +130,6 @@ def get_max_request_body_bytes() -> int:
         return max(1024, int(raw.strip()))
     except ValueError:
         return MAX_REQUEST_BODY_BYTES
-
-
-def _read_env_int(name: str, default: int, minimum: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return max(minimum, int(raw.strip()))
-    except ValueError:
-        return default
 
 
 def get_sim_sync_limit_caps() -> dict[str, int]:

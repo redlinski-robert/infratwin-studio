@@ -25,8 +25,7 @@ from app.persistence.models import (
 
 def _create_project_and_twin(client, name: str = "UI-Mod-Proj") -> tuple[str, str]:
     proj = client.post("/api/v1/projects", json={"name": name}).json()
-    env = client.post(f"/api/v1/projects/{proj['id']}/environments", json={"name": "DEV"}).json()
-    twin = client.post(f"/api/v1/environments/{env['id']}/twins", json={"name": "Base"}).json()
+    twin = client.post(f"/api/v1/projects/{proj['id']}/twins", json={"name": "Base"}).json()
     return proj["id"], twin["id"]
 
 

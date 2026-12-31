@@ -44,8 +44,7 @@ def test_smoke_registries_and_databases_seeded(client):
 @pytest.mark.smoke
 def test_smoke_minimal_project_lifecycle_and_analysis(client):
     proj = client.post(f"{P}/projects", json={"name": "SmokeProj"}).json()
-    env = client.post(f"{P}/projects/{proj['id']}/environments", json={"name": "PROD"}).json()
-    twin = client.post(f"{P}/environments/{env['id']}/twins", json={"name": "Baseline"}).json()
+    twin = client.post(f"{P}/projects/{proj['id']}/twins", json={"name": "Baseline"}).json()
 
     minimal_model = {
         "schema_version": "0.1",

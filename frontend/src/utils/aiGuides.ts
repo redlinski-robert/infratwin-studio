@@ -183,7 +183,7 @@ export function getAiContextGuide(
   switch (ctx) {
     case 'bp_stack':
       return {
-        title: `Stos wykonawczy${selectedComponent ? `: ${selectedComponent.name}` : ''}`,
+        title: `Stos technologiczny${selectedComponent ? `: ${selectedComponent.name}` : ''}`,
         badge: 'Podkomponenty i runtime',
         summary:
           'Tutaj zarządzasz silnikami, maszynami wirtualnymi, bazami metadanych i pluginami działającymi wewnątrz komponentu (np. Erlang/OTP, Mnesia/Khepri, OpenSSL, Management UI). Każdy podkomponent ma własną wersję i podatności CVE.',
@@ -359,7 +359,7 @@ export function getAiContextGuide(
         ],
       };
 
-    case 'neo4j':
+    case 'graph_explorer':
       return {
         title: 'Zależności modelu',
         badge: 'Zależności grafowe',
@@ -389,7 +389,7 @@ export function getAiContextGuide(
         badge: 'Obserwowalnosc i audyt (LOG-03)',
         summary:
           'Umozliwia filtrowanie logow technicznych, zdarzen bezpieczenstwa oraz niezmiennego dziennika audytu SHA-256, sledzenie osi czasu po correlation_id i bezpieczny eksport JSON/CSV z zachowaniem zakresu RBAC.',
-        tip: 'Wklej pelny event_id lub correlation_id w pole wyszukiwania albo kliknij znacznik korelacji, aby zobaczyc pelna sciezke od zadania API przez worker po zapis audytowy.',
+        tip: 'Wklej pelny event_id lub correlation_id w pole wyszukiwania albo kliknij znacznik korelacji, aby zobaczyc pelna sciezke od zadania API po zapis audytowy.',
         quickPrompts: [
           { label: 'Utwardz cala infrastrukture', prompt: 'Utwardź całą infrastrukturę' },
         ],
@@ -403,7 +403,7 @@ export function getAiContextGuide(
           : 'Edytor modelu infrastruktury',
         badge: 'Główne płótno',
         summary: selectedComponent
-          ? `Masz zaznaczony komponent ${selectedComponent.name} (${selectedComponent.type_key}). Możesz go teraz edytować poleceniem w czacie bez wpisywania nazwy, albo kliknąć „Obiekty logiczne” / „Stos wykonawczy”, aby zajrzeć do jego wnętrza.`
+          ? `Masz zaznaczony komponent ${selectedComponent.name} (${selectedComponent.type_key}). Możesz go teraz edytować poleceniem w czacie bez wpisywania nazwy, albo kliknąć „Obiekty logiczne” / „Stos technologiczny”, aby zajrzeć do jego wnętrza.`
           : 'Tutaj budujesz cyfrowego bliźniaka swojej infrastruktury: dodajesz komponenty, łączysz je relacjami (np. ROUTES_TO, READS_WRITES, PROTECTED_BY) i konfigurujesz ich parametry.',
         tip: selectedComponent
           ? 'Spróbuj np. „Zmień pamięć na 32 GB RAM i 8 vCPU” albo otwórz na tym komponencie „Obiekty logiczne”, aby stworzyć kolejki, schematy lub trasy.'

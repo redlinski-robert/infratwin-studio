@@ -75,10 +75,11 @@ _MANAGED_CLOUD_KEYS = frozenset(
         "cloud_storage",
     }
 )
-_HYPERVISOR_KEYS = frozenset({"proxmox", "vmware_esxi", "hyperv", "kvm", "hypervisor"})
+_HYPERVISOR_KEYS = frozenset({"proxmox", "vmware_esxi", "vmware_workstation", "hyperv", "kvm", "hypervisor"})
 _CONTAINER_HOST_KEYS = frozenset({"docker", "docker_host", "docker_compose", "podman", "container_host"})
 _KUBERNETES_KEYS = frozenset({"kubernetes", "k8s_cluster", "k8s_node", "openshift", "aws_eks", "azure_aks", "gcp_gke"})
-_BARE_METAL_KEYS = frozenset({"physical_server", "bare_metal", "server_basic", "linux_server", "windows_server"})
+_OS_KEYS = frozenset({"windows_server", "ubuntu", "debian", "almalinux", "linux_server"})
+_BARE_METAL_KEYS = frozenset({"physical_server", "bare_metal", "server_basic"})
 _CLOUD_IAAS_KEYS = frozenset({"cloud_vm", "cloud_instance", "aws_ec2", "azure_vm", "gcp_compute", "vm", "virtual_machine"})
 
 
@@ -94,7 +95,11 @@ def classify_infrastructure_platform(
     props = properties or {}
     provider = str(props.get("cloud_provider") or props.get("provider") or "").strip()
 
-    if tk in _KUBERNETES_KEYS or "k8s" in tk or "kubernetes" in tk:
+    if cat == "Blueprint Resource":
+        kind = "blueprint_resource"
+    elif cat == "Business":
+        kind = "business"
+    elif tk in _KUBERNETES_KEYS or "k8s" in tk or "kubernetes" in tk:
         kind = "kubernetes"
     elif tk in _MANAGED_CLOUD_KEYS or "managed" in tk or "serverless" in tk or "faas" in tk or "rds" in tk or "s3" in tk:
         kind = "managed_cloud"
@@ -102,6 +107,8 @@ def classify_infrastructure_platform(
         kind = "hypervisor"
     elif tk in _CONTAINER_HOST_KEYS:
         kind = "container_host"
+    elif cat == "Operating system" or tk in _OS_KEYS:
+        kind = "operating_system"
     elif tk in _CLOUD_IAAS_KEYS or (provider and cat == "Compute"):
         kind = "cloud_iaas"
     elif tk in _BARE_METAL_KEYS or (cat == "Compute" and resource_role == "provider"):
@@ -116,6 +123,7 @@ def classify_infrastructure_platform(
     is_execution_platform = kind in (
         "bare_metal",
         "hypervisor",
+        "operating_system",
         "container_host",
         "kubernetes",
         "cloud_iaas",
@@ -437,6 +445,8 @@ def _enum_3vl_attr(props: dict[str, Any], key: str, *, observed_keys: set[str] |
     if val is None or (isinstance(val, str) and not val.strip()):
         return {"value": None, "state": "unknown", "provenance": "missing"}
     prov = "observed" if (observed_keys and key in observed_keys) else "declared"
+    if isinstance(val, str) and val.strip().lower() == "unknown":
+        return {"value": "unknown", "state": "unknown", "provenance": prov}
     return {"value": val, "state": "known", "provenance": prov}
 
 

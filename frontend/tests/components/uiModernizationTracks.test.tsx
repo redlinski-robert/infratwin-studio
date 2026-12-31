@@ -521,7 +521,9 @@ describe('UI Modernization Tracks 1-3 (INFRA-7, 17, 73, 181, 182, 183, 239, 329,
     expect(workspaceStore.getState().view.theme).toBe('light');
 
     fireEvent.click(screen.getByTestId('settings-sec-notice'));
-    expect(screen.getByTestId('settings-notice-panel')).toBeTruthy();
+    const noticePanel = screen.getByTestId('settings-notice-panel');
+    expect(noticePanel).toBeTruthy();
+    expect(noticePanel.textContent).toContain(`InfraTwin Studio v${__APP_VERSION__}`);
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useReactFlow, type Connection } from '@xyflow/react';
-import { Box, Layers, Maximize, Minimize, PanelRight, Rows3, Sparkles, X } from 'lucide-react';
+import { Box, Layers, Link2, Maximize, Minimize, PanelRight, Rows3, Sparkles, X } from 'lucide-react';
 import { api } from './api/client';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AppModalsHost } from './components/AppModalsHost';
@@ -35,6 +35,7 @@ import type {
   BlueprintEditorTab,
   ComponentNode,
   ComponentTypeDef,
+  DependencyGroupHighlightScope,
   EventExplorerPreset,
   ImpactResult,
   InfraModel,
@@ -44,12 +45,17 @@ import type {
   PropValue,
   RelationshipEdge,
   RelationshipTypeDef,
+  RuntimeStackItem,
   Selection,
   SnapshotSummary,
   TemplateSummary,
   TwinEntity,
   WorkspaceTab,
 } from './types/infratwin';
+import {
+  cleanupDependencyGroupReferences,
+  findComponentsReferencingInDepGroups,
+} from './utils/dependencyGroups';
 import { downloadTextFile } from './utils/format';
 import { getBlueprintOwnerId, getDescendants } from './utils/hierarchy';
 import {
@@ -116,6 +122,7 @@ export function App() {
   const [graphExplorerOpen, setGraphExplorerOpen] = useState(false);
   const [graphState, setGraphState] = useState('');
   const [activeImpact, setActiveImpact] = useState<ImpactResult | null>(null);
+  const [highlightedDepGroup, setHighlightedDepGroup] = useState<DependencyGroupHighlightScope | null>(null);
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
   const [eventExplorerPreset, setEventExplorerPreset] = useState<EventExplorerPreset | null>(null);
@@ -135,16 +142,21 @@ export function App() {
   const { t } = useI18n();
   const leftSidebarMode = useWorkspaceStore((s) => s.view.leftSidebarMode);
   const layerPanelOpen = useWorkspaceStore((s) => s.view.layerPanelOpen);
+  const relationshipsPanelOpen = useWorkspaceStore((s) => s.view.relationshipsPanelOpen);
   const overlayPanelOpen = useWorkspaceStore((s) => s.view.overlayPanelOpen);
   const inspectorPinned = useWorkspaceStore((s) => s.view.inspectorPinned);
   const dockSizes = useWorkspaceStore((s) => s.view.dockSizes);
   const overlayActive = useWorkspaceStore((s) => s.view.activeOverlayKey !== null);
+  const relationshipsFiltered = useWorkspaceStore(
+    (s) => s.view.edgeVisibilityMode !== 'all' || s.view.layer3d.hiddenEdgeTypes.length > 0
+  );
   const selectionKey = selection ? `${selection.kind}:${selection.id}` : null;
-  const leftDockOpen = !graphFocus && Boolean(leftSidebarMode || (tid && (layerPanelOpen || overlayPanelOpen)));
+  const leftDockOpen = !graphFocus && Boolean(leftSidebarMode || (tid && (layerPanelOpen || relationshipsPanelOpen || overlayPanelOpen)));
   const inspectorOpen = !graphFocus && (inspectorPinned || inspectorRequested || Boolean(selectionKey && selectionKey !== dismissedInspectorSelection));
 
   useEffect(() => {
     setDismissedInspectorSelection(null);
+    setHighlightedDepGroup(null);
   }, [selectionKey]);
 
   const closeInspector = () => {
@@ -156,8 +168,6 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const contextSearchInputRef = useRef<HTMLInputElement>(null);
   const lockRef = useRef(false);
-  const activeGraphContextRef = useRef({ tid, revision });
-  activeGraphContextRef.current = { tid, revision };
   const liveBpDraftRef = useRef<{ componentId: string; bp: LogicalBlueprint } | null>(null);
 
   const currentModelScope = [
@@ -373,7 +383,6 @@ export function App() {
     model,
     emptyModel,
     latestModelRef,
-    activeGraphContextRef,
     layoutBatcherRef: viewCtrl.layoutBatcherRef,
     autoLayoutAbortRef: viewCtrl.autoLayoutAbortRef,
     setProjects,
@@ -403,27 +412,108 @@ export function App() {
   const deleteSelected = useCallback(() => {
     if (!selection) return;
     const descendants = selection.kind === 'node' ? getDescendants(selection.id, model.components) : [];
+    const candidateRemoveIds =
+      selection.kind === 'node'
+        ? new Set([selection.id, ...descendants.map((node) => node.id)])
+        : new Set<string>();
+    const candidateRemoveRefs = new Set<string>(candidateRemoveIds);
+    if (selection.kind === 'node') {
+      for (const comp of model.components) {
+        if (candidateRemoveIds.has(comp.id) && comp.component_uid) {
+          candidateRemoveRefs.add(comp.component_uid);
+        }
+      }
+    }
+    const referencingComponents =
+      selection.kind === 'node'
+        ? model.components.filter((node) => {
+            if (candidateRemoveIds.has(node.id)) return false;
+            const rawStack = node.properties.runtime_stack;
+            if (!Array.isArray(rawStack)) return false;
+            const rstack = rawStack as RuntimeStackItem[];
+            return rstack.some(
+              (item) =>
+                item &&
+                typeof item === 'object' &&
+                item.representation === 'reference' &&
+                typeof item.component_ref === 'string' &&
+                candidateRemoveRefs.has(item.component_ref)
+            );
+          })
+        : [];
+    const depGroupReferencingComponents =
+      selection.kind === 'node'
+        ? findComponentsReferencingInDepGroups(model.components, candidateRemoveIds)
+        : [];
     const remove = () => {
       mutateModel((m) => {
         if (selection.kind === 'edge') {
           return { ...m, relationships: m.relationships.filter((edge) => edge.id !== selection.id) };
         }
         const removeIds = new Set([selection.id, ...getDescendants(selection.id, m.components).map((node) => node.id)]);
+        const removeRefs = new Set<string>(removeIds);
+        for (const comp of m.components) {
+          if (removeIds.has(comp.id) && comp.component_uid) {
+            removeRefs.add(comp.component_uid);
+          }
+        }
+        const remainingAfterStack = m.components
+          .filter((node) => !removeIds.has(node.id))
+          .map((node) => {
+            const rawStack = node.properties.runtime_stack;
+            if (!Array.isArray(rawStack)) return node;
+            const rstack = rawStack as RuntimeStackItem[];
+            const cleaned: RuntimeStackItem[] = rstack.filter(
+              (item) =>
+                !(
+                  item &&
+                  typeof item === 'object' &&
+                  item.representation === 'reference' &&
+                  typeof item.component_ref === 'string' &&
+                  removeRefs.has(item.component_ref)
+                )
+            );
+            if (cleaned.length === rstack.length) return node;
+            return {
+              ...node,
+              properties: { ...node.properties, runtime_stack: cleaned },
+            };
+          });
+        const cleanedDepGroups = cleanupDependencyGroupReferences(remainingAfterStack, removeIds);
         return {
           ...m,
-          components: m.components.filter((node) => !removeIds.has(node.id)),
+          components: cleanedDepGroups.components,
           relationships: m.relationships.filter((edge) => !removeIds.has(edge.source) && !removeIds.has(edge.target)),
         };
       });
       setSelection(null);
     };
-    if (descendants.length) {
+    if (descendants.length || referencingComponents.length || depGroupReferencingComponents.length) {
       const name = model.components.find((node) => node.id === selection.id)?.name ?? selection.id;
+      const parts: string[] = [];
+      if (descendants.length) {
+        parts.push(`${descendants.length} powiązanych zasobów podrzędnych oraz ich relacje`);
+      }
+      if (referencingComponents.length) {
+        const refNames = referencingComponents.slice(0, 5).map((c) => c.name).join(', ');
+        const suffix = referencingComponents.length > 5 ? ` (+${referencingComponents.length - 5})` : '';
+        parts.push(
+          `referencje w stosie technologicznym ${referencingComponents.length} komponentów (${refNames}${suffix})`
+        );
+      }
+      if (depGroupReferencingComponents.length) {
+        const grpNames = depGroupReferencingComponents.slice(0, 5).map((c) => c.name).join(', ');
+        const suffix =
+          depGroupReferencingComponents.length > 5 ? ` (+${depGroupReferencingComponents.length - 5})` : '';
+        parts.push(
+          `referencje w grupach zależności ${depGroupReferencingComponents.length} komponentów (${grpNames}${suffix})`
+        );
+      }
       setDialog({
         mode: 'confirm',
-        title: `Usunąć „${name}” wraz z zasobami?`,
-        message: `Z modelu zniknie ten komponent, ${descendants.length} powiązanych zasobów podrzędnych oraz ich relacje.`,
-        confirmLabel: 'Usuń zasoby',
+        title: `Usunąć „${name}”?`,
+        message: `Z modelu zniknie ten komponent oraz ${parts.join(' i ')}.`,
+        confirmLabel: 'Usuń komponent',
         danger: true,
         onConfirm: remove,
       });
@@ -809,22 +899,36 @@ export function App() {
                   ['explorer', Rows3, t('context.sidebarExplorer')],
                   ['catalog', Box, t('context.sidebarCatalog')],
                   ['layers', Layers, t('layers.title')],
+                  ['relationships', Link2, t('docks.relationships')],
                   ['overlays', Sparkles, t('docks.overlays')],
                   ['inspector', PanelRight, t('docks.inspector')],
                 ] as const).map(([tool, Icon, label]) => {
-                  const pressed = tool === 'layers' ? layerPanelOpen : tool === 'overlays' ? overlayPanelOpen : tool === 'inspector' ? inspectorOpen : leftSidebarMode === tool;
+                  const pressed =
+                    tool === 'layers'
+                      ? layerPanelOpen
+                      : tool === 'relationships'
+                        ? relationshipsPanelOpen
+                        : tool === 'overlays'
+                          ? overlayPanelOpen
+                          : tool === 'inspector'
+                            ? inspectorOpen
+                            : leftSidebarMode === tool;
+                  const showActiveDot =
+                    (tool === 'overlays' && overlayActive) ||
+                    (tool === 'relationships' && relationshipsFiltered);
                   return (
                     <button
                       key={tool}
                       type="button"
-                      className={`workspace-tool${tool === 'overlays' && overlayActive ? ' tool-overlay-active' : ''}`}
+                      className={`workspace-tool${showActiveDot ? ' tool-overlay-active' : ''}`}
                       data-testid={`workspace-tool-${tool}`}
-                      aria-label={tool === 'overlays' && overlayActive ? `${label} (${t('docks.active')})` : label}
+                      aria-label={showActiveDot ? `${label} (${t('docks.active')})` : label}
                       title={label}
                       aria-pressed={pressed}
-                      disabled={(tool === 'layers' || tool === 'overlays') && !tid}
+                      disabled={(tool === 'layers' || tool === 'relationships' || tool === 'overlays') && !tid}
                       onClick={() => {
                         if (tool === 'layers') workspaceStore.toggleLayerPanel();
+                        else if (tool === 'relationships') workspaceStore.toggleRelationshipsPanel();
                         else if (tool === 'overlays') workspaceStore.toggleOverlayPanel();
                         else if (tool === 'inspector') {
                           if (inspectorOpen) closeInspector();
@@ -936,6 +1040,7 @@ export function App() {
               onShowDependencies={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependencies')}
               onShowDependents={(nid) => navCtrl.handleFocusNodeScope(nid, 'dependents')}
               onRevealInExplorer={navCtrl.handleRevealInExplorer}
+              highlightedDependencyGroup={highlightedDepGroup}
               fitViewRequestNonce={fitViewRequestNonce}
             />
 
@@ -976,6 +1081,37 @@ export function App() {
                   ),
                 }));
               }}
+              onPatchEdgesBatch={(updates: Array<{ id: string; patch: Partial<RelationshipEdge> }>) => {
+                if (updates.length === 0) return;
+                mutateModel((m) => {
+                  const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+                  return {
+                    ...m,
+                    relationships: m.relationships.map((e) => {
+                      const patch = patchMap.get(e.id);
+                      return patch ? { ...e, ...patch } : e;
+                    }),
+                  };
+                });
+              }}
+              onPatchNodeAndEdges={(
+                nodeId: string,
+                nodePatch: Partial<ComponentNode>,
+                edgeUpdates: Array<{ id: string; patch: Partial<RelationshipEdge> }>
+              ) => {
+                mutateModel((m) => {
+                  const patchMap = new Map(edgeUpdates.map((u) => [u.id, u.patch]));
+                  return {
+                    ...m,
+                    components: m.components.map((n) => (n.id === nodeId ? { ...n, ...nodePatch } : n)),
+                    relationships: m.relationships.map((e) => {
+                      const patch = patchMap.get(e.id);
+                      return patch ? { ...e, ...patch } : e;
+                    }),
+                  };
+                });
+              }}
+              onHoverDependencyGroup={setHighlightedDepGroup}
               onDeleteSelected={deleteSelected}
               onHighlightImpact={handleHighlightImpact}
               onClearImpact={() => setActiveImpact(null)}

@@ -18,13 +18,36 @@ from app.core.auth import (
     get_current_actor,
     require_any_project_permission,
     require_project_permission,
+    require_twin_permission,
 )
 from app.core.config import get_sim_exec_max_persisted_bytes, get_sim_sync_limit_caps
 from app.core.correlation import get_correlation_context, update_correlation_context
-from app.domain.attack_sim import simulate_attack
-from app.domain.failure_sim import simulate_failure
+from app.domain.attack_sim import (
+    run_multi_criteria_attack_paths,
+    run_single_attack_path_evaluation,
+    simulate_attack,
+)
+from app.domain.failure_sim import (
+    compare_failure_simulations,
+    list_failure_propagation_models,
+    simulate_failure,
+)
 from app.domain.repository import read_model
-from app.domain.schemas import AttackSimulationRequest, FailureSimulationRequest, Model
+from app.domain.schemas import (
+    AttackPathAnalysisRequest,
+    AttackSimulationRequest,
+    FailureSimulationCompareRequest,
+    FailureSimulationRequest,
+    Model,
+    SingleAttackPathEvaluateRequest,
+)
+from app.domain.sim_engine.failure_propagation import UnknownPropagationModelError
+from app.domain.validation import InvalidModel
+from app.domain.sim_engine.ranking import (
+    DEFAULT_CRITERION_REGISTRY,
+    InvalidWeightConfigError,
+    UnknownCriterionError,
+)
 from app.domain.semantics.relationship_contracts import EventClass, RelationshipContractError
 from app.domain.semantics.units import QuantitySemanticError
 from app.domain.semantics.unknown_logic import UnknownDataPolicy
@@ -346,6 +369,120 @@ def _json_byte_size(obj: Any) -> int:
     return len(json.dumps(obj, separators=(",", ":"), default=str).encode("utf-8"))
 
 
+def _authorize_optional_threat_refs(
+    db: Session,
+    actor: Actor,
+    twin_id: str | None,
+    assessment_id: str | None,
+    snapshot_id: str | None = None,
+) -> None:
+    """Enforce independent RBAC on optional twin_id, assessment_id, and snapshot_id without existence oracle."""
+    if twin_id:
+        require_twin_permission(db, actor, twin_id, "security:read")
+    if assessment_id:
+        from app.persistence.models import ThreatAssessment
+
+        assess = db.get(ThreatAssessment, assessment_id)
+        if assess is None:
+            raise HTTPException(status_code=404, detail="Threat assessment not found")
+        # Always verify authorization on the assessment's twin before revealing mismatch
+        require_twin_permission(db, actor, assess.twin_id, "security:read")
+        if twin_id and assess.twin_id != twin_id:
+            raise HTTPException(status_code=404, detail="Threat assessment does not belong to specified twin")
+    if snapshot_id:
+        snap = db.get(Snapshot, snapshot_id)
+        if snap is None:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        # Always verify authorization on the snapshot's twin before revealing mismatch
+        require_twin_permission(db, actor, snap.twin_id, "security:read")
+        if twin_id and snap.twin_id != twin_id:
+            raise HTTPException(status_code=404, detail="Snapshot does not belong to specified twin")
+
+
+@router.get("/attack-paths/criteria")
+def list_attack_path_criteria(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Return the extensible registry of Multi-Criteria Attack Path Analysis criteria and methodologies."""
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="simulation", resource_id="attack_paths_criteria"
+    )
+    criteria = [c.model_dump(mode="json") for c in DEFAULT_CRITERION_REGISTRY.list_all(domain="attack_path")]
+    return {
+        "domain": "attack_path",
+        "count": len(criteria),
+        "criteria": criteria,
+    }
+
+
+@router.post("/attack-paths")
+def run_attack_path_analysis(
+    body: AttackPathAnalysisRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Run Multi-Criteria Attack Path Analysis with independent Top-K rankings and custom weights."""
+    role = require_any_project_permission(
+        db, actor, "security:simulate", resource_type="simulation", resource_id="attack_paths"
+    )
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
+    try:
+        result = run_multi_criteria_attack_paths(db, body)
+    except (UnknownCriterionError, InvalidWeightConfigError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_action(
+        db,
+        actor,
+        action="simulation.attack_paths.run",
+        resource_type="simulation",
+        resource_id="attack_paths",
+        actor_role=role,
+        details={
+            "components_count": len(body.model.components),
+            "relationships_count": len(body.model.relationships),
+            "criteria_count": len(body.criteria or []),
+            "top_k": body.top_k,
+            "candidate_count": result["metadata"]["candidate_count"],
+        },
+    )
+    db.commit()
+    return result
+
+
+@router.post("/attack-paths/evaluate")
+def evaluate_single_attack_path_endpoint(
+    body: SingleAttackPathEvaluateRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Evaluate additional metrics/consequences for ONE Individual Attack Scenario without re-running candidate search."""
+    role = require_any_project_permission(
+        db, actor, "security:simulate", resource_type="simulation", resource_id="attack_paths_evaluate"
+    )
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
+    try:
+        result = run_single_attack_path_evaluation(db, body)
+    except (UnknownCriterionError, InvalidWeightConfigError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_action(
+        db,
+        actor,
+        action="simulation.attack_paths.evaluate_single",
+        resource_type="simulation",
+        resource_id=result["path"]["id"],
+        actor_role=role,
+        details={
+            "path_id": result["path"]["id"],
+            "hop_count": result["path"]["hop_count"],
+            "evaluated_stages": result["evaluated_stages"],
+            "snapshot_id": body.snapshot_id,
+        },
+    )
+    db.commit()
+    return result
+
+
 @router.post("/attack")
 def run_attack_simulation(
     body: AttackSimulationRequest,
@@ -355,7 +492,11 @@ def run_attack_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack"
     )
-    result = simulate_attack(db, body)
+    _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
+    try:
+        result = simulate_attack(db, body)
+    except (UnknownCriterionError, InvalidWeightConfigError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit_action(
         db,
         actor,
@@ -367,10 +508,23 @@ def run_attack_simulation(
             "components_count": len(body.model.components),
             "relationships_count": len(body.model.relationships),
             "entry_component_ids_count": len(body.entry_component_ids),
+            "include_path_analysis": body.include_path_analysis,
         },
     )
     db.commit()
     return result
+
+
+@router.get("/failure/models")
+def get_failure_propagation_models(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Return the extensible registry of failure propagation models, parameters, and limitations."""
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="simulation", resource_id="failure_models"
+    )
+    return list_failure_propagation_models()
 
 
 @router.post("/failure")
@@ -382,7 +536,11 @@ def run_failure_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure"
     )
-    result = simulate_failure(db, body)
+    try:
+        result = simulate_failure(db, body)
+    except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    conv = result.get("convergence") if isinstance(result.get("convergence"), dict) else {}
     audit_action(
         db,
         actor,
@@ -393,6 +551,39 @@ def run_failure_simulation(
         details={
             "components_count": len(body.model.components),
             "failed_component_ids_count": len(body.failed_component_ids),
+            "propagation_model": body.propagation_model,
+            "converged": conv.get("converged", True),
+        },
+    )
+    db.commit()
+    return result
+
+
+@router.post("/failure/compare")
+def run_failure_simulation_comparison(
+    body: FailureSimulationCompareRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    """Run multiple failure propagation models on an identical immutable topology & initial state and compare results."""
+    role = require_any_project_permission(
+        db, actor, "security:simulate", resource_type="simulation", resource_id="failure_compare"
+    )
+    try:
+        result = compare_failure_simulations(db, body)
+    except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_action(
+        db,
+        actor,
+        action="simulation.failure.compare",
+        resource_type="simulation",
+        resource_id="failure_compare",
+        actor_role=role,
+        details={
+            "components_count": len(body.model.components),
+            "failed_component_ids_count": len(body.failed_component_ids),
+            "models": [spec.model_id for spec in body.models],
         },
     )
     db.commit()

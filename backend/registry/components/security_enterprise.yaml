@@ -107,6 +107,12 @@
   label: Active Directory (DC)
   category: Identity & IAM
   resource_role: consumer
+  presentation_scope: both
+  blueprint_domain: active_directory
+  hierarchy_rules:
+    allowed_child_types: [ad_domain, ad_ou, ad_gpo, ad_user_group]
+    group_field: domain_name
+    default_group: corp.local
   schema:
     type: object
     additionalProperties: false

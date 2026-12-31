@@ -1,7 +1,7 @@
 """VIEW-MS-D2 (INFRA-177): Backend tests for independent per-view positions & pins,
 incremental PATCH /views/{view_id}/layout (camera, layout_algorithm, expected_layout_version 409),
 DELETE /views/{view_id}/layout reset + audit, duplicate layout cloning, RBAC isolation,
-and zero Twin.revision / Outbox mutation.
+and zero Twin.revision / GraphRevision mutation.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from app.core.auth import hash_password
 from app.persistence.db import SessionLocal
 from app.persistence.models import (
     AuditLog,
-    Outbox,
+    GraphRevision,
     ProjectMembership,
     Twin,
     User,
@@ -112,12 +112,12 @@ def _setup_rbac_users(client, monkeypatch, project_id: str):
 @pytest.mark.contract
 def test_independent_per_view_positions_pins_camera_and_zero_domain_mutation(client):
     """INFRA-177: Two views on the same twin store independent positions, pins, camera, and layout_algorithm
-    without ever incrementing twin.revision or emitting Outbox events."""
+    without ever incrementing twin.revision or creating GraphRevision rows."""
     proj, twin, uids = _create_project_with_model(client, "PerViewLayouts")
     pid, tid = proj["id"], twin["id"]
     rev_before = twin["revision"]
     with SessionLocal() as db:
-        outbox_before = db.scalar(select(func.count(Outbox.id)))
+        revs_before = db.scalar(select(func.count(GraphRevision.revision)))
 
     va = client.post(
         f"{P}/projects/{pid}/views",
@@ -199,12 +199,12 @@ def test_independent_per_view_positions_pins_camera_and_zero_domain_mutation(cli
     assert pa2_by_uid[uids["db1"]]["x"] == 640.0
     assert pa2_by_uid[uids["db1"]]["layout_version"] == 2
 
-    # Base Twin model revision and Outbox are 100% untouched
+    # Base Twin model revision and GraphRevision history are 100% untouched
     with SessionLocal() as db:
         twin_after = db.get(Twin, tid)
-        outbox_after = db.scalar(select(func.count(Outbox.id)))
+        revs_after = db.scalar(select(func.count(GraphRevision.revision)))
     assert twin_after is not None and twin_after.revision == rev_before
-    assert outbox_after == outbox_before
+    assert revs_after == revs_before
 
     # Base model component coordinates in /twins/{tid}/model are also untouched
     base_model = client.get(f"{P}/twins/{tid}/model").json()["model"]

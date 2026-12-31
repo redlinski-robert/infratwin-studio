@@ -32,7 +32,6 @@ from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
 from app.persistence.db import get_db
 from app.persistence.models import (
-    Environment,
     ProjectMembership,
     Twin,
     User,
@@ -649,20 +648,8 @@ def require_project_permission(
     return role
 
 
-def resolve_project_id_for_env(db: Session, env_id: str) -> str | None:
-    env = db.get(Environment, env_id)
-    return env.project_id if env else None
-
-
 def resolve_project_id_for_twin(db: Session, twin_id: str) -> str | None:
-    project_id = db.scalar(select(Twin.project_id).where(Twin.id == twin_id))
-    if project_id:
-        return project_id
-    return db.scalar(
-        select(Environment.project_id)
-        .join(Twin, Twin.environment_id == Environment.id)
-        .where(Twin.id == twin_id)
-    )
+    return db.scalar(select(Twin.project_id).where(Twin.id == twin_id))
 
 
 def require_twin_permission(
@@ -673,13 +660,9 @@ def require_twin_permission(
 ) -> tuple[Twin, str]:
     """Load Twin and enforce project-level RBAC before exposing or mutating it."""
     twin = db.get(Twin, twin_id)
-    if not twin:
+    if not twin or not twin.project_id:
         raise HTTPException(status_code=404, detail="Not found")
-    project_id = twin.project_id or (
-        resolve_project_id_for_env(db, twin.environment_id) if twin.environment_id else None
-    )
-    if not project_id:
-        raise HTTPException(status_code=404, detail="Not found")
+    project_id = twin.project_id
     require_project_permission(
         db,
         actor,
@@ -689,23 +672,3 @@ def require_twin_permission(
         resource_id=twin_id,
     )
     return twin, project_id
-
-
-def require_env_permission(
-    db: Session,
-    actor: Actor,
-    env_id: str,
-    permission: str,
-) -> tuple[Environment, str]:
-    env = db.get(Environment, env_id)
-    if not env:
-        raise HTTPException(status_code=404, detail="Not found")
-    require_project_permission(
-        db,
-        actor,
-        env.project_id,
-        permission,
-        resource_type="environment",
-        resource_id=env_id,
-    )
-    return env, env.project_id

@@ -20,8 +20,8 @@ from app.domain.semantics import (
     propagates_availability_failure_for_edge,
     validate_relationship_endpoints_and_cardinality,
 )
+from app.domain import graph_engine
 from app.domain.validation import compute_impact_from_model
-from app.persistence import neo4j_graph
 from app.registry.loader import _build_default_catalog
 from tests.conftest import create_twin
 
@@ -244,10 +244,9 @@ def test_blast_radius_excludes_non_propagating_edges_and_handles_functional_cycl
     db_aff = {x["id"] for x in compute_impact_from_model(model, "db")["affected_components"]}
     assert db_aff == {"api", "worker"}
 
-    # Neo4j query uses contract-governed impact kinds rather than unconditional traversal
-    neo_src = inspect.getsource(neo4j_graph.query_component_impact)
-    assert "AVAILABILITY_BLAST_RADIUS_REL_KINDS" in neo_src
-    assert "propagates_availability" in neo_src
+    # PgNativeGraphEngine uses contract-governed availability propagation rather than unconditional traversal
+    engine_src = inspect.getsource(graph_engine)
+    assert "propagates_availability_failure_for_edge" in engine_src
     assert "OPTIONAL" not in AVAILABILITY_BLAST_RADIUS_REL_KINDS
     assert "MONITORED_BY" not in AVAILABILITY_BLAST_RADIUS_REL_KINDS
     assert "BACKED_UP_BY" not in AVAILABILITY_BLAST_RADIUS_REL_KINDS

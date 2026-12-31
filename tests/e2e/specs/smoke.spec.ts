@@ -14,7 +14,7 @@ test.describe('InfraTwin Studio P0 Smoke E2E (TEST stack)', () => {
     let twinId = '';
 
     try {
-      // Arrange clean isolated project/env/twin via API so UI state is deterministic
+      // Arrange clean isolated project/twin via API so UI state is deterministic
       const pRes = await request.post('/api/v1/projects', {
         data: { name: projectName, description: 'Playwright P0 smoke test' },
       });
@@ -22,13 +22,7 @@ test.describe('InfraTwin Studio P0 Smoke E2E (TEST stack)', () => {
       const proj = await pRes.json();
       projectId = proj.id;
 
-      const eRes = await request.post(`/api/v1/projects/${projectId}/environments`, {
-        data: { name: 'TEST' },
-      });
-      expect(eRes.status()).toBe(201);
-      const env = await eRes.json();
-
-      const tRes = await request.post(`/api/v1/environments/${env.id}/twins`, {
+      const tRes = await request.post(`/api/v1/projects/${projectId}/twins`, {
         data: { name: 'Baseline' },
       });
       expect(tRes.status()).toBe(201);

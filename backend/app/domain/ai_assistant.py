@@ -17,6 +17,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import APP_VERSION
 from app.core.security import (
     reject_control_chars,
     validate_llm_model_name,
@@ -205,7 +206,7 @@ def _filter_props(ctype: ComponentType, raw: dict[str, Any]) -> dict[str, Any]:
     for k, v in raw.items():
         if v is None:
             continue
-        if k in ("runtime_stack", "logical_blueprint", "active_misconfigs") or k in allowed:
+        if k in ("runtime_stack", "logical_blueprint", "active_misconfigs", "enabled_roles") or k in allowed:
             out[k] = v
     return out
 
@@ -1562,7 +1563,11 @@ def _probe_doc_url_status(url: str) -> bool | None:
     except ValueError:
         return False
     try:
-        with httpx.Client(timeout=2.2, follow_redirects=True, headers={"User-Agent": "InfraTwin-Studio/0.2"}) as c:
+        with httpx.Client(
+            timeout=2.2,
+            follow_redirects=True,
+            headers={"User-Agent": f"InfraTwin-Studio/{APP_VERSION}"},
+        ) as c:
             resp = c.head(safe)
             if resp.status_code in (405, 501):
                 resp = c.get(safe)

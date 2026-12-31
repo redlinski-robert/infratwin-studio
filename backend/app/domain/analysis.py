@@ -6,10 +6,15 @@ from app.domain.hierarchy import (
     compute_virtual_main_edges,
     get_blueprint_domain,
     is_internal_node,
+    resolve_stack_reference_node,
 )
 from app.domain.schemas import Model
 from app.domain.sim_engine.propagation import AVAILABILITY_PROPAGATION_REL_KINDS
 from app.domain.validation import validate_model
+from app.registry.technology_stacks import (
+    evaluate_stack_compatibility,
+    get_technology_profile_for_type,
+)
 from app.registry.versions import find_version_spec
 
 RESOURCE_METRICS = ("cpu_cores", "memory_gb", "storage_gb")
@@ -18,19 +23,28 @@ CRITICAL_EDGE_TYPES = AVAILABILITY_PROPAGATION_REL_KINDS - {"CONTAINS", "PART_OF
 REDUNDANCY_EDGE_TYPES = {"FAILOVER_TO", "REPLICATES_TO"}
 
 
+def _is_declared_numeric(value) -> bool:
+    return value is not None and not isinstance(value, bool) and isinstance(value, (int, float))
+
+
 def _sum_metric(group, metric: str) -> dict:
-    known_values = [n.properties[metric] for n in group if metric in n.properties]
+    known_values = [n.properties[metric] for n in group if _is_declared_numeric(n.properties.get(metric))]
     return {
         "known_sum": round(sum(known_values), 4),
-        "unknown_count": sum(metric not in n.properties for n in group),
+        "unknown_count": sum(not _is_declared_numeric(n.properties.get(metric)) for n in group),
     }
 
 
 def _host_depth(node_id: str, host_map: dict[str, str]) -> int:
     depth = 0
     cur = node_id
+    seen: set[str] = {cur}
     while cur in host_map:
-        cur = host_map[cur]
+        nxt = host_map[cur]
+        if nxt in seen:
+            break
+        seen.add(nxt)
+        cur = nxt
         depth += 1
     return depth
 
@@ -39,16 +53,22 @@ def analyze(db: Session, model: Model) -> dict:
     types = validate_model(db, model)
     nodes = {n.id: n for n in model.components}
     host_map = {e.source: e.target for e in model.relationships if e.type_key == "HOSTED_ON"}
+    effective_host_map = dict(host_map)
+    for n in nodes.values():
+        if n.id not in effective_host_map and n.parent_id and n.parent_id in nodes:
+            parent_ct = types[(nodes[n.parent_id].type_key, nodes[n.parent_id].type_version)]
+            if parent_ct.resource_role == "provider":
+                effective_host_map[n.id] = n.parent_id
 
     providers = [
         n for n in nodes.values() if types[(n.type_key, n.type_version)].resource_role == "provider"
     ]
-    roots = [n for n in providers if n.id not in host_map]
+    roots = [n for n in providers if n.id not in effective_host_map]
     consumers = [
         n for n in nodes.values() if types[(n.type_key, n.type_version)].resource_role == "consumer"
     ]
     unhosted_consumers = [
-        n for n in consumers if n.id not in host_map and not n.parent_id
+        n for n in consumers if n.id not in effective_host_map and not n.parent_id
     ]
 
     warnings: list[str] = []
@@ -167,27 +187,82 @@ def analyze(db: Session, model: Model) -> dict:
                         {"id": bnode.id, "name": bnode.name, "gb_per_month": share_gb}
                     )
 
-    # 1. Provider capacity & utilization analysis
+    # 1. Provider capacity & utilization analysis (with transparent per-metric rollup for
+    # intermediate providers without declared capacity, preventing double-counting across tiers)
+    hosted_children_by_provider: dict[str, list] = defaultdict(list)
+    for n in nodes.values():
+        host_id = effective_host_map.get(n.id)
+        if host_id and types[(n.type_key, n.type_version)].resource_role != "logical":
+            hosted_children_by_provider[host_id].append(n)
+
+    def _effective_allocation_for_provider(prov_id: str, metric: str) -> tuple[dict, list[str]]:
+        known_sum = 0.0
+        unknown_count = 0
+        seen_units: set[str] = set()
+        visited_providers: set[str] = {prov_id}
+        passthrough_ids: list[str] = []
+        seen_passthrough: set[str] = set()
+
+        def _visit(current_provider_id: str) -> None:
+            nonlocal known_sum, unknown_count
+            for child in hosted_children_by_provider.get(current_provider_id, ()):
+                if child.id in seen_units:
+                    continue
+                child_ct = types[(child.type_key, child.type_version)]
+                child_val = child.properties.get(metric)
+                has_val = _is_declared_numeric(child_val)
+                if child_ct.resource_role == "provider" and not has_val:
+                    # Transparent pass-through provider for this metric: do not double-count,
+                    # descend into its hosted children when present.
+                    grandchildren = hosted_children_by_provider.get(child.id, ())
+                    if grandchildren and child.id not in visited_providers:
+                        visited_providers.add(child.id)
+                        if child.id not in seen_passthrough:
+                            seen_passthrough.add(child.id)
+                            passthrough_ids.append(child.id)
+                        _visit(child.id)
+                    else:
+                        schema_props = (child_ct.schema or {}).get("properties") or {}
+                        if metric in schema_props:
+                            seen_units.add(child.id)
+                            unknown_count += 1
+                    continue
+                # Consumer or opaque provider with declared capacity: stop here (no double-count).
+                seen_units.add(child.id)
+                if has_val:
+                    known_sum += float(child_val)
+                else:
+                    unknown_count += 1
+
+        _visit(prov_id)
+        return (
+            {"known_sum": round(known_sum, 4), "unknown_count": unknown_count},
+            sorted(passthrough_ids),
+        )
+
     provider_reports: list[dict] = []
     for prov in providers:
-        children = [
-            n
-            for n in nodes.values()
-            if host_map.get(n.id) == prov.id
-            and types[(n.type_key, n.type_version)].resource_role != "logical"
-        ]
-        allocation = {m: _sum_metric(children, m) for m in RESOURCE_METRICS}
+        children = hosted_children_by_provider.get(prov.id, [])
+        direct_allocation = {m: _sum_metric(children, m) for m in RESOURCE_METRICS}
+        effective_allocation: dict[str, dict] = {}
+        rolled_up_through: dict[str, list[str]] = {}
+        has_declared_capacity: dict[str, bool] = {}
         utilization_pct: dict[str, float | None] = {}
-        for metric, alloc in allocation.items():
+        for metric in RESOURCE_METRICS:
+            eff_alloc, passthrough = _effective_allocation_for_provider(prov.id, metric)
+            effective_allocation[metric] = eff_alloc
+            rolled_up_through[metric] = passthrough
             cap = prov.properties.get(metric)
-            if cap is not None and cap > 0:
-                pct = round((alloc["known_sum"] / cap) * 100.0, 1)
+            cap_declared = _is_declared_numeric(cap)
+            has_declared_capacity[metric] = cap_declared
+            if cap_declared and cap > 0:
+                pct = round((eff_alloc["known_sum"] / cap) * 100.0, 1)
                 utilization_pct[metric] = pct
-                if alloc["known_sum"] > cap:
+                if eff_alloc["known_sum"] > cap:
                     add_issue(
                         "error",
                         "OVERALLOCATION",
-                        f"{prov.name}: {metric} declared allocations ({alloc['known_sum']}) exceed capacity ({cap})",
+                        f"{prov.name}: {metric} declared allocations ({eff_alloc['known_sum']}) exceed capacity ({cap})",
                         prov.id,
                     )
                 elif pct >= 85.0:
@@ -199,7 +274,7 @@ def analyze(db: Session, model: Model) -> dict:
                     )
             else:
                 utilization_pct[metric] = None
-                if cap == 0 and alloc["known_sum"] > 0:
+                if cap_declared and cap == 0 and eff_alloc["known_sum"] > 0:
                     add_issue(
                         "error",
                         "OVERALLOCATION",
@@ -225,7 +300,10 @@ def analyze(db: Session, model: Model) -> dict:
                 "name": prov.name,
                 "type_key": prov.type_key,
                 "capacity": {m: prov.properties.get(m) for m in RESOURCE_METRICS},
-                "direct_allocations": allocation,
+                "has_declared_capacity": has_declared_capacity,
+                "direct_allocations": direct_allocation,
+                "effective_allocations": effective_allocation,
+                "rolled_up_through": rolled_up_through,
                 "utilization_pct": utilization_pct,
                 "hosted_count": len(children),
                 "hosted_names": [c.name for c in children],
@@ -345,6 +423,31 @@ def analyze(db: Session, model: Model) -> dict:
             for fd_item in raw_fds:
                 if isinstance(fd_item, str) and fd_item.strip():
                     node_failure_domains[node.id].add(f"fd.{fd_item.strip()}")
+        eff_host = effective_host_map.get(node.id)
+        if eff_host:
+            node_failure_domains[node.id].add(f"fd.host.{eff_host}")
+            node_failure_domains[eff_host].add(f"fd.host.{eff_host}")
+
+    nodes_by_uid = {n.component_uid: n for n in nodes.values() if n.component_uid}
+    for node in nodes.values():
+        rstack = node.properties.get("runtime_stack")
+        if not isinstance(rstack, list):
+            continue
+        for item in rstack:
+            if not isinstance(item, dict) or item.get("enabled") is False:
+                continue
+            if item.get("representation") != "reference":
+                continue
+            if item.get("required") is False:
+                continue
+            if item.get("role") == "plugin" and item.get("required") is not True:
+                continue
+            rel_kind = str(item.get("relation_kind") or "uses")
+            if rel_kind not in ("runs_on", "requires", "based_on"):
+                continue
+            ref_node = resolve_stack_reference_node(item.get("component_ref"), nodes, nodes_by_uid)
+            if ref_node is not None and ref_node.id != node.id:
+                incoming_critical[ref_node.id].add(node.id)
 
     for edge in model.relationships:
         if edge.type_key == "HOSTED_ON":
@@ -397,11 +500,11 @@ def analyze(db: Session, model: Model) -> dict:
                     break
                 shared_domain = sorted(overlap)[0]
         elif has_multi_replica:
-            # Multi-replica on a single HOSTED_ON host is still a host-level common-cause risk
-            if nid not in host_map:
+            # Multi-replica on a single host (HOSTED_ON or hierarchical provider parent) is still a host-level common-cause risk
+            if nid not in effective_host_map:
                 is_effectively_redundant = True
             else:
-                shared_domain = f"fd.host.{host_map[nid]}"
+                shared_domain = f"fd.host.{effective_host_map[nid]}"
 
         if not is_effectively_redundant:
             spof_kind = (
@@ -436,7 +539,7 @@ def analyze(db: Session, model: Model) -> dict:
     host_ports: dict[tuple[str, int], set[str]] = defaultdict(set)
     for edge in model.relationships:
         port = edge.properties.get("port")
-        target_host = host_map.get(edge.target)
+        target_host = effective_host_map.get(edge.target)
         if isinstance(port, int) and target_host:
             host_ports[(target_host, port)].add(edge.target)
     for (hid, port), target_ids in host_ports.items():
@@ -490,7 +593,7 @@ def analyze(db: Session, model: Model) -> dict:
             }
         )
 
-    # 6c. Runtime stack & Logical Blueprint diagnostics
+    # 6c. Technology stack & Logical Blueprint diagnostics
     for node in nodes.values():
         rstack = node.properties.get("runtime_stack")
         if isinstance(rstack, list):
@@ -498,20 +601,65 @@ def analyze(db: Session, model: Model) -> dict:
             for item in rstack:
                 if not isinstance(item, dict) or item.get("enabled") is False:
                     continue
+                # Skip referenced components (already validated on target component)
+                if item.get("representation") == "reference":
+                    continue
+                item_key = str(item.get("product_key") or item.get("key") or "")
+                item_ver = item.get("product_version") or item.get("version") or "nieznana wersja"
                 if item.get("patch_level") == "eol":
                     add_issue(
                         "warning",
                         "RUNTIME_SUBCOMPONENT_EOL",
-                        f"{node.name}: podkomponent stosu {item.get('name')} ({item.get('version')}) jest w statusie EOL",
+                        f"{node.name}: podkomponent stosu {item.get('name') or item_key} ({item_ver}) jest w statusie EOL",
                         node.id,
                     )
-                if item.get("key") == "mnesia" and isinstance(replicas, (int, float)) and replicas >= 2:
+                if item_key == "mnesia" and isinstance(replicas, (int, float)) and replicas >= 2:
                     add_issue(
                         "info",
                         "MNESIA_SPLIT_BRAIN_RISK",
                         f"{node.name}: klaster używa Mnesia ({int(replicas)} węzły) - podatność na split-brain przy partycji sieci; rozważ migrację na Khepri (Raft)",
                         node.id,
                     )
+            for compat_issue in evaluate_stack_compatibility(
+                node.type_key,
+                str(node.properties.get("version") or "") or None,
+                rstack,
+            ):
+                add_issue(
+                    str(compat_issue.get("severity") or "warning"),
+                    str(compat_issue.get("code") or "STACK_VERSION_INCOMPATIBLE"),
+                    f"{node.name}: {compat_issue.get('message', '')}",
+                    node.id,
+                )
+        # Host-OS requirement advisory (e.g. Type-2 hypervisors like VMware Workstation)
+        tprofile = get_technology_profile_for_type(types[(node.type_key, node.type_version)])
+        if tprofile.get("requires_host_os"):
+            has_host_os = False
+            host_candidate_id = effective_host_map.get(node.id) or node.parent_id
+            if host_candidate_id and host_candidate_id in nodes:
+                host_ct = types[(nodes[host_candidate_id].type_key, nodes[host_candidate_id].type_version)]
+                if host_ct.category == "Operating system" or nodes[host_candidate_id].type_key in (
+                    "windows_server",
+                    "ubuntu",
+                    "debian",
+                    "almalinux",
+                    "workstation_fleet",
+                ):
+                    has_host_os = True
+            if not has_host_os and isinstance(rstack, list):
+                has_host_os = any(
+                    isinstance(i, dict)
+                    and i.get("enabled") is not False
+                    and (i.get("role") == "operating_system" or i.get("relation_kind") == "runs_on")
+                    for i in rstack
+                )
+            if not has_host_os:
+                add_issue(
+                    "info",
+                    "HOST_OS_UNSPECIFIED",
+                    f"{node.name}: platforma wymaga systemu operacyjnego hosta (dodaj relację HOSTED_ON, rodzica OS lub referencję w stosie technologicznym)",
+                    node.id,
+                )
         bp = node.properties.get("logical_blueprint")
         if isinstance(bp, dict):
             bp_nodes = bp.get("nodes") if isinstance(bp.get("nodes"), list) else []
@@ -752,7 +900,7 @@ def analyze(db: Session, model: Model) -> dict:
     setup_cost = _sum_metric(list(nodes.values()), "setup_cost_pln")
     annual_tco_pln = round(monthly_cost["known_sum"] * 12 + setup_cost["known_sum"], 2)
 
-    max_depth = max((_host_depth(nid, host_map) for nid in nodes), default=0)
+    max_depth = max((_host_depth(nid, effective_host_map) for nid in nodes), default=0)
 
     return {
         "root_provider_capacity": {m: _sum_metric(roots, m) for m in RESOURCE_METRICS},

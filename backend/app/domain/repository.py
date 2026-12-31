@@ -2,7 +2,6 @@
 from uuid import uuid4
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
-from app.core.correlation import build_outbox_correlation_fields
 from app.domain.identity import (
     ensure_project_identities_for_write,
     ensure_project_relationship_identities_for_write,
@@ -10,7 +9,7 @@ from app.domain.identity import (
 )
 from app.domain.schemas import Model
 from app.domain.validation import json_values_strictly_equal, validate_model
-from app.persistence.models import Component, Outbox, Relationship, Twin
+from app.persistence.models import Component, Relationship, Twin
 
 _DELETE_BATCH_SIZE = 500
 
@@ -80,7 +79,7 @@ def update_twin_layout_in_place(
     twin_id: str,
     positions: dict[str, dict[str, float]],
 ) -> int:
-    """VIEW-ARCH-04: Update presentation layout coordinates without changing domain revision or emitting Outbox."""
+    """VIEW-ARCH-04: Update presentation layout coordinates without changing domain revision or graph history."""
     if not positions:
         return 0
     from sqlalchemy import or_
@@ -134,6 +133,34 @@ def write_model(
     existing_rels_list = list(
         db.scalars(select(Relationship).where(Relationship.twin_id == twin.id))
     )
+    # Capture immutable pre-write model snapshot in RAM for zero-query P07 delta calculation (ADR-012 Stage 2).
+    prev_model_dict = {
+        "schema_version": model.schema_version,
+        "components": [
+            {
+                "id": n.id,
+                "component_uid": n.component_uid,
+                "name": n.name,
+                "type_key": n.type_key,
+                "type_version": n.type_version,
+                "parent_id": n.parent_id,
+                "properties": dict(n.properties) if isinstance(n.properties, dict) else {},
+                "layout": dict(n.layout) if isinstance(n.layout, dict) else {"x": 0.0, "y": 0.0},
+            }
+            for n in existing_comps_list
+        ],
+        "relationships": [
+            {
+                "id": e.id,
+                "relationship_uid": e.relationship_uid,
+                "source": e.source,
+                "target": e.target,
+                "type_key": e.type_key,
+                "properties": dict(e.properties) if isinstance(e.properties, dict) else {},
+            }
+            for e in existing_rels_list
+        ],
+    }
     existing_comps = {c.id: c for c in existing_comps_list}
     existing_rels = {r.id: r for r in existing_rels_list}
 
@@ -323,4 +350,45 @@ def write_model(
     refresh_project_shared_flags(db, twin.project_id)
     if expected_revision is None:
         twin.revision += 1
-    db.add(Outbox(twin_id=twin.id, revision=twin.revision, **build_outbox_correlation_fields()))
+
+    # ADR-012 Stage 2 (P07): Record compressed checkpoint / incremental delta / noop history in-transaction.
+    persisted_model_dict = {
+        "schema_version": model.schema_version,
+        "components": [
+            {
+                "id": n.id,
+                "component_uid": resolved_uids.get(n.id),
+                "name": n.name,
+                "type_key": n.type_key,
+                "type_version": n.type_version,
+                "parent_id": n.parent_id,
+                "properties": dict(n.properties),
+                "layout": n.layout.model_dump(),
+            }
+            for n in model.components
+        ],
+        "relationships": [
+            {
+                "id": e.id,
+                "relationship_uid": resolved_rel_uids.get(e.id),
+                "source": e.source,
+                "target": e.target,
+                "type_key": e.type_key,
+                "properties": dict(e.properties),
+            }
+            for e in model.relationships
+        ],
+    }
+    from app.domain.graph_revisions import record_graph_revision
+
+    record_graph_revision(
+        db,
+        twin.id,
+        twin.revision,
+        persisted_model_dict,
+        prev_model=prev_model_dict,
+    )
+
+    from app.domain.graph_engine import schedule_graph_cache_invalidation
+
+    schedule_graph_cache_invalidation(db, twin.id)

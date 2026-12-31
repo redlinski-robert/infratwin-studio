@@ -85,7 +85,7 @@
       storage_gb: { type: number, title: Przestrzeń dyskowa, minimum: 0, x-unit: GB, x-profile: resource }
       data_size_gb: { type: number, title: Rozmiar danych, minimum: 0, x-unit: GB, x-profile: workload }
       monthly_growth_gb: { type: number, title: Przyrost danych/miesiąc, minimum: 0, x-unit: GB/mies., x-profile: workload }
-      backup_enabled: { type: boolean, title: Backup aktywny, default: true, x-profile: availability }
+      backup_enabled: { type: boolean, title: Backup aktywny, x-profile: availability }
       rpo_minutes: { type: number, title: RPO, minimum: 0, x-unit: min, x-profile: availability }
       rto_minutes: { type: number, title: RTO, minimum: 0, x-unit: min, x-profile: availability }
       replica_count: { type: integer, title: Liczba replik, minimum: 0, default: 1, x-profile: availability }

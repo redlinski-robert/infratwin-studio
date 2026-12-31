@@ -23,8 +23,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLAYWRIGHT_IMAGE = (
-    "mcr.microsoft.com/playwright:v1.52.0-noble"
-    "@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5"
+    "mcr.microsoft.com/playwright:v1.66.0-noble"
+    "@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
 )
 
 
@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     env["INFRATWIN_TEST_AUTH_MODE"] = "single_user"
     env["INFRATWIN_TEST_SECRETS_KEY"] = secrets.token_hex(32)
     env["INFRATWIN_TEST_POSTGRES_PASSWORD"] = f"rbacpg{secrets.token_hex(12)}"
-    env["INFRATWIN_TEST_NEO4J_PASSWORD"] = f"rbacneo{secrets.token_hex(12)}"
+    env["INFRATWIN_TEST_GRAPH_ENGINE"] = "pg_native"
     use_prebuilt = bool(args.backend_image and args.frontend_image)
     if use_prebuilt:
         env["INFRATWIN_BACKEND_IMAGE"] = args.backend_image

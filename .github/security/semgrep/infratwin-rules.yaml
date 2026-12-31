@@ -11,6 +11,7 @@ rules:
       - pattern-not: yaml.load($DATA, yaml.SafeLoader)
       - pattern-not: yaml.load($DATA, yaml.CSafeLoader)
 
+  # [LEGACY / DEFENSIVE] Neo4j was removed in ADR-012 Stage 3; kept as a regression guardrail against unsafe Cypher queries.
   - id: infratwin-cypher-dynamic-query
     message: >-
       Avoid building Neo4j Cypher queries with f-strings, %, or .format(). Use parameterized Cypher queries.

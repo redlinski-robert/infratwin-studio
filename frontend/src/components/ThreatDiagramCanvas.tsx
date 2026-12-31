@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BaseEdge,
@@ -34,6 +34,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AttackPathAnalysisResult,
+  AttackPathItem,
   ThreatAttackPath,
   ThreatDiagramEdge,
   ThreatDiagramNode,
@@ -42,6 +44,11 @@ import type {
   ThreatFindingItem,
   TrustBoundaryItem,
 } from '../types/infratwin';
+import {
+  AttackPathExplorer,
+  computePathHeatmapWeights,
+  type AttackPathQueryParams,
+} from './AttackPathExplorer';
 import { downloadTextFile } from '../utils/format';
 import {
   THREAT_BYPASS_GAP,
@@ -59,6 +66,7 @@ interface ThreatDiagramCanvasProps {
   onToggleIncludeInternal: (v: boolean) => void;
   onSelectFinding: (findingId: string) => void;
   onFocusComponentInEditor?: (componentId: string) => void;
+  onReanalyzeAttackPaths?: (params: AttackPathQueryParams) => Promise<AttackPathAnalysisResult | null>;
 }
 
 type EdgeLabelMode = 'compact' | 'full' | 'focus_only';
@@ -78,6 +86,8 @@ interface ThreatNodeCardData extends Record<string, unknown> {
   showControls: boolean;
   dimmed: boolean;
   highlighted: boolean;
+  consequenceHighlighted?: boolean;
+  heatmapIntensity?: number;
   isSelected: boolean;
   findingLookup: Record<string, ThreatFindingItem>;
   onSelectFinding: (findingId: string) => void;
@@ -236,6 +246,8 @@ const ThreatNodeCard = memo(function ThreatNodeCard({ id, data }: NodeProps<Node
     showControls,
     dimmed,
     highlighted,
+    consequenceHighlighted,
+    heatmapIntensity,
     isSelected,
     findingLookup,
     onSelectFinding,
@@ -246,6 +258,7 @@ const ThreatNodeCard = memo(function ThreatNodeCard({ id, data }: NodeProps<Node
   }, [id, ports, updateNodeInternals]);
   const riskScore = riskMode === 'residual' ? dnode.residual_risk_max : dnode.inherent_risk_max;
   const heat = heatColor(riskScore);
+  const pathHeat = typeof heatmapIntensity === 'number' && heatmapIntensity > 0 ? heatColor(heatmapIntensity * 25) : null;
 
   const borderColor = isSelected
     ? 'var(--accent)'
@@ -259,18 +272,26 @@ const ThreatNodeCard = memo(function ThreatNodeCard({ id, data }: NodeProps<Node
             : 'var(--border-strong)'
         : highlighted
           ? 'var(--crit-strong)'
-          : dnode.is_internal
-            ? 'var(--purple)'
-            : 'var(--accent)';
+          : consequenceHighlighted
+            ? 'var(--warn-strong)'
+            : pathHeat
+              ? pathHeat.border
+              : dnode.is_internal
+                ? 'var(--purple)'
+                : 'var(--accent)';
 
   const bg =
     view === 'risk_heatmap'
       ? heat.bg
       : highlighted
         ? 'var(--crit-bg)'
-        : dnode.is_internal
-          ? 'var(--bg-node-provider)'
-          : 'var(--bg-node)';
+        : consequenceHighlighted
+          ? 'var(--warn-bg)'
+          : pathHeat
+            ? pathHeat.bg
+            : dnode.is_internal
+              ? 'var(--bg-node-provider)'
+              : 'var(--bg-node)';
 
   const allCodes = [...dnode.finding_codes, ...dnode.child_finding_codes];
   const visibleCodes = allCodes.slice(0, 6);
@@ -582,6 +603,7 @@ function ThreatDiagramInner({
   onToggleIncludeInternal,
   onSelectFinding,
   onFocusComponentInEditor,
+  onReanalyzeAttackPaths,
 }: ThreatDiagramCanvasProps) {
   const flow = useReactFlow();
   const [view, setView] = useState<ThreatDiagramView>('threat_map');
@@ -593,11 +615,46 @@ function ThreatDiagramInner({
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [edgeLabelMode, setEdgeLabelMode] = useState<EdgeLabelMode>('compact');
   const [selectedPathId, setSelectedPathId] = useState<string>('');
+  const [customPathAnalysis, setCustomPathAnalysis] = useState<AttackPathAnalysisResult | null>(null);
+  const [pathAnalysisLoading, setPathAnalysisLoading] = useState(false);
+  const [pathAnalysisError, setPathAnalysisError] = useState('');
+  const [pathHeatmapEnabled, setPathHeatmapEnabled] = useState(false);
+  const pathQuerySeqRef = useRef(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>('');
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string>('');
   const [copiedNotice, setCopiedNotice] = useState('');
   const [measuredSizes, setMeasuredSizes] = useState(new Map<string, { width: number; height: number }>());
+
+  useEffect(() => {
+    pathQuerySeqRef.current += 1;
+    setCustomPathAnalysis(null);
+    setPathAnalysisError('');
+    setSelectedPathId('');
+  }, [diagram.assessment_id, diagram.model_revision]);
+
+  const effectivePathAnalysis = customPathAnalysis ?? diagram.attack_path_analysis ?? null;
+
+  const handleReanalyzePaths = async (params: AttackPathQueryParams) => {
+    if (!onReanalyzeAttackPaths) return;
+    const seq = ++pathQuerySeqRef.current;
+    setPathAnalysisLoading(true);
+    setPathAnalysisError('');
+    try {
+      const res = await onReanalyzeAttackPaths(params);
+      if (seq !== pathQuerySeqRef.current) return;
+      if (res) {
+        setCustomPathAnalysis(res);
+      }
+    } catch (e) {
+      if (seq !== pathQuerySeqRef.current) return;
+      setPathAnalysisError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === pathQuerySeqRef.current) {
+        setPathAnalysisLoading(false);
+      }
+    }
+  };
 
   const handleNodeMeasurements = useCallback((changes: NodeChange[]) => {
     const dimensions = changes.filter((change) => change.type === 'dimensions');
@@ -624,10 +681,42 @@ function ThreatDiagramInner({
     return map;
   }, [findings]);
 
+  const activeMultiPath: AttackPathItem | null = useMemo(() => {
+    if (view !== 'attack_path' || !effectivePathAnalysis) return null;
+    if (selectedPathId && effectivePathAnalysis.paths[selectedPathId]) {
+      return effectivePathAnalysis.paths[selectedPathId];
+    }
+    const firstKey = Object.keys(effectivePathAnalysis.paths)[0];
+    return firstKey ? effectivePathAnalysis.paths[firstKey] : null;
+  }, [view, effectivePathAnalysis, selectedPathId]);
+
   const activeAttackPath: ThreatAttackPath | null = useMemo(() => {
-    if (view !== 'attack_path' || diagram.attack_paths.length === 0) return null;
+    if (view !== 'attack_path') return null;
+    if (activeMultiPath) {
+      return {
+        id: activeMultiPath.id,
+        entry_component_id: activeMultiPath.entry_component_id,
+        entry_code: activeMultiPath.node_codes[0] ?? activeMultiPath.entry_component_id,
+        target_component_id: activeMultiPath.target_component_id,
+        target_code: activeMultiPath.node_codes[activeMultiPath.node_codes.length - 1] ?? activeMultiPath.target_component_id,
+        target_name: activeMultiPath.node_names[activeMultiPath.node_names.length - 1] ?? activeMultiPath.target_component_id,
+        node_ids: activeMultiPath.node_ids,
+        node_codes: activeMultiPath.node_codes,
+        edge_ids: activeMultiPath.edge_ids,
+        hop_count: activeMultiPath.hop_count,
+        finding_codes: activeMultiPath.finding_references,
+        path_risk_score: activeMultiPath.metrics.residual_risk?.value ?? 0,
+        validation_status: activeMultiPath.validation_status,
+      };
+    }
+    if (diagram.attack_paths.length === 0) return null;
     return diagram.attack_paths.find((p) => p.id === selectedPathId) ?? diagram.attack_paths[0];
-  }, [view, diagram.attack_paths, selectedPathId]);
+  }, [view, activeMultiPath, diagram.attack_paths, selectedPathId]);
+
+  const pathHeatmapWeights = useMemo(
+    () => (view === 'attack_path' && pathHeatmapEnabled ? computePathHeatmapWeights(effectivePathAnalysis) : new Map<string, number>()),
+    [view, pathHeatmapEnabled, effectivePathAnalysis]
+  );
 
   const layout = useMemo(() => {
     const boundaryOrder = ['internet_dmz', 'app_internal', 'data_restricted', 'management', 'blueprint_isolation', 'custom'];
@@ -730,6 +819,7 @@ function ThreatDiagramInner({
 
     const pathNodeSet = new Set(activeAttackPath?.node_ids ?? []);
     const pathEdgeSet = new Set(activeAttackPath?.edge_ids ?? []);
+    const consequenceNodeSet = new Set(activeMultiPath?.consequences?.consequence_node_ids ?? []);
 
     // Nodes connected to selected node or selected edge
     const connectedNodeIds = new Set<string>();
@@ -777,8 +867,15 @@ function ThreatDiagramInner({
     for (const dnode of diagram.nodes) {
       const pos = nodePositions.get(dnode.id)!;
       const inPath = pathNodeSet.has(dnode.id);
+      const inConsequence = !inPath && consequenceNodeSet.has(dnode.id);
+      const heatIntensity = pathHeatmapWeights.get(dnode.id) ?? 0;
       const dimmedByFocus = hasFocusFilter && !connectedNodeIds.has(dnode.id);
-      const dimmedByPath = view === 'attack_path' && !!activeAttackPath && !inPath;
+      const dimmedByPath =
+        view === 'attack_path' &&
+        !pathHeatmapEnabled &&
+        !!activeAttackPath &&
+        !inPath &&
+        !inConsequence;
       nodesOut.push({
         id: dnode.id,
         type: 'threatNode',
@@ -795,7 +892,9 @@ function ThreatDiagramInner({
           showThreats,
           showControls,
           dimmed: dimmedByPath || dimmedByFocus,
-          highlighted: view === 'attack_path' && inPath,
+          highlighted: view === 'attack_path' && !pathHeatmapEnabled && inPath,
+          consequenceHighlighted: view === 'attack_path' && !pathHeatmapEnabled && inConsequence,
+          heatmapIntensity: view === 'attack_path' && pathHeatmapEnabled ? heatIntensity : 0,
           isSelected: selectedNodeId === dnode.id,
           findingLookup: findingByCode,
           onSelectFinding,
@@ -886,6 +985,9 @@ function ThreatDiagramInner({
     showControls,
     edgeLabelMode,
     activeAttackPath,
+    activeMultiPath,
+    pathHeatmapEnabled,
+    pathHeatmapWeights,
     selectedNodeId,
     selectedEdgeId,
     hoveredEdgeId,
@@ -1142,30 +1244,54 @@ function ThreatDiagramInner({
 
         <aside className="sec-diagram-side">
           {view === 'attack_path' && (
-            <div className="sec-side-block">
-              <h4>Ścieżki ataku ({diagram.attack_paths.length})</h4>
-              {diagram.attack_paths.length === 0 ? (
-                <p className="sec-muted">Brak wyznaczonych ścieżek z publicznych punktów wejścia do krytycznych danych.</p>
-              ) : (
-                <div className="sec-path-list">
-                  {diagram.attack_paths.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={`sec-path-item${activeAttackPath?.id === p.id ? ' active' : ''}`}
-                      onClick={() => setSelectedPathId(p.id)}
-                    >
-                      <div className="sec-path-head">
-                        <strong>{p.id}</strong>
-                        <span className="sec-chip sec-chip-crit">Ryzyko {p.path_risk_score}</span>
-                      </div>
-                      <div className="sec-path-chain">{p.node_codes.join(' → ')}</div>
-                      <small>{p.target_name} ({p.hop_count} przeskoków)</small>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            effectivePathAnalysis ? (
+              <>
+                {pathAnalysisError && (
+                  <div className="error-banner" role="alert" style={{ marginBottom: 8 }}>
+                    {pathAnalysisError}
+                  </div>
+                )}
+                <AttackPathExplorer
+                  analysis={effectivePathAnalysis}
+                  loading={pathAnalysisLoading}
+                  compact={true}
+                  selectedPathId={selectedPathId || activeAttackPath?.id || ''}
+                  onSelectPath={(pid) => setSelectedPathId(pid)}
+                  onRunQuery={onReanalyzeAttackPaths ? handleReanalyzePaths : undefined}
+                  onFocusComponent={(cid) => {
+                    setSelectedEdgeId('');
+                    setSelectedNodeId(cid);
+                  }}
+                  heatmapEnabled={pathHeatmapEnabled}
+                  onToggleHeatmap={setPathHeatmapEnabled}
+                />
+              </>
+            ) : (
+              <div className="sec-side-block">
+                <h4>Ścieżki ataku ({diagram.attack_paths.length})</h4>
+                {diagram.attack_paths.length === 0 ? (
+                  <p className="sec-muted">Brak wyznaczonych ścieżek z publicznych punktów wejścia do krytycznych danych.</p>
+                ) : (
+                  <div className="sec-path-list">
+                    {diagram.attack_paths.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`sec-path-item${activeAttackPath?.id === p.id ? ' active' : ''}`}
+                        onClick={() => setSelectedPathId(p.id)}
+                      >
+                        <div className="sec-path-head">
+                          <strong>{p.id}</strong>
+                          <span className="sec-chip sec-chip-crit">Ryzyko {p.path_risk_score}</span>
+                        </div>
+                        <div className="sec-path-chain">{p.node_codes.join(' → ')}</div>
+                        <small>{p.target_name} ({p.hop_count} przeskoków)</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
           )}
 
           {view === 'risk_heatmap' && (

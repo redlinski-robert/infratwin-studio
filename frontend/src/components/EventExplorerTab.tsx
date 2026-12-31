@@ -49,7 +49,7 @@ interface EventExplorerTabProps {
 const TAB_META: Record<EventTab, { label: string; subtitle: string }> = {
   technical: {
     label: 'Techniczne',
-    subtitle: 'Zdarzenia API, workera, modelu, grafu, symulacji i integracji (structured_events)',
+    subtitle: 'Zdarzenia API, modelu, grafu, symulacji i integracji (structured_events)',
   },
   security: {
     label: 'Bezpieczenstwo',

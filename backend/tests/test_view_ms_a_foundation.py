@@ -1,7 +1,7 @@
 """VIEW-MS-A Foundation QA & Security Suite (INFRA-151, INFRA-152, INFRA-153, INFRA-185, INFRA-186):
 - Durable project-scoped relationship_uid preservation, isolation & v0.1 backward compatibility
 - View/Layer/Overlay/Layout/Preference PostgreSQL persistence surviving full write_model()
-- All View Independence Invariants (model, twin.revision, Outbox, failure/attack simulation, IaC export, full security report)
+- All View Independence Invariants (model, twin.revision, GraphRevision, failure/attack simulation, IaC export, full security report)
 - Visual metadata exclusion from diff_models() and component_uid-first pairing
 - Granular view:* / overlay:write RBAC matrix, private view isolation, AST/XSS/cycle/secret guards & AuditLog
 """
@@ -15,7 +15,7 @@ from app.core.auth import hash_password
 from app.db import SessionLocal
 from app.domain.diff import diff_models
 from app.domain.schemas import Model
-from app.persistence.models import AuditLog, Outbox, ProjectMembership, User
+from app.persistence.models import AuditLog, GraphRevision, ProjectMembership, User
 
 P = "/api/v1"
 
@@ -113,7 +113,7 @@ def test_view_arch_10_durable_relationship_uid_preservation_and_cross_project_is
 
 @pytest.mark.integration
 def test_view_qa_invariants_views_layers_layouts_never_mutate_domain_simulations_iac_or_reports(client):
-    """INFRA-151, INFRA-152, INFRA-186: All view/layer/overlay/layout operations leave domain, revision, Outbox, simulations, IaC & full reports identical."""
+    """INFRA-151, INFRA-152, INFRA-186: All view/layer/overlay/layout operations leave domain, revision, GraphRevision, simulations, IaC & full reports identical."""
     proj, twin, loaded = _setup_project_with_model(client, "InvariantsCorp")
     pid, tid = proj["id"], twin["id"]
     comps = {c["id"]: c["component_uid"] for c in loaded["model"]["components"]}
@@ -121,7 +121,7 @@ def test_view_qa_invariants_views_layers_layouts_never_mutate_domain_simulations
 
     # Capture baselines BEFORE creating any layers, overlays, views, or layout changes
     with SessionLocal() as db:
-        outbox_before = len(list(db.scalars(select(Outbox).where(Outbox.twin_id == tid))))
+        revs_before = len(list(db.scalars(select(GraphRevision).where(GraphRevision.twin_id == tid))))
 
     fail_before = client.post(
         f"{P}/simulations/failure",
@@ -231,12 +231,12 @@ def test_view_qa_invariants_views_layers_layouts_never_mutate_domain_simulations
     assert tlay.status_code == 200, tlay.text
     assert tlay.json()["revision"] == 1  # ZERO revision increment!
 
-    # Invariant 1 & 2: twin.revision stays 1, ZERO new Outbox rows, domain fields unchanged
+    # Invariant 1 & 2: twin.revision stays 1, ZERO new GraphRevision rows, domain fields unchanged
     after_loaded = client.get(f"{P}/twins/{tid}/model").json()
     assert after_loaded["revision"] == 1
     with SessionLocal() as db:
-        outbox_after = len(list(db.scalars(select(Outbox).where(Outbox.twin_id == tid))))
-    assert outbox_after == outbox_before
+        revs_after = len(list(db.scalars(select(GraphRevision).where(GraphRevision.twin_id == tid))))
+    assert revs_after == revs_before
 
     # Invariant 3: Simulations, IaC export & full Security Report remain 100% identical
     after_model = after_loaded["model"]

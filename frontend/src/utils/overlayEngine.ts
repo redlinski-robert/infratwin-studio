@@ -43,6 +43,7 @@ export interface OverlayEvalContext {
   vulnMatch?: ModelVulnerabilityMatchResponse | null;
   securityAssessment?: ThreatAssessmentDetail | null;
   attackResult?: AttackSimulationResult | null;
+  selectedAttackPathId?: string | null;
   failureResult?: FailureSimulationResult | null;
   baselineAttackResult?: AttackSimulationResult | null;
   baselineFailureResult?: FailureSimulationResult | null;
@@ -696,36 +697,97 @@ export function evaluateBuiltinOverlay(
     }
     const compNameById = new Map(ctx.components.map((c) => [c.id, c.name]));
     let multiAz = 0;
+    let explicitFdCount = 0;
     for (const c of ctx.components) {
       const p = c.properties || {};
-      const az = asNonEmptyString(p.availability_zone) ?? asNonEmptyString(p.region) ?? asNonEmptyString(p.rack);
-      const isMulti = p.multi_az === true || Boolean(asFiniteNumber(p.quorum_size));
+      const explicitPrimary = asNonEmptyString(p.failure_domain);
+      const explicitExtra = Array.isArray(p.failure_domains)
+        ? p.failure_domains
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((x) => x.trim())
+        : [];
+      const allExplicitFds = Array.from(
+        new Set([...(explicitPrimary ? [explicitPrimary] : []), ...explicitExtra])
+      );
+      const az =
+        allExplicitFds[0] ??
+        asNonEmptyString(p.availability_zone) ??
+        asNonEmptyString(p.region) ??
+        asNonEmptyString(p.rack);
+      const isMulti =
+        p.multi_az === true ||
+        Boolean(asFiniteNumber(p.quorum_size)) ||
+        allExplicitFds.length >= 2;
       const hostId = hostByChild.get(c.id);
+      if (allExplicitFds.length > 0) {
+        explicitFdCount += 1;
+      }
       if (isMulti) {
         multiAz += 1;
-        nodes.set(c.id, makeNodeEval('ok', 'MAZ', az ? `Multi-AZ (${az})` : 'Multi-AZ', 'declared', `${c.name}: wielostrefowa domena awarii / quorum.`, { isUnknown: false }));
+        const fdSummary =
+          allExplicitFds.length > 0
+            ? allExplicitFds.join(', ')
+            : az
+              ? `Multi-AZ (${az})`
+              : 'Multi-AZ';
+        nodes.set(
+          c.id,
+          makeNodeEval(
+            'ok',
+            allExplicitFds.length >= 2 ? `${allExplicitFds.length}FD` : 'MAZ',
+            fdSummary,
+            'declared',
+            `${c.name}: wielodomenowa / wielostrefowa konfiguracja odporności (${fdSummary}).`,
+            { isUnknown: false }
+          )
+        );
       } else if (az) {
-        nodes.set(c.id, makeNodeEval('info', 'FD', az, 'declared', `${c.name}: przypisana domena awarii '${az}'.`, { isUnknown: false }));
+        nodes.set(
+          c.id,
+          makeNodeEval(
+            'info',
+            'FD',
+            az,
+            'declared',
+            `${c.name}: przypisana domena awarii '${az}'.`,
+            { isUnknown: false }
+          )
+        );
       } else if (hostId) {
         const hostName = compNameById.get(hostId) ?? hostId;
         const shared = (childrenPerHost.get(hostId) ?? 0) > 1;
         nodes.set(
           c.id,
-          makeNodeEval(shared ? 'warn' : 'info', shared ? '1FD' : 'FD', `Host: ${hostName}`, 'calculated', `${c.name}: wspoldzieli domene awarii z hostem '${hostName}'.`, {
-            isUnknown: false,
-          })
+          makeNodeEval(
+            shared ? 'warn' : 'info',
+            shared ? '1FD' : 'FD',
+            `Host: ${hostName}`,
+            'calculated',
+            `${c.name}: wspoldzieli domene awarii z hostem '${hostName}'.`,
+            { isUnknown: false }
+          )
         );
       } else {
         unknownCount += 1;
-        nodes.set(c.id, makeNodeEval('unknown', 'UNK', 'Domena nieznana', 'unknown', `${c.name}: brak availability_zone/region/rack ani HOSTED_ON.`));
+        nodes.set(
+          c.id,
+          makeNodeEval(
+            'unknown',
+            'UNK',
+            'Domena nieznana',
+            'unknown',
+            `${c.name}: brak failure_domain / availability_zone / region / rack ani HOSTED_ON.`
+          )
+        );
       }
     }
     return {
       overlay,
       status: 'active',
-      statusMessage: 'Domeny awarii (AZ/Region/Host) i konfiguracja Multi-AZ / Quorum.',
+      statusMessage: 'Domeny awarii (failure_domain / AZ / Region / Host) i konfiguracja Multi-AZ / Quorum.',
       summaryMetrics: [
-        { label: 'Multi-AZ', value: String(multiAz), tone: 'ok' },
+        { label: 'Multi-AZ/FD', value: String(multiAz), tone: 'ok' },
+        { label: 'Jawne FD', value: String(explicitFdCount), tone: 'info' },
         { label: 'Unknown', value: String(unknownCount), tone: 'muted' },
       ],
       nodes,
@@ -842,6 +904,58 @@ export function evaluateBuiltinOverlay(
         unknownCount,
       };
     }
+    const selectedPath =
+      ctx.selectedAttackPathId && atk.attack_path_analysis?.paths
+        ? atk.attack_path_analysis.paths[ctx.selectedAttackPathId] ?? null
+        : null;
+
+    if (selectedPath) {
+      const pathNodeSet = new Set(selectedPath.node_ids);
+      const pathEdgeSet = new Set(selectedPath.edge_ids);
+      const consSet = new Set(selectedPath.consequences?.consequence_node_ids ?? []);
+      const breachSet = new Set(selectedPath.consequences?.data_breach_node_ids ?? []);
+      const resilSet = new Set(selectedPath.consequences?.protected_by_resilience_ids ?? []);
+      for (const c of ctx.components) {
+        if (c.id === selectedPath.entry_component_id) {
+          nodes.set(c.id, makeNodeEval('crit', 'ENTRY', 'Start ścieżki', 'simulated', `${c.name}: punkt wejścia ścieżki ${selectedPath.id}.`, { isUnknown: false }));
+        } else if (breachSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('crit', 'BREACH', 'Cel / Wyciek', 'simulated', `${c.name}: komponent na ścieżce ${selectedPath.id} z ekspozycją danych.`, { isUnknown: false }));
+        } else if (pathNodeSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('high', 'PATH', 'Ścieżka ataku', 'simulated', `${c.name}: węzeł na wybranej ścieżce ${selectedPath.id}.`, { isUnknown: false }));
+        } else if (consSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('warn', 'CONS', 'Konsekwencje', 'simulated', `${c.name}: komponent w obszarze konsekwencji (Blast Radius) ścieżki ${selectedPath.id}.`, { isUnknown: false }));
+        } else if (resilSet.has(c.id)) {
+          nodes.set(c.id, makeNodeEval('ok', 'HA-OK', 'Ochroniony HA', 'simulated', `${c.name}: ochroniony przez HA/Failover w scenariuszu ${selectedPath.id}.`, { isUnknown: false }));
+        } else {
+          nodes.set(c.id, makeNodeEval('unknown', 'OUT', 'Poza ścieżką', 'simulated', `${c.name}: poza wybraną ścieżką ataku.`, { isUnknown: false }));
+        }
+      }
+      for (const e of ctx.relationships) {
+        if (pathEdgeSet.has(e.id)) {
+          edges.set(e.id, {
+            stroke: SEVERITY_COLORS.crit.border,
+            strokeWidth: 3.2,
+            strokeDasharray: allowAnimation ? undefined : '6 3',
+            label: 'ŚCIEŻKA ->',
+            animated: allowAnimation,
+          });
+        }
+      }
+      return {
+        overlay,
+        status: 'active',
+        statusMessage: `Wybrana ścieżka ${selectedPath.id} (${selectedPath.hop_count} skoków · status: ${selectedPath.validation_status}).`,
+        summaryMetrics: [
+          { label: 'Ścieżka', value: String(selectedPath.node_ids.length), tone: 'crit' },
+          { label: 'Konsekwencje', value: String(consSet.size), tone: consSet.size > 0 ? 'warn' : 'ok' },
+          { label: 'Przejścia', value: String(selectedPath.hop_count), tone: 'info' },
+        ],
+        nodes,
+        edges,
+        unknownCount: 0,
+      };
+    }
+
     const ov = atk.graph_overlay;
     const entrySet = new Set(ov.breached_entry_ids);
     const compSet = new Set(ov.compromised_ids);
@@ -919,30 +1033,45 @@ export function evaluateBuiltinOverlay(
     const cascadeSet = new Set(ov.failed_cascade_ids);
     const degradedSet = new Set(ov.degraded_ids);
     const protectedSet = new Set(ov.protected_ids);
+    const indetSet = new Set(ov.indeterminate_ids ?? []);
+    const degById = ov.degradation_by_id ?? {};
+    const weightById = ov.edge_weights_by_id ?? {};
+    const protKindById = ov.protection_kind_by_id ?? {};
     const cascEdgeSet = new Set(ov.cascade_edge_ids);
     const detailByCid = new Map(fail.affected_components.map((a) => [a.component_id, a]));
+    const propModelName = fail.propagation_model?.name ?? 'Deterministic Cascade (BFS)';
 
     for (const c of ctx.components) {
       const det = detailByCid.get(c.id);
+      const degVal = typeof degById[c.id] === 'number' ? degById[c.id] : det?.degradation;
+      const degPct = typeof degVal === 'number' && degVal > 0 ? Math.round(degVal * 100) : null;
       if (directSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('crit', 'FAIL', 'Zrodlo awarii', 'simulated', det?.reason ?? 'Bezposrednie uszkodzenie.', { isUnknown: false }));
+        nodes.set(c.id, makeNodeEval('crit', 'FAIL', degPct !== null && degPct < 100 ? `Źródło (${degPct}%)` : 'Zrodlo awarii', 'simulated', det?.reason ?? 'Bezposrednie uszkodzenie.', { isUnknown: false }));
       } else if (cascadeSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('high', 'CASC', 'Kaskada', 'simulated', det?.reason ?? 'Awaria kaskadowa.', { isUnknown: false }));
+        nodes.set(c.id, makeNodeEval('high', 'CASC', degPct !== null ? `Kaskada (${degPct}%)` : 'Kaskada', 'simulated', det?.reason ?? 'Awaria kaskadowa.', { isUnknown: false }));
+      } else if (indetSet.has(c.id)) {
+        unknownCount += 1;
+        nodes.set(c.id, makeNodeEval('unknown', 'INDET', 'Nieustalony', 'unknown', det?.reason ?? 'Brak zbieżności modelu propagacji — wynik niepełny.', { isUnknown: true }));
       } else if (degradedSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('warn', 'DEG', 'Zdegradowany', 'simulated', det?.reason ?? 'Degradacja uslugi.', { isUnknown: false }));
+        nodes.set(c.id, makeNodeEval('warn', degPct !== null ? `${degPct}%` : 'DEG', degPct !== null ? `Degradacja ${degPct}%` : 'Zdegradowany', 'simulated', det?.reason ?? 'Degradacja uslugi.', { isUnknown: false }));
       } else if (protectedSet.has(c.id)) {
-        nodes.set(c.id, makeNodeEval('ok', 'HA-OK', 'Uratowany (HA)', 'simulated', det?.reason ?? 'Ochroniony przez HA/Failover.', { isUnknown: false }));
+        const pk = protKindById[c.id] ?? det?.protection_kind;
+        const tag = pk === 'failover' ? 'FAILOVER' : pk === 'replication' ? 'REPLICA' : 'HA-OK';
+        const lbl = pk === 'failover' ? 'Skuteczny Failover' : pk === 'replication' ? 'Promocja repliki' : 'Ochroniony (HA)';
+        nodes.set(c.id, makeNodeEval('ok', tag, lbl, 'simulated', det?.reason ?? 'Ochroniony przez HA/Failover.', { isUnknown: false }));
       } else {
         nodes.set(c.id, makeNodeEval('ok', 'OK', 'Sprawny', 'simulated', `${c.name}: brak wplywu awarii.`, { isUnknown: false }));
       }
     }
     for (const e of ctx.relationships) {
       if (cascEdgeSet.has(e.id)) {
+        const w = weightById[e.id];
+        const wLabel = typeof w === 'number' ? `KASKADA (w=${w.toFixed(2)})` : 'KASKADA ->';
         edges.set(e.id, {
-          stroke: '#ea580c',
+          stroke: SEVERITY_COLORS.high.border,
           strokeWidth: 3,
           strokeDasharray: allowAnimation ? undefined : '6 3',
-          label: 'KASKADA ->',
+          label: wLabel,
           animated: allowAnimation,
         });
       }
@@ -950,15 +1079,16 @@ export function evaluateBuiltinOverlay(
     return {
       overlay,
       status: 'active',
-      statusMessage: `Wynik z cache: ${fail.failure_mode_label} (${fail.duration_hours}h).`,
+      statusMessage: `Wynik z cache [${propModelName}]: ${fail.failure_mode_label} (${fail.duration_hours}h).`,
       summaryMetrics: [
         { label: 'Bezposrednie', value: String(fail.summary.direct_failed_count), tone: 'crit' },
         { label: 'Kaskadowe', value: String(fail.summary.cascade_failed_count), tone: fail.summary.cascade_failed_count > 0 ? 'warn' : 'ok' },
+        { label: 'Degradacja', value: String(fail.summary.degraded_count), tone: fail.summary.degraded_count > 0 ? 'warn' : 'ok' },
         { label: 'Uratowane HA', value: String(fail.summary.protected_failover_count), tone: 'ok' },
       ],
       nodes,
       edges,
-      unknownCount: 0,
+      unknownCount,
     };
   }
 

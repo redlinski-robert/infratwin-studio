@@ -1,0 +1,1261 @@
+# Declarative Technology Catalog & Product Stack Profiles (Backend Single Source of Truth)
+# Strictly declarative data loaded via yaml.safe_load. Never fabricate versions or patch_level=up_to_date.
+schema_version: "1.0"
+catalog_version: 1
+
+roles:
+  runtime:
+    label_pl: "Runtime / VM"
+    label_en: "Runtime / VM"
+    color: "#38bdf8"
+    installable_default: true
+  metadata_db:
+    label_pl: "Baza metadanych"
+    label_en: "Metadata Store"
+    color: "#f59e0b"
+    installable_default: true
+  crypto:
+    label_pl: "Kryptografia / TLS"
+    label_en: "Cryptography / TLS"
+    color: "#f43f5e"
+    installable_default: true
+  plugin:
+    label_pl: "Plugin / Moduł"
+    label_en: "Plugin / Module"
+    color: "#a855f7"
+    installable_default: true
+  extension:
+    label_pl: "Rozszerzenie"
+    label_en: "Extension"
+    color: "#34d399"
+    installable_default: true
+  library:
+    label_pl: "Biblioteka"
+    label_en: "Library"
+    color: "#94a3b8"
+    installable_default: true
+  operating_system:
+    label_pl: "System operacyjny"
+    label_en: "Operating System"
+    color: "#6366f1"
+    installable_default: true
+  kernel:
+    label_pl: "Jądro systemu (Kernel)"
+    label_en: "Kernel"
+    color: "#0284c7"
+    installable_default: false
+  hypervisor:
+    label_pl: "Hypervisor / Wirtualizacja"
+    label_en: "Hypervisor"
+    color: "#7c3aed"
+    installable_default: true
+  container_runtime:
+    label_pl: "Środowisko kontenerowe"
+    label_en: "Container Runtime"
+    color: "#8b5cf6"
+    installable_default: true
+  filesystem:
+    label_pl: "System plików"
+    label_en: "Filesystem"
+    color: "#14b8a6"
+    installable_default: false
+  system_service:
+    label_pl: "Usługa systemowa"
+    label_en: "System Service"
+    color: "#10b981"
+    installable_default: true
+  driver:
+    label_pl: "Sterownik (Driver)"
+    label_en: "Driver"
+    color: "#64748b"
+    installable_default: true
+  cluster_manager:
+    label_pl: "Zarządca klastra / Konsensus"
+    label_en: "Cluster Manager"
+    color: "#eab308"
+    installable_default: true
+  management_service:
+    label_pl: "Usługa zarządzająca"
+    label_en: "Management Service"
+    color: "#ec4899"
+    installable_default: true
+  shell:
+    label_pl: "Powłoka (Shell)"
+    label_en: "Shell"
+    color: "#06b6d4"
+    installable_default: true
+  protocol:
+    label_pl: "Protokół / Interfejs"
+    label_en: "Protocol / Interface"
+    color: "#9ca3af"
+    installable_default: false
+
+relation_kinds:
+  bundled:
+    label_pl: "Wbudowany (bundled)"
+    label_en: "Bundled"
+    propagates_failure_when_required: true
+  installed:
+    label_pl: "Zainstalowany (installed)"
+    label_en: "Installed"
+    propagates_failure_when_required: true
+  requires:
+    label_pl: "Wymaga (requires)"
+    label_en: "Requires"
+    propagates_failure_when_required: true
+  runs_on:
+    label_pl: "Działa na (runs_on)"
+    label_en: "Runs On"
+    propagates_failure_when_required: true
+  based_on:
+    label_pl: "Bazuje na (based_on)"
+    label_en: "Based On"
+    propagates_failure_when_required: true
+  uses:
+    label_pl: "Korzysta z (uses)"
+    label_en: "Uses"
+    propagates_failure_when_required: false
+
+technologies:
+  # --- Operating Systems, Kernels, Filesystems, Shells & Core OS Services ---
+  windows_server:
+    name: "Windows Server"
+    default_role: operating_system
+    category: "Operating system"
+    standalone_component_type: windows_server
+    cve_product: windows_server
+    installable: true
+    capabilities: [os_execution, process_isolation, networking, storage_management]
+  windows_nt_kernel:
+    name: "Windows NT Kernel"
+    default_role: kernel
+    category: "Operating system"
+    cve_product: windows_server
+    installable: false
+    failure_note: "Błąd jądra Windows NT (BSOD) zatrzymuje system operacyjny i wszystkie usługi na hoście."
+  ntfs:
+    name: "NTFS Filesystem"
+    default_role: filesystem
+    category: "Operating system"
+    installable: false
+    failure_note: "Uszkodzenie woluminu NTFS przerywa dostęp do plików i usług systemowych."
+  refs:
+    name: "ReFS (Resilient File System)"
+    default_role: filesystem
+    category: "Operating system"
+    installable: false
+  powershell:
+    name: "PowerShell"
+    default_role: shell
+    category: "Operating system"
+    installable: true
+  dotnet_runtime:
+    name: ".NET Runtime / CLR"
+    default_role: runtime
+    category: "Application"
+    cve_product: dotnet_api
+    installable: true
+  schannel:
+    name: "Windows Schannel (TLS/SSP)"
+    default_role: crypto
+    category: "Operating system"
+    installable: false
+  linux_kernel:
+    name: "Linux Kernel"
+    default_role: kernel
+    category: "Operating system"
+    cve_product: linux_kernel
+    installable: false
+    failure_note: "Kernel panic zatrzymuje system operacyjny oraz wszystkie uruchomione procesy i kontenery."
+  systemd:
+    name: "systemd"
+    default_role: system_service
+    category: "Operating system"
+    installable: false
+  glibc:
+    name: "GNU C Library (glibc)"
+    default_role: library
+    category: "Operating system"
+    cve_product: glibc
+    installable: false
+  bash:
+    name: "GNU Bash"
+    default_role: shell
+    category: "Operating system"
+    installable: true
+  openssh:
+    name: "OpenSSH Server"
+    default_role: system_service
+    category: "Operating system"
+    cve_product: openssh
+    default_port: 22
+    installable: true
+  debian:
+    name: "Debian Linux"
+    default_role: operating_system
+    category: "Operating system"
+    standalone_component_type: debian
+    cve_product: debian
+    installable: true
+    capabilities: [os_execution, process_isolation, networking, package_management]
+  ubuntu:
+    name: "Ubuntu Linux"
+    default_role: operating_system
+    category: "Operating system"
+    standalone_component_type: ubuntu
+    cve_product: ubuntu
+    installable: true
+    capabilities: [os_execution, process_isolation, networking, package_management]
+  almalinux:
+    name: "AlmaLinux"
+    default_role: operating_system
+    category: "Operating system"
+    standalone_component_type: almalinux
+    cve_product: almalinux
+    installable: true
+    capabilities: [os_execution, process_isolation, networking, package_management]
+
+  # --- Virtualization & Hypervisor Components ---
+  kvm:
+    name: "KVM (Kernel-based Virtual Machine)"
+    default_role: hypervisor
+    category: "Compute"
+    installable: false
+    failure_note: "Awaria modułu KVM przerywa działanie maszyn wirtualnych na hoście."
+  qemu:
+    name: "QEMU"
+    default_role: hypervisor
+    category: "Compute"
+    cve_product: qemu
+    installable: true
+    failure_note: "Awaria procesu QEMU zatrzymuje odpowiadającą maszynę wirtualną."
+  lxc:
+    name: "LXC (Linux Containers)"
+    default_role: container_runtime
+    category: "Platform"
+    installable: true
+  corosync:
+    name: "Corosync Cluster Engine"
+    default_role: cluster_manager
+    category: "Compute"
+    default_port: 5405
+    installable: true
+    failure_note: "Utrata kworum Corosync blokuje operacje klastrowe i fencing HA."
+  zfs:
+    name: "OpenZFS"
+    default_role: filesystem
+    category: "Storage"
+    installable: true
+  ceph_storage:
+    name: "Ceph Distributed Storage"
+    default_role: system_service
+    category: "Storage"
+    standalone_component_type: ceph_storage
+    installable: true
+  vmkernel:
+    name: "VMware VMkernel"
+    default_role: kernel
+    category: "Compute"
+    cve_product: vmware_esxi
+    installable: false
+    failure_note: "Awaria VMkernel (PSOD) zatrzymuje wszystkie maszyny wirtualne na hoście ESXi."
+  esxi_drivers:
+    name: "ESXi Device Drivers (VIB)"
+    default_role: driver
+    category: "Compute"
+    installable: true
+  esxi_mgmt_agents:
+    name: "ESXi Management Agents (hostd / vpxa)"
+    default_role: management_service
+    category: "Compute"
+    default_port: 443
+    installable: false
+    failure_note: "Awaria agentów zarządzających ogranicza zarządzanie hostem bez natychmiastowego zatrzymania działających VM."
+  vmware_workstation_vmm:
+    name: "VMware Workstation VMM"
+    default_role: hypervisor
+    category: "Compute"
+    installable: true
+    failure_note: "Zależy od systemu operacyjnego hosta — awaria host OS zatrzymuje VMware Workstation i wszystkie VM gości."
+  hyperv_hypervisor:
+    name: "Microsoft Hyper-V Hypervisor"
+    default_role: hypervisor
+    category: "Compute"
+    cve_product: windows_server
+    installable: true
+    failure_note: "Awaria warstwy Hyper-V zatrzymuje wszystkie partycje gościa (VM)."
+  hyperv_vmms:
+    name: "Hyper-V Virtual Machine Management Service (VMMS)"
+    default_role: management_service
+    category: "Compute"
+    installable: true
+
+  # --- Windows Server Role Implementations ---
+  kerberos_kdc:
+    name: "Active Directory Kerberos KDC / NTDS"
+    default_role: system_service
+    category: "Identity & IAM"
+    cve_product: active_directory
+    default_port: 88
+    installable: true
+    failure_note: "Kompromitacja konta KRBTGT umożliwia atak Golden Ticket w całej domenie."
+  ldap_directory_engine:
+    name: "NTDS / LDAPS Directory Engine"
+    default_role: metadata_db
+    category: "Identity & IAM"
+    cve_product: active_directory
+    default_port: 636
+    installable: true
+  windows_dns_service:
+    name: "Windows DNS Server Service"
+    default_role: system_service
+    category: "Network"
+    default_port: 53
+    installable: true
+  windows_dhcp_service:
+    name: "Windows DHCP Server Service"
+    default_role: system_service
+    category: "Network"
+    default_port: 67
+    installable: true
+  iis_http_sys:
+    name: "IIS / HTTP.sys Web Server"
+    default_role: system_service
+    category: "Network"
+    default_port: 443
+    installable: true
+  smb_file_services:
+    name: "SMB / Windows File Services"
+    default_role: system_service
+    category: "Storage"
+    default_port: 445
+    installable: true
+
+  # --- Container & Orchestration Components ---
+  docker_engine:
+    name: "Docker Engine (dockerd)"
+    default_role: container_runtime
+    category: "Platform"
+    cve_product: docker
+    installable: true
+    failure_note: "Awaria demona Docker Engine zatrzymuje zarządzanie cyklem życia kontenerów."
+  containerd:
+    name: "containerd"
+    default_role: container_runtime
+    category: "Platform"
+    cve_product: docker
+    installable: true
+    known_versions:
+      - { version: "1.7.22", patch_level: "up_to_date", note: "Gałąź 1.7 z poprawkami runc/containerd" }
+      - { version: "1.6.20", patch_level: "outdated", note: "Starsza gałąź wymagająca weryfikacji CVE" }
+  runc:
+    name: "runc (OCI Runtime)"
+    default_role: container_runtime
+    category: "Platform"
+    cve_product: docker
+    installable: true
+    failure_note: "Podatności runc mogą prowadzić do ucieczki z kontenera na hosta."
+  docker_buildx:
+    name: "Docker Buildx / BuildKit"
+    default_role: plugin
+    category: "Platform"
+    installable: true
+  podman_engine:
+    name: "Podman Engine"
+    default_role: container_runtime
+    category: "Platform"
+    installable: true
+  crun:
+    name: "crun (OCI Runtime)"
+    default_role: container_runtime
+    category: "Platform"
+    installable: true
+  k8s_apiserver:
+    name: "kube-apiserver"
+    default_role: management_service
+    category: "Platform"
+    cve_product: kubernetes
+    default_port: 6443
+    installable: true
+    failure_note: "Niedostępność kube-apiserver blokuje operacje control plane i reconciliację klastra."
+  etcd:
+    name: "etcd (Cluster State Store)"
+    default_role: metadata_db
+    category: "Platform"
+    default_port: 2379
+    installable: true
+    failure_note: "Utrata kworum etcd paraliżuje zapis stanu control plane klastra Kubernetes."
+  kubelet:
+    name: "kubelet"
+    default_role: system_service
+    category: "Platform"
+    cve_product: kubernetes
+    default_port: 10250
+    installable: true
+  kube_scheduler:
+    name: "kube-scheduler"
+    default_role: cluster_manager
+    category: "Platform"
+    installable: true
+  kube_controller_manager:
+    name: "kube-controller-manager"
+    default_role: cluster_manager
+    category: "Platform"
+    installable: true
+
+  # --- Runtimes, Metadata Stores, Crypto, Plugins, Extensions & Libraries ---
+  erlang_otp:
+    name: "Erlang/OTP Runtime (BEAM)"
+    default_role: runtime
+    category: "Messaging"
+    cve_product: erlang_otp
+    default_port: 4369
+    installable: true
+    known_versions:
+      - { version: "27.3.3", patch_level: "up_to_date", note: "Załatane CVE-2025-32433" }
+      - { version: "26.2.5", patch_level: "minor_lag", note: "Kompatybilne z RabbitMQ 3.13 i 4.x" }
+      - { version: "25.0.4", patch_level: "outdated", note: "Podatne na CVE-2022-37026 i CVE-2025-32433" }
+      - { version: "24.3", patch_level: "eol", note: "Wersja EOL bez wsparcia" }
+    failure_note: "Błąd maszyny BEAM lub EPMD rozłącza klaster RabbitMQ."
+  mnesia:
+    name: "Mnesia (Metadata DB)"
+    default_role: metadata_db
+    category: "Messaging"
+    installable: false
+    failure_note: "Podatna na split-brain przy partycji sieciowej w klastrze >= 2 węzłów (w RabbitMQ 4.x zalecany Khepri)."
+  khepri:
+    name: "Khepri (Raft Metadata Store)"
+    default_role: metadata_db
+    category: "Messaging"
+    installable: false
+    failure_note: "Konsensus Raft eliminuje klasyczny split-brain Mnesii przy zachowaniu kworum."
+  rabbitmq_management:
+    name: "RabbitMQ Management UI & HTTP API Plugin"
+    default_role: plugin
+    category: "Messaging"
+    cve_product: rabbitmq_management
+    default_port: 15672
+    installable: true
+    known_versions:
+      - { version: "4.0.4", patch_level: "up_to_date" }
+      - { version: "3.13.7", patch_level: "minor_lag" }
+      - { version: "3.12.4", patch_level: "outdated", note: "Starsza linia pluginu Management UI" }
+    failure_note: "Dodatkowa powierzchnia ataku HTTP/UI — nie wystawiać bez ochrony WAF i izolacji sieci."
+  openssl:
+    name: "OpenSSL (TLS / Crypto)"
+    default_role: crypto
+    category: "Security"
+    cve_product: openssl
+    installable: true
+    known_versions:
+      - { version: "3.3.2", patch_level: "up_to_date" }
+      - { version: "3.0.15", patch_level: "up_to_date", note: "LTS załatane" }
+      - { version: "3.0.11", patch_level: "outdated", note: "Podatne na CVE-2024-5535" }
+      - { version: "3.0.7", patch_level: "outdated", note: "Podatne na CVE-2023-0286 i CVE-2024-5535" }
+      - { version: "1.1.1w", patch_level: "eol", note: "Wersja EOL" }
+    failure_note: "Błąd TLS lub wygaśnięcie certyfikatów przerywa szyfrowane połączenia klientów."
+  openjdk:
+    name: "OpenJDK / JVM"
+    default_role: runtime
+    category: "Application"
+    cve_product: openjdk
+    installable: true
+    known_versions:
+      - { version: "21.0.5", patch_level: "up_to_date", note: "LTS" }
+      - { version: "21.0.2", patch_level: "outdated", note: "Podatne na CVE-2024-21147" }
+      - { version: "17.0.10", patch_level: "minor_lag" }
+      - { version: "11.0.18", patch_level: "eol" }
+    failure_note: "Długie pauzy GC lub OOM zatrzymują proces JVM."
+  python_runtime:
+    name: "Python Runtime (CPython)"
+    default_role: runtime
+    category: "Application"
+    cve_product: python_runtime
+    installable: true
+    known_versions:
+      - { version: "3.12.7", patch_level: "up_to_date" }
+      - { version: "3.12.4", patch_level: "outdated", note: "Podatne na CVE-2024-6232" }
+      - { version: "3.9.18", patch_level: "minor_lag" }
+      - { version: "3.8.18", patch_level: "eol" }
+  nodejs_runtime:
+    name: "Node.js Runtime (V8)"
+    default_role: runtime
+    category: "Application"
+    cve_product: nodejs_runtime
+    installable: true
+    known_versions:
+      - { version: "22.11.0", patch_level: "up_to_date" }
+      - { version: "20.18.0", patch_level: "up_to_date" }
+      - { version: "20.11.0", patch_level: "outdated", note: "Podatne na CVE-2024-22019" }
+      - { version: "16.20.2", patch_level: "eol" }
+  go_runtime:
+    name: "Go Runtime"
+    default_role: runtime
+    category: "Application"
+    installable: true
+  php_runtime:
+    name: "PHP Runtime (PHP-FPM)"
+    default_role: runtime
+    category: "Application"
+    installable: true
+  lua_engine:
+    name: "Lua Embedded Scripting Engine"
+    default_role: runtime
+    category: "Application"
+    installable: true
+    failure_note: "Błędy sandboxa Lua mogą umożliwiać eskalację lub blokadę wątku."
+  kraft:
+    name: "KRaft (Kafka Raft Quorum)"
+    default_role: metadata_db
+    category: "Messaging"
+    installable: false
+  zookeeper_embedded:
+    name: "Apache ZooKeeper (Metadata Coordination)"
+    default_role: metadata_db
+    category: "Messaging"
+    default_port: 2181
+    installable: true
+  redis_sentinel:
+    name: "Redis Sentinel / Cluster Coordinator"
+    default_role: cluster_manager
+    category: "Cache"
+    default_port: 26379
+    installable: true
+  postgis:
+    name: "PostGIS / pgvector Extension"
+    default_role: extension
+    category: "Database"
+    installable: true
+  innodb:
+    name: "InnoDB Storage Engine"
+    default_role: metadata_db
+    category: "Database"
+    installable: false
+  modsecurity:
+    name: "ModSecurity / OWASP CRS WAF"
+    default_role: plugin
+    category: "Network"
+    installable: true
+  ips_dpi:
+    name: "IPS / Deep Packet Inspection Engine"
+    default_role: plugin
+    category: "Security"
+    installable: true
+  ssl_vpn_portal:
+    name: "SSL-VPN Portal Module"
+    default_role: plugin
+    category: "Security"
+    default_port: 443
+    installable: true
+  lucene_engine:
+    name: "Apache Lucene Indexing Engine"
+    default_role: library
+    category: "AI & Analytics"
+    installable: false
+  cuda_pytorch:
+    name: "CUDA / PyTorch Inference Runtime"
+    default_role: runtime
+    category: "AI & Analytics"
+    installable: true
+  apr_runtime:
+    name: "Apache Portable Runtime (APR)"
+    default_role: library
+    category: "Network"
+    installable: true
+  pcre2:
+    name: "PCRE2 Regex Library"
+    default_role: library
+    category: "Network"
+    installable: true
+  amqp_protocol:
+    name: "AMQP Protocol (0-9-1 / 1.0)"
+    default_role: protocol
+    category: "Messaging"
+    installable: false
+    capabilities: [amqp_messaging]
+
+product_profiles:
+  # ===================== PHYSICAL & VIRTUAL COMPUTE =====================
+  physical_server:
+    category: "Compute"
+    capabilities: [bare_metal_compute, physical_networking, local_storage]
+    managed_resources: [proxmox, vmware_esxi, hyperv, windows_server, ubuntu, debian, almalinux]
+    default_stack: []
+    optional_stack: []
+
+  virtual_machine:
+    category: "Compute"
+    capabilities: [virtual_compute, virtual_networking, virtual_storage]
+    managed_resources: [windows_server, ubuntu, debian, almalinux, os_volume_mount, os_network_interface]
+    default_stack: []
+    optional_stack: []
+
+  cloud_instance:
+    category: "Compute"
+    capabilities: [virtual_compute, cloud_networking]
+    managed_resources: [windows_server, ubuntu, debian, almalinux]
+    default_stack: []
+    optional_stack: []
+
+  # ===================== OPERATING SYSTEMS =====================
+  windows_server:
+    category: "Operating system"
+    capabilities: [os_execution, process_isolation, windows_services, networking, storage_management]
+    managed_resources:
+      - os_service
+      - os_user_group
+      - os_network_interface
+      - os_volume_mount
+      - os_scheduled_task
+      - windows_server_role
+    default_stack:
+      - { product_key: windows_nt_kernel, role: kernel, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: ntfs, role: filesystem, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: powershell, role: shell, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: schannel, role: crypto, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: refs, role: filesystem, relation_kind: bundled, required: false, enabled: false }
+      - { product_key: dotnet_runtime, role: runtime, relation_kind: installed, required: false, enabled: false }
+    optional_roles:
+      ad_ds:
+        label_pl: "Active Directory Domain Services (AD DS)"
+        label_en: "Active Directory Domain Services (AD DS)"
+        capabilities: [directory_services, kerberos_auth, ldap_directory, group_policy]
+        additional_child_types: [active_directory, ad_domain, ad_ou, ad_gpo, ad_user_group]
+        additional_stack_items:
+          - { product_key: kerberos_kdc, role: system_service, relation_kind: installed, required: true, enabled: true }
+          - { product_key: ldap_directory_engine, role: metadata_db, relation_kind: installed, required: true, enabled: true }
+      dns:
+        label_pl: "DNS Server"
+        label_en: "DNS Server"
+        capabilities: [dns_resolution, dns_zone_hosting]
+        additional_child_types: [bind_dns]
+        additional_stack_items:
+          - { product_key: windows_dns_service, role: system_service, relation_kind: installed, required: true, enabled: true }
+      dhcp:
+        label_pl: "DHCP Server"
+        label_en: "DHCP Server"
+        capabilities: [dhcp_ip_assignment]
+        additional_child_types: []
+        additional_stack_items:
+          - { product_key: windows_dhcp_service, role: system_service, relation_kind: installed, required: true, enabled: true }
+      iis:
+        label_pl: "Web Server (IIS)"
+        label_en: "Web Server (IIS)"
+        capabilities: [http_serving, reverse_proxy, web_app_hosting]
+        additional_child_types: []
+        additional_stack_items:
+          - { product_key: iis_http_sys, role: system_service, relation_kind: installed, required: true, enabled: true }
+      hyper_v:
+        label_pl: "Hyper-V Virtualization Role"
+        label_en: "Hyper-V Virtualization Role"
+        capabilities: [vm_virtualization, virtual_networking, vm_checkpoints]
+        additional_child_types: [hyperv, virtual_machine, hyperv_vswitch, hyperv_vhd, hyperv_checkpoint]
+        additional_stack_items:
+          - { product_key: hyperv_hypervisor, role: hypervisor, relation_kind: installed, required: true, enabled: true }
+          - { product_key: hyperv_vmms, role: management_service, relation_kind: installed, required: true, enabled: true }
+      file_services:
+        label_pl: "File & Storage Services (SMB)"
+        label_en: "File & Storage Services (SMB)"
+        capabilities: [smb_file_sharing, storage_pools]
+        additional_child_types: []
+        additional_stack_items:
+          - { product_key: smb_file_services, role: system_service, relation_kind: installed, required: true, enabled: true }
+
+  ubuntu:
+    category: "Operating system"
+    capabilities: [os_execution, process_isolation, linux_services, networking, storage_management]
+    managed_resources: [os_service, os_user_group, os_network_interface, os_volume_mount, os_scheduled_task, docker, podman]
+    default_stack:
+      - { product_key: linux_kernel, role: kernel, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: systemd, role: system_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: glibc, role: library, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: bash, role: shell, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: openssl, role: crypto, relation_kind: installed, required: false, enabled: true }
+      - { product_key: openssh, role: system_service, relation_kind: installed, required: false, enabled: false }
+
+  debian:
+    category: "Operating system"
+    capabilities: [os_execution, process_isolation, linux_services, networking, storage_management]
+    managed_resources: [os_service, os_user_group, os_network_interface, os_volume_mount, os_scheduled_task, docker, podman]
+    default_stack:
+      - { product_key: linux_kernel, role: kernel, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: systemd, role: system_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: glibc, role: library, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: bash, role: shell, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: openssl, role: crypto, relation_kind: installed, required: false, enabled: true }
+      - { product_key: openssh, role: system_service, relation_kind: installed, required: false, enabled: false }
+
+  almalinux:
+    category: "Operating system"
+    capabilities: [os_execution, process_isolation, linux_services, networking, storage_management]
+    managed_resources: [os_service, os_user_group, os_network_interface, os_volume_mount, os_scheduled_task, docker, podman]
+    default_stack:
+      - { product_key: linux_kernel, role: kernel, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: systemd, role: system_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: glibc, role: library, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: bash, role: shell, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: openssl, role: crypto, relation_kind: installed, required: false, enabled: true }
+      - { product_key: openssh, role: system_service, relation_kind: installed, required: false, enabled: false }
+
+  # ===================== VIRTUALIZATION PLATFORMS =====================
+  proxmox:
+    category: "Compute"
+    capabilities: [vm_virtualization, lxc_containers, cluster_ha, storage_virtualization, sdn_bridging]
+    managed_resources:
+      - physical_server
+      - virtual_machine
+      - proxmox_lxc
+      - proxmox_storage
+      - proxmox_network
+      - proxmox_backup
+      - proxmox_snapshot
+      - proxmox_resource_pool
+    default_stack:
+      - { product_key: debian, role: operating_system, relation_kind: based_on, required: true, enabled: true }
+      - { product_key: linux_kernel, role: kernel, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: kvm, role: hypervisor, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: qemu, role: hypervisor, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: lxc, role: container_runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: corosync, role: cluster_manager, relation_kind: bundled, required: false, enabled: true }
+    optional_stack:
+      - { product_key: zfs, role: filesystem, relation_kind: installed, required: false, enabled: false }
+      - { product_key: ceph_storage, role: system_service, relation_kind: uses, required: false, enabled: false }
+
+  vmware_esxi:
+    category: "Compute"
+    capabilities: [vm_virtualization, vswitch_networking, datastore_management, resource_pooling]
+    managed_resources:
+      - virtual_machine
+      - esxi_datastore
+      - esxi_vswitch
+      - esxi_port_group
+      - os_network_interface
+      - esxi_resource_pool
+    default_stack:
+      - { product_key: vmkernel, role: kernel, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: esxi_drivers, role: driver, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: esxi_mgmt_agents, role: management_service, relation_kind: bundled, required: false, enabled: true }
+    optional_stack: []
+
+  vmware_workstation:
+    category: "Compute"
+    requires_host_os: true
+    recommended_host_types: [windows_server, ubuntu, debian, almalinux, workstation_fleet]
+    capabilities: [type2_vm_virtualization, virtual_networking]
+    managed_resources:
+      - virtual_machine
+      - esxi_vswitch
+      - os_network_interface
+    default_stack:
+      - { product_key: vmware_workstation_vmm, role: hypervisor, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  hyperv:
+    category: "Compute"
+    capabilities: [vm_virtualization, virtual_switching, vhd_storage, vm_checkpoints]
+    managed_resources:
+      - virtual_machine
+      - hyperv_vswitch
+      - hyperv_vhd
+      - os_network_interface
+      - hyperv_checkpoint
+    default_stack:
+      - { product_key: hyperv_hypervisor, role: hypervisor, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: hyperv_vmms, role: management_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: windows_server, role: operating_system, relation_kind: runs_on, required: true, enabled: true }
+    optional_stack: []
+
+  # ===================== CONTAINER & ORCHESTRATION PLATFORMS =====================
+  docker:
+    category: "Platform"
+    capabilities: [container_execution, container_networking, volume_management, image_management]
+    managed_resources:
+      - docker_container
+      - docker_network
+      - docker_volume
+      - docker_image
+      - docker_compose_app
+    default_stack:
+      - { product_key: docker_engine, role: container_runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: containerd, role: container_runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: runc, role: container_runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: docker_buildx, role: plugin, relation_kind: installed, required: false, enabled: false }
+
+  podman:
+    category: "Platform"
+    capabilities: [container_execution, rootless_containers, container_networking, volume_management]
+    managed_resources:
+      - docker_container
+      - docker_network
+      - docker_volume
+      - docker_image
+    default_stack:
+      - { product_key: podman_engine, role: container_runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: crun, role: container_runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: runc, role: container_runtime, relation_kind: installed, required: false, enabled: false }
+
+  kubernetes:
+    category: "Platform"
+    capabilities: [container_orchestration, service_discovery, declarative_scheduling, persistent_storage]
+    managed_resources:
+      - k8s_node
+      - k8s_namespace
+      - k8s_deployment
+      - k8s_pod
+      - k8s_service
+      - k8s_persistent_volume
+    default_stack:
+      - { product_key: k8s_apiserver, role: management_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: kube_scheduler, role: cluster_manager, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: kube_controller_manager, role: cluster_manager, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: kubelet, role: system_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: containerd, role: container_runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack:
+      - { product_key: etcd, role: metadata_db, relation_kind: requires, required: false, enabled: true, notes: "Opcjonalny/zależny od dystrybucji (np. k3s może używać SQLite/PostgreSQL zamiast etcd)." }
+
+  managed_k8s:
+    category: "Platform"
+    capabilities: [container_orchestration, managed_control_plane, service_discovery]
+    managed_resources:
+      - k8s_node
+      - k8s_namespace
+      - k8s_deployment
+      - k8s_pod
+      - k8s_service
+      - k8s_persistent_volume
+    default_stack:
+      - { product_key: kubelet, role: system_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: containerd, role: container_runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  # ===================== MESSAGING =====================
+  rabbitmq:
+    category: "Messaging"
+    capabilities: [publish, consume, routing, persistence, replication, amqp_messaging]
+    managed_resources:
+      - rabbitmq_vhost
+      - rabbitmq_exchange
+      - rabbitmq_queue
+      - rabbitmq_stream
+      - rabbitmq_binding
+      - rabbitmq_policy
+      - rabbitmq_permission
+    default_stack:
+      - product_key: erlang_otp
+        role: runtime
+        relation_kind: requires
+        required: true
+        enabled: true
+        version_constraint: ">=26.0 (dla RabbitMQ >=3.13 / 4.x)"
+      - product_key: khepri
+        role: metadata_db
+        relation_kind: bundled
+        required: true
+        enabled: true
+        when_product_version: ">=4.0"
+        notes: "Domyślny magazyn metadanych Raft w RabbitMQ 4.x."
+      - product_key: mnesia
+        role: metadata_db
+        relation_kind: bundled
+        required: true
+        enabled: true
+        when_product_version: "<4.0"
+        notes: "Klasyczny magazyn metadanych RabbitMQ 3.x (ryzyko split-brain w klastrze)."
+      - product_key: openssl
+        role: crypto
+        relation_kind: uses
+        required: false
+        enabled: true
+    optional_stack:
+      - { product_key: rabbitmq_management, role: plugin, relation_kind: installed, required: false, enabled: false }
+    version_compatibility_rules:
+      - product_version: ">=4.0"
+        stack_product_key: erlang_otp
+        required_stack_version: ">=26.0"
+        severity: error
+        message: "RabbitMQ >= 4.0 wymaga Erlang/OTP >= 26.0."
+      - product_version: ">=3.13,<4.0"
+        stack_product_key: erlang_otp
+        required_stack_version: ">=26.0"
+        severity: warning
+        message: "RabbitMQ 3.13.x wymaga Erlang/OTP >= 26.0."
+
+  kafka:
+    category: "Messaging"
+    capabilities: [publish, consume, log_streaming, replication]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: requires, required: true, enabled: true }
+      - { product_key: kraft, role: metadata_db, relation_kind: bundled, required: true, enabled: true, when_product_version: ">=3.5" }
+      - { product_key: zookeeper_embedded, role: metadata_db, relation_kind: requires, required: true, enabled: true, when_product_version: "<3.5" }
+    optional_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: false }
+
+  # ===================== DATABASES & CACHE =====================
+  postgresql:
+    category: "Database"
+    capabilities: [read, write, transaction, replication, backup, sql_query]
+    managed_resources: [pg_database, pg_schema, pg_table, pg_role]
+    default_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack:
+      - { product_key: postgis, role: extension, relation_kind: installed, required: false, enabled: false }
+
+  mysql:
+    category: "Database"
+    capabilities: [read, write, transaction, replication, backup, sql_query]
+    managed_resources: []
+    default_stack:
+      - { product_key: innodb, role: metadata_db, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack: []
+
+  mariadb:
+    category: "Database"
+    capabilities: [read, write, transaction, replication, backup, sql_query]
+    managed_resources: []
+    default_stack:
+      - { product_key: innodb, role: metadata_db, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack: []
+
+  mssql:
+    category: "Database"
+    capabilities: [read, write, transaction, replication, backup, sql_query]
+    managed_resources: []
+    default_stack:
+      - { product_key: schannel, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack:
+      - { product_key: dotnet_runtime, role: runtime, relation_kind: uses, required: false, enabled: false }
+
+  oracle:
+    category: "Database"
+    capabilities: [read, write, transaction, replication, backup, sql_query]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: bundled, required: false, enabled: false }
+    optional_stack: []
+
+  mongodb:
+    category: "Database"
+    capabilities: [read, write, document_store, replication]
+    managed_resources: []
+    default_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack: []
+
+  neo4j:
+    category: "Database"
+    capabilities: [read, write, graph_query, transaction]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  redis:
+    category: "Cache"
+    capabilities: [read, write, in_memory_cache, pubsub]
+    managed_resources: []
+    default_stack:
+      - { product_key: lua_engine, role: runtime, relation_kind: bundled, required: false, enabled: true }
+    optional_stack:
+      - { product_key: redis_sentinel, role: cluster_manager, relation_kind: installed, required: false, enabled: false }
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: false }
+
+  # ===================== IDENTITY & IAM =====================
+  active_directory:
+    category: "Identity & IAM"
+    requires_host_os: true
+    recommended_host_types: [windows_server]
+    capabilities: [authentication, directory_services, kerberos_auth, ldap_directory, group_policy]
+    managed_resources: [ad_domain, ad_ou, ad_gpo, ad_user_group]
+    default_stack:
+      - { product_key: kerberos_kdc, role: system_service, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: ldap_directory_engine, role: metadata_db, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: schannel, role: crypto, relation_kind: uses, required: true, enabled: true }
+    optional_stack:
+      - { product_key: windows_dns_service, role: system_service, relation_kind: uses, required: false, enabled: false }
+
+  keycloak:
+    category: "Identity & IAM"
+    capabilities: [authentication, oidc_sso, saml_sso]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: false }
+
+  hashicorp_vault:
+    category: "Identity & IAM"
+    capabilities: [secrets_management, kms, pki]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  # ===================== WEB SERVERS, PROXIES & LOAD BALANCERS =====================
+  nginx:
+    category: "Network"
+    capabilities: [http_serving, reverse_proxy, load_balancing, tls_termination]
+    managed_resources: []
+    default_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+      - { product_key: pcre2, role: library, relation_kind: requires, required: true, enabled: true }
+    optional_stack:
+      - { product_key: modsecurity, role: plugin, relation_kind: installed, required: false, enabled: false }
+      - { product_key: lua_engine, role: extension, relation_kind: installed, required: false, enabled: false }
+
+  apache_httpd:
+    category: "Network"
+    capabilities: [http_serving, reverse_proxy, tls_termination]
+    managed_resources: []
+    default_stack:
+      - { product_key: apr_runtime, role: library, relation_kind: requires, required: true, enabled: true }
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+      - { product_key: pcre2, role: library, relation_kind: requires, required: true, enabled: true }
+    optional_stack:
+      - { product_key: modsecurity, role: plugin, relation_kind: installed, required: false, enabled: false }
+
+  caddy:
+    category: "Network"
+    capabilities: [http_serving, reverse_proxy, automatic_tls]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  haproxy:
+    category: "Network"
+    capabilities: [load_balancing, tcp_proxy, http_proxy, tls_termination]
+    managed_resources: []
+    default_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+      - { product_key: pcre2, role: library, relation_kind: requires, required: false, enabled: true }
+    optional_stack:
+      - { product_key: lua_engine, role: extension, relation_kind: installed, required: false, enabled: false }
+
+  traefik:
+    category: "Network"
+    capabilities: [reverse_proxy, ingress_routing, automatic_tls]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  kong_gateway:
+    category: "Network"
+    capabilities: [api_gateway, rate_limiting, reverse_proxy]
+    managed_resources: []
+    default_stack:
+      - { product_key: lua_engine, role: runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack: []
+
+  # ===================== SEARCH, ANALYTICS, OBSERVABILITY & DEVOPS =====================
+  elasticsearch:
+    category: "AI & Analytics"
+    capabilities: [full_text_search, log_indexing, analytics]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: lucene_engine, role: library, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  vllm_inference:
+    category: "AI & Analytics"
+    capabilities: [llm_inference, api_endpoint]
+    managed_resources: []
+    default_stack:
+      - { product_key: python_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+      - { product_key: cuda_pytorch, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  airflow:
+    category: "AI & Analytics"
+    capabilities: [workflow_orchestration, etl_scheduling]
+    managed_resources: []
+    default_stack:
+      - { product_key: python_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  prometheus:
+    category: "Observability"
+    capabilities: [metrics_scraping, alerting, tsdb]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  grafana:
+    category: "Observability"
+    capabilities: [dashboards, alerting, visualization]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  gitlab:
+    category: "DevOps & CI/CD"
+    capabilities: [git_scm, ci_cd, container_registry]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: true }
+    optional_stack: []
+
+  jenkins:
+    category: "DevOps & CI/CD"
+    capabilities: [ci_cd, build_automation]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  harbor:
+    category: "DevOps & CI/CD"
+    capabilities: [oci_registry, vulnerability_scanning]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  artifactory:
+    category: "DevOps & CI/CD"
+    capabilities: [artifact_repository, proxy_caching]
+    managed_resources: [artifactory_repo_local, artifactory_repo_remote, artifactory_repo_virtual]
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: requires, required: true, enabled: true }
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  # ===================== APPLICATIONS =====================
+  fastapi:
+    category: "Application"
+    capabilities: [request_handling, api_endpoint]
+    managed_resources: []
+    default_stack:
+      - { product_key: python_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack:
+      - { product_key: openssl, role: crypto, relation_kind: uses, required: false, enabled: false }
+
+  django_app:
+    category: "Application"
+    capabilities: [request_handling, web_application]
+    managed_resources: []
+    default_stack:
+      - { product_key: python_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  nodejs_express:
+    category: "Application"
+    capabilities: [request_handling, api_endpoint]
+    managed_resources: []
+    default_stack:
+      - { product_key: nodejs_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  nextjs:
+    category: "Application"
+    capabilities: [request_handling, ssr_frontend]
+    managed_resources: []
+    default_stack:
+      - { product_key: nodejs_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  react:
+    category: "Application"
+    capabilities: [spa_frontend]
+    managed_resources: []
+    default_stack: []
+    optional_stack:
+      - { product_key: nodejs_runtime, role: runtime, relation_kind: uses, required: false, enabled: false }
+
+  spring_boot:
+    category: "Application"
+    capabilities: [request_handling, api_endpoint]
+    managed_resources: []
+    default_stack:
+      - { product_key: openjdk, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  dotnet_api:
+    category: "Application"
+    capabilities: [request_handling, api_endpoint]
+    managed_resources: []
+    default_stack:
+      - { product_key: dotnet_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  golang_service:
+    category: "Application"
+    capabilities: [request_handling, api_endpoint]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  php_laravel:
+    category: "Application"
+    capabilities: [request_handling, web_application]
+    managed_resources: []
+    default_stack:
+      - { product_key: php_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  wordpress:
+    category: "Application"
+    capabilities: [web_cms, request_handling]
+    managed_resources: []
+    default_stack:
+      - { product_key: php_runtime, role: runtime, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []
+
+  # ===================== SECURITY & STORAGE APPLIANCES =====================
+  fortigate:
+    category: "Security"
+    capabilities: [traffic_inspection, packet_filtering, vpn_termination]
+    managed_resources: []
+    default_stack:
+      - { product_key: ips_dpi, role: plugin, relation_kind: bundled, required: false, enabled: true }
+    optional_stack:
+      - { product_key: ssl_vpn_portal, role: plugin, relation_kind: installed, required: false, enabled: false }
+
+  paloalto_panos:
+    category: "Security"
+    capabilities: [traffic_inspection, packet_filtering, vpn_termination]
+    managed_resources: []
+    default_stack:
+      - { product_key: ips_dpi, role: plugin, relation_kind: bundled, required: false, enabled: true }
+    optional_stack:
+      - { product_key: ssl_vpn_portal, role: plugin, relation_kind: installed, required: false, enabled: false }
+
+  pfsense:
+    category: "Security"
+    capabilities: [packet_filtering, routing, vpn_termination]
+    managed_resources: []
+    default_stack:
+      - { product_key: openssl, role: crypto, relation_kind: bundled, required: true, enabled: true }
+    optional_stack:
+      - { product_key: ips_dpi, role: plugin, relation_kind: installed, required: false, enabled: false }
+
+  minio:
+    category: "Storage"
+    capabilities: [s3_object_storage, erasure_coding]
+    managed_resources: []
+    default_stack:
+      - { product_key: go_runtime, role: runtime, relation_kind: bundled, required: true, enabled: true }
+    optional_stack: []
+
+  ceph_storage:
+    category: "Storage"
+    capabilities: [distributed_block_storage, object_storage, distributed_fs]
+    managed_resources: []
+    default_stack:
+      - { product_key: linux_kernel, role: kernel, relation_kind: requires, required: true, enabled: true }
+    optional_stack: []

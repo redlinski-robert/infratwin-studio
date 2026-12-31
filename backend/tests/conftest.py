@@ -13,6 +13,7 @@ from app.db import Base, engine  # noqa: E402
 from app.core.audit import reset_audit_write_failure_count  # noqa: E402
 from app.core.auth import reset_auth_deny_throttle  # noqa: E402
 from app.domain.event_explorer import reset_audit_read_dedupe_cache  # noqa: E402
+from app.domain.graph_engine import reset_graph_engine_cache  # noqa: E402
 
 
 @pytest.fixture
@@ -21,15 +22,15 @@ def client():
     reset_audit_write_failure_count()
     reset_auth_deny_throttle()
     reset_audit_read_dedupe_cache()
+    reset_graph_engine_cache()
     with TestClient(app) as c:
         yield c
 
 
 def create_twin(c, name="Model"):
     p = c.post("/api/v1/projects", json={"name": "Project"}).json()
-    e = c.post(f"/api/v1/projects/{p['id']}/environments", json={"name": "DEV"}).json()
-    t = c.post(f"/api/v1/environments/{e['id']}/twins", json={"name": name}).json()
-    return p, e, t
+    t = c.post(f"/api/v1/projects/{p['id']}/twins", json={"name": name}).json()
+    return p, None, t
 
 
 # Auto-categorize legacy tests in test_api.py so `pytest -m <category>` runs cleanly across the entire suite
@@ -58,7 +59,7 @@ _TEST_API_MARKERS = {
     "test_business_processes_catalog_and_impact_on_it_and_costs": ("integration", "regression"),
     "test_component_and_misconfig_manuals_and_ai_resolve": ("contract", "regression"),
     "test_misconfigurations_database_crud_and_model_integration": ("security", "integration"),
-    "test_cross_environment_and_whole_environment_diff": ("integration", "regression"),
+    "test_cross_variant_diff_and_hierarchy_tree": ("integration", "regression"),
     "test_component_schemas_tailored_to_category": ("contract", "regression"),
     "test_custom_ports_and_edge_handles_persist": ("contract", "integration"),
 }

@@ -1,4 +1,4 @@
-"""CRUD endpoints for Projects, Environments, and Digital Twins (with SEC-01 RBAC & Audit Log)."""
+"""CRUD endpoints for Projects and Digital Twins (with SEC-01 RBAC & Audit Log)."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -6,7 +6,6 @@ from app.api.v1.helpers import (
     commit,
     flush,
     named,
-    require_env_access,
     require_project_access,
     require_project_entity,
     require_twin_access,
@@ -19,12 +18,13 @@ from app.core.auth import (
     get_current_actor,
     require_admin,
 )
-from app.core.correlation import build_outbox_correlation_fields
+from app.domain.graph_engine import invalidate_graph_cache
+from app.domain.graph_revisions import record_graph_revision
 from app.domain.identity import check_import_collisions, list_project_identities
 from app.domain.migration import run_project_identity_backfill, run_project_migration_dry_run
 from app.domain.schemas import IdentityCollisionCheckRequest, Named, ProjectInput
 from app.persistence.db import get_db
-from app.persistence.models import Environment, Outbox, Project, Twin
+from app.persistence.models import Project, Twin
 
 router = APIRouter(prefix="/api/v1", tags=["hierarchy"])
 
@@ -45,13 +45,6 @@ def get_hierarchy_tree(
     if not proj_ids:
         return []
 
-    envs = list(
-        db.scalars(
-            select(Environment)
-            .where(Environment.project_id.in_(proj_ids))
-            .order_by(Environment.name)
-        )
-    )
     twins = list(
         db.scalars(
             select(Twin)
@@ -60,30 +53,15 @@ def get_hierarchy_tree(
         )
     )
 
-    twins_by_env: dict[str, list[dict]] = {}
     twins_by_proj: dict[str, list[dict]] = {}
     for t in twins:
-        view = twin_view(t)
-        twins_by_proj.setdefault(t.project_id, []).append(view)
-        if t.environment_id:
-            twins_by_env.setdefault(t.environment_id, []).append(view)
-
-    envs_by_proj: dict[str, list[dict]] = {}
-    for e in envs:
-        envs_by_proj.setdefault(e.project_id, []).append(
-            {
-                **named(e),
-                "project_id": e.project_id,
-                "twins": twins_by_env.get(e.id, []),
-            }
-        )
+        twins_by_proj.setdefault(t.project_id, []).append(twin_view(t))
 
     return [
         {
             **named(p),
             "description": p.description,
             "twins": twins_by_proj.get(p.id, []),
-            "environments": envs_by_proj.get(p.id, []),
         }
         for p in projects
     ]
@@ -160,7 +138,7 @@ def delete_project(
     twins = db.scalars(
         select(Twin).where(Twin.project_id == project_id)
     ).all()
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="project.delete",
@@ -169,16 +147,11 @@ def delete_project(
         project_id=project_id,
         details={"name": proj_name},
     )
-    for t in twins:
-        db.add(
-            Outbox(
-                twin_id=t.id,
-                revision=t.revision + 1,
-                **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-            )
-        )
+    twin_ids = [t.id for t in twins]
     db.delete(p)
     commit(db)
+    for tid in twin_ids:
+        invalidate_graph_cache(tid)
     return Response(status_code=204)
 
 
@@ -205,10 +178,20 @@ def create_project_twin(
     db: Session = Depends(get_db),
     actor: Actor = require_project_access("model:write", resource_type="twin"),
 ):
-    t = Twin(project_id=project_id, environment_id=None, name=body.name)
+    t = Twin(
+        project_id=project_id,
+        name=body.name,
+    )
     db.add(t)
     flush(db, conflict_detail="Name already exists")
-    audit_entry = audit_action(
+    record_graph_revision(
+        db,
+        t.id,
+        0,
+        {"schema_version": "0.1", "components": [], "relationships": []},
+        force_checkpoint=True,
+    )
+    audit_action(
         db,
         actor,
         action="twin.create",
@@ -217,13 +200,6 @@ def create_project_twin(
         project_id=project_id,
         revision=0,
         details={"name": t.name, "project_id": project_id},
-    )
-    db.add(
-        Outbox(
-            twin_id=t.id,
-            revision=0,
-            **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-        )
     )
     commit(db)
     return twin_view(t)
@@ -283,149 +259,6 @@ def post_project_migration_backfill(
     return report
 
 
-@router.get("/projects/{project_id}/environments")
-def list_environments(
-    project_id: str,
-    db: Session = Depends(get_db),
-    _actor: Actor = require_project_access("project:read", resource_type="project"),
-):
-    return [
-        named(e)
-        for e in db.scalars(
-            select(Environment)
-            .where(Environment.project_id == project_id)
-            .order_by(Environment.name)
-        )
-    ]
-
-
-@router.post("/projects/{project_id}/environments", status_code=201)
-def create_environment(
-    project_id: str,
-    body: Named,
-    db: Session = Depends(get_db),
-    actor: Actor = require_project_access("project:write", resource_type="environment"),
-):
-    e = Environment(project_id=project_id, name=body.name)
-    db.add(e)
-    flush(db)
-    audit_action(
-        db,
-        actor,
-        action="environment.create",
-        resource_type="environment",
-        resource_id=e.id,
-        project_id=project_id,
-        details={"name": e.name},
-    )
-    commit(db)
-    return named(e)
-
-
-@router.put("/environments/{env_id}")
-def rename_environment(
-    env_id: str,
-    body: Named,
-    db: Session = Depends(get_db),
-    access: tuple[Actor, Environment, str] = require_env_access("project:write"),
-):
-    actor, e, project_id = access
-    e.name = body.name
-    audit_action(
-        db,
-        actor,
-        action="environment.update",
-        resource_type="environment",
-        resource_id=e.id,
-        project_id=project_id,
-        details={"name": e.name},
-    )
-    commit(db)
-    return named(e)
-
-
-@router.delete("/environments/{env_id}", status_code=204)
-def delete_environment(
-    env_id: str,
-    db: Session = Depends(get_db),
-    access: tuple[Actor, Environment, str] = require_env_access("project:write"),
-):
-    actor, e, project_id = access
-    env_name = e.name
-    twins = list(db.scalars(select(Twin).where(Twin.environment_id == env_id)))
-    audit_entry = audit_action(
-        db,
-        actor,
-        action="environment.delete",
-        resource_type="environment",
-        resource_id=env_id,
-        project_id=project_id,
-        details={"name": env_name},
-    )
-    for t in twins:
-        db.add(
-            Outbox(
-                twin_id=t.id,
-                revision=t.revision + 1,
-                **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-            )
-        )
-    db.delete(e)
-    commit(db)
-    return Response(status_code=204)
-
-
-@router.get("/environments/{env_id}/twins")
-def list_twins(
-    env_id: str,
-    db: Session = Depends(get_db),
-    _access: tuple[Actor, Environment, str] = require_env_access("model:read"),
-):
-    return [
-        twin_view(t)
-        for t in db.scalars(
-            select(Twin).where(Twin.environment_id == env_id).order_by(Twin.name)
-        )
-    ]
-
-
-@router.post("/environments/{env_id}/twins", status_code=201)
-def create_twin(
-    env_id: str,
-    body: Named,
-    db: Session = Depends(get_db),
-    access: tuple[Actor, Environment, str] = require_env_access("model:write"),
-):
-    actor, env_obj, project_id = access
-    t = Twin(
-        project_id=project_id,
-        environment_id=env_id,
-        legacy_environment_name=env_obj.name,
-        name=body.name,
-    )
-    db.add(t)
-    flush(db, conflict_detail="Name already exists")
-    audit_entry = audit_action(
-        db,
-        actor,
-        action="twin.create",
-        resource_type="twin",
-        resource_id=t.id,
-        project_id=project_id,
-        revision=0,
-        details={"name": t.name, "environment_id": env_id},
-    )
-    db.add(
-        Outbox(
-            twin_id=t.id,
-            revision=0,
-            **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-        )
-    )
-    commit(db)
-    return twin_view(t)
-
-
 @router.put("/twins/{twin_id}")
 def rename_twin(
     twin_id: str,
@@ -458,7 +291,7 @@ def delete_twin(
     actor, t, project_id = access
     twin_name = t.name
     rev = t.revision
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="twin.delete",
@@ -468,13 +301,7 @@ def delete_twin(
         revision=rev,
         details={"name": twin_name},
     )
-    db.add(
-        Outbox(
-            twin_id=twin_id,
-            revision=rev + 1,
-            **build_outbox_correlation_fields(parent_event_id=audit_entry.event_id),
-        )
-    )
     db.delete(t)
     commit(db)
+    invalidate_graph_cache(twin_id)
     return Response(status_code=204)

@@ -53,11 +53,16 @@ def _version_and_stack(row: dict) -> tuple[dict, list[dict]]:
             stack.append({
                 "id": "rt-kvm-pve",
                 "key": "kvm_hypervisor",
+                "product_key": "kvm",
                 "name": "KVM / QEMU Hypervisor (PVE)",
-                "role": "runtime",
+                "role": "hypervisor",
+                "representation": "embedded",
+                "relation_kind": "bundled",
+                "origin": "discovered",
                 "version": version,
+                "product_version": version,
                 "enabled": True,
-                "patch_level": "up_to_date",
+                "patch_level": "unknown",
             })
     return props, stack
 

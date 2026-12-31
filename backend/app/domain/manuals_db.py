@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import APP_VERSION
 from app.core.security import validate_outbound_url, validate_safe_http_url
 from app.domain.ai_assistant import (
     ManualSourceUnavailable,
@@ -309,7 +310,9 @@ def _probe_single_url(url: str) -> tuple[str, int | None]:
         with httpx.Client(
             timeout=3.0,
             follow_redirects=True,
-            headers={"User-Agent": "InfraTwin-Studio/0.2 (+https://infratwin.local)"},
+            headers={
+                "User-Agent": f"InfraTwin-Studio/{APP_VERSION} (+https://github.com/redlinski-robert/infratwin-studio)"
+            },
         ) as client:
             resp = client.head(safe)
             code = int(resp.status_code)

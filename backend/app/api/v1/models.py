@@ -16,13 +16,13 @@ from app.core.audit import audit_action
 from app.core.auth import (
     Actor,
     get_current_actor,
-    require_env_permission,
     require_twin_permission,
 )
 from app.core.correlation import update_correlation_context
 from app.core.structured_logging import emit_event_safe
 from app.domain.analysis import analyze
-from app.domain.diff import diff_environments, diff_models
+from app.domain.diff import diff_models
+from app.domain.graph_revisions import record_graph_revision
 from app.domain.hierarchy import bridge_legacy_logical_blueprints, build_component_subtree
 from app.domain.repository import read_model
 from app.domain.schemas import DiffModelsRequest, Model, Named, SaveModel, YamlTextPayload
@@ -30,7 +30,7 @@ from app.domain.serialization import model_to_export_dict, model_to_yaml, yaml_t
 from app.domain.validation import InvalidModel, validate_model
 from app.domain.vulnerabilities import match_model_vulnerabilities
 from app.persistence.db import get_db
-from app.persistence.models import ComponentType, Outbox, Project, Snapshot, Twin
+from app.persistence.models import ComponentType, Snapshot, Twin
 
 router = APIRouter(prefix="/api/v1", tags=["models"])
 
@@ -125,18 +125,6 @@ def _select_balanced_component_changes(
     return selected, omitted
 
 
-def _link_outbox_parent(db: Session, twin_id: str, revision: int, event_id: str) -> None:
-    """Link the Outbox row for (twin_id, revision) back to its triggering AuditLog event_id."""
-    outbox_row = db.scalar(
-        select(Outbox)
-        .where(Outbox.twin_id == twin_id, Outbox.revision == revision)
-        .order_by(Outbox.id.desc())
-        .limit(1)
-    )
-    if outbox_row is not None:
-        outbox_row.parent_event_id = event_id
-
-
 @router.get("/twins/{twin_id}/model")
 def get_model(
     twin_id: str,
@@ -165,7 +153,7 @@ def save_model(
     safe_write(db, t, new_model, expected_revision=prev_revision)
 
     if domain_diff["has_domain_changes"] or prev_revision == 0:
-        audit_entry = audit_action(
+        audit_action(
             db,
             actor,
             action="model.save",
@@ -193,7 +181,6 @@ def save_model(
                 "relationship_count": len(new_model.relationships),
             },
         )
-        _link_outbox_parent(db, t.id, t.revision, audit_entry.event_id)
         commit(db)
         # Emit bounded per-component change events (round-robin across added/modified/removed)
         # so embedded component log view & Event Explorer track all change kinds fairly.
@@ -301,7 +288,7 @@ def migrate_twin_legacy_blueprints(
     migrated, stats = bridge_legacy_logical_blueprints(current, types)
     if stats["components_created"] > 0 or stats["relationships_created"] > 0:
         safe_write(db, t, migrated)
-        audit_entry = audit_action(
+        audit_action(
             db,
             actor,
             action="model.migrate_blueprints",
@@ -311,7 +298,6 @@ def migrate_twin_legacy_blueprints(
             revision=t.revision,
             details=stats,
         )
-        _link_outbox_parent(db, t.id, t.revision, audit_entry.event_id)
         commit(db)
     return {**twin_view(t), "migration": stats, "model": migrated.model_dump()}
 
@@ -393,14 +379,12 @@ def clone_twin(
     m = read_model(db, twin_id)
     t = Twin(
         project_id=original.project_id,
-        environment_id=original.environment_id,
-        legacy_environment_name=original.legacy_environment_name,
         name=body.name,
     )
     db.add(t)
     flush(db, conflict_detail="Name already exists")
     safe_write(db, t, m)
-    audit_entry = audit_action(
+    audit_action(
         db,
         actor,
         action="twin.clone",
@@ -410,7 +394,6 @@ def clone_twin(
         revision=t.revision,
         details={"source_twin_id": twin_id, "name": t.name},
     )
-    _link_outbox_parent(db, t.id, t.revision, audit_entry.event_id)
     commit(db)
     return twin_view(t)
 
@@ -439,13 +422,16 @@ def create_snapshot(
     access: tuple[Actor, Twin, str] = require_twin_access("model:write", lock=True),
 ):
     actor, t, project_id = access
+    current_model = read_model(db, twin_id)
     s = Snapshot(
         twin_id=twin_id,
         name=body.name,
         revision=t.revision,
-        model=read_model(db, twin_id).model_dump(),
+        model=current_model.model_dump(),
     )
     db.add(s)
+    # ADR-012 Stage 2 dual-write: ensure current revision is also captured in P07 graph_revisions (idempotent).
+    record_graph_revision(db, twin_id, t.revision, current_model)
     db.flush()
     update_correlation_context(project_id=project_id, snapshot_id=s.id)
     audit_action(
@@ -494,46 +480,3 @@ def diff_two_twins(
     require_twin_permission(db, actor, twin_id, "model:read")
     require_twin_permission(db, actor, other_twin_id, "model:read")
     return diff_models(read_model(db, twin_id), read_model(db, other_twin_id))
-
-
-@router.get("/environments/{base_env_id}/diff/{target_env_id}")
-def diff_two_environments(
-    base_env_id: str,
-    target_env_id: str,
-    db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor),
-):
-    base_env, _ = require_env_permission(db, actor, base_env_id, "model:read")
-    target_env, _ = require_env_permission(db, actor, target_env_id, "model:read")
-    base_proj = found(db, Project, base_env.project_id)
-    target_proj = found(db, Project, target_env.project_id)
-
-    base_twins = [
-        (twin_view(t), read_model(db, t.id))
-        for t in db.scalars(
-            select(Twin).where(Twin.environment_id == base_env_id).order_by(Twin.name)
-        )
-    ]
-    target_twins = [
-        (twin_view(t), read_model(db, t.id))
-        for t in db.scalars(
-            select(Twin).where(Twin.environment_id == target_env_id).order_by(Twin.name)
-        )
-    ]
-
-    return diff_environments(
-        {
-            "id": base_env.id,
-            "name": base_env.name,
-            "project_id": base_proj.id,
-            "project_name": base_proj.name,
-        },
-        {
-            "id": target_env.id,
-            "name": target_env.name,
-            "project_id": target_proj.id,
-            "project_name": target_proj.name,
-        },
-        base_twins,
-        target_twins,
-    )

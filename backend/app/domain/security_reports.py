@@ -24,7 +24,7 @@ from app.domain.threat_engine import (
     build_threat_diagram_payload,
     get_assessment_detail,
 )
-from app.persistence.models import Environment, Project, SecurityReport, ThreatAssessment, ThreatFinding, Twin
+from app.persistence.models import Project, SecurityReport, ThreatAssessment, ThreatFinding, Twin
 
 
 def _esc(val: Any) -> str:
@@ -242,9 +242,8 @@ def generate_security_report(
         if not assessment:
             raise ValueError("No threat assessment available for this twin. Run an assessment first.")
 
-    env = db.get(Environment, twin.environment_id) if twin.environment_id else None
-    proj = db.get(Project, twin.project_id) if twin.project_id else (db.get(Project, env.project_id) if env else None)
-    env_name = env.name if env else (twin.legacy_environment_name or "Workspace")
+    proj = db.get(Project, twin.project_id) if twin.project_id else None
+    env_name = "Workspace"
     proj_name = proj.name if proj else "InfraTwin"
 
     detail = get_assessment_detail(db, twin, assessment.id)

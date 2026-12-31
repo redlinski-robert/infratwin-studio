@@ -17,9 +17,7 @@ x-backend-test: &backend-test
     com.infratwin.managed-by: qa
   environment:
     DATABASE_URL: postgresql+psycopg://infratwin_test:${INFRATWIN_TEST_POSTGRES_PASSWORD:-TestPgPass2026LocalSafe}@postgres-test:5432/infratwin_test
-    NEO4J_URI: bolt://neo4j-test:7687
-    NEO4J_USER: neo4j
-    NEO4J_PASSWORD: ${INFRATWIN_TEST_NEO4J_PASSWORD:-TestNeoPass2026LocalSafe}
+    GRAPH_ENGINE: ${INFRATWIN_TEST_GRAPH_ENGINE:-pg_native}
     AUTO_CREATE_SCHEMA: '0'
     INFRATWIN_ENV: ${INFRATWIN_TEST_ENV:-qa}
     INFRATWIN_AUTH_MODE: ${INFRATWIN_TEST_AUTH_MODE:-single_user}
@@ -47,26 +45,6 @@ services:
       timeout: 3s
       retries: 20
 
-  neo4j-test:
-    image: neo4j:5.26-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
-    labels:
-      com.infratwin.env: test
-    environment:
-      NEO4J_AUTH: neo4j/${INFRATWIN_TEST_NEO4J_PASSWORD:-TestNeoPass2026LocalSafe}
-      NEO4J_server_memory_heap_initial__size: 192m
-      NEO4J_server_memory_heap_max__size: 384m
-      NEO4J_server_memory_pagecache_size: 128m
-    volumes:
-      - neodata_test:/data
-    networks:
-      - test-net
-    healthcheck:
-      test: [CMD-SHELL, 'cypher-shell -u neo4j -p "$${NEO4J_AUTH#*/}" "RETURN 1" >/dev/null 2>&1']
-      interval: 10s
-      timeout: 8s
-      retries: 30
-      start_period: 25s
-
   migrate-test:
     <<: *backend-test
     command: [alembic, upgrade, head]
@@ -84,16 +62,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-    restart: unless-stopped
-
-  graph-worker-test:
-    <<: *backend-test
-    command: [python, -m, app.worker]
-    depends_on:
-      api:
-        condition: service_healthy
-      neo4j-test:
-        condition: service_healthy
     restart: unless-stopped
 
   frontend-test:
@@ -122,4 +90,3 @@ networks:
 
 volumes:
   pgdata_test:
-  neodata_test:

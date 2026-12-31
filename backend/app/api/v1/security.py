@@ -1,7 +1,6 @@
 """Security & Threat Modeling REST API router."""
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -43,13 +42,23 @@ from app.domain.security_schemas import (
     VerificationTestCreate,
     VerificationTestUpdate,
 )
+from pydantic import ValidationError
+from app.domain.schemas import ThreatAssessmentAttackPathsRequest
+from app.domain.sim_engine.attack_paths import CandidateSearchOptions
+from app.domain.sim_engine.ranking import (
+    CustomWeightConfig,
+    InvalidWeightConfigError,
+    MissingDataPolicy,
+    UnknownCriterionError,
+)
 from app.domain.threat_engine import (
     STRIDE_LABELS,
+    AssessmentNotFoundError,
+    analyze_threat_assessment_attack_paths,
     build_control_verification_maps,
     build_threat_diagram_payload,
     compute_effective_control_state,
     diff_threat_assessments,
-    effective_control_projection_items,
     ensure_diagram_code,
     evaluate_with_control_overrides,
     get_assessment_detail,
@@ -73,23 +82,9 @@ from app.persistence.models import (
     TrustBoundary,
     utcnow,
 )
-from app.persistence.neo4j_graph import project_security_safe
 from app.registry.security_loader import get_active_catalog_meta, seed_security_catalog
 
-log = logging.getLogger("infratwin.security_api")
 router = APIRouter(prefix="/api/v1", tags=["security"])
-
-
-def _try_project_security_to_neo4j(db: Session, twin_id: str, assessment_id: str) -> None:
-    """Best-effort read-projection sync into Neo4j; never fails PostgreSQL transactions."""
-    try:
-        boundaries = list(db.scalars(select(TrustBoundary).where(TrustBoundary.twin_id == twin_id)))
-        findings = list(db.scalars(select(ThreatFinding).where(ThreatFinding.assessment_id == assessment_id)))
-        controls_raw = list(db.scalars(select(SecurityControlInstance).where(SecurityControlInstance.twin_id == twin_id)))
-        controls = effective_control_projection_items(db, twin_id, controls_raw)
-        project_security_safe(twin_id, boundaries, findings, controls)
-    except Exception:
-        log.debug("Optional Neo4j security projection skipped for twin=%s", twin_id)
 
 
 def _effective_actor_name(actor: Actor, requested_label: str) -> str:
@@ -490,7 +485,6 @@ def run_assessment_endpoint(
         },
     )
     commit(db)
-    _try_project_security_to_neo4j(db, twin.id, result["assessment"]["id"])
     return result
 
 
@@ -523,6 +517,76 @@ def get_threat_diagram(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/twins/{twin_id}/security/assessments/{assessment_id}/attack-paths")
+def analyze_assessment_attack_paths_endpoint(
+    twin_id: str,
+    assessment_id: str,
+    req: ThreatAssessmentAttackPathsRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
+    """Run Multi-Criteria Attack Path Analysis pinned to a persisted ThreatAssessment without mutating DB."""
+    twin, project_id = require_twin_permission(db, actor, twin_id, "security:simulate")
+    try:
+        search_opts = CandidateSearchOptions(
+            max_depth=req.search_options.max_depth,
+            max_expansions=req.search_options.max_expansions,
+            max_candidates=req.search_options.max_candidates,
+            max_slack_hops=req.search_options.max_slack_hops,
+            max_visits_per_node=req.search_options.max_visits_per_node,
+            max_wall_time_ms=req.search_options.max_wall_time_ms,
+            max_memory_mb=req.search_options.max_memory_mb,
+            include_blocked=req.search_options.include_blocked,
+            include_conditional=req.search_options.include_conditional,
+            diversity_enabled=req.search_options.diversity_enabled,
+            diversity_max_similarity=req.search_options.diversity_max_similarity,
+        )
+        cw: CustomWeightConfig | None = None
+        if req.custom_weights is not None:
+            cw = CustomWeightConfig(
+                name=req.custom_weights.name,
+                weights=dict(req.custom_weights.weights),
+                missing_data_policy=MissingDataPolicy(req.custom_weights.missing_data_policy),
+                min_weight_coverage=req.custom_weights.min_weight_coverage,
+            )
+        result = analyze_threat_assessment_attack_paths(
+            db,
+            twin,
+            assessment_id,
+            include_internal_resources=req.include_internal_resources,
+            criteria=req.criteria,
+            top_k=req.top_k,
+            custom_weights=cw,
+            search_options=search_opts,
+            entry_component_ids=req.entry_component_ids or None,
+            target_component_ids=req.target_component_ids or None,
+            attack_profile=req.attack_profile,
+            attacker_skill=req.attacker_skill,
+            cost_model=req.cost_model,
+            simulation_mode=req.simulation_mode,
+        )
+    except (UnknownCriterionError, InvalidWeightConfigError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except AssessmentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _audit_security(
+        db,
+        actor,
+        action="security.assessment.attack_paths.run",
+        resource_type="threat_assessment",
+        resource_id=assessment_id,
+        project_id=project_id,
+        details={
+            "twin_id": twin_id,
+            "criteria_count": len(req.criteria or []),
+            "top_k": req.top_k,
+            "candidate_count": result["metadata"]["candidate_count"],
+        },
+    )
+    commit(db)
+    return result
 
 
 @router.get("/twins/{twin_id}/security/assessments/{base_id}/diff/{target_id}")
@@ -675,7 +739,6 @@ def create_manual_finding(
         details={"twin_id": twin.id, "code": frow.code, "threat_id": threat.id, "status": frow.status},
     )
     commit(db)
-    _try_project_security_to_neo4j(db, twin.id, assessment.id)
     return {"id": frow.id, "code": frow.code, "assessment_id": assessment.id, "status": frow.status}
 
 
@@ -728,7 +791,6 @@ def triage_finding(
         },
     )
     commit(db)
-    _try_project_security_to_neo4j(db, twin_id, frow.assessment_id)
     return {
         "id": frow.id,
         "code": frow.code,

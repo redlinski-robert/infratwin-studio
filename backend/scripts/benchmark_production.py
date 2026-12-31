@@ -108,7 +108,7 @@ from app.domain.vulnerabilities import (  # noqa: E402
 )
 from app.domain.misconfigurations import seed_misconfigurations  # noqa: E402
 from app.persistence.db import Base, SessionLocal, engine  # noqa: E402
-from app.persistence.models import Environment, Project, Twin  # noqa: E402
+from app.persistence.models import Project, Twin  # noqa: E402
 from app.registry.loader import seed as seed_registry  # noqa: E402
 from app.registry.security_loader import seed_security_catalog  # noqa: E402
 
@@ -551,13 +551,10 @@ def _init_bench_db() -> tuple[str, str, str]:
         proj = Project(name=f"BenchProject-{run_tag}", description="Benchmark project")
         db.add(proj)
         db.flush()
-        env = Environment(project_id=proj.id, name="BENCH")
-        db.add(env)
-        db.flush()
-        twin = Twin(project_id=proj.id, environment_id=env.id, name="BenchTwinWarm")
+        twin = Twin(project_id=proj.id, name="BenchTwinWarm")
         db.add(twin)
         db.commit()
-        return proj.id, env.id, twin.id
+        return proj.id, twin.id
 
 
 def _cleanup_bench_project(project_id: str) -> None:
@@ -571,14 +568,14 @@ def _cleanup_bench_project(project_id: str) -> None:
 
 
 def run_benchmarks(*, quick: bool = False) -> dict[str, Any]:
-    proj_id, env_id, warm_twin_id = _init_bench_db()
+    proj_id, warm_twin_id = _init_bench_db()
     try:
-        return _run_benchmarks_inner(proj_id=proj_id, env_id=env_id, warm_twin_id=warm_twin_id, quick=quick)
+        return _run_benchmarks_inner(proj_id=proj_id, warm_twin_id=warm_twin_id, quick=quick)
     finally:
         _cleanup_bench_project(proj_id)
 
 
-def _run_benchmarks_inner(*, proj_id: str, env_id: str, warm_twin_id: str, quick: bool) -> dict[str, Any]:
+def _run_benchmarks_inner(*, proj_id: str, warm_twin_id: str, quick: bool) -> dict[str, Any]:
     n_prop = 200 if quick else 500
     n_ev_nodes = 100 if quick else 200
     n_rules = 25 if quick else 40
@@ -758,7 +755,6 @@ def _run_benchmarks_inner(*, proj_id: str, env_id: str, warm_twin_id: str, quick
         with SessionLocal() as db:
             t = Twin(
                 project_id=proj_id,
-                environment_id=env_id,
                 name=f"BenchTwinCold-{cold_state['seq']}",
             )
             db.add(t)

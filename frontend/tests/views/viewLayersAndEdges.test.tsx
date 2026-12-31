@@ -102,9 +102,18 @@ describe('VIEW-MS-B: Built-in Layers, Visibility, Locks, Cross-Layer Edges & Lay
     expect(screen.queryByTestId('explain-visibility-toggle')).toBeNull();
     expect(screen.queryByTestId('layer-advanced-section')).toBeNull();
 
-    // Connection mode selector exposes exactly 3 simplified modes
-    const edgeSelect = screen.getByLabelText(/Tryb widoczności połączeń/i) as HTMLSelectElement;
-    expect(Array.from(edgeSelect.options).map((o) => o.value)).toEqual(['all', 'selected_types', 'none']);
+    // Connection visibility controls moved to dedicated RelationshipsPanel (LayerPanel stays focused on layers)
+    expect(screen.queryByLabelText(/Tryb widoczności połączeń/i)).toBeNull();
+
+    // Primary-only layer toggle updates store cleanly with explanatory hint and never mutates domain
+    const primaryToggle = screen.getByTestId('layers-primary-only-toggle') as HTMLInputElement;
+    expect(primaryToggle.checked).toBe(false);
+    expect(screen.getByTestId('layers-primary-only-hint').textContent).toBeTruthy();
+    fireEvent.click(primaryToggle);
+    expect(workspaceStore.getState().view.showOnlyPrimaryLayer).toBe(true);
+    const primaryOnlyCounts = computeBuiltinLayerCounts(model.components, TYPE_MAP, null, true);
+    expect(primaryOnlyCounts.get('backup_recovery')).toBe(0);
+    expect(primaryOnlyCounts.get('network')).toBe(1);
 
     expect(workspaceStore.getState().domain.dirty).toBe(false);
     expect(computeDomainSignature(model)).toBe(sigBefore);

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -39,18 +40,6 @@ class Project(Base):
     description: Mapped[str] = mapped_column(Text, default="")
 
 
-class Environment(Base):
-    __tablename__ = "environments"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    project_id: Mapped[str] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), index=True
-    )
-    name: Mapped[str] = mapped_column(String(120))
-
-    __table_args__ = (UniqueConstraint("project_id", "name"),)
-
-
 class Twin(Base):
     __tablename__ = "digital_twins"
 
@@ -58,24 +47,11 @@ class Twin(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
-    environment_id: Mapped[str | None] = mapped_column(
-        ForeignKey("environments.id", ondelete="CASCADE"), nullable=True, index=True
-    )
-    legacy_environment_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str] = mapped_column(String(120))
     revision: Mapped[int] = mapped_column(Integer, default=0)
-    graph_revision: Mapped[int] = mapped_column(Integer, default=-1)
 
     __table_args__ = (
-        UniqueConstraint("environment_id", "name"),
-        Index(
-            "uq_digital_twins_project_direct_name",
-            "project_id",
-            "name",
-            unique=True,
-            postgresql_where=text("environment_id IS NULL"),
-            sqlite_where=text("environment_id IS NULL"),
-        ),
+        UniqueConstraint("project_id", "name", name="uq_digital_twins_project_name"),
     )
 
 
@@ -498,26 +474,43 @@ class Snapshot(Base):
     )
 
 
-class Outbox(Base):
-    __tablename__ = "outbox_events"
+class GraphRevision(Base):
+    """ADR-012 Stage 2 (P07): Compressed periodic checkpoint + incremental delta revision history."""
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    twin_id: Mapped[str] = mapped_column(String(36), index=True)
-    revision: Mapped[int] = mapped_column(Integer)
-    correlation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    parent_event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    operation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    actor_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    actor_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
-    job_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow
+    __tablename__ = "graph_revisions"
+
+    twin_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("digital_twins.id", ondelete="CASCADE"),
+        primary_key=True,
     )
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    checkpoint_revision: Mapped[int] = mapped_column(Integer)
+    codec: Mapped[str] = mapped_column(
+        String(24), default="json+zlib", server_default=text("'json+zlib'")
+    )
+    state_hash: Mapped[str] = mapped_column(String(64))
+    raw_bytes: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    stored_bytes: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    component_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    relationship_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    payload: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     __table_args__ = (
-        Index("ix_outbox_twin_revision", "twin_id", "revision"),
+        CheckConstraint("kind IN ('checkpoint', 'delta', 'noop')", name="ck_graph_revisions_kind"),
+        CheckConstraint("codec IN ('json+zlib', 'none')", name="ck_graph_revisions_codec"),
+        CheckConstraint(
+            "revision >= 0 AND checkpoint_revision >= 0 AND checkpoint_revision <= revision",
+            name="ck_graph_revisions_rev_bounds",
+        ),
+        CheckConstraint(
+            "raw_bytes >= 0 AND stored_bytes >= 0 AND component_count >= 0 AND relationship_count >= 0",
+            name="ck_graph_revisions_nonneg_stats",
+        ),
+        Index("ix_graph_revisions_twin_ckpt", "twin_id", "checkpoint_revision", "revision"),
+        Index("ix_graph_revisions_twin_created", "twin_id", "created_at"),
     )
 
 
@@ -1212,7 +1205,7 @@ class OverlayDefinition(Base):
 
 
 class ViewDefinition(Base):
-    """VIEW-ARCH-07: Saved view configuration completely decoupled from twin.revision and Neo4j."""
+    """VIEW-ARCH-07: Saved view configuration completely decoupled from twin.revision and graph_revisions."""
 
     __tablename__ = "view_definitions"
 
