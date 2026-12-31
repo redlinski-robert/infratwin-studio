@@ -1,0 +1,50 @@
+id: github-2018-mysql-partition
+version: "1.0.0"
+title: "GitHub Database & Network Partition Incident (2018)"
+organization: "GitHub"
+incident_date: 2018-10-21
+incident_end_date: 2018-10-22
+infrastructure_category: database
+failure_classification:
+  - network_partition
+  - quorum_failover
+  - split_brain
+  - data_consistency_degradation
+reconstruction_scope: abstract_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - discrete_events_timeline
+  - extended_sim_horizon
+  - resilience_quorum_3vl
+  - component_state_9dim
+  - capability_partial_degradation
+  - uncertainty_variants
+architecture_variants:
+  - variant_id: default
+    label: "GitHub Oct 2018 Multi-DC MySQL & Orchestrator/Raft Architecture (Abstract)"
+    file: architecture.json
+    incident_date: 2018-10-21
+    comparability_scope: github_2018_single_incident
+    description: "Abstract reconstruction of US-East/US-West MySQL clusters, 3-DC Orchestrator Raft quorum, asynchronous replication, write vs read services, and separate Git storage."
+completeness_status: abstract
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  SimulationRuntime discrete_events mode (with extended max_sim_time_ms > 24h) and 9-dim
+  ComponentState/CapabilitySet capture the core causal mechanism: a 43-second transient network
+  partition triggers Orchestrator Raft quorum failover, creating an irreversible split-brain state
+  that persists long after the link recovers and forces read-only degradation (read=available,
+  write=unavailable) while preserving Git repository integrity. Predicting the exact 24h 11m
+  backup-restore and binlog-reconciliation duration remains UNSUPPORTED.
+summary: >-
+  On October 21, 2018, a 43-second loss of connectivity between GitHub's US-East and US-West
+  network hubs caused Orchestrator (backed by a 3-DC Raft consensus cluster) to promote US-West
+  MySQL primaries while US-East primaries retained un-replicated writes. Although connectivity
+  healed after 43 seconds, the resulting split-brain divergence required freezing inconsistent
+  writes and restoring from backups with binlog reconciliation over 24 hours and 11 minutes.
+tags:
+  - p0
+  - mysql
+  - raft-quorum
+  - network-partition
+  - split-brain
+  - discrete-events

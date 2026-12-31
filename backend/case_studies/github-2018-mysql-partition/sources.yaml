@@ -1,0 +1,16 @@
+case_id: github-2018-mysql-partition
+sources:
+  - id: github-postmortem-2018
+    title: "October 21 post-incident analysis"
+    url: "https://github.blog/news-insights/company-news/oct21-post-incident-analysis/"
+    publisher: "GitHub"
+    published_at: 2018-10-30
+    source_type: official_postmortem
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Background: MySQL architecture and Orchestrator"
+      - "Incident timeline (43-second partition)"
+      - "Failover and split-brain divergence"
+      - "Degraded service impact (webhooks, Pages, read vs write)"
+      - "Recovery (24 hours 11 minutes)"
+    reliability_notes: "Primary official post-incident analysis authored by GitHub engineering; documents exact 43-second partition, Orchestrator Raft topology, async replication divergence, read vs write degradation, zero permanent Git data loss, and 24h 11m recovery window."

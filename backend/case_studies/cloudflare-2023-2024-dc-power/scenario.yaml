@@ -1,0 +1,104 @@
+case_id: cloudflare-2023-2024-dc-power
+scenario_inputs:
+  - parameter_key: pdx04_power_cascade_before
+    variant_id: before
+    value: pdx04-power-cascade
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-power-2023]
+      source_locator: "Section 'Power failure cascade at PDX-04'"
+      confidence_level: certain
+      confidence_rationale: "Facility-wide utility + generator cascade trigger in PDX-04 on 2023-11-02."
+  - parameter_key: pdx04_power_cascade_after
+    variant_id: after
+    value: pdx04-power-cascade
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-power-2024]
+      source_locator: "Section 'Repeat power loss at PDX-04 (September 25, 2024)'"
+      confidence_level: certain
+      confidence_rationale: "Identical facility power loss trigger in PDX-04 on 2024-09-25."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: before
+    target_key: pdx04-facility
+    reason: "Physical facility power-cascade trigger domain."
+  - variant_id: before
+    target_key: pdx04-utility-power
+    reason: "Physical utility/generator trigger domain."
+  - variant_id: before
+    target_key: pdx04-ups-a
+    reason: "Exhausted UPS feed A in triggered power domain."
+  - variant_id: before
+    target_key: pdx04-ups-b
+    reason: "Exhausted UPS feed B in triggered power domain."
+  - variant_id: after
+    target_key: pdx04-facility
+    reason: "Physical facility power-cascade trigger domain."
+  - variant_id: after
+    target_key: pdx04-utility-power
+    reason: "Physical utility/generator trigger domain."
+  - variant_id: after
+    target_key: pdx04-ups-a
+    reason: "Exhausted UPS feed A in triggered power domain."
+  - variant_id: after
+    target_key: pdx04-ups-b
+    reason: "Exhausted UPS feed B in triggered power domain."
+engine_runs:
+  - run_id: run-before-bfs
+    variant_id: before
+    engine_track: failure_sim
+    description: "2023 PDX-04 physical power cascade (before modernization) via failed_domain_ids."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [pdx04-power-cascade]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: hardware_destruction
+      compatibility_mode: standard
+      scenario_name: "Cloudflare PDX-04 Power Outage 2023 (Before)"
+  - run_id: run-after-bfs
+    variant_id: after
+    engine_track: failure_sim
+    description: "2024 PDX-04 physical power cascade (after Code Orange) with automatic failover to independent secondary DC."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [pdx04-power-cascade]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: hardware_destruction
+        _failover_works: true
+      compatibility_mode: standard
+      scenario_name: "Cloudflare PDX-04 Power Outage 2024 (After Code Orange)"
+  - run_id: run-after-runtime
+    variant_id: after
+    engine_track: simulation_runtime
+    description: "SimulationRuntime propagation verifying FailoverContract to independent DC and 3VL uncertainty variants."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      failed_domain_ids: [pdx04-power-cascade]
+      failure_domains:
+        - domain_id: pdx04-power-cascade
+          name: "PDX-04 Common-Cause Power Failure Domain"
+          kind: power_feed
+          member_component_uids: [pdx04-facility, pdx04-utility-power, pdx04-ups-a, pdx04-ups-b]
+      failover_contracts:
+        - primary_uid: cf-control-plane
+          standby_uid: cf-control-plane-dr
+          failover_mode: automatic
+          failover_mechanism_works: true
+          switchover_time:
+            value: 3
+            unit: min
+          max_rto:
+            value: 5
+            unit: min
+          replication_mode: sync
+      run_uncertainty_variants: true

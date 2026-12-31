@@ -1,0 +1,232 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "fb-backbone",
+      "name": "Global Private Fiber Backbone",
+      "type_key": "backbone_network",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Global backbone interconnecting Meta data centers and edge PoPs (severed by maintenance command)."
+      },
+      "layout": { "x": 40, "y": 240 }
+    },
+    {
+      "id": "fb-bgp-edge",
+      "name": "Edge BGP Routers (AS32934)",
+      "type_key": "bgp_router",
+      "type_version": 1,
+      "properties": {
+        "asn": 32934,
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "bgp_withdraw_on_backbone_loss": true,
+        "description": "BGP edge announcements configured to automatically withdraw DNS prefixes upon backbone loss."
+      },
+      "layout": { "x": 340, "y": 100 }
+    },
+    {
+      "id": "fb-auth-dns",
+      "name": "Authoritative DNS Servers",
+      "type_key": "bind_dns",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "description": "Authoritative DNS servers advertising facebook.com, instagram.com, and whatsapp.com."
+      },
+      "layout": { "x": 640, "y": 100 }
+    },
+    {
+      "id": "fb-edge-lb",
+      "name": "Global Edge Ingress Load Balancers",
+      "type_key": "load_balancer",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "tls_enabled": true,
+        "network_zone": "public_dmz",
+        "description": "Public edge ingress dependent on BGP route advertisement and authoritative DNS resolution."
+      },
+      "layout": { "x": 940, "y": 60 }
+    },
+    {
+      "id": "fb-dc-services",
+      "name": "Core DC Application Clusters (FB/IG/WA)",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Data center compute/application clusters that kept executing internally while externally unreachable."
+      },
+      "layout": { "x": 940, "y": 210 }
+    },
+    {
+      "id": "fb-internal-iam",
+      "name": "Internal Identity, SSO & Badge Control Plane",
+      "type_key": "keycloak",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Internal identity and physical/remote access control plane dependent on internal DNS."
+      },
+      "layout": { "x": 640, "y": 320 }
+    },
+    {
+      "id": "fb-bastion",
+      "name": "Remote Operations Bastion / Jump Access",
+      "type_key": "teleport_bastion",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Remote operational access plane requiring internal IAM authentication and backbone reachability."
+      },
+      "layout": { "x": 340, "y": 380 }
+    },
+    {
+      "id": "fb-admin-tools",
+      "name": "Internal Network Config & Remediation Automation",
+      "type_key": "argocd",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Management automation used to push backbone configuration fixes (trapped in circular dependency)."
+      },
+      "layout": { "x": 40, "y": 460 }
+    },
+    {
+      "id": "biz-meta-family-apps",
+      "name": "Facebook / Instagram / WhatsApp Global Reachability",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "criticality": "critical",
+        "description": "Global end-user reachability of Meta family of applications."
+      },
+      "layout": { "x": 1240, "y": 130 }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-bgp-backbone",
+      "source": "fb-bgp-edge",
+      "target": "fb-backbone",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-dns-bgp",
+      "source": "fb-auth-dns",
+      "target": "fb-bgp-edge",
+      "type_key": "ROUTES_TO",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-lb-dns",
+      "source": "fb-edge-lb",
+      "target": "fb-auth-dns",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-dc-dns",
+      "source": "fb-dc-services",
+      "target": "fb-auth-dns",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-dc-backbone",
+      "source": "fb-dc-services",
+      "target": "fb-backbone",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-iam-dns",
+      "source": "fb-internal-iam",
+      "target": "fb-auth-dns",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-bastion-iam",
+      "source": "fb-bastion",
+      "target": "fb-internal-iam",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {
+        "fail_closed": true
+      }
+    },
+    {
+      "id": "rel-bastion-backbone",
+      "source": "fb-bastion",
+      "target": "fb-backbone",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-admin-iam",
+      "source": "fb-admin-tools",
+      "target": "fb-internal-iam",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {
+        "fail_closed": true
+      }
+    },
+    {
+      "id": "rel-admin-bastion",
+      "source": "fb-admin-tools",
+      "target": "fb-bastion",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-backbone-mgmt-cycle",
+      "source": "fb-backbone",
+      "target": "fb-admin-tools",
+      "type_key": "MANAGED_BY",
+      "properties": {
+        "management_mode": "push_automation",
+        "fail_safe_data_plane": false
+      }
+    },
+    {
+      "id": "rel-biz-lb",
+      "source": "biz-meta-family-apps",
+      "target": "fb-edge-lb",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard",
+        "failure_impact": "unavailable"
+      }
+    },
+    {
+      "id": "rel-biz-dc",
+      "source": "biz-meta-family-apps",
+      "target": "fb-dc-services",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard",
+        "failure_impact": "unavailable"
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+case_id: cloudflare-2025-workers-kv
+scenario_inputs:
+  - parameter_key: third_party_cloud_outage_trigger
+    variant_id: default
+    value: gcp-origin-storage-iam
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-workers-kv-2025]
+      source_locator: "Section 'Root Cause: Third-party cloud storage and IAM authorization dependency behind Workers KV'"
+      confidence_level: certain
+      confidence_rationale: "External third-party cloud storage/IAM outage broke Workers KV central backend access."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: gcp-origin-storage-iam
+    reason: "External third-party cloud backend failure trigger."
+engine_runs:
+  - run_id: run-failure-weighted
+    variant_id: default
+    engine_track: failure_sim
+    description: "Weighted Dependency Cascade from third-party cloud backend through Workers KV across Zero Trust, Developer products, and soft-degraded Images while Core CDN/DNS stays isolated."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_components: [gcp-origin-storage-iam]
+      propagation_model: weighted_cascade
+      propagation_params:
+        failure_mode_override: crash_outage
+      compatibility_mode: standard
+      scenario_name: "Cloudflare Workers KV 2025 Third-Party Backend Cascade"
+  - run_id: run-runtime-prop
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation from gcp-origin-storage-iam verifying Workers KV cascade and Core Edge isolation."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      seed_component_ids: [gcp-origin-storage-iam]
+      run_uncertainty_variants: true

@@ -1,0 +1,311 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "pdx04-facility",
+      "name": "Flexential PDX-04 Data Center",
+      "type_key": "datacenter_facility",
+      "type_version": 1,
+      "properties": {
+        "region": "us-west-pdx",
+        "power_redundancy": "2N",
+        "failure_domain": "pdx04-power-cascade",
+        "description": "PDX-04 hosting facility experiencing repeat power outage on 2024-09-25."
+      },
+      "layout": { "x": 40, "y": 40 }
+    },
+    {
+      "id": "pdx04-utility-power",
+      "name": "PDX-04 Utility & Generator Transfer Cascade",
+      "type_key": "power_feed",
+      "type_version": 1,
+      "properties": {
+        "feed_identifier": "utility-gen-transfer",
+        "auto_transfer_switch": true,
+        "failure_domain": "pdx04-power-cascade"
+      },
+      "layout": { "x": 40, "y": 190 }
+    },
+    {
+      "id": "pdx04-ups-a",
+      "name": "PDX-04 UPS / Power Feed A",
+      "type_key": "ups_pdu",
+      "type_version": 1,
+      "properties": {
+        "failure_domain": "pdx04-power-cascade"
+      },
+      "layout": { "x": 320, "y": 120 }
+    },
+    {
+      "id": "pdx04-ups-b",
+      "name": "PDX-04 UPS / Power Feed B",
+      "type_key": "ups_pdu",
+      "type_version": 1,
+      "properties": {
+        "failure_domain": "pdx04-power-cascade"
+      },
+      "layout": { "x": 320, "y": 270 }
+    },
+    {
+      "id": "secondary-dc-facility",
+      "name": "Independent Secondary Core DC (Post-Code Orange)",
+      "type_key": "datacenter_facility",
+      "type_version": 1,
+      "properties": {
+        "region": "us-central-independent",
+        "power_redundancy": "2N",
+        "failure_domain": "secondary-dc-power",
+        "description": "Geographically and electrically isolated DC added for multi-DC control-plane resilience."
+      },
+      "layout": { "x": 320, "y": 460 }
+    },
+    {
+      "id": "cf-control-plane",
+      "name": "Cloudflare Control Plane APIs (PDX-04 Node)",
+      "type_key": "golang_service",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "description": "Control Plane primary node in PDX-04 with automated failover to independent secondary DC."
+      },
+      "layout": { "x": 620, "y": 60 }
+    },
+    {
+      "id": "cf-control-plane-dr",
+      "name": "Cloudflare Control Plane Failover Cluster (Independent DC)",
+      "type_key": "golang_service",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "failure_domain": "secondary-dc-power",
+        "description": "Hot standby / multi-DC Control Plane cluster established under Code Orange."
+      },
+      "layout": { "x": 620, "y": 410 }
+    },
+    {
+      "id": "cf-analytics-pipeline",
+      "name": "Analytics ClickHouse & Logpush (PDX-04 Node)",
+      "type_key": "clickhouse",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Analytics service with post-Code Orange automated failover to secondary DC."
+      },
+      "layout": { "x": 620, "y": 190 }
+    },
+    {
+      "id": "cf-analytics-dr",
+      "name": "Analytics Failover Cluster (Independent DC)",
+      "type_key": "clickhouse",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "secondary-dc-power",
+        "description": "Independent DC failover capacity for ClickHouse analytics."
+      },
+      "layout": { "x": 620, "y": 540 }
+    },
+    {
+      "id": "cf-unmigrated-legacy-svc",
+      "name": "Residual Unmigrated PDX-04 Service Subset",
+      "type_key": "worker",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "description": "Small subset of services still awaiting full migration out of PDX-04 on 2024-09-25."
+      },
+      "layout": { "x": 620, "y": 300 }
+    },
+    {
+      "id": "cf-dashboard",
+      "name": "Cloudflare Customer Dashboard",
+      "type_key": "frontend",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "tls_enabled": true,
+        "network_zone": "public_dmz",
+        "description": "Customer management UI surviving PDX-04 failure via automated Control Plane failover."
+      },
+      "layout": { "x": 940, "y": 60 }
+    },
+    {
+      "id": "cf-hidden-dep-builds",
+      "name": "Migrated Build & Config Deployment Pipeline",
+      "type_key": "argocd",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "description": "Previously hidden-dependency services migrated to multi-DC control plane."
+      },
+      "layout": { "x": 940, "y": 190 }
+    },
+    {
+      "id": "cf-edge-data-plane",
+      "name": "Global Edge Data Plane (CDN / WAF / DNS Serving)",
+      "type_key": "cloudflare_waf",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "global-edge-pops",
+        "description": "Globally distributed edge proxy data plane decoupled via fail_safe_data_plane=true."
+      },
+      "layout": { "x": 940, "y": 420 }
+    },
+    {
+      "id": "biz-cf-control-plane",
+      "name": "Cloudflare Management & Analytics Services",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "criticality": "high",
+        "description": "Customer dashboard, API config changes, builds, and analytics reporting."
+      },
+      "layout": { "x": 1240, "y": 120 }
+    },
+    {
+      "id": "biz-cf-edge-traffic",
+      "name": "Cloudflare Global Edge Traffic Delivery",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "criticality": "critical",
+        "description": "Global HTTP/CDN/WAF/DNS traffic delivery across edge PoPs (remained operational)."
+      },
+      "layout": { "x": 1240, "y": 420 }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-ups-a-util",
+      "source": "pdx04-ups-a",
+      "target": "pdx04-utility-power",
+      "type_key": "POWERED_BY",
+      "properties": {"redundant_feed": true}
+    },
+    {
+      "id": "rel-ups-b-util",
+      "source": "pdx04-ups-b",
+      "target": "pdx04-utility-power",
+      "type_key": "POWERED_BY",
+      "properties": {"redundant_feed": true}
+    },
+    {
+      "id": "rel-cp-ups-a",
+      "source": "cf-control-plane",
+      "target": "pdx04-ups-a",
+      "type_key": "POWERED_BY",
+      "properties": {"redundant_feed": true}
+    },
+    {
+      "id": "rel-cp-ups-b",
+      "source": "cf-control-plane",
+      "target": "pdx04-ups-b",
+      "type_key": "POWERED_BY",
+      "properties": {"redundant_feed": true}
+    },
+    {
+      "id": "rel-cp-failover-dr",
+      "source": "cf-control-plane",
+      "target": "cf-control-plane-dr",
+      "type_key": "FAILOVER_TO",
+      "properties": {
+        "failover_mode": "automatic",
+        "healthcheck_interval_sec": 30
+      }
+    },
+    {
+      "id": "rel-cp-dr-dc",
+      "source": "cf-control-plane-dr",
+      "target": "secondary-dc-facility",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-analytics-ups-a",
+      "source": "cf-analytics-pipeline",
+      "target": "pdx04-ups-a",
+      "type_key": "POWERED_BY",
+      "properties": {}
+    },
+    {
+      "id": "rel-analytics-failover-dr",
+      "source": "cf-analytics-pipeline",
+      "target": "cf-analytics-dr",
+      "type_key": "FAILOVER_TO",
+      "properties": {
+        "failover_mode": "automatic",
+        "healthcheck_interval_sec": 30
+      }
+    },
+    {
+      "id": "rel-analytics-dr-dc",
+      "source": "cf-analytics-dr",
+      "target": "secondary-dc-facility",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-legacy-ups-a",
+      "source": "cf-unmigrated-legacy-svc",
+      "target": "pdx04-ups-a",
+      "type_key": "POWERED_BY",
+      "properties": {}
+    },
+    {
+      "id": "rel-dash-cp",
+      "source": "cf-dashboard",
+      "target": "cf-control-plane",
+      "type_key": "REQUIRES",
+      "properties": {"dependency_mode": "hard"}
+    },
+    {
+      "id": "rel-hidden-cp",
+      "source": "cf-hidden-dep-builds",
+      "target": "cf-control-plane",
+      "type_key": "REQUIRES",
+      "properties": {"dependency_mode": "hard"}
+    },
+    {
+      "id": "rel-edge-managed-by-cp",
+      "source": "cf-edge-data-plane",
+      "target": "cf-control-plane",
+      "type_key": "MANAGED_BY",
+      "properties": {
+        "management_mode": "declarative_gitops",
+        "fail_safe_data_plane": true
+      }
+    },
+    {
+      "id": "rel-biz-cp-dash",
+      "source": "biz-cf-control-plane",
+      "target": "cf-dashboard",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard",
+        "failure_impact": "unavailable"
+      }
+    },
+    {
+      "id": "rel-biz-cp-analytics",
+      "source": "biz-cf-control-plane",
+      "target": "cf-analytics-pipeline",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "soft",
+        "failure_impact": "degraded"
+      }
+    },
+    {
+      "id": "rel-biz-edge-data",
+      "source": "biz-cf-edge-traffic",
+      "target": "cf-edge-data-plane",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard",
+        "failure_impact": "unavailable"
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+case_id: cloudflare-2022-bgp-outage
+sources:
+  - id: cf-postmortem-2022
+    title: "Cloudflare outage on June 21, 2022"
+    url: "https://blog.cloudflare.com/cloudflare-outage-on-june-21-2022/"
+    publisher: "Cloudflare"
+    published_at: 2022-06-21
+    source_type: official_postmortem
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Background: 19 MCP data centers (~50% of total requests)"
+      - "What happened: BGP prefix list ordering change"
+      - "Impact: ~50% HTTP 500 error rate across affected traffic; non-MCP PoPs unaffected"
+      - "Timeline (06:27 UTC to 07:34 UTC, ~67 minutes)"
+    reliability_notes: "Primary official post-mortem explicitly contrasting affected data center count (19 MCP hubs out of ~275 PoPs) against affected global HTTP traffic share (~50%)."

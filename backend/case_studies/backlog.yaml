@@ -1,0 +1,46 @@
+catalog_version: "1.1.0"
+cases:
+  - id: aws-2021-us-east-1
+    title: "AWS US-EAST-1 Network Device Impairment (December 7, 2021)"
+    organization: "Amazon Web Services"
+    incident_year: 2021
+    source_url: "https://aws.amazon.com/message/12721/"
+    priority: "P3"
+    feasibility: "low_medium"
+    current_engine_support: "UNSUPPORTED"
+    modelable_aspects:
+      - "High-level dependency map between internal network fabric, DNS/control APIs, and regional services."
+    missing_domain_contracts:
+      - "Load redistribution and cascading overload model (Motter-Lai / queueing saturation on surviving network devices)."
+      - "Closed-loop retry storm and congestion feedback dynamics."
+    rationale: "Primary failure mechanism is network saturation and retry amplification, explicitly beyond current topological propagation models (planned for Stage 2 propagation models in ADR-014)."
+
+  - id: azure-2024-front-door
+    title: "Azure Front Door & App Configuration Disruption (July 30, 2024)"
+    organization: "Microsoft Azure"
+    incident_year: 2024
+    source_url: "https://azure.status.microsoft/status/history/?trackingId=KTY1-HW8"
+    priority: "P3"
+    feasibility: "low"
+    current_engine_support: "UNSUPPORTED"
+    modelable_aspects:
+      - "Service dependency of downstream Azure services on Front Door edge routing."
+    missing_domain_contracts:
+      - "Volumetric DDoS traffic model coupled with defective defensive mitigation amplification (where PROTECTED_BY amplifies rather than mitigates impact)."
+      - "Traffic-layer packet drop and edge capacity queueing simulation."
+    rationale: "Defective DDoS defense amplification cannot be faithfully modeled without volumetric traffic and control-error semantics."
+
+  - id: knight-capital-2012-deployment
+    title: "Knight Capital Automated Routing Deployment Incident (August 1, 2012)"
+    organization: "Knight Capital Group"
+    incident_year: 2012
+    source_url: "https://www.sec.gov/newsroom/press-releases/2013-222"
+    priority: "P3"
+    feasibility: "very_low"
+    current_engine_support: "UNSUPPORTED"
+    modelable_aspects:
+      - "Deployment configuration drift on 1 of 8 servers (partial rollout skew)."
+    missing_domain_contracts:
+      - "Application-level feature-flag reuse and legacy dead-code execution semantics."
+      - "Financial order-book trading execution and market-loss economics ($460M trading loss is completely outside IT infrastructure availability modeling)."
+    rationale: "Primarily a software deployment drift and financial trading-logic failure rather than an infrastructure availability/propagation failure; retained in backlog as an explicit scope boundary."

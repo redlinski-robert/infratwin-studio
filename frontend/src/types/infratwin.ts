@@ -1055,6 +1055,39 @@ export interface HierarchyProjectTree {
   twins: TwinEntity[];
 }
 
+export interface FailureSimPreset {
+  case_id: string;
+  variant_id: string;
+  label: string;
+  failed_component_ids: string[];
+  failed_domain_ids: string[];
+  failure_mode: FailureMode;
+  propagation_model: PropagationModelId;
+  ha_works: boolean;
+  failover_works: boolean;
+  replication_works: boolean;
+  nonce?: number;
+}
+
+export interface CaseStudyTemplateMeta {
+  case_id: string;
+  case_version: string;
+  variant_id: string;
+  variant_label: string;
+  organization: string;
+  incident_date: string;
+  infrastructure_category: string;
+  failure_classification: string[];
+  reconstruction_scope: 'full_documented' | 'partial_reconstruction' | 'abstract_reconstruction';
+  completeness_status: 'complete' | 'partial' | 'abstract' | 'minimal';
+  engine_support_status: 'FULLY_SUPPORTED' | 'PARTIALLY_SUPPORTED' | 'UNSUPPORTED';
+  comparability_scope: string;
+  variants_count: number;
+  sources_count: number;
+  assumptions_count: number;
+  failure_sim_preset?: FailureSimPreset | null;
+}
+
 export interface TemplateSummary {
   key: string;
   name: string;
@@ -1062,10 +1095,157 @@ export interface TemplateSummary {
   category: string;
   component_count: number;
   relationship_count: number;
+  case_study_meta?: CaseStudyTemplateMeta;
 }
 
 export interface TemplateFull extends TemplateSummary {
   model: InfraModel;
+}
+
+export type EmpiricalCheckStatus =
+  | 'MATCH'
+  | 'PARTIAL_MATCH'
+  | 'MISMATCH'
+  | 'INSUFFICIENT_DATA'
+  | 'UNSUPPORTED'
+  | 'NOT_EVALUATED';
+
+export type EmpiricalProvenanceClass = 'OBSERVED' | 'DERIVED' | 'ASSUMED' | 'UNKNOWN';
+
+export interface CaseStudySource {
+  id: string;
+  title: string;
+  url: string;
+  publisher: string;
+  published_at: string;
+  source_type: string;
+  document_sections: string[];
+  reliability_notes: string;
+}
+
+export interface CaseStudyVariantInfo {
+  variant_id: string;
+  label: string;
+  template_key: string;
+  incident_date: string;
+  comparability_scope: string;
+  description?: string;
+  component_count: number;
+  relationship_count: number;
+  failure_sim_preset?: FailureSimPreset | null;
+}
+
+export interface CaseStudyDetail {
+  metadata: {
+    id: string;
+    version: string;
+    title: string;
+    organization: string;
+    incident_date: string;
+    incident_end_date?: string | null;
+    infrastructure_category: string;
+    failure_classification: string[];
+    reconstruction_scope: string;
+    completeness_status: string;
+    engine_support_status: string;
+    engine_support_notes: string;
+    summary: string;
+  };
+  bundle_digest: string;
+  sources: CaseStudySource[];
+  assumptions: {
+    reconstruction_disclaimer: string;
+    topology_simplifications: Array<{
+      id: string;
+      variant_id?: string | null;
+      description: string;
+      impact_on_validation: string;
+      provenance: { provenance_class: EmpiricalProvenanceClass; confidence_level: string };
+    }>;
+    property_provenance: Array<{
+      variant_id: string;
+      target_kind: string;
+      target_id: string;
+      property_key: string;
+      value: unknown;
+      provenance: {
+        provenance_class: EmpiricalProvenanceClass;
+        justification: string;
+        confidence_level: string;
+      };
+    }>;
+    unknown_dependencies: Array<{
+      id: string;
+      variant_id: string;
+      description: string;
+      affected_components: string[];
+      provenance: { provenance_class: EmpiricalProvenanceClass };
+    }>;
+  };
+  variants: CaseStudyVariantInfo[];
+  readme_markdown: string;
+}
+
+export interface CaseValidationCheckResult {
+  check_id: string;
+  variant_id: string;
+  run_id: string;
+  title: string;
+  metric_type: string;
+  status: EmpiricalCheckStatus;
+  reason_code: string;
+  rationale: string;
+  predicted_value?: unknown;
+  observed_value?: unknown;
+  unit?: string | null;
+  observed_provenance_class?: EmpiricalProvenanceClass | null;
+  depends_on_assumptions: boolean;
+  comparability_scope: string;
+  details?: Record<string, unknown>;
+}
+
+export interface CaseValidationReport {
+  case_id: string;
+  case_version: string;
+  title: string;
+  organization: string;
+  incident_date: string;
+  reconstruction_scope: string;
+  completeness_status: string;
+  engine_support_status: string;
+  app_version: string;
+  compute_engine_version: string;
+  bundle_digest: string;
+  report_digest: string;
+  executed_at_utc: string;
+  source_model_unmutated: boolean;
+  deterministic_verified: boolean;
+  status_counts: Record<EmpiricalCheckStatus, number>;
+  validation_coverage_pct: number;
+  hard_regression_gates_passed: boolean;
+  runs: Array<{
+    run_id: string;
+    variant_id: string;
+    engine_track: string;
+    affected_component_count: number;
+    blast_radius_pct: number;
+    weighted_blast_radius_pct?: number | null;
+    weighted_blast_radius_presence?: string | null;
+  }>;
+  checks: CaseValidationCheckResult[];
+  sensitivity?: {
+    methodology_note: string;
+    empirically_invariant_check_ids: string[];
+    assumption_sensitive_check_ids: string[];
+    scenarios: Array<{
+      scenario_id: string;
+      variant_id: string;
+      label: string;
+      kind: string;
+      affected_component_count: number;
+      affected_component_delta: number;
+    }>;
+  } | null;
 }
 
 export interface ImpactEntry {
@@ -2242,6 +2422,9 @@ export interface FailureSimulationResult {
     estimated_outage_duration_hours: number;
     blast_radius_count: number;
     blast_radius_pct: number;
+    weighted_blast_radius_pct?: number | null;
+    degradation_weighted_blast_radius_pct?: number | null;
+    weighted_blast_radius_state?: string | null;
     avg_degradation: number;
     max_degradation: number;
     affected_business_services_count: number;

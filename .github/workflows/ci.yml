@@ -163,18 +163,46 @@ jobs:
 
       - name: Run Ruff lint and security checks
         working-directory: backend
-        run: ruff check app tests tests_integration tests_reference ../scripts/ci
+        run: ruff check app tests tests_integration tests_reference tests_empirical ../scripts/ci
 
       - name: Run Pytest and Hypothesis suite
         working-directory: backend
         run: python -m pytest -q --junitxml=backend-junit.xml
+
+      - name: Run Engine Reference Oracles
+        working-directory: backend
+        run: python -m pytest -q tests_reference/test_optimization_oracles.py --junitxml=engine-oracles-junit.xml
+
+      - name: Run Empirical Validation contract, provenance and determinism gates
+        working-directory: backend
+        run: python -m pytest -q tests_empirical --junitxml=empirical-junit.xml
+
+      - name: Generate non-blocking Empirical Validation fidelity report
+        working-directory: backend
+        run: |
+          python scripts/run_empirical_validation.py --verify-determinism --out-json empirical-report.json --out-md empirical-report.md
+          cat empirical-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload backend JUnit report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-junit
-          path: backend/backend-junit.xml
+          path: |
+            backend/backend-junit.xml
+            backend/engine-oracles-junit.xml
+            backend/empirical-junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Empirical Validation report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: empirical-validation-report
+          path: |
+            backend/empirical-report.json
+            backend/empirical-report.md
           if-no-files-found: ignore
           retention-days: 14
 
@@ -407,7 +435,7 @@ jobs:
           from pathlib import Path
           import sys
           forbidden = [
-              'tests', 'tests_integration', 'tests_reference', 'scripts',
+              'tests', 'tests_integration', 'tests_reference', 'tests_empirical', 'scripts',
               'pytest.ini', 'ruff.toml', 'requirements-dev.txt', 'requirements-dev-lock.txt',
           ]
           found = [p for p in forbidden if (Path('/app') / p).exists()]

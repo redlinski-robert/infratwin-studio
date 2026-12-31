@@ -1,0 +1,42 @@
+case_id: cloudflare-2025-bot-management
+scenario_inputs:
+  - parameter_key: clickhouse_duplicate_feature_file_trigger
+    variant_id: default
+    value: cf-clickhouse-bot-db
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-bot-mgmt-2025]
+      source_locator: "Section 'Root Cause: ClickHouse database permissions change producing duplicate rows'"
+      confidence_level: certain
+      confidence_rationale: "ClickHouse permissions change caused the Bot Management feature file query to double in size."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: cf-clickhouse-bot-db
+    reason: "Initial ClickHouse permissions / query anomaly trigger."
+engine_runs:
+  - run_id: run-failure-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Deterministic BFS cascade from ClickHouse through Bot feature generator and global config push into core FL/FL2 HTTP proxies (fail_safe_data_plane=false) while DNS/L3 stay isolated."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_components: [cf-clickhouse-bot-db]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: data_corruption
+      compatibility_mode: standard
+      scenario_name: "Cloudflare 2025 Bot Management Feature File Proxy Crash"
+  - run_id: run-runtime-prop
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation from cf-clickhouse-bot-db verifying proxy crash vs DNS/L3 isolation."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      seed_component_ids: [cf-clickhouse-bot-db]
+      run_uncertainty_variants: true

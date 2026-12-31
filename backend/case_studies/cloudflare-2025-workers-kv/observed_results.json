@@ -1,0 +1,206 @@
+{
+  "case_id": "cloudflare-2025-workers-kv",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+      "observation_window": {
+        "start_utc": "2025-06-12T17:52:00Z",
+        "end_utc": "2025-06-12T20:20:00Z",
+        "duration_label": "2 hours 28 minutes (148 min) Workers KV & dependent services outage",
+        "notes": "Timeline reported in Cloudflare's June 13, 2025 official post-mortem."
+      },
+      "component_observations": [
+        {
+          "component_id": "cf-workers-kv",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Workers KV (~90.22% uncached errors)'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Workers KV uncached storage operations failed during the third-party outage."
+          }
+        },
+        {
+          "component_id": "cf-access-gateway",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Access, Gateway, WARP, Workers AI, Stream, Turnstile'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Access and Gateway identity/policy checks failed due to Workers KV dependency."
+          }
+        },
+        {
+          "component_id": "cf-warp-routing",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Access, Gateway, WARP, Workers AI, Stream, Turnstile'",
+            "confidence_level": "certain",
+            "confidence_rationale": "WARP routing policy plane was disrupted."
+          }
+        },
+        {
+          "component_id": "cf-workers-ai-stream",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Access, Gateway, WARP, Workers AI, Stream, Turnstile'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Workers AI and Stream experienced near-100% error rates."
+          }
+        },
+        {
+          "component_id": "cf-turnstile-challenges",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Access, Gateway, WARP, Workers AI, Stream, Turnstile'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Turnstile lost access to per-site challenge configuration in Workers KV."
+          }
+        },
+        {
+          "component_id": "cf-pages-dashboard",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Pages Builds, Dashboard APIs'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Pages Builds and KV-backed Dashboard APIs were disrupted."
+          }
+        },
+        {
+          "component_id": "cf-images-delivery",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {"availability": "degraded"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Partially Affected: Cloudflare Images'",
+            "confidence_level": "high",
+            "confidence_rationale": "Batch uploads failed while standard image delivery continued (partial degradation)."
+          }
+        },
+        {
+          "component_id": "biz-cf-developer-zero-trust",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Developer platform and Zero Trust customer workflows were impacted."
+          }
+        },
+        {
+          "component_id": "cf-core-cdn-proxy",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Unaffected Core Edge Services: Core CDN/Caching, DNS, WAF, Magic Transit'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Core edge CDN, proxy, and WAF remained operational."
+          }
+        },
+        {
+          "component_id": "cf-dns-1111",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Unaffected Core Edge Services: Core CDN/Caching, DNS, WAF, Magic Transit'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Cloudflare DNS remained unaffected."
+          }
+        },
+        {
+          "component_id": "biz-cf-core-cdn",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Unaffected Core Edge Services: Core CDN/Caching, DNS, WAF, Magic Transit'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Core CDN, WAF, and DNS delivery remained operational."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "uncached-kv-error-rate-pct",
+          "label": "Observed Workers KV Uncached Request Error Rate (~90.22%)",
+          "metric_kind": "request_failure_pct",
+          "value": 90.22,
+          "unit": "%",
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Affected Services: Workers KV (~90.22% uncached errors)'",
+            "unit": "%",
+            "confidence_level": "high",
+            "confidence_rationale": "Directly reported peak error rate for uncached KV reads."
+          }
+        },
+        {
+          "metric_id": "actual-recovery-duration-min",
+          "label": "Observed Third-Party Outage & KV Recovery Duration (148 min / 2h 28m)",
+          "metric_kind": "recovery_time_actual",
+          "value": 148.0,
+          "unit": "min",
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-workers-kv-2025"],
+            "source_locator": "Section 'Duration: 2 hours and 28 minutes (148 minutes)'",
+            "unit": "min",
+            "confidence_level": "certain",
+            "confidence_rationale": "Exact 2h 28m outage duration documented by Cloudflare."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

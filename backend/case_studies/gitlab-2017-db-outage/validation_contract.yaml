@@ -1,0 +1,82 @@
+case_id: gitlab-2017-db-outage
+contract_version: "1.0.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-gitlab-cascade-classification
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Cascade impact on DB-dependent tiers (excluding imposed triggers & UNKNOWN Redis)"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs]
+    comparability_scope: gitlab_2017_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies Precision/Recall/F1 strictly over observed non-trigger tiers while excluding UNKNOWN Redis from TN."
+
+  - check_id: chk-gitlab-negative-control-git-nfs
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Negative control: Git NFS storage and staging LVM snapshot remain unaffected"
+    metric_type: propagation_scope
+    target_component_ids: [git-nfs-cluster, lvm-snapshot-staging]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [failure_cascade_bfs, negative_control_isolation]
+    comparability_scope: gitlab_2017_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Official post-mortem explicitly confirmed Git repositories on NFS and the staging snapshot were unaffected."
+
+  - check_id: chk-gitlab-failover-ineffective
+    variant_id: default
+    run_id: run-runtime-prop
+    title: "Standby failover failure under broken replication (SimulationRuntime FailoverContract)"
+    metric_type: failover_effectiveness
+    observed_metric_id: failover-effective
+    predicted_source: failover_effective
+    predicted_semantic_kind: failover_effective
+    required_capabilities: [resilience_failover_contract]
+    comparability_scope: gitlab_2017_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies A = P OR (R AND F AND E) evaluates to FAILOVER_FAILED when primary & standby fail with manual/broken failover."
+
+  - check_id: chk-gitlab-rpo-data-loss
+    variant_id: default
+    run_id: run-runtime-prop
+    title: "Detection of RPO data-loss condition on destroyed primary database"
+    metric_type: rto_rpo
+    observed_metric_id: rpo-data-loss-detected
+    predicted_source: rpo_data_loss_detected
+    predicted_semantic_kind: rpo_actual_data_loss
+    required_capabilities: [rpo_data_loss_detection]
+    comparability_scope: gitlab_2017_single_incident
+    rationale: "Checks qualitative detection of data loss condition when primary data is lost without intact production backup/replica."
+
+  - check_id: chk-gitlab-actual-rto-unsupported
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Operational recovery duration (~18h restore of 300 GB staging snapshot)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-hours
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Current deterministic engines do not derive multi-hour operational restore time (diagnosis + 300 GB cross-host copy) from first principles; supplying 18h as input would be tautological."
+    comparability_scope: gitlab_2017_single_incident
+    rationale: "Explicitly documents engine limitation rather than feeding 18h as an input parameter."
+
+  - check_id: chk-gitlab-financial-cost-unknown
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Financial outage cost (unreported in official post-mortem)"
+    metric_type: quantitative_error
+    observed_metric_id: financial-outage-cost
+    predicted_source: financial_loss_pln
+    predicted_semantic_kind: financial_cost
+    comparability_scope: gitlab_2017_single_incident
+    rationale: "Demonstrates INSUFFICIENT_DATA when financial losses are UNKNOWN (never fabricated)."

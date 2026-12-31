@@ -1,0 +1,69 @@
+case_id: aws-2017-s3-outage
+reconstruction_disclaimer: >-
+  Partial architectural reconstruction of Amazon S3 US-EAST-1 and documented dependent AWS services
+  from the official March 2, 2017 post-mortem. Internal microservice counts, storage shard counts,
+  and host fleet sizing are not published by AWS and are represented as logical subsystem nodes.
+topology_simplifications:
+  - id: simp-s3-subsystems
+    variant_id: default
+    description: "Multi-thousand host fleets of the S3 Index and Placement subsystems are abstracted as subsystem nodes sharing the s3-useast1-index-placement failure domain."
+    impact_on_validation: "Accurately models subsystem dependency cascades and hidden dashboard coupling without fabricating internal fleet counts."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [aws-s3-postmortem-2017]
+      source_locator: "Section 'Impact on S3 Index and Placement Subsystems in US-EAST-1'"
+      justification: "Derived directly from AWS's published subsystem breakdown (billing, index, placement, API, dependent services)."
+      confidence_level: high
+      confidence_rationale: "Directly mirrors the named subsystems in AWS's official incident report."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: s3-index-subsystem
+    property_key: failure_domain
+    value: "s3-useast1-index-placement"
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [aws-s3-postmortem-2017]
+      source_locator: "Section 'Root Cause: S3 billing debugging command removing larger-than-intended server set'"
+      confidence_level: certain
+      confidence_rationale: "Single incorrect capacity-removal command simultaneously removed servers supporting both index and placement subsystems."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-billing-index
+    property_key: dependency_weight
+    value: 0.7
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [aws-s3-postmortem-2017]
+      justification: "Billing subsystem reads S3 object/index metadata; exact numerical weight is an assumed non-binary dependency weight."
+      confidence_level: medium
+      confidence_rationale: "Qualitative coupling is documented; numerical weight is an assumed reconstruction parameter."
+unknown_dependencies:
+  - id: udep-other-aws-internal-services
+    variant_id: default
+    description: "Exhaustive list of all minor internal AWS services and customer architectures affected in US-EAST-1 is not enumerated."
+    affected_components: [biz-aws-useast1-apps]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Post-mortem lists primary impacted services (S3, EC2 launches, EBS, Lambda, Health Dashboard) without an exhaustive inventory."
+sensitivity_scenarios:
+  - id: sens-aws-s3-post-incident-dashboard-decoupled
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Post-Incident Remediation: Multi-Region Health Dashboard Decoupled from S3 US-EAST-1"
+    description: "Removes rel-dashboard-s3 to verify whether AWS's post-incident multi-region dashboard architecture isolates status communications."
+    kind: alternative_topology
+    engine_target: failure_sim
+    removed_relationship_ids: [rel-dashboard-s3]
+    rationale: "Confirms the dashboard outage in 2017 was directly driven by the hidden S3 US-EAST-1 dependency."
+  - id: sens-aws-s3-index-only-trigger
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Counterfactual: Index Subsystem Only Fails (Placement Cascades via REQUIRES)"
+    description: "Fails only s3-index-subsystem to test whether Placement and S3 API still cascade identically."
+    kind: alternative_topology
+    engine_target: failure_sim
+    component_property_overrides:
+      s3-placement-subsystem: {failure_domain: "s3-useast1-placement-isolated"}
+    rationale: "Verifies structural dependency of Placement on Index even if capacity removal hit Index alone."

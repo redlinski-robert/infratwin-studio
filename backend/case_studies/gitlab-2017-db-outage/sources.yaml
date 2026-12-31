@@ -1,0 +1,27 @@
+case_id: gitlab-2017-db-outage
+sources:
+  - id: gitlab-postmortem-2017
+    title: "Postmortem of database outage of January 31"
+    url: "https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/"
+    publisher: "GitLab"
+    published_at: 2017-02-10
+    source_type: official_postmortem
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Timeline"
+      - "Why backups did not work"
+      - "Data loss summary"
+      - "Recovery"
+    reliability_notes: "Primary official technical post-mortem authored by GitLab engineering; documents root cause, 5 failed backup mechanisms, ~6h RPO gap, ~18h downtime, and preservation of Git repositories."
+  - id: gitlab-incident-2017
+    title: "GitLab.com Database Incident"
+    url: "https://about.gitlab.com/blog/gitlab-dot-com-database-incident/"
+    publisher: "GitLab"
+    published_at: 2017-02-01
+    source_type: engineering_blog
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Summary of what happened"
+      - "What data was affected"
+      - "What was not affected (Git repositories and wikis)"
+    reliability_notes: "Initial official incident summary confirming ~300 GB database directory size, ~6h data loss window, and non-impact to Git repositories stored separately."

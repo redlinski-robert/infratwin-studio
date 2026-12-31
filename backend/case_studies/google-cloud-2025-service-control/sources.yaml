@@ -1,0 +1,15 @@
+case_id: google-cloud-2025-service-control
+sources:
+  - id: gcp-incident-2025-sc
+    title: "Google Cloud Service Health Incident ow5i3PPK96RduMcb1SsW (June 12, 2025)"
+    url: "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW"
+    publisher: "Google Cloud"
+    published_at: 2025-06-13
+    source_type: status_incident
+    accessed_at: 2026-12-31
+    document_sections:
+      - "Root Cause: Automated quota-policy update with blank fields triggering unprotected null-pointer crash loop in Service Control"
+      - "Global Replication: Regional datastores pulled malformed policy globally, defeating regional isolation"
+      - "Impacted Products: Compute Engine API, Cloud Run, BigQuery, IAM, API Gateway, Google Workspace"
+      - "Mitigation & Timeline: 10:49 PDT to 13:49 PDT (~3 hours), including us-central1 retry-herd lag"
+    reliability_notes: "Primary official Google Cloud incident report documenting the Service Control global quota-policy crash loop and multi-region blast radius."

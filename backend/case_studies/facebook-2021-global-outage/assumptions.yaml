@@ -1,0 +1,81 @@
+case_id: facebook-2021-global-outage
+reconstruction_disclaimer: >-
+  Abstract functional reconstruction of Facebook's October 4, 2021 global outage based on Meta
+  Engineering's post-mortem and Cloudflare's external BGP/DNS telemetry. Individual global data
+  centers, PoP routers, and thousands of microservices are represented as six architectural roles
+  capturing the cascade, administrative deadlock cycle, and 9-dimensional state decoupling.
+topology_simplifications:
+  - id: simp-global-fleet-abstraction
+    variant_id: default
+    description: "All global DCs, BGP border routers, and consumer services (Facebook, Instagram, WhatsApp) are abstracted into canonical functional layers."
+    impact_on_validation: "Preserves exact causal propagation order, SCC cycle structure, and execution-vs-connectivity state separation without fabricating internal DC counts."
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [fb-engineering-2021, cf-fb-analysis-2021]
+      justification: "Exact internal router topology and DC inventory are proprietary and unpublished."
+      confidence_level: medium
+      confidence_rationale: "Functional dependency chain is directly confirmed by both official and independent sources."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: fb-bgp-edge
+    property_key: asn
+    value: 32934
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-fb-analysis-2021]
+      source_locator: "Section 'BGP withdrawals observed for AS32934'"
+      confidence_level: certain
+      confidence_rationale: "AS32934 is publicly observed in global BGP routing tables and Cloudflare telemetry."
+  - variant_id: default
+    target_kind: component
+    target_id: fb-bgp-edge
+    property_key: bgp_withdraw_on_backbone_loss
+    value: true
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [fb-engineering-2021]
+      source_locator: "Section 'Automated BGP route withdrawal from authoritative DNS'"
+      confidence_level: certain
+      confidence_rationale: "Facebook Engineering explicitly confirmed BGP DNS prefix withdrawal when backbone connectivity is lost."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-backbone-mgmt-cycle
+    property_key: fail_safe_data_plane
+    value: false
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [fb-engineering-2021]
+      source_locator: "Section 'Impact on internal tools, access systems, and physical data center recovery'"
+      justification: "Backbone configuration remediation depended on internal tools that required the backbone/DNS themselves (circular dependency)."
+      confidence_level: high
+      confidence_rationale: "Derived directly from post-mortem description of circular dependency blocking remote remediation."
+unknown_dependencies:
+  - id: udep-out-of-band-console-coverage
+    variant_id: default
+    description: "Exact coverage and authentication chain of out-of-band console servers is not publicly disclosed."
+    affected_components: [fb-admin-tools, fb-internal-iam]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Post-mortem notes engineers required physical DC access without publishing full OOB management schematics."
+sensitivity_scenarios:
+  - id: sens-fb-decoupled-oob-admin
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Counterfactual: Out-of-Band Management Breaks Circular Deadlock"
+    description: "Removes circular dependency rel-backbone-mgmt-cycle (simulating independent out-of-band remediation plane) to test SCC cycle sensitivity."
+    kind: alternative_topology
+    engine_target: failure_sim
+    removed_relationship_ids: [rel-backbone-mgmt-cycle]
+    rationale: "Verifies that Tarjan SCC cycle detection disappears when backbone management is decoupled from the in-band network."
+  - id: sens-fb-weighted-cascade
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Parameter Range: Weighted Dependency Cascade"
+    description: "Checks whether the global backbone -> BGP -> DNS -> services cascade remains invariant under weighted_cascade."
+    kind: parameter_range
+    engine_target: failure_sim
+    parameter_overrides:
+      default_dependency_weight: 0.9
+    rationale: "Confirms blast radius invariance across propagation weights."

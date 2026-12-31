@@ -1,0 +1,95 @@
+case_id: cloudflare-2022-bgp-outage
+reconstruction_disclaimer: >-
+  Abstract regional-cohort reconstruction of Cloudflare's ~275-PoP global network in June 2022.
+  Two MCP hub cohorts (cloudflare_waf) represent the 19 affected MCP data centers carrying ~50% of
+  global HTTP traffic routed via the MCP BGP policy node, while 10 connected regional non-MCP edge
+  cohorts (envoy_proxy -> core_switch) represent the ~256 unaffected PoPs carrying the remaining ~50%.
+topology_simplifications:
+  - id: simp-pop-regional-cohorts
+    variant_id: default
+    description: "275 individual edge PoPs are represented by 12 connected regional cohorts (2 MCP hub cohorts + 10 non-MCP regional cohorts) plus 2 routing fabric nodes."
+    impact_on_validation: "Preserves the documented ~50% weighted traffic impact across MCP hubs while keeping the visual graph readable and fully connected; unweighted component share (3/14 = 21.43%) deliberately diverges from 1:1 PoP count (19/275 = 6.91%), proving why traffic-weighted blast radius is required under cohort abstraction."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [cf-postmortem-2022]
+      source_locator: "Section 'Background: 19 MCP data centers (~50% of total requests)'"
+      justification: "Derived from 19 affected MCP DCs (~50% global requests) vs ~256 unaffected standard PoPs (~50% requests)."
+      confidence_level: high
+      confidence_rationale: "Preserves documented two-tier traffic skew without fabricating per-city traffic breakdowns."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: mcp-hub-tier-a
+    property_key: traffic_share_pct
+    value: 26.0
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [cf-postmortem-2022]
+      justification: "Post-mortem reports ~50% combined traffic across all 19 MCP hubs (26% + 24% split between two cohorts is an assumed internal split summing to documented 50%)."
+      unit: "%"
+      uncertainty_range:
+        low: 22.0
+        high: 30.0
+        unit: "%"
+        notes: "Combined MCP traffic share documented at ~50% (+/- 5% peak variation)."
+      confidence_level: medium
+      confidence_rationale: "Combined total 50% is OBSERVED; per-cohort split is ASSUMED and tested via sensitivity."
+  - variant_id: default
+    target_kind: component
+    target_id: mcp-hub-tier-b
+    property_key: traffic_share_pct
+    value: 24.0
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [cf-postmortem-2022]
+      justification: "Complement to mcp-hub-tier-a summing to documented ~50% MCP traffic share."
+      unit: "%"
+      confidence_level: medium
+      confidence_rationale: "Combined total 50% is OBSERVED; internal split is ASSUMED."
+  - variant_id: default
+    target_kind: component
+    target_id: cf-bgp-mcp-policy
+    property_key: asn
+    value: 13335
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-postmortem-2022]
+      source_locator: "Section 'What happened: BGP prefix list ordering change'"
+      confidence_level: certain
+      confidence_rationale: "Cloudflare's public primary ASN is AS13335."
+unknown_dependencies:
+  - id: udep-per-pop-traffic-distribution
+    variant_id: default
+    description: "Exact per-PoP traffic share across the ~256 non-MCP PoPs is not published."
+    affected_components: [edge-pop-na-east, edge-pop-na-west, edge-pop-eu-west]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Uniform 5% allocation across 10 unaffected regional cohorts sums to the documented remaining ~50% without claiming per-city accuracy."
+sensitivity_scenarios:
+  - id: sens-cf2022-mcp-share-45pct
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Parameter Range (Lower Bound): MCP Traffic Share 45%"
+    description: "Perturbs MCP cohort traffic shares from 50% down to 45% (23% + 22%) within documented uncertainty."
+    kind: parameter_range
+    engine_target: failure_sim
+    component_property_overrides:
+      mcp-hub-tier-a: {traffic_share_pct: 23.0}
+      mcp-hub-tier-b: {traffic_share_pct: 22.0}
+      edge-pop-na-east: {traffic_share_pct: 7.5}
+      edge-pop-na-west: {traffic_share_pct: 7.5}
+    rationale: "Tests sensitivity of weighted_blast_radius_pct against lower-bound MCP traffic skew."
+  - id: sens-cf2022-mcp-share-55pct
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Parameter Range (Upper Bound): MCP Traffic Share 55%"
+    description: "Perturbs MCP cohort traffic shares from 50% up to 55% (28% + 27%)."
+    kind: parameter_range
+    engine_target: failure_sim
+    component_property_overrides:
+      mcp-hub-tier-a: {traffic_share_pct: 28.0}
+      mcp-hub-tier-b: {traffic_share_pct: 27.0}
+      edge-pop-na-east: {traffic_share_pct: 2.5}
+      edge-pop-na-west: {traffic_share_pct: 2.5}
+    rationale: "Tests sensitivity of weighted_blast_radius_pct against upper-bound MCP traffic skew."

@@ -1,0 +1,47 @@
+id: fastly-2021-cdn-outage
+version: "1.0.0"
+title: "Fastly Global CDN Outage (2021)"
+organization: "Fastly"
+incident_date: 2021-06-08
+incident_end_date: 2021-06-08
+infrastructure_category: cdn_edge
+failure_classification:
+  - software_defect
+  - configuration_trigger
+  - cdn_edge_outage
+  - traffic_skewed_blast_radius
+reconstruction_scope: abstract_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - weighted_blast_radius
+  - physical_failure_domains
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "Fastly Global Edge CDN Cohort Model (Jun 2021)"
+    file: architecture.json
+    incident_date: 2021-06-08
+    comparability_scope: fastly_2021_single_incident
+    description: "Abstract regional-cohort model of Fastly's global CDN edge: global VCL config push triggers a latent software bug across affected PoP cohorts carrying 85% of network traffic while surviving PoP cohorts carrying 15% remain operational."
+completeness_status: abstract
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Using traffic_share_pct, weighted_blast_radius_pct, and failed_domain_ids, InfraTwin reproduces
+  the ~85% global CDN traffic impact returning HTTP 503 errors, downstream disruption of major
+  customer web platforms, and survival of the remaining ~15% edge capacity (negative control).
+  Latent software-defect activation by a valid tenant config change, origin rerouting saturation,
+  and 49-minute manual mitigation timing remain honestly marked UNSUPPORTED.
+summary: >-
+  On June 8, 2021 at 09:47 UTC, a valid customer configuration change triggered a latent software
+  bug introduced in Fastly's May 12 deployment, causing 85% of Fastly's global CDN network to
+  return HTTP 503 errors. Major news sites, e-commerce storefronts, and developer platforms went
+  offline globally until Fastly identified and disabled the triggering configuration, restoring 95%
+  of the network within 49 minutes.
+tags:
+  - p2
+  - fastly
+  - cdn
+  - weighted-blast-radius
+  - failure-domains
+  - negative-control

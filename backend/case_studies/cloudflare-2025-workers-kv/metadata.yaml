@@ -1,0 +1,46 @@
+id: cloudflare-2025-workers-kv
+version: "1.0.0"
+title: "Cloudflare Workers KV Third-Party Cloud Outage (2025)"
+organization: "Cloudflare"
+incident_date: 2025-06-12
+incident_end_date: 2025-06-12
+infrastructure_category: distributed_storage
+failure_classification:
+  - third_party_dependency
+  - cascading_failure
+  - control_plane_vs_data_plane
+  - partial_degradation
+reconstruction_scope: partial_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_weighted
+  - fail_safe_data_plane
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "Cloudflare Workers KV & Dependent Edge Products (Jun 2025)"
+    file: architecture.json
+    incident_date: 2025-06-12
+    comparability_scope: cloudflare_workers_kv_2025_single_incident
+    description: "Partial reconstruction of Workers KV backed by a third-party cloud storage/IAM provider (GCP), cascading across Access, WARP, Workers AI, Stream, Turnstile, and Dashboard/Pages while native Core CDN/WAF/DNS stayed operational."
+completeness_status: partial
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Existing weighted_cascade, fail_safe_data_plane, and SimulationRuntime propagation engines capture
+  the third-party cloud storage/IAM failure cascading through Workers KV into dependent Zero Trust
+  and Developer products, soft degradation on Cloudflare Images, and negative-control survival of
+  Core CDN, WAF, and DNS. Cache-hit vs uncached read failure ratio (~90.22% uncached errors) and
+  external provider recovery duration (2h 28m) remain honestly marked UNSUPPORTED.
+summary: >-
+  On June 12, 2025, a global outage in a third-party cloud storage and API authorization backend
+  (Google Cloud) prevented Cloudflare Workers KV from authenticating and serving uncached central
+  storage reads for 2 hours and 28 minutes. Products dependent on Workers KV (Access, Gateway, WARP,
+  Workers AI, Stream, Turnstile, Pages Builds, and parts of the Dashboard) suffered major failures,
+  while Cloudflare's core edge CDN, WAF, and DNS services remained operational.
+tags:
+  - p1
+  - cloudflare
+  - workers-kv
+  - third-party-dependency
+  - fail-safe-data-plane
+  - negative-control

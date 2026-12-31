@@ -1,0 +1,91 @@
+case_id: cloudflare-2023-2024-dc-power
+reconstruction_disclaimer: >-
+  Partial before/after reconstruction of Cloudflare's core control-plane hosting at PDX-04 in
+  November 2023 (pre-Code Orange) and September 2024 (post-Code Orange). Individual racks,
+  PDUs, and internal microservices are aggregated into functional planes while preserving the
+  documented physical common-cause power domain, control-plane vs data-plane separation, and
+  multi-DC failover modernization.
+topology_simplifications:
+  - id: simp-pdx04-power-chain
+    variant_id: before
+    description: "Facility utility lines, 13 generators, transfer switches, and dual UPS/PDU feeds are consolidated into a shared pdx04-power-cascade domain with dual UPS nodes."
+    impact_on_validation: "Accurately captures illusory A+B redundancy defeated by a single facility common-cause power cascade."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [cf-power-2023]
+      source_locator: "Section 'Power failure cascade at PDX-04'"
+      justification: "Post-mortem explicitly confirms both power feeds failed due to cascading utility and generator shutdown."
+      confidence_level: high
+      confidence_rationale: "Directly derived from official incident description of dual-feed power loss."
+  - id: simp-code-orange-failover-target
+    variant_id: after
+    description: "Post-Code Orange multi-DC failover architecture is represented via an independent secondary DC failure domain with automatic FAILOVER_TO contracts."
+    impact_on_validation: "Captures resilience improvement between 2023 and 2024 while explicitly retaining a residual unmigrated PDX-04 service node."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [cf-power-2024]
+      source_locator: "Section 'Code Orange modernization: multi-DC active/failover control plane'"
+      justification: "Derived from Cloudflare's 2024 post-mortem documenting automated failover for migrated services and residual impact on remaining unmigrated components."
+      confidence_level: high
+      confidence_rationale: "Directly mirrors the two service cohorts described in the 2024 engineering blog."
+property_provenance:
+  - variant_id: before
+    target_kind: relationship
+    target_id: rel-edge-managed-by-cp
+    property_key: fail_safe_data_plane
+    value: true
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-power-2023]
+      source_locator: "Section 'Core Edge Data Plane continuity'"
+      confidence_level: certain
+      confidence_rationale: "Cloudflare confirmed core edge CDN/WAF/DNS traffic serving continued uninterrupted despite total PDX-04 control-plane outage."
+  - variant_id: after
+    target_kind: relationship
+    target_id: rel-cp-failover-dr
+    property_key: healthcheck_interval_sec
+    value: 30
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [cf-power-2024]
+      justification: "Nominal automated failover healthcheck cadence (30 s) representing rapid automated multi-DC failover without claiming unpublished exact internal probe intervals."
+      unit: s
+      uncertainty_range:
+        low: 5
+        high: 120
+        unit: s
+        notes: "2024 automated failover occurred within minutes across migrated services."
+      confidence_level: medium
+      confidence_rationale: "Automated rapid failover is OBSERVED; exact healthcheck interval is an assumed parameterization."
+unknown_dependencies:
+  - id: udep-exact-unmigrated-list-2024
+    variant_id: after
+    description: "Complete internal inventory of every microservice migrated vs remaining in PDX-04 on 2024-09-25 is not enumerated publicly."
+    affected_components: [cf-unmigrated-legacy-svc]
+    provenance:
+      provenance_class: ASSUMED
+      justification: "Single representative residual unmigrated component captures the documented non-zero minority impact in 2024."
+      confidence_level: medium
+      confidence_rationale: "2024 blog acknowledges minor residual services were still affected without listing internal repo names."
+sensitivity_scenarios:
+  - id: sens-cf2023-non-failsafe-data-plane
+    variant_id: before
+    run_id: run-before-bfs
+    label: "Counterfactual: Coupled Data Plane (fail_safe_data_plane=false)"
+    description: "Sets fail_safe_data_plane=false on rel-edge-managed-by-cp to test sensitivity of Edge Data Plane isolation."
+    kind: pessimistic_assumption
+    engine_target: failure_sim
+    relationship_property_overrides:
+      rel-edge-managed-by-cp:
+        fail_safe_data_plane: false
+    rationale: "Demonstrates that Edge Data Plane survival critically depends on fail-safe decoupling from Control Plane."
+  - id: sens-cf2024-failover-mechanism-fails
+    variant_id: after
+    run_id: run-after-bfs
+    label: "Pessimistic Assumption: Automated Failover Fails in 2024"
+    description: "Simulates the 2024 architecture if automated failover had failed (_failover_works=false)."
+    kind: pessimistic_assumption
+    engine_target: failure_sim
+    parameter_overrides:
+      _failover_works: false
+    rationale: "Verifies that 2024 resilience gains depend on tested, operational automated failover."

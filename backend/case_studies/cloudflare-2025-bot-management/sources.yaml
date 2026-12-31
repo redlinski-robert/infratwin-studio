@@ -1,0 +1,15 @@
+case_id: cloudflare-2025-bot-management
+sources:
+  - id: cf-bot-mgmt-2025
+    title: "Cloudflare outage on November 18, 2025"
+    url: "https://blog.cloudflare.com/18-november-2025-outage/"
+    publisher: "Cloudflare"
+    published_at: 2025-11-18
+    source_type: official_postmortem
+    accessed_at: 2026-12-31
+    document_sections:
+      - "Root Cause: ClickHouse database permissions change producing duplicate rows in Bot Management feature file"
+      - "Proxy Panic: Oversized feature file exceeding hard-coded 200-feature preallocated memory limit in core proxy (FL/FL2)"
+      - "Impact: Widespread HTTP 5xx errors across core proxy data plane; non-cyberattack internal configuration failure"
+      - "Remediation: Code Orange Fail Small — bounded config parsing and safe fallback on malformed artifacts"
+    reliability_notes: "Primary official Cloudflare technical post-mortem documenting the ClickHouse -> Bot Management feature file -> core proxy crash causal chain."

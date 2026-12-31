@@ -1,0 +1,215 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "fastly-config-push",
+      "name": "Fastly Global VCL Configuration Distribution",
+      "type_key": "argocd",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "failure_domain": "fastly-vcl-bug-85pct",
+        "description": "Global configuration distribution plane that propagated the valid customer change triggering the latent May 12 bug."
+      },
+      "layout": {"x": 40, "y": 240}
+    },
+    {
+      "id": "fastly-anycast-edge",
+      "name": "Fastly Global Anycast Routing Fabric",
+      "type_key": "load_balancer",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "fastly-anycast-core",
+        "description": "Global anycast edge routing layer connecting customer traffic to regional Fastly CDN PoPs."
+      },
+      "layout": {"x": 340, "y": 460}
+    },
+    {
+      "id": "fastly-pop-na-impacted",
+      "name": "Fastly North America PoPs (Impacted Cohort)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "fastly-vcl-bug-85pct",
+        "traffic_share_pct": 35.0,
+        "description": "North American CDN edge PoPs returning HTTP 503 due to the latent software defect."
+      },
+      "layout": {"x": 640, "y": 40}
+    },
+    {
+      "id": "fastly-pop-eu-impacted",
+      "name": "Fastly Europe PoPs (Impacted Cohort)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "fastly-vcl-bug-85pct",
+        "traffic_share_pct": 30.0,
+        "description": "European CDN edge PoPs returning HTTP 503 during the June 8 outage."
+      },
+      "layout": {"x": 640, "y": 180}
+    },
+    {
+      "id": "fastly-pop-apac-impacted",
+      "name": "Fastly APAC & Global PoPs (Impacted Cohort)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "fastly-vcl-bug-85pct",
+        "traffic_share_pct": 20.0,
+        "description": "APAC and other regional edge PoPs returning HTTP 503 (total impacted share = 85%)."
+      },
+      "layout": {"x": 640, "y": 320}
+    },
+    {
+      "id": "fastly-pop-surviving-a",
+      "name": "Fastly Unaffected Edge PoPs Cohort A",
+      "type_key": "nginx",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "fastly-unaffected-15pct",
+        "traffic_share_pct": 8.0,
+        "description": "Subset of surviving ~15% Fastly edge PoPs continuing to serve HTTP traffic."
+      },
+      "layout": {"x": 640, "y": 470}
+    },
+    {
+      "id": "fastly-pop-surviving-b",
+      "name": "Fastly Unaffected Edge PoPs Cohort B",
+      "type_key": "nginx",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "fastly-unaffected-15pct",
+        "traffic_share_pct": 7.0,
+        "description": "Remaining subset of surviving ~15% Fastly edge PoPs (8% + 7% = 15% negative control)."
+      },
+      "layout": {"x": 640, "y": 600}
+    },
+    {
+      "id": "customer-origin-backends",
+      "name": "Customer Origin Web Platforms (Healthy Origin)",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "customer-origins",
+        "description": "Upstream customer origin servers remained healthy behind the failing Fastly CDN layer."
+      },
+      "layout": {"x": 980, "y": 480}
+    },
+    {
+      "id": "biz-global-cdn-customers",
+      "name": "Global News, E-Commerce & Developer Portals",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Major customer websites returning HTTP 503 globally while 85% of Fastly edge PoPs failed."
+      },
+      "layout": {"x": 980, "y": 180}
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-na-config",
+      "source": "fastly-pop-na-impacted",
+      "target": "fastly-config-push",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-eu-config",
+      "source": "fastly-pop-eu-impacted",
+      "target": "fastly-config-push",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-apac-config",
+      "source": "fastly-pop-apac-impacted",
+      "target": "fastly-config-push",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-surv-a-config",
+      "source": "fastly-pop-surviving-a",
+      "target": "fastly-config-push",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": true}
+    },
+    {
+      "id": "rel-surv-b-config",
+      "source": "fastly-pop-surviving-b",
+      "target": "fastly-config-push",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": true}
+    },
+    {
+      "id": "rel-na-anycast",
+      "source": "fastly-pop-na-impacted",
+      "target": "fastly-anycast-edge",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-eu-anycast",
+      "source": "fastly-pop-eu-impacted",
+      "target": "fastly-anycast-edge",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-apac-anycast",
+      "source": "fastly-pop-apac-impacted",
+      "target": "fastly-anycast-edge",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-surva-anycast",
+      "source": "fastly-pop-surviving-a",
+      "target": "fastly-anycast-edge",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-survb-anycast",
+      "source": "fastly-pop-surviving-b",
+      "target": "fastly-anycast-edge",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-surva-origin",
+      "source": "fastly-pop-surviving-a",
+      "target": "customer-origin-backends",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-na",
+      "source": "biz-global-cdn-customers",
+      "target": "fastly-pop-na-impacted",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-eu",
+      "source": "biz-global-cdn-customers",
+      "target": "fastly-pop-eu-impacted",
+      "type_key": "REQUIRES",
+      "properties": {}
+    }
+  ]
+}

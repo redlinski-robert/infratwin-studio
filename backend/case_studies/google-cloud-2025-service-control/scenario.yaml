@@ -1,0 +1,47 @@
+case_id: google-cloud-2025-service-control
+scenario_inputs:
+  - parameter_key: malformed_global_quota_policy_domain
+    variant_id: default
+    value: gcp-global-policy-replication
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gcp-incident-2025-sc]
+      source_locator: "Section 'Root Cause: Automated quota-policy update with blank fields'"
+      confidence_level: certain
+      confidence_rationale: "Malformed policy update propagated globally across all regional Service Control planes."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: gcp-global-policy-store
+    reason: "Initial faulty global quota/policy update source."
+engine_runs:
+  - run_id: run-failure-domain-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Global policy replication failure domain defeating multi-region Service Control isolation and cascading via fail-closed AUTHENTICATES_VIA to GCP & Workspace APIs."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [gcp-global-policy-replication]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: iam_outage
+      compatibility_mode: standard
+      scenario_name: "Google Cloud 2025 Service Control Multi-Region Outage"
+  - run_id: run-runtime-domain
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation from global policy replication FailureDomainSpec with 3VL uncertainty variants."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      failed_domain_ids: [gcp-global-policy-replication]
+      failure_domains:
+        - domain_id: gcp-global-policy-replication
+          name: "Global Synchronous Quota Policy Replication Domain"
+          kind: custom
+          member_component_uids: [gcp-global-policy-store, sc-us-central1, sc-europe-west1, sc-asia-east1]
+      run_uncertainty_variants: true

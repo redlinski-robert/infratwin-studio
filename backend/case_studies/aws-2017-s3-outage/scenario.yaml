@@ -1,0 +1,50 @@
+case_id: aws-2017-s3-outage
+scenario_inputs:
+  - parameter_key: s3_capacity_removal_domain
+    variant_id: default
+    value: s3-useast1-index-placement
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [aws-s3-postmortem-2017]
+      source_locator: "Section 'Root Cause: S3 billing debugging command removing larger-than-intended server set'"
+      confidence_level: certain
+      confidence_rationale: "Operator typo removed fleets backing both S3 Index and Placement subsystems in US-EAST-1."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: s3-index-subsystem
+    reason: "Directly removed by the operator command."
+  - variant_id: default
+    target_key: s3-placement-subsystem
+    reason: "Directly removed by the operator command."
+engine_runs:
+  - run_id: run-failure-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Deterministic BFS cascade from US-EAST-1 S3 Index & Placement capacity loss across dependent AWS services and Health Dashboard."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [s3-useast1-index-placement]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: crash_outage
+      compatibility_mode: standard
+      scenario_name: "AWS S3 US-EAST-1 2017 Index & Placement Cascade"
+  - run_id: run-runtime-prop
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation from s3-useast1-index-placement domain with 3VL uncertainty variants."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      failed_domain_ids: [s3-useast1-index-placement]
+      failure_domains:
+        - domain_id: s3-useast1-index-placement
+          name: "US-EAST-1 S3 Index & Placement Fleet Removal"
+          kind: custom
+          member_component_uids: [s3-index-subsystem, s3-placement-subsystem]
+      run_uncertainty_variants: true

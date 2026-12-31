@@ -143,6 +143,13 @@ def _common_security_and_risk_props() -> dict:
             ),
             "minimum": 1,
         },
+        "traffic_share_pct": _num(
+            "Udział w ruchu (Traffic Share)",
+            "%",
+            maximum=100,
+            profile="availability",
+            description="Opcjonalny udział komponentu w całkowitym ruchu/żądaniach (0..100%) do wyznaczania ważonego blast radius",
+        ),
         # Risk, Financial Losses, Data Breach & Legal Penalties
         "downtime_cost_per_hour_pln": _num(
             "Koszt godziny przestoju",
@@ -348,6 +355,7 @@ def _common_props_for_component(
         "failure_threshold",
         "quorum_size",
         "min_healthy_targets",
+        "traffic_share_pct",
         "monitoring_enabled",
         "downtime_cost_per_hour_pln",
         "sla_penalty_per_hour_pln",

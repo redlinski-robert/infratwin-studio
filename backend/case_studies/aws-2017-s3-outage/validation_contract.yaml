@@ -1,0 +1,60 @@
+case_id: aws-2017-s3-outage
+contract_version: "1.0.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-aws-s3-cascade-classification
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "US-EAST-1 S3 cascade including EC2 launches, EBS, Lambda, Console & Health Dashboard"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs, physical_failure_domains]
+    comparability_scope: aws_s3_2017_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies full documented cascade across US-EAST-1 dependent services and the hidden Service Health Dashboard dependency."
+
+  - check_id: chk-aws-s3-negative-controls
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Negative control: existing running EC2 instances and other AWS regions stay operational"
+    metric_type: propagation_scope
+    target_component_ids: [ec2-running-instances, s3-other-regions]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [negative_control_isolation]
+    comparability_scope: aws_s3_2017_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Confirms blast radius stays bounded to US-EAST-1 S3-dependent workloads."
+
+  - check_id: chk-aws-s3-runtime-consistency
+    variant_id: default
+    run_id: run-runtime-prop
+    title: "SimulationRuntime propagation matches US-EAST-1 S3 cascade and regional isolation"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [physical_failure_domains, uncertainty_variants]
+    comparability_scope: aws_s3_2017_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Cross-checks Track B SimulationRuntime consistency with Track A failure_sim."
+
+  - check_id: chk-aws-s3-index-rebuild-rto-unsupported
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Cold-start S3 Index rebuild recovery duration (~4h 17m)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-min
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Cold-start metadata index rebuild duration scaling with object store volume (~4h 17m) cannot be derived from static topology graphs."
+    comparability_scope: aws_s3_2017_single_incident
+    rationale: "Honestly marks operational metadata-rebuild duration as UNSUPPORTED rather than supplying it as a tautological input."

@@ -12,6 +12,7 @@ import type {
   ComponentNode,
   ComponentTypeDef,
   EventExplorerPreset,
+  FailureSimPreset,
   InfraModel,
   ModelVulnerabilityMatchResponse,
   NamedEntity,
@@ -83,6 +84,7 @@ export interface AppSecondaryTabsHostProps {
   types: ComponentTypeDef[];
   modelVulnMatch: ModelVulnerabilityMatchResponse | null;
   attackPreset: { cveId?: string; entryId?: string } | null;
+  failurePreset?: FailureSimPreset | null;
   eventExplorerPreset: EventExplorerPreset | null;
   latestTidRef: MutableRefObject<string>;
   latestModelRef: MutableRefObject<InfraModel>;
@@ -131,6 +133,7 @@ export function AppSecondaryTabsHost({
   types,
   modelVulnMatch,
   attackPreset,
+  failurePreset,
   eventExplorerPreset,
   latestTidRef,
   latestModelRef,
@@ -324,6 +327,7 @@ export function AppSecondaryTabsHost({
             revision={revision}
             model={model}
             types={types}
+            preset={failurePreset}
             onFocusComponent={onFocusComponentInEditor}
             onResultReady={(res, meta) => {
               if (!meta.twinId || meta.twinId !== latestTidRef.current) return;

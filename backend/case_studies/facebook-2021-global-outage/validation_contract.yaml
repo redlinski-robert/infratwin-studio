@@ -1,0 +1,86 @@
+case_id: facebook-2021-global-outage
+contract_version: "1.1.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-fb-cascade-classification
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Cascading outage across BGP, DNS, Edge LB, DC services, IAM, bastion, admin tooling & business service"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs]
+    comparability_scope: facebook_2021_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies full cascading propagation from backbone partition through BGP and DNS to public services and internal tooling."
+
+  - check_id: chk-fb-admin-cycle-deadlock
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Tarjan SCC detects circular remediation deadlock (backbone <-> admin tools)"
+    metric_type: cycle_detection
+    observed_metric_id: admin-deadlock-cycle-detected
+    predicted_source: cycle_detected
+    predicted_semantic_kind: cycle_detected
+    required_capabilities: [tarjan_scc_cycle_detection, fail_safe_data_plane]
+    comparability_scope: facebook_2021_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Validates SharedFailureTopology Tarjan SCC identification of the circular management dependency deadlock."
+
+  - check_id: chk-fb-3dim-state-decoupling
+    variant_id: default
+    run_id: run-runtime-9dim
+    title: "Native 9-dim state decoupling on DC clusters (execution=running, connectivity=unreachable, availability=unavailable)"
+    metric_type: final_state_agreement
+    target_component_ids: [fb-dc-services]
+    predicted_source: component_dimensions
+    predicted_semantic_kind: component_state_9dim
+    match_threshold: 1.0
+    partial_threshold: 0.5
+    required_capabilities: [component_state_9dim]
+    comparability_scope: facebook_2021_single_incident
+    hard_regression_gate: false
+    rationale: "Honest exploratory test without scripted rules: checks whether native PropagationEngine preserves execution=running while setting availability=unavailable and connectivity=unreachable on downstream DC clusters."
+
+  - check_id: chk-fb-event-order
+    variant_id: default
+    run_id: run-runtime-9dim
+    title: "Native PropagationEngine causal hop ordering (backbone -> BGP -> DNS -> DC/IAM)"
+    metric_type: event_order_agreement
+    predicted_source: component_event_order
+    predicted_semantic_kind: event_sequence
+    match_threshold: 0.8
+    partial_threshold: 0.5
+    required_capabilities: [component_state_9dim]
+    comparability_scope: facebook_2021_single_incident
+    hard_regression_gate: false
+    rationale: "Evaluates natural topological wave ordering emitted by PropagationEngine (no scripted event timestamps)."
+
+  - check_id: chk-fb-bgp-ttl-unsupported
+    variant_id: default
+    run_id: run-runtime-9dim
+    title: "Global BGP route convergence and external recursive DNS TTL cache decay"
+    metric_type: unsupported_capability
+    predicted_source: bgp_convergence_curve
+    predicted_semantic_kind: unsupported
+    engine_supported: false
+    unsupported_reason: "Current deterministic engines do not simulate packet-level BGP convergence dynamics or worldwide recursive resolver DNS TTL expiration curves."
+    comparability_scope: facebook_2021_single_incident
+    rationale: "Explicitly flags network-protocol dynamics outside engine scope."
+
+  - check_id: chk-fb-recovery-time-unsupported
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Physical data center recovery duration (~5h 49m)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-hours
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Physical travel time, manual cage access without electronic badges, and staged traffic ramp-up cannot be derived from topological graphs alone."
+    comparability_scope: facebook_2021_single_incident
+    rationale: "Honest limitation reporting without tautological duration inputs."

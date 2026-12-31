@@ -1,0 +1,47 @@
+case_id: crowdstrike-2024-falcon-update
+scenario_inputs:
+  - parameter_key: falcon_channel_file_291_domain
+    variant_id: default
+    value: falcon-windows-channel-291
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cs-falcon-2024]
+      source_locator: "Section 'Root Cause: Rapid Response Content Channel File 291 out-of-bounds read on Windows sensor v7.11+'"
+      confidence_level: certain
+      confidence_rationale: "Faulty Rapid Response Content file triggered kernel crashes exclusively on Windows hosts."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: cs-falcon-cloud-update
+    reason: "Initial faulty content update trigger."
+engine_runs:
+  - run_id: run-failure-domain-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Common-cause Windows failure domain (falcon-windows-channel-291) cascading via HOSTED_ON to AD, .NET ERP, Exchange, and Windows Ops while Linux fleet remains isolated."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [falcon-windows-channel-291]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: crash_outage
+      compatibility_mode: standard
+      scenario_name: "CrowdStrike 2024 Channel File 291 Windows Common-Cause Outage"
+  - run_id: run-runtime-domain
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation from explicit Windows-only FailureDomainSpec with 3VL uncertainty variants."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      failed_domain_ids: [falcon-windows-channel-291]
+      failure_domains:
+        - domain_id: falcon-windows-channel-291
+          name: "CrowdStrike Falcon Channel File 291 (Windows Sensor >=7.11)"
+          kind: custom
+          member_component_uids: [cs-falcon-cloud-update, win-dc-host, win-app-host, win-workstation-fleet]
+      run_uncertainty_variants: true

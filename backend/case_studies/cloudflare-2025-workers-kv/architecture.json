@@ -1,0 +1,238 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "gcp-origin-storage-iam",
+      "name": "Third-Party Cloud Storage & IAM Backend (GCP)",
+      "type_key": "object_storage",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "third-party-gcp-backend",
+        "description": "External Google Cloud central storage backend and IAM/Service Control authorization layer backing Workers KV."
+      },
+      "layout": {"x": 40, "y": 240}
+    },
+    {
+      "id": "cf-workers-kv",
+      "name": "Cloudflare Workers KV Central Storage",
+      "type_key": "redis",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Globally distributed key-value metadata/config store whose central origin depended on the third-party cloud provider."
+      },
+      "layout": {"x": 360, "y": 240}
+    },
+    {
+      "id": "cf-core-cdn-proxy",
+      "name": "Cloudflare Core CDN, Proxy & WAF Edge",
+      "type_key": "cloudflare_waf",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "cf-native-edge",
+        "description": "Core native edge proxy, caching, and WAF data plane operating independently of Workers KV."
+      },
+      "layout": {"x": 360, "y": 500}
+    },
+    {
+      "id": "cf-dns-1111",
+      "name": "Cloudflare Authoritative & 1.1.1.1 DNS",
+      "type_key": "bind_dns",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "cf-native-edge",
+        "description": "Native Cloudflare DNS infrastructure without Workers KV runtime dependency."
+      },
+      "layout": {"x": 360, "y": 640}
+    },
+    {
+      "id": "cf-access-gateway",
+      "name": "Cloudflare Access & Zero Trust Gateway",
+      "type_key": "keycloak",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Identity access validation and Zero Trust policy service backed by Workers KV."
+      },
+      "layout": {"x": 680, "y": 40}
+    },
+    {
+      "id": "cf-warp-routing",
+      "name": "Cloudflare WARP Client Routing",
+      "type_key": "wireguard",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "WARP device routing policy plane reliant on Workers KV."
+      },
+      "layout": {"x": 680, "y": 150}
+    },
+    {
+      "id": "cf-workers-ai-stream",
+      "name": "Workers AI & Cloudflare Stream",
+      "type_key": "vllm_inference",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "AI inference and Stream pipelines relying on Workers KV metadata/auth."
+      },
+      "layout": {"x": 680, "y": 260}
+    },
+    {
+      "id": "cf-turnstile-challenges",
+      "name": "Turnstile & Bot Challenges",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Per-site challenge configuration lookup backed by Workers KV."
+      },
+      "layout": {"x": 680, "y": 370}
+    },
+    {
+      "id": "cf-pages-dashboard",
+      "name": "Cloudflare Pages Builds & Dashboard APIs",
+      "type_key": "frontend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Dashboard control APIs and Pages build pipeline depending on Workers KV."
+      },
+      "layout": {"x": 680, "y": 480}
+    },
+    {
+      "id": "cf-images-delivery",
+      "name": "Cloudflare Images (Delivery + Batch Uploads)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Batch image uploads failed while cached image delivery remained mostly operational (partial degradation)."
+      },
+      "layout": {"x": 680, "y": 600}
+    },
+    {
+      "id": "biz-cf-developer-zero-trust",
+      "name": "Cloudflare Developer & Zero Trust Services",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Customer Zero Trust Access, WARP, Workers AI, Stream, and Turnstile operations."
+      },
+      "layout": {"x": 1020, "y": 220}
+    },
+    {
+      "id": "biz-cf-core-cdn",
+      "name": "Cloudflare Core Edge CDN, WAF & DNS",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Core edge HTTP proxy, caching, WAF, and DNS delivery unaffected by Workers KV outage."
+      },
+      "layout": {"x": 1020, "y": 560}
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-kv-gcp",
+      "source": "cf-workers-kv",
+      "target": "gcp-origin-storage-iam",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-access-kv",
+      "source": "cf-access-gateway",
+      "target": "cf-workers-kv",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-warp-kv",
+      "source": "cf-warp-routing",
+      "target": "cf-workers-kv",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-ai-kv",
+      "source": "cf-workers-ai-stream",
+      "target": "cf-workers-kv",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-turnstile-kv",
+      "source": "cf-turnstile-challenges",
+      "target": "cf-workers-kv",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-pages-kv",
+      "source": "cf-pages-dashboard",
+      "target": "cf-workers-kv",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-images-kv",
+      "source": "cf-images-delivery",
+      "target": "cf-workers-kv",
+      "type_key": "OPTIONAL",
+      "properties": {"dependency_weight": 0.4}
+    },
+    {
+      "id": "rel-cdn-managed-by-dash",
+      "source": "cf-core-cdn-proxy",
+      "target": "cf-pages-dashboard",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": true}
+    },
+    {
+      "id": "rel-biz-zt-access",
+      "source": "biz-cf-developer-zero-trust",
+      "target": "cf-access-gateway",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-zt-ai",
+      "source": "biz-cf-developer-zero-trust",
+      "target": "cf-workers-ai-stream",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-zt-turnstile",
+      "source": "biz-cf-developer-zero-trust",
+      "target": "cf-turnstile-challenges",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-core-cdn",
+      "source": "biz-cf-core-cdn",
+      "target": "cf-core-cdn-proxy",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-core-dns",
+      "source": "biz-cf-core-cdn",
+      "target": "cf-dns-1111",
+      "type_key": "REQUIRES",
+      "properties": {}
+    }
+  ]
+}

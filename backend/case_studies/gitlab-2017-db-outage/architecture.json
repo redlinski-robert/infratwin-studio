@@ -1,0 +1,306 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "vm-db1",
+      "name": "Azure VM db1.cluster.gitlab.com",
+      "type_key": "cloud_instance",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Azure Linux VM hosting primary production PostgreSQL instance (db1) where pgdata was accidentally deleted."
+      },
+      "layout": { "x": 40, "y": 80 }
+    },
+    {
+      "id": "vm-db2",
+      "name": "Azure VM db2.cluster.gitlab.com",
+      "type_key": "cloud_instance",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Azure Linux VM hosting secondary PostgreSQL standby (db2) whose replication had lagged and stalled."
+      },
+      "layout": { "x": 40, "y": 260 }
+    },
+    {
+      "id": "pg-primary",
+      "name": "PostgreSQL Primary (db1)",
+      "type_key": "postgresql",
+      "type_version": 1,
+      "properties": {
+        "version": "9.6",
+        "data_size_gb": 300,
+        "backup_enabled": true,
+        "network_zone": "data_restricted",
+        "description": "Primary production PostgreSQL 9.6 cluster (~300 GB) where rm -rf accidentally wiped pgdata."
+      },
+      "layout": { "x": 340, "y": 80 }
+    },
+    {
+      "id": "pg-secondary",
+      "name": "PostgreSQL Standby (db2)",
+      "type_key": "postgresql",
+      "type_version": 1,
+      "properties": {
+        "version": "9.6",
+        "data_size_gb": 300,
+        "network_zone": "data_restricted",
+        "description": "Secondary PostgreSQL standby whose streaming replication fell ~4 GB behind and failed prior to deletion."
+      },
+      "layout": { "x": 340, "y": 260 }
+    },
+    {
+      "id": "backup-pgdump",
+      "name": "Automated pg_dump Backup Job",
+      "type_key": "backup_storage",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Scheduled pg_dump backup silently failing due to PostgreSQL 9.2 client vs 9.6 server version mismatch."
+      },
+      "layout": { "x": 40, "y": 440 }
+    },
+    {
+      "id": "backup-azure-snapshots",
+      "name": "Azure Disk Snapshots (Unconfigured for DB)",
+      "type_key": "backup_storage",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Azure disk snapshot mechanism enabled for NFS hosts but absent on database VMs."
+      },
+      "layout": { "x": 340, "y": 440 }
+    },
+    {
+      "id": "lvm-snapshot-staging",
+      "name": "Staging LVM Snapshot (~6h old)",
+      "type_key": "backup_storage",
+      "type_version": 1,
+      "properties": {
+        "storage_gb": 300,
+        "network_zone": "app_internal",
+        "description": "Manual LVM snapshot taken ~6 hours earlier on staging DB host; sole viable recovery source."
+      },
+      "layout": { "x": 640, "y": 440 }
+    },
+    {
+      "id": "gitlab-redis",
+      "name": "Redis Cache & Sidekiq Queue",
+      "type_key": "redis",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "In-memory cache and Sidekiq queue store independent of PostgreSQL storage."
+      },
+      "layout": { "x": 340, "y": 600 }
+    },
+    {
+      "id": "git-nfs-cluster",
+      "name": "Git Repositories NFS Storage Fleet",
+      "type_key": "nfs_nas",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Dedicated NFS fleet storing Git repositories and wikis (independent of PostgreSQL; no Git data lost)."
+      },
+      "layout": { "x": 640, "y": 600 }
+    },
+    {
+      "id": "gitlab-web",
+      "name": "GitLab.com Web & API Fleet",
+      "type_key": "gitlab",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Core GitLab.com Rails web application and API servers dependent on PostgreSQL."
+      },
+      "layout": { "x": 680, "y": 80 }
+    },
+    {
+      "id": "gitlab-ci",
+      "name": "GitLab CI/CD Coordinator",
+      "type_key": "worker",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "CI pipeline scheduling and metadata service dependent on PostgreSQL."
+      },
+      "layout": { "x": 680, "y": 210 }
+    },
+    {
+      "id": "gitlab-sidekiq",
+      "name": "Sidekiq Background Workers",
+      "type_key": "worker",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Asynchronous workers processing issues, merge requests, webhooks, and notifications."
+      },
+      "layout": { "x": 680, "y": 330 }
+    },
+    {
+      "id": "gitlab-lb",
+      "name": "HAProxy Public Edge Load Balancer",
+      "type_key": "haproxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "tls_enabled": true,
+        "network_zone": "public_dmz",
+        "description": "Public HAProxy ingress fronting GitLab.com web and API fleet."
+      },
+      "layout": { "x": 980, "y": 80 }
+    },
+    {
+      "id": "biz-gitlab-saas",
+      "name": "GitLab.com SaaS Platform",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "criticality": "critical",
+        "description": "Customer-facing GitLab.com platform (issues, MRs, snippets, CI/CD, and web UI)."
+      },
+      "layout": { "x": 1260, "y": 140 }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-pg1-vm",
+      "source": "pg-primary",
+      "target": "vm-db1",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-pg2-vm",
+      "source": "pg-secondary",
+      "target": "vm-db2",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-pg-rep",
+      "source": "pg-primary",
+      "target": "pg-secondary",
+      "type_key": "REPLICATES_TO",
+      "properties": {
+        "replication_mode": "async"
+      }
+    },
+    {
+      "id": "rel-pg-fo",
+      "source": "pg-primary",
+      "target": "pg-secondary",
+      "type_key": "FAILOVER_TO",
+      "properties": {
+        "failover_mode": "manual"
+      }
+    },
+    {
+      "id": "rel-pg-bkp-dump",
+      "source": "pg-primary",
+      "target": "backup-pgdump",
+      "type_key": "BACKED_UP_BY",
+      "properties": {}
+    },
+    {
+      "id": "rel-pg-bkp-azure",
+      "source": "pg-primary",
+      "target": "backup-azure-snapshots",
+      "type_key": "BACKED_UP_BY",
+      "properties": {}
+    },
+    {
+      "id": "rel-lb-web",
+      "source": "gitlab-lb",
+      "target": "gitlab-web",
+      "type_key": "ROUTES_TO",
+      "properties": {
+        "protocol": "HTTPS",
+        "port": 443,
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-web-pg",
+      "source": "gitlab-web",
+      "target": "pg-primary",
+      "type_key": "READS_WRITES",
+      "properties": {
+        "protocol": "TCP",
+        "port": 5432,
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-web-redis",
+      "source": "gitlab-web",
+      "target": "gitlab-redis",
+      "type_key": "READS_WRITES",
+      "properties": {
+        "protocol": "TCP",
+        "port": 6379
+      }
+    },
+    {
+      "id": "rel-web-nfs",
+      "source": "gitlab-web",
+      "target": "git-nfs-cluster",
+      "type_key": "READS_WRITES",
+      "properties": {}
+    },
+    {
+      "id": "rel-ci-pg",
+      "source": "gitlab-ci",
+      "target": "pg-primary",
+      "type_key": "READS_WRITES",
+      "properties": {
+        "protocol": "TCP",
+        "port": 5432,
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-sidekiq-pg",
+      "source": "gitlab-sidekiq",
+      "target": "pg-primary",
+      "type_key": "READS_WRITES",
+      "properties": {
+        "protocol": "TCP",
+        "port": 5432,
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-sidekiq-redis",
+      "source": "gitlab-sidekiq",
+      "target": "gitlab-redis",
+      "type_key": "READS_WRITES",
+      "properties": {
+        "protocol": "TCP",
+        "port": 6379
+      }
+    },
+    {
+      "id": "rel-biz-lb",
+      "source": "biz-gitlab-saas",
+      "target": "gitlab-lb",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "hard",
+        "failure_impact": "unavailable"
+      }
+    },
+    {
+      "id": "rel-biz-ci",
+      "source": "biz-gitlab-saas",
+      "target": "gitlab-ci",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "soft",
+        "failure_impact": "degraded"
+      }
+    }
+  ]
+}

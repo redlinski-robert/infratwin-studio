@@ -12,7 +12,16 @@ Poprawność modelu symulacyjnego nie jest pojęciem binarnym. Rozdzielamy pię�
 | 2. Poprawność formalna (`formal`) | Spójność typów, zakresów, jednostek fizycznych, logiki trójwartościowej, zakaz cykli zagnieżdżenia, brak sprzecznych warunków, brak dzielenia przez zero i brak konfliktów efektów. | Walidator schematu (`SIM-QA-02`), walidator semantyczny pre-run (`SIM-QA-03`), testy property-based (`Hypothesis`). | Prawdziwości założeń dziedzinowych ani kalibracji w realnej infrastrukturze. |
 | 3. Poprawność algorytmiczna (`algorithm`) | Zgodność wyniku silnika z niezależnymi oraklami referencyjnymi na grafach wzorcowych, determinizm powtórzeń i własności metamorficzne. | Pakiet orakli `SIM-QA-ORACLES` (`INFRA-128`), testy metamorficzne i różnicowe (`INFRA-129`). | Realistyczności uproszczeń modelu w środowisku produkcyjnym. |
 | 4. Poprawność metodologiczna (`methodological`) | Jawność założeń, rozdzielenie faktu/obserwacji od symulowanego stanu, jawna obsługa brakujących danych (`UNKNOWN` / `INDETERMINATE`), udokumentowane ograniczenia i brak fałszywych heurystyk. | Przegląd ADR, audyt definicji katalogowych, dokumentacja ograniczeń (`SIM-QA-34`). | Potwierdzenia zachowania w realnym laboratorium sieciowym. |
-| 5. Poprawność empiryczna (`empirical`) | Powtarzalna zgodność przewidywań modelu z wynikami kontrolowanych eksperymentów w odizolowanym laboratorium topologii. | Eksperymenty w laboratorium walidacyjnym (`INFRA-132`) wraz z protokołem rozbieżności. | Uniwersalności poza przetestowanymi topologiami i wersjami oprogramowania. |
+| 5. Poprawność empiryczna (`empirical`) | Powtarzalna zgodność przewidywań modelu z wynikami (5a) kontrolowanych eksperymentów w odizolowanym laboratorium topologii oraz (5b) udokumentowanych historycznych awarii infrastruktury IT. | (5a) Eksperymenty laboratoryjne (`INFRA-132`, `ExperimentalLabEvidence`); (5b) Rejestr przypadków historycznych i runner walidacji empirycznej (`ADR-015`, `HistoricalEmpiricalEvidence`, `backend/tests_empirical/`). | Uniwersalności poza przetestowanymi topologiami, wersjami oprogramowania i zakresem udokumentowanych obserwacji. |
+
+### 1.1. Trzy rozdzielone warstwy weryfikacji (ADR-015)
+
+W codziennej pracy inżynierskiej i w pipeline CI rozdzielamy trzy niewymienne warstwy:
+1. **API Reference Oracles** (`backend/tests_reference/test_reference_oracles.py`) — poprawność kontraktów HTTP API i brak ubocznej mutacji bazy danych.
+2. **Engine Reference Oracles** (`backend/tests_reference/test_optimization_oracles.py`) — poprawność matematyczna, determinizm i spójność algorytmów obliczeniowych z wyroczniami referencyjnymi.
+3. **Empirical Validation** (`backend/app/domain/empirical/`, `backend/case_studies/`, `backend/tests_empirical/`) — zgodność wyników symulacji z rzeczywistymi obserwacjami historycznych incydentów IT z jawnym pochodzeniem danych, strażnikiem anty-tautologicznym i analizą wrażliwości.
+
+Żadna z tych trzech warstw nie może zastępować pozostałych.
 
 ### Zasady nadrzędne
 

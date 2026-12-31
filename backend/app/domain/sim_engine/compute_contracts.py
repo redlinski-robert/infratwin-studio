@@ -156,6 +156,7 @@ class ResourceLimits(FrozenStrictModel):
     max_graph_nodes: int = Field(default=10_000, ge=1, le=100_000)
     max_ast_nodes: int = Field(default=512, ge=1, le=10_000)
     max_waves_per_timestamp: int = Field(default=100, ge=1, le=10_000)
+    max_sim_time_ms: int = Field(default=86_400_000, ge=1, le=2_592_000_000)
 
 
 CompletenessStatus = Literal["COMPLETE", "PARTIAL_LIMIT_EXCEEDED", "CANCELLED", "ERROR"]

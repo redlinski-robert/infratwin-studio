@@ -1,0 +1,73 @@
+case_id: cloudflare-2025-bot-management
+reconstruction_disclaimer: >-
+  Partial architectural reconstruction of Cloudflare's Bot Management feature-file generation and
+  core HTTP proxy pipeline on November 18, 2025. Directly contrasts with the 2023/2024 PDX-04 power
+  incidents by modeling how an active malformed data artifact broke fail_safe_data_plane isolation
+  between control-plane generation and L7 proxy traffic handling.
+topology_simplifications:
+  - id: simp-bot-pipeline-chain
+    variant_id: default
+    description: "ClickHouse shard fleet, feature-file builder, global config distribution, and global FL/FL2 proxy tiers are modeled as clean causal pipeline stages."
+    impact_on_validation: "Captures the exact control-plane-to-data-plane failure breach (MANAGED_BY.fail_safe_data_plane=false) and tests the Code Orange: Fail Small remediation via sensitivity."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [cf-bot-mgmt-2025]
+      source_locator: "Section 'Root Cause: ClickHouse database permissions change producing duplicate rows'"
+      justification: "Derived directly from Cloudflare's documented ClickHouse -> feature file -> FL/FL2 proxy crash chain."
+      confidence_level: high
+      confidence_rationale: "Mirrors every stage explicitly named in the November 18, 2025 post-mortem."
+property_provenance:
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-fl2-managed-dist
+    property_key: fail_safe_data_plane
+    value: false
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-bot-mgmt-2025]
+      source_locator: "Section 'Proxy Panic: Oversized feature file exceeding hard-coded 200-feature limit'"
+      confidence_level: certain
+      confidence_rationale: "Core proxy failed to fail-safe when consuming the oversized Bot Management feature file, causing a proxy panic."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-dns-managed-dist
+    property_key: fail_safe_data_plane
+    value: true
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [cf-bot-mgmt-2025]
+      source_locator: "Section 'Impact: Widespread HTTP 5xx errors across core proxy data plane'"
+      justification: "Authoritative DNS did not parse the L7 Bot Management feature file and remained decoupled."
+      confidence_level: high
+      confidence_rationale: "Outage mechanism was specific to the L7 HTTP proxy Bot Management parser."
+unknown_dependencies:
+  - id: udep-oscillation-cadence
+    variant_id: default
+    description: "Exact partial-shard ClickHouse rollout timing producing alternating good/bad feature files every ~5 minutes is abstracted out."
+    affected_components: [cf-clickhouse-bot-db, cf-bot-feature-generator]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Intermittent oscillation across partially updated ClickHouse nodes requires temporal regeneration modeling."
+sensitivity_scenarios:
+  - id: sens-cf2025-code-orange-fail-small
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Post-Incident Remediation (Code Orange: Fail Small): fail_safe_data_plane=True on FL/FL2"
+    description: "Enables fail_safe_data_plane=True on rel-fl2-managed-dist and rel-fl-managed-dist (representing bounded config validation & fallback to last-known-good feature file)."
+    kind: optimistic_assumption
+    engine_target: failure_sim
+    relationship_property_overrides:
+      rel-fl2-managed-dist: {fail_safe_data_plane: true}
+      rel-fl-managed-dist: {fail_safe_data_plane: true}
+    rationale: "Demonstrates how Cloudflare's Code Orange: Fail Small architecture prevents control-plane config artifacts from crashing core HTTP proxies."
+  - id: sens-cf2025-fl-partial-degradation
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Counterfactual: Legacy FL Isolates While FL2 Panics"
+    description: "Sets fail_safe_data_plane=True on legacy FL only to contrast differential FL vs FL2 proxy failure modes."
+    kind: alternative_topology
+    engine_target: failure_sim
+    relationship_property_overrides:
+      rel-fl-managed-dist: {fail_safe_data_plane: true}
+    rationale: "Explores the documented architectural difference between FL and FL2 proxy paths."

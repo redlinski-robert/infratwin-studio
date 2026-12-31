@@ -37,6 +37,7 @@ import type {
   ComponentTypeDef,
   DependencyGroupHighlightScope,
   EventExplorerPreset,
+  FailureSimPreset,
   ImpactResult,
   InfraModel,
   LogicalBlueprint,
@@ -110,6 +111,8 @@ export function App() {
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templatesInitialTab, setTemplatesInitialTab] = useState<'all' | 'reference' | 'case_studies'>('all');
+  const [templatesInitialCaseId, setTemplatesInitialCaseId] = useState<string | null>(null);
   const [iacOpen, setIacOpen] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -134,6 +137,7 @@ export function App() {
   } | null>(null);
   const [modelVulnMatch, setModelVulnMatch] = useState<ModelVulnerabilityMatchResponse | null>(null);
   const [attackPreset, setAttackPreset] = useState<{ cveId?: string; entryId?: string } | null>(null);
+  const [failurePreset, setFailurePreset] = useState<FailureSimPreset | null>(null);
   const [blueprintModal, setBlueprintModal] = useState<BlueprintModalRequest | null>(null);
   const [observationVersion, setObservationVersion] = useState(0);
   const [fitViewRequestNonce, setFitViewRequestNonce] = useState(0);
@@ -408,6 +412,52 @@ export function App() {
     mutateModel,
     inspectModelResource,
   });
+
+  const handleLoadTemplateWithPreset = useCallback(
+    (key: string) => {
+      lifecycle.handleLoadTemplate(key, {
+        onLoaded: (tpl) => {
+          const preset = tpl.case_study_meta?.failure_sim_preset ?? null;
+          setFailurePreset(preset ? { ...preset, nonce: Date.now() } : null);
+        },
+      });
+    },
+    [lifecycle.handleLoadTemplate]
+  );
+
+  const handleLoadTemplateAndSimulate = useCallback(
+    (key: string) => {
+      lifecycle.handleLoadTemplate(key, {
+        onLoaded: (tpl) => {
+          const preset = tpl.case_study_meta?.failure_sim_preset ?? null;
+          setFailurePreset(preset ? { ...preset, nonce: Date.now() } : null);
+          setActiveTab('failure');
+        },
+      });
+    },
+    [lifecycle.handleLoadTemplate]
+  );
+
+  const handleQuickStartTemplateWithPreset = useCallback(
+    (templateKey: string, templateName: string) => {
+      lifecycle.handleQuickStartTemplate(templateKey, templateName, {
+        onLoaded: (tpl) => {
+          const preset = tpl.case_study_meta?.failure_sim_preset ?? null;
+          setFailurePreset(preset ? { ...preset, nonce: Date.now() } : null);
+        },
+      });
+    },
+    [lifecycle.handleQuickStartTemplate]
+  );
+
+  const handleOpenTemplatesCatalog = useCallback(
+    (options?: { tab?: 'all' | 'reference' | 'case_studies'; caseId?: string }) => {
+      setTemplatesInitialTab(options?.tab ?? 'all');
+      setTemplatesInitialCaseId(options?.caseId ?? null);
+      setTemplatesOpen(true);
+    },
+    []
+  );
 
   const deleteSelected = useCallback(() => {
     if (!selection) return;
@@ -774,7 +824,7 @@ export function App() {
         aiOpen={aiOpen}
         onSave={() => void lifecycle.saveCurrentModel()}
         onToggleAi={() => setAiOpen((v) => !v)}
-        onOpenTemplates={() => setTemplatesOpen(true)}
+        onOpenTemplates={() => handleOpenTemplatesCatalog({ tab: 'all' })}
         onTriggerImport={() => fileInputRef.current?.click()}
         onExportJson={() => {
           const filename = `${twins.find((tw) => tw.id === tid)?.name ?? 'model'}.json`;
@@ -1019,7 +1069,9 @@ export function App() {
                 if (found) addComponent(found, pos);
               }}
               onClearImpact={() => setActiveImpact(null)}
-              onQuickStartTemplate={lifecycle.handleQuickStartTemplate}
+              onQuickStartTemplate={handleQuickStartTemplateWithPreset}
+              onQuickStartTemplateAndSimulate={handleLoadTemplateAndSimulate}
+              onOpenTemplatesCatalog={handleOpenTemplatesCatalog}
               onQuickStartEmptyVariant={lifecycle.handleQuickStartEmptyVariant}
               onOpenBlueprint={handleOpenBlueprintFromCanvas}
               savedViews={viewCtrl.savedViews}
@@ -1197,6 +1249,7 @@ export function App() {
         types={types}
         modelVulnMatch={modelVulnMatch}
         attackPreset={attackPreset}
+        failurePreset={failurePreset}
         eventExplorerPreset={eventExplorerPreset}
         latestTidRef={latestTidRef}
         latestModelRef={latestModelRef}
@@ -1243,6 +1296,8 @@ export function App() {
         analysisOpen={analysisOpen}
         diffOpen={diffOpen}
         templatesOpen={templatesOpen}
+        templatesInitialTab={templatesInitialTab}
+        templatesInitialCaseId={templatesInitialCaseId}
         graphExplorerOpen={graphExplorerOpen}
         iacOpen={iacOpen}
         aiOpen={aiOpen}
@@ -1257,7 +1312,10 @@ export function App() {
         getComponentEditLock={getComponentEditLock}
         onCloseAnalysis={() => setAnalysisOpen(false)}
         onCloseDiff={() => setDiffOpen(false)}
-        onCloseTemplates={() => setTemplatesOpen(false)}
+        onCloseTemplates={() => {
+          setTemplatesOpen(false);
+          setTemplatesInitialCaseId(null);
+        }}
         onCloseGraphExplorer={() => setGraphExplorerOpen(false)}
         onCloseIac={() => setIacOpen(false)}
         onCloseAi={() => setAiOpen(false)}
@@ -1278,7 +1336,8 @@ export function App() {
         onMutateModel={mutateModel}
         onInspectModelResource={inspectModelResource}
         onFocusComponentInEditor={focusComponentInEditor}
-        onLoadTemplate={lifecycle.handleLoadTemplate}
+        onLoadTemplate={handleLoadTemplateWithPreset}
+        onLoadTemplateAndSimulate={handleLoadTemplateAndSimulate}
         onOpenEventExplorer={openEventExplorer}
         onAuthChanged={() => {
           navCtrl.resetAuthScopedWorkspace();

@@ -1,0 +1,43 @@
+case_id: facebook-2021-global-outage
+scenario_inputs:
+  - parameter_key: backbone_disconnect_command
+    variant_id: default
+    value: fb-backbone
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [fb-engineering-2021]
+      source_locator: "Section 'Backbone configuration command'"
+      confidence_level: certain
+      confidence_rationale: "Documented maintenance command severing global backbone connectivity."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: fb-backbone
+    reason: "Initial failed backbone trigger component."
+engine_runs:
+  - run_id: run-failure-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Deterministic BFS cascade from backbone network partition plus Tarjan SCC cycle detection of remediation deadlock."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_components: [fb-backbone]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: network_partition
+      compatibility_mode: standard
+      scenario_name: "Facebook 2021 Global Backbone Outage (BFS + SCC)"
+  - run_id: run-runtime-9dim
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation driven solely by built-in fm.network_partition on fb-backbone and RelationshipContracts (zero scripted transition_rules)."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      seed_component_ids: [fb-backbone]
+      seed_failure_mode_id: fm.network_partition
+      run_uncertainty_variants: true
