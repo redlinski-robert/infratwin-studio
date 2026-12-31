@@ -1,0 +1,77 @@
+case_id: github-2018-mysql-partition
+scenario_inputs:
+  - parameter_key: partition-duration-s
+    variant_id: default
+    value: 43
+    unit: s
+    role: scenario_input_duration
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [github-postmortem-2018]
+      source_locator: "Section 'Incident timeline' (43 seconds of lost connectivity)"
+      unit: s
+      confidence_level: certain
+      confidence_rationale: "Directly documented 43-second optical hub network partition duration (input parameter, excluded from validation by anti-tautology guard)."
+  - parameter_key: mysql_partition_trigger
+    variant_id: default
+    value: mysql-useast-primary
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [github-postmortem-2018]
+      source_locator: "Section 'Failover and split-brain divergence'"
+      confidence_level: certain
+      confidence_rationale: "US-East MySQL primary cluster suffered partition and unfenced asynchronous failover divergence."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: partition-duration-s
+    reason: "43-second partition duration is an explicit scenario input parameter."
+  - variant_id: default
+    target_key: mysql-useast-primary
+    reason: "Initial directly triggered MySQL primary under network_partition."
+engine_runs:
+  - run_id: run-failure-weighted
+    variant_id: default
+    engine_track: failure_sim
+    description: "Native Weighted Dependency Cascade (failure_sim) with built-in network_partition failure mode and failed unfenced failover, testing asymmetric impact on hard write paths vs soft read paths."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_components: [mysql-useast-primary]
+      propagation_model: weighted_cascade
+      propagation_params:
+        failure_mode_override: network_partition
+        _failover_works: false
+        _replication_works: false
+      compatibility_mode: standard
+      scenario_name: "GitHub 2018 MySQL Partition (Weighted Cascade)"
+  - run_id: run-quorum-propagation
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime 3VL propagation driven solely by built-in fm.network_partition, QUORUM DependencyGroup (allow_read_only_without_quorum=true), and unfenced FailoverContract (zero scripted transition_rules)."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      seed_component_ids: [mysql-useast-primary]
+      seed_failure_mode_id: fm.network_partition
+      dependency_groups:
+        - group_id: grp-gh-db-quorum
+          consumer_uid: gh-write-services
+          operator: QUORUM
+          member_uids: [mysql-useast-primary, mysql-uswest-replica, orchestrator-raft]
+          quorum_size: 2
+          allow_read_only_without_quorum: true
+      failover_contracts:
+        - primary_uid: mysql-useast-primary
+          standby_uid: mysql-uswest-replica
+          failover_mode: automatic
+          failover_mechanism_works: true
+          fencing_required: true
+          fencing_enabled: false
+          replication_mode: async
+          quorum_required: true
+          quorum_satisfied: "true"
+      run_uncertainty_variants: true

@@ -1057,7 +1057,7 @@ _FIREWALL_KEYS: frozenset[str] = frozenset(
     {"fortigate", "paloalto_panos", "cisco_asa", "pfsense", "firewall", "firewall_basic"}
 )
 _NETWORK_APPLIANCE_KEYS: frozenset[str] = frozenset(
-    {"citrix_netscaler", "f5_bigip", "mikrotik_routeros", "core_switch", "switch_basic", "vpn", "vpn_basic"}
+    {"citrix_netscaler", "f5_bigip", "mikrotik_routeros", "core_switch", "switch_basic", "vpn", "vpn_basic", "bgp_router"}
 )
 _BACKUP_KEYS: frozenset[str] = frozenset({"veeam_backup", "backup_storage"})
 _EXTERNAL_SAAS_KEYS: frozenset[str] = frozenset({"cloudflare_waf", "okta_entra_id", "crowdstrike_edr"})
@@ -1101,8 +1101,8 @@ def _resolve_component_class(
             return ComponentClass.HYPERVISOR_CLUSTER
         return ComponentClass.HYPERVISOR
 
-    # Physical servers & VMs
-    if tk in ("physical_server", "server_basic"):
+    # Physical servers, facilities & VMs
+    if tk in ("physical_server", "server_basic", "datacenter_facility", "power_feed", "ups_pdu"):
         return ComponentClass.PHYSICAL_SERVER
     if tk in ("virtual_machine", "cloud_instance", "proxmox_lxc"):
         return ComponentClass.VIRTUAL_MACHINE
@@ -1114,7 +1114,7 @@ def _resolve_component_class(
         return ComponentClass.KUBERNETES_CLUSTER
 
     # Networks
-    if tk in ("subnet", "proxmox_network"):
+    if tk in ("subnet", "proxmox_network", "backbone_network"):
         return ComponentClass.NETWORK
 
     # Firewalls & network appliances

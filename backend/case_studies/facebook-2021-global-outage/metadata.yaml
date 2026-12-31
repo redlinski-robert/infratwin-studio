@@ -1,0 +1,50 @@
+id: facebook-2021-global-outage
+version: "1.0.0"
+title: "Facebook Global Backbone, BGP & DNS Outage (2021)"
+organization: "Meta (Facebook)"
+incident_date: 2021-10-04
+incident_end_date: 2021-10-04
+infrastructure_category: network_backbone
+failure_classification:
+  - backbone_configuration_error
+  - bgp_route_withdrawal
+  - dns_unreachability
+  - cascading_propagation
+  - remediation_deadlock_cycle
+reconstruction_scope: abstract_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - tarjan_scc_cycle_detection
+  - discrete_events_timeline
+  - component_state_9dim
+  - fail_safe_data_plane
+architecture_variants:
+  - variant_id: default
+    label: "Facebook Oct 2021 Backbone, BGP, Authoritative DNS & Admin Tooling (Abstract)"
+    file: architecture.json
+    incident_date: 2021-10-04
+    comparability_scope: facebook_2021_single_incident
+    description: "Abstract reconstruction of global backbone, AS32934 BGP edge routers, authoritative DNS, running-but-unreachable DC service clusters, and circular internal remediation/IAM dependencies."
+completeness_status: abstract
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Both tracks capture the structural cascade (backbone -> BGP withdrawal -> authoritative DNS ->
+  services & admin tooling), Tarjan SCC detection of the circular administrative remediation
+  deadlock, and the critical 9-dim state decoupling (execution=running while
+  connectivity=unreachable and availability=unavailable). External BGP route convergence,
+  resolver DNS TTL expiration curves, and physical ~6h DC-entry recovery remain UNSUPPORTED.
+summary: >-
+  On October 4, 2021, a backbone maintenance command inadvertently disconnected Facebook's data
+  centers from the global backbone. Automated safety checks withdrew AS32934 BGP prefixes,
+  rendering Facebook's authoritative DNS servers unreachable globally. Although data-center
+  application servers continued running internally (execution=running), services were externally
+  unreachable and internal remediation/access tools depended on the same unavailable backbone
+  and DNS, creating a recovery deadlock lasting ~6 hours.
+tags:
+  - p0
+  - bgp
+  - dns
+  - backbone
+  - tarjan-scc
+  - 9-dim-state

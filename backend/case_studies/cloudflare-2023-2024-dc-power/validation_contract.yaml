@@ -1,0 +1,117 @@
+case_id: cloudflare-2023-2024-dc-power
+contract_version: "1.0.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-cf2023-before-control-plane-cascade
+    variant_id: before
+    run_id: run-before-bfs
+    title: "2023 (Before): PDX-04 power cascade impacts Control Plane, Analytics, Dashboard & hidden dependencies"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs, physical_failure_domains, fail_safe_data_plane]
+    comparability_scope: pdx04_2023_cold_dr_full_control_plane
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies common-cause PDX-04 power cascade defeats illusory A+B feeds while sparing decoupled Edge Data Plane."
+
+  - check_id: chk-cf2023-before-data-plane-isolated
+    variant_id: before
+    run_id: run-before-bfs
+    title: "2023 (Before) Negative Control: Global Edge Data Plane stays operational (fail_safe_data_plane=true)"
+    metric_type: propagation_scope
+    target_component_ids: [cf-edge-data-plane]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [fail_safe_data_plane, negative_control_isolation]
+    comparability_scope: pdx04_2023_cold_dr_full_control_plane
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Cloudflare's 2023 post-mortem explicitly documented uninterrupted Edge Data Plane traffic serving."
+
+  - check_id: chk-cf2024-after-classification
+    variant_id: after
+    run_id: run-after-bfs
+    title: "2024 (After Code Orange): Migrated Control Plane/Dashboard survive via failover while unmigrated subset fails"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs, physical_failure_domains, fail_safe_data_plane]
+    comparability_scope: pdx04_2024_automated_failover_migrated_services
+    hard_regression_gate: false
+    rationale: "Empirical fidelity check (non-blocking): reveals the distinction between physical PDX-04 primary node power loss and logical Control Plane service continuity via failover."
+
+  - check_id: chk-cf2024-after-failover-contract
+    variant_id: after
+    run_id: run-after-runtime
+    title: "2024 (After Code Orange): SimulationRuntime FailoverContract succeeds across independent DCs"
+    metric_type: failover_effectiveness
+    observed_metric_id: failover-2024-effective
+    predicted_source: failover_effective
+    predicted_semantic_kind: failover_effective
+    required_capabilities: [resilience_failover_contract, physical_failure_domains]
+    comparability_scope: pdx04_2024_automated_failover_migrated_services
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Confirms formal failover equation A = P OR (R AND F AND E) absorbs PDX-04 power loss when standby is in an independent power domain."
+
+  - check_id: chk-cf2024-after-data-plane-isolated
+    variant_id: after
+    run_id: run-after-bfs
+    title: "2024 (After) Negative Control: Global Edge Data Plane stays operational"
+    metric_type: propagation_scope
+    target_component_ids: [cf-edge-data-plane]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [fail_safe_data_plane, negative_control_isolation]
+    comparability_scope: pdx04_2024_automated_failover_migrated_services
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Edge Data Plane remains isolated from PDX-04 power loss."
+
+  - check_id: chk-cf-before-vs-after-resilience
+    variant_id: before
+    run_id: run-before-bfs
+    compare_with_variant_id: after
+    compare_with_run_id: run-after-bfs
+    title: "Before vs After Modernization: Affected component count strictly decreases under identical PDX-04 trigger"
+    metric_type: before_after_comparison
+    predicted_source: affected_component_count
+    predicted_semantic_kind: before_after_delta
+    expected_unit: count
+    required_capabilities: [failure_cascade_bfs, physical_failure_domains]
+    comparability_scope: structural_blast_radius_same_trigger
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Directly compares architectural blast radius reduction between pre- and post-Code Orange topologies under the same physical trigger."
+
+  - check_id: chk-cf-block-noncomparable-recovery-times
+    variant_id: before
+    run_id: run-before-bfs
+    compare_with_variant_id: after
+    compare_with_run_id: run-after-bfs
+    title: "Scope Guard: Direct comparison of 2023 cold-DR vs 2024 automated failover recovery times is prohibited"
+    metric_type: before_after_comparison
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    comparability_scope: cross_incident_recovery_time_guard
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [NOT_EVALUATED]
+    rationale: "Enforces Section 3 & Section 8 rule: recovery times across different functional scopes (2023 full cold DR vs 2024 migrated failover) MUST NOT be directly compared."
+
+  - check_id: chk-cf2023-cold-dr-duration-unsupported
+    variant_id: before
+    run_id: run-before-bfs
+    title: "2023 staged cold-DR restoration duration (~38h)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-2023-hours
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Multi-stage manual cold-DR bring-up and physical power stabilization (~38h) cannot be predicted from static topology graphs."
+    comparability_scope: pdx04_2023_cold_dr_full_control_plane
+    rationale: "Honest limitation reporting for operational recovery time."

@@ -1,0 +1,59 @@
+case_id: cloudflare-2025-bot-management
+contract_version: "1.0.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-cf2025-bot-proxy-crash-cascade
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "ClickHouse -> Bot Feature File -> Core HTTP Proxy crash cascade (fail_safe_data_plane=false)"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs, fail_safe_data_plane]
+    comparability_scope: cloudflare_bot_mgmt_2025_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Directly contrasts with Cloudflare 2023/2024: when fail_safe_data_plane=false, malformed control-plane artifacts crash the core HTTP proxy data plane."
+
+  - check_id: chk-cf2025-dns-l3-negative-controls
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Negative control: Authoritative DNS and L3 Magic Transit remain operational"
+    metric_type: propagation_scope
+    target_component_ids: [cf-authoritative-dns, cf-magic-transit-l3, biz-cf-l3-dns-plane]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [fail_safe_data_plane, negative_control_isolation]
+    comparability_scope: cloudflare_bot_mgmt_2025_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies out-of-band DNS and L3 planes remained isolated from L7 Bot Management parsing."
+
+  - check_id: chk-cf2025-runtime-consistency
+    variant_id: default
+    run_id: run-runtime-prop
+    title: "SimulationRuntime propagation reproduces ClickHouse -> Proxy crash cascade"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [fail_safe_data_plane, uncertainty_variants]
+    comparability_scope: cloudflare_bot_mgmt_2025_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Cross-checks Track B SimulationRuntime agreement with Track A."
+
+  - check_id: chk-cf2025-feature-limit-oscillation-unsupported
+    variant_id: default
+    run_id: run-failure-bfs
+    title: "Hard-coded 200-feature parser panic threshold & 5-minute regeneration oscillation"
+    metric_type: unsupported_capability
+    predicted_source: config_parser_oscillation
+    predicted_semantic_kind: component_set
+    engine_supported: false
+    unsupported_reason: "Memory preallocation limit panics (>200 features) and periodic 5-minute partial-shard regeneration oscillation require stateful config-artifact schema/timing simulation outside current topological engines."
+    comparability_scope: cloudflare_bot_mgmt_2025_single_incident
+    rationale: "Honestly documents missing poison-pill artifact schema-bound and oscillation modeling."

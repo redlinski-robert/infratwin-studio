@@ -1,0 +1,47 @@
+id: cloudflare-2022-bgp-outage
+version: "1.0.0"
+title: "Cloudflare 19-DC Backbone BGP Configuration Outage (2022)"
+organization: "Cloudflare"
+incident_date: 2022-06-21
+incident_end_date: 2022-06-21
+infrastructure_category: cdn_edge
+failure_classification:
+  - network_configuration_error
+  - bgp_policy_failure
+  - failure_domain_isolation
+  - traffic_skewed_blast_radius
+reconstruction_scope: abstract_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - weighted_blast_radius
+  - physical_failure_domains
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "Cloudflare Jun 2022 Regional Cohort MCP Hub vs Edge PoP Topology (Abstract)"
+    file: architecture.json
+    incident_date: 2022-06-21
+    comparability_scope: cloudflare_2022_single_incident
+    description: "Abstract regional-cohort reconstruction preserving documented traffic skew: 2 MCP hub cohorts (representing 19/275 DCs, 50% global HTTP traffic) vs 10 connected regional non-MCP PoP cohorts carrying the remaining 50% of traffic."
+completeness_status: abstract
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Using the P0 traffic_share_pct and weighted_blast_radius_pct extensions plus failed_domain_ids,
+  InfraTwin cleanly separates unweighted cohort component share (21.43% in the 14-node regional
+  cohort graph vs 6.91% real PoP share) from weighted HTTP traffic blast radius (50.0%), while
+  programmatically blocking conflation of component_count_pct with request_failure_pct and
+  verifying non-MCP PoP negative-control isolation. Exact 67-minute operational rollback duration
+  and per-customer HTTP 500 distributions remain UNSUPPORTED.
+summary: >-
+  On June 21, 2022, a BGP prefix-list configuration change deployed to Cloudflare's 19 Multi-Colo
+  PoP (MCP) backbone hubs withdrew key prefixes for ~67 minutes. Although those 19 data centers
+  represented only ~6.9% of Cloudflare's ~275 PoP locations, they handled approximately 50% of
+  total global HTTP traffic—demonstrating why unweighted component count percentages must never
+  be conflated with traffic-weighted blast radius.
+tags:
+  - p0
+  - bgp
+  - weighted-blast-radius
+  - failure-domains
+  - negative-control

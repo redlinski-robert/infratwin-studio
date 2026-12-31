@@ -1,0 +1,47 @@
+id: gitlab-2017-db-outage
+version: "1.0.0"
+title: "GitLab.com Production Database Outage (2017)"
+organization: "GitLab"
+incident_date: 2017-01-31
+incident_end_date: 2017-02-01
+infrastructure_category: database
+failure_classification:
+  - data_loss
+  - replication_failure
+  - backup_failure
+  - human_operational_error
+reconstruction_scope: partial_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - resilience_failover_contract
+  - rpo_data_loss_detection
+  - negative_control_isolation
+  - uncertainty_variants
+architecture_variants:
+  - variant_id: default
+    label: "GitLab.com Jan 2017 PostgreSQL Primary/Standby Architecture (Partial)"
+    file: architecture.json
+    incident_date: 2017-01-31
+    comparability_scope: gitlab_2017_single_incident
+    description: "Partial reconstruction of GitLab.com PostgreSQL primary/standby, broken backup paths, dependent web/CI/Sidekiq services, and isolated Git NFS storage."
+completeness_status: partial
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Deterministic engines faithfully model cascade propagation to DB-dependent services, failed
+  primary/standby failover, presence of an RPO data-loss gap when production backups fail, and
+  negative-control isolation of independent Git NFS storage. Exact ~18h operational restore time
+  (300 GB copy from staging LVM snapshot and manual diagnosis) and exact row-loss counts remain
+  UNSUPPORTED.
+summary: >-
+  On January 31, 2017, an engineer attempting to repair broken PostgreSQL replication on db2
+  accidentally deleted the live data directory (~300 GB) on the production primary db1. Five
+  documented backup/recovery mechanisms failed or were unusable, forcing a ~18-hour recovery from
+  a 6-hour-old staging LVM snapshot (~6h RPO data loss). Git repositories on separate NFS storage
+  were not lost.
+tags:
+  - p0
+  - postgresql
+  - backup-dr
+  - rpo-rto
+  - negative-control

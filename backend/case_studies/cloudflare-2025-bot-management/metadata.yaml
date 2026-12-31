@@ -1,0 +1,48 @@
+id: cloudflare-2025-bot-management
+version: "1.0.0"
+title: "Cloudflare Bot Management Feature File Outage (2025)"
+organization: "Cloudflare"
+incident_date: 2025-11-18
+incident_end_date: 2025-11-18
+infrastructure_category: cdn_edge
+failure_classification:
+  - config_artifact_poison_pill
+  - control_plane_to_data_plane_breach
+  - database_permission_change
+  - core_proxy_crash
+reconstruction_scope: partial_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - fail_safe_data_plane
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "Cloudflare ClickHouse -> Bot Feature File -> Core Proxy (Nov 2025)"
+    file: architecture.json
+    incident_date: 2025-11-18
+    comparability_scope: cloudflare_bot_mgmt_2025_single_incident
+    description: "Partial reconstruction contrasting directly with Cloudflare 2023/2024 power incidents: a ClickHouse permissions update bloated the Bot Management feature file beyond a hard-coded 200-feature limit, propagating across MANAGED_BY (fail_safe_data_plane=false) to crash the core FL/FL2 HTTP proxy data plane while DNS and L3 Magic Transit stayed isolated."
+completeness_status: partial
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Existing deterministic_bfs, MANAGED_BY.fail_safe_data_plane=false, and SimulationRuntime
+  propagation reproduce how a control-plane data artifact error (ClickHouse -> Bot Management
+  feature file generator) broke fail-safe isolation and cascaded into Cloudflare's core FL/FL2 HTTP
+  proxy data plane and customer HTTP traffic, while keeping out-of-band Authoritative DNS and
+  L3 Magic Transit isolated. Hard-coded 200-feature memory preallocation panic mechanics and
+  5-minute regeneration oscillation cycles remain honestly marked UNSUPPORTED.
+summary: >-
+  On November 18, 2025, a routine ClickHouse database permissions update caused Cloudflare's Bot
+  Management feature file query to emit duplicate rows, roughly doubling the configuration file
+  size past a hard-coded 200-feature memory limit in the core proxy software. Unlike the 2023/2024
+  power outages where control-plane loss failed safe, the oversized config artifact caused the core
+  edge proxy data plane (FL/FL2) itself to panic and return widespread HTTP 5xx errors until the
+  feature file pipeline was halted and rolled back ("Code Orange: Fail Small").
+tags:
+  - p2
+  - cloudflare
+  - clickhouse
+  - bot-management
+  - fail-safe-breach
+  - negative-control

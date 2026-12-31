@@ -12,6 +12,7 @@
 tests
 tests_integration
 tests_reference
+tests_empirical
 scripts
 pytest.ini
 ruff.toml

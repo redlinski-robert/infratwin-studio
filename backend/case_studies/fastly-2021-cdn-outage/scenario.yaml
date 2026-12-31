@@ -1,0 +1,47 @@
+case_id: fastly-2021-cdn-outage
+scenario_inputs:
+  - parameter_key: vcl_config_bug_domain
+    variant_id: default
+    value: fastly-vcl-bug-85pct
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [fastly-postmortem-2021]
+      source_locator: "Section 'Root Cause: Latent software bug introduced May 12 triggered by valid customer configuration change'"
+      confidence_level: certain
+      confidence_rationale: "Customer configuration push activated the latent May 12 software bug across 85% of the edge network."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: fastly-config-push
+    reason: "Configuration distribution trigger propagating the bug-activating customer change."
+engine_runs:
+  - run_id: run-failure-domain-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Failure domain rollout computing 85% weighted_blast_radius_pct while preserving 15% surviving PoP cohorts and customer origins."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [fastly-vcl-bug-85pct]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: crash_outage
+      compatibility_mode: standard
+      scenario_name: "Fastly 2021 Global CDN 85% Network Outage"
+  - run_id: run-runtime-domain
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation from explicit Fastly FailureDomainSpec computing weighted blast radius."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      failed_domain_ids: [fastly-vcl-bug-85pct]
+      failure_domains:
+        - domain_id: fastly-vcl-bug-85pct
+          name: "Fastly VCL Software Defect Activation Domain (85% Network)"
+          kind: custom
+          member_component_uids: [fastly-config-push, fastly-pop-na-impacted, fastly-pop-eu-impacted, fastly-pop-apac-impacted]
+      run_uncertainty_variants: true

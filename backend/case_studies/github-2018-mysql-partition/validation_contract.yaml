@@ -1,0 +1,101 @@
+case_id: github-2018-mysql-partition
+contract_version: "1.1.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-github-weighted-cascade-scope
+    variant_id: default
+    run_id: run-failure-weighted
+    title: "Weighted Cascade impact on GitHub write/read services and isolation of Git storage"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.75
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_weighted]
+    comparability_scope: github_2018_single_incident
+    hard_regression_gate: false
+    rationale: "Evaluates native failure_sim weighted_cascade propagation across MySQL dependents and unaffected negative controls without scripted rules."
+
+  - check_id: chk-github-failover-without-fencing
+    variant_id: default
+    run_id: run-quorum-propagation
+    title: "FailoverContract rejects unsafe automatic failover when fencing is missing"
+    metric_type: failover_effectiveness
+    observed_metric_id: failover-safe-without-fencing
+    predicted_source: failover_effective
+    predicted_semantic_kind: failover_effective
+    required_capabilities: [resilience_failover_contract, resilience_quorum_3vl]
+    comparability_scope: github_2018_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Validates native FailoverContract evaluating FAILOVER_FAILED when fencing_required=true and fencing_enabled=false."
+
+  - check_id: chk-github-git-storage-negative-control
+    variant_id: default
+    run_id: run-quorum-propagation
+    title: "Negative control: Git repository storage retains operational state and consistent data"
+    metric_type: final_state_agreement
+    target_component_ids: [git-storage-fleet]
+    predicted_source: component_dimensions
+    predicted_semantic_kind: component_state_9dim
+    match_threshold: 1.0
+    required_capabilities: [negative_control_isolation, component_state_9dim]
+    comparability_scope: github_2018_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Official post-mortem confirmed zero permanent Git repository data loss."
+
+  - check_id: chk-github-downstream-degradation-state
+    variant_id: default
+    run_id: run-quorum-propagation
+    title: "Native 9-dim degradation on downstream GitHub write & read services (unscripted)"
+    metric_type: final_state_agreement
+    target_component_ids: [gh-write-services, gh-read-services]
+    predicted_source: component_dimensions
+    predicted_semantic_kind: component_state_9dim
+    match_threshold: 1.0
+    partial_threshold: 0.5
+    required_capabilities: [resilience_quorum_3vl, component_state_9dim]
+    comparability_scope: github_2018_single_incident
+    hard_regression_gate: false
+    rationale: "Honest exploratory test without scripted rules: checks whether native SimulationRuntime QUORUM propagation produces degraded availability on downstream write and read services."
+
+  - check_id: chk-github-partition-duration-anti-tautology
+    variant_id: default
+    run_id: run-quorum-propagation
+    title: "Anti-tautology check: 43s input partition duration cannot be scored as predicted output"
+    metric_type: quantitative_error
+    observed_metric_id: partition-duration-s
+    predicted_source: partition-duration-s
+    predicted_semantic_kind: other
+    comparability_scope: github_2018_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [NOT_EVALUATED]
+    rationale: "Verifies programmatic exclusion (TAUTOLOGY_EXCLUDED) of scenario input parameters from validation metrics."
+
+  - check_id: chk-github-post-heal-divergence-unsupported
+    variant_id: default
+    run_id: run-quorum-propagation
+    title: "Autonomous Orchestrator Raft failover election & persistent post-heal binlog divergence after 43s WAN recovery"
+    metric_type: unsupported_capability
+    observed_metric_id: split-brain-detected
+    predicted_source: autonomous_raft_binlog_divergence
+    predicted_semantic_kind: unsupported
+    required_capabilities: [orchestrator_raft_async_divergence_model]
+    engine_supported: false
+    unsupported_reason: "InfraTwin Iteration 1 engines do not yet implement an autonomous Raft/Orchestrator failover election state machine that induces irreversible asynchronous binlog divergence after a transient 43s WAN partition heals; scripting target states via custom transition_rules is prohibited by the anti-scripting guard."
+    comparability_scope: github_2018_single_incident
+    rationale: "Honest disclosure of a real modeling gap rather than faking split-brain persistence with hand-scripted rules."
+
+  - check_id: chk-github-recovery-time-unsupported
+    variant_id: default
+    run_id: run-quorum-propagation
+    title: "Actual full recovery duration (24h 11m backup restore + binlog replay)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-min
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Extended max_sim_time_ms supports >24h simulation clocks, but predicting actual 24h 11m MySQL backup restoration and binlog reconciliation duration requires operational throughput modeling not present in Iteration 1 engines."
+    comparability_scope: github_2018_single_incident
+    rationale: "Honest separation between supporting >24h simulation clocks and predicting human/DB recovery time."

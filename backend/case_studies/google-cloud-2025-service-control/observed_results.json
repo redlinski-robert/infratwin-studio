@@ -1,0 +1,177 @@
+{
+  "case_id": "google-cloud-2025-service-control",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "gcp_service_control_2025_single_incident",
+      "observation_window": {
+        "start_utc": "2025-06-12T17:49:00Z",
+        "end_utc": "2025-06-12T20:49:00Z",
+        "duration_label": "~3 hours global Service Control outage (10:49 to 13:49 PDT)",
+        "notes": "Timeline reported in Google Cloud incident ow5i3PPK96RduMcb1SsW."
+      },
+      "component_observations": [
+        {
+          "component_id": "sc-us-central1",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Global Replication'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Service Control in us-central1 entered crash loops and experienced extended retry-herd recovery lag."
+          }
+        },
+        {
+          "component_id": "sc-europe-west1",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Global Replication'",
+            "confidence_level": "certain",
+            "confidence_rationale": "European regional Service Control planes entered simultaneous crash loops."
+          }
+        },
+        {
+          "component_id": "sc-asia-east1",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Global Replication'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Asia-Pacific regional Service Control planes entered simultaneous crash loops."
+          }
+        },
+        {
+          "component_id": "gcp-api-gateway",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "confidence_level": "certain",
+            "confidence_rationale": "API Gateway returned widespread HTTP 503 authorization failures."
+          }
+        },
+        {
+          "component_id": "gcp-compute-control-api",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Compute Engine control APIs were disrupted."
+          }
+        },
+        {
+          "component_id": "gcp-cloud-run",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Cloud Run experienced widespread 503 errors."
+          }
+        },
+        {
+          "component_id": "gcp-bigquery",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "confidence_level": "certain",
+            "confidence_rationale": "BigQuery API operations failed during Service Control outage."
+          }
+        },
+        {
+          "component_id": "google-workspace-apis",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Google Workspace services relying on Service Control were disrupted."
+          }
+        },
+        {
+          "component_id": "biz-gcp-api-ecosystem",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Global GCP and dependent third-party customer platforms experienced widespread API errors."
+          }
+        },
+        {
+          "component_id": "gce-running-vms-dataplane",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Impacted Products'",
+            "justification": "Impact was scoped to Service Control API authorization/quota calls rather than halting already-running VM compute dataplane execution.",
+            "confidence_level": "high",
+            "confidence_rationale": "Control-plane API outage did not terminate pre-existing VM data planes."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "actual-recovery-duration-min",
+          "label": "Observed Full Global Recovery Including us-central1 Retry Herd (180 min / 3h)",
+          "metric_kind": "recovery_time_actual",
+          "value": 180.0,
+          "unit": "min",
+          "comparability_scope": "gcp_service_control_2025_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gcp-incident-2025-sc"],
+            "source_locator": "Section 'Mitigation & Timeline: 10:49 PDT to 13:49 PDT (~3 hours)'",
+            "unit": "min",
+            "confidence_level": "certain",
+            "confidence_rationale": "Exact 3-hour end-to-end duration documented in the GCP incident report."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

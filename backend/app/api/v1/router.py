@@ -4,6 +4,7 @@ from app.api.v1 import (
     access,
     ai,
     analysis,
+    case_studies,
     discovery,
     domain_model,
     events,
@@ -38,6 +39,7 @@ api_router.include_router(models.router)
 api_router.include_router(analysis.router)
 api_router.include_router(graph.router)
 api_router.include_router(templates.router)
+api_router.include_router(case_studies.router)
 api_router.include_router(vulnerabilities.router)
 api_router.include_router(misconfigurations.router)
 api_router.include_router(manuals.router)

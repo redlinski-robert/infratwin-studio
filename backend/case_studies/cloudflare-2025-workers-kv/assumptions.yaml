@@ -1,0 +1,69 @@
+case_id: cloudflare-2025-workers-kv
+reconstruction_disclaimer: >-
+  Partial architectural reconstruction of Cloudflare Workers KV and its dependent product portfolio
+  on June 12, 2025. Internal edge cache tiers and per-service retry queues are abstracted; the
+  third-party cloud storage/IAM backend (Google Cloud) is represented as a single external dependency node.
+topology_simplifications:
+  - id: simp-third-party-storage
+    variant_id: default
+    description: "Underlying Google Cloud storage and Service Control IAM layer is represented by one external dependency node (gcp-origin-storage-iam)."
+    impact_on_validation: "Captures shared third-party blast radius across Cloudflare products without replicating full GCP internals inside this case."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [cf-workers-kv-2025]
+      source_locator: "Section 'Root Cause: Third-party cloud storage and IAM authorization dependency behind Workers KV'"
+      justification: "Derived from Cloudflare's disclosure that Workers KV central storage relied on the impacted third-party cloud provider."
+      confidence_level: high
+      confidence_rationale: "Directly documented causal chain."
+property_provenance:
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-images-kv
+    property_key: dependency_weight
+    value: 0.4
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [cf-workers-kv-2025]
+      justification: "Post-mortem notes Cloudflare Images batch uploads failed while standard cached image delivery maintained high success rates; weight 0.4 represents partial degradation."
+      confidence_level: medium
+      confidence_rationale: "Partial degradation is documented; exact numerical weight 0.4 is an assumed calibration parameter."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-cdn-managed-by-dash
+    property_key: fail_safe_data_plane
+    value: true
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-workers-kv-2025]
+      source_locator: "Section 'Unaffected Core Edge Services: Core CDN/Caching, DNS, WAF, Magic Transit'"
+      confidence_level: certain
+      confidence_rationale: "Core edge CDN, WAF, and DNS continued serving traffic despite Dashboard/KV disruption."
+unknown_dependencies:
+  - id: udep-edge-cache-hit-ratio
+    variant_id: default
+    description: "Per-customer Workers KV edge-cache hit rate versus uncached central-store fallback rate is customer-dependent and not broken down per tenant."
+    affected_components: [cf-workers-kv, cf-images-delivery]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Post-mortem reports ~90.22% aggregate uncached error rate without per-tenant cache distribution."
+sensitivity_scenarios:
+  - id: sens-cf-kv-fail-safe-disabled
+    variant_id: default
+    run_id: run-failure-weighted
+    label: "Pessimistic Counterfactual: fail_safe_data_plane=False on Core CDN"
+    description: "Disables fail_safe_data_plane on rel-cdn-managed-by-dash to verify whether core edge CDN would cascade when dashboard/KV fails."
+    kind: pessimistic_assumption
+    engine_target: failure_sim
+    relationship_property_overrides:
+      rel-cdn-managed-by-dash: {fail_safe_data_plane: false}
+    rationale: "Proves core edge isolation depends directly on fail-safe separation from KV-backed management planes."
+  - id: sens-cf-kv-native-storage-migration
+    variant_id: default
+    run_id: run-failure-weighted
+    label: "Post-Incident Remediation: Workers KV Decoupled from Third-Party Cloud"
+    description: "Removes rel-kv-gcp (representing migration to Cloudflare-native R2/storage) to verify zero propagation from third-party failure."
+    kind: alternative_topology
+    engine_target: failure_sim
+    removed_relationship_ids: [rel-kv-gcp]
+    rationale: "Tests Cloudflare's post-incident remediation removing the single third-party cloud dependency."

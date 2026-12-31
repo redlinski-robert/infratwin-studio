@@ -1,0 +1,14 @@
+case_id: crowdstrike-2024-falcon-update
+sources:
+  - id: cs-falcon-2024
+    title: "Technical Details: Falcon Content Update for Windows Hosts"
+    url: "https://www.crowdstrike.com/en-us/blog/falcon-update-for-windows-hosts-technical-details/"
+    publisher: "CrowdStrike"
+    published_at: 2024-07-20
+    source_type: official_postmortem
+    accessed_at: 2026-12-31
+    document_sections:
+      - "Root Cause: Rapid Response Content Channel File 291 out-of-bounds read on Windows sensor v7.11+"
+      - "Platform Scope: Windows hosts impacted (BSOD); Linux and macOS hosts unaffected"
+      - "Remediation: Channel file reverted after ~78 minutes; crashed hosts required Safe Mode / BitLocker manual deletion"
+    reliability_notes: "Primary official CrowdStrike technical post-mortem confirming Windows-only platform scope, Linux/macOS non-impact, and ~78-minute channel file rollback window."

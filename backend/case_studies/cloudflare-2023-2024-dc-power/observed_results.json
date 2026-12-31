@@ -1,0 +1,233 @@
+{
+  "case_id": "cloudflare-2023-2024-dc-power",
+  "variant_observations": [
+    {
+      "variant_id": "before",
+      "comparability_scope": "pdx04_2023_cold_dr_full_control_plane",
+      "observation_window": {
+        "start_utc": "2023-11-02T11:55:00Z",
+        "end_utc": "2023-11-04T02:00:00Z",
+        "duration_label": "~38 hours staged cold-DR restoration of Control Plane and Analytics",
+        "notes": "Functional scope: cold disaster recovery of un-migrated primary control plane; NOT directly comparable to 2024 automated failover times."
+      },
+      "component_observations": [
+        {
+          "component_id": "cf-control-plane",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Control plane, Dashboard, Analytics, and hidden service dependencies impacted'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Primary control plane APIs failed when PDX-04 lost dual power feeds."
+          }
+        },
+        {
+          "component_id": "cf-analytics-pipeline",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Control plane, Dashboard, Analytics, and hidden service dependencies impacted'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Analytics and Logpush hosted in PDX-04 went offline."
+          }
+        },
+        {
+          "component_id": "cf-dashboard",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Control plane, Dashboard, Analytics, and hidden service dependencies impacted'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Customer Dashboard was unavailable during the control-plane outage."
+          }
+        },
+        {
+          "component_id": "cf-hidden-dep-builds",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Control plane, Dashboard, Analytics, and hidden service dependencies impacted'",
+            "confidence_level": "high",
+            "confidence_rationale": "Build/deployment services revealed hidden dependency on PDX-04 control plane."
+          }
+        },
+        {
+          "component_id": "cf-edge-data-plane",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Core Edge Data Plane continuity'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicit negative control: global Edge Data Plane (CDN/WAF/DNS) continued serving traffic unaffected."
+          }
+        },
+        {
+          "component_id": "biz-cf-control-plane",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Control plane, Dashboard, Analytics, and hidden service dependencies impacted'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Cloudflare management and analytics services were disrupted during the 2023 PDX-04 power outage."
+          }
+        },
+        {
+          "component_id": "biz-cf-edge-traffic",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Core Edge Data Plane continuity'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicit negative control: global customer HTTP/CDN/DNS traffic delivery remained operational."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "actual-recovery-duration-2023-hours",
+          "label": "2023 Observed Full Cold-DR Recovery Duration (~38h)",
+          "metric_kind": "recovery_time_actual",
+          "value": 38.0,
+          "unit": "h",
+          "comparability_scope": "pdx04_2023_cold_dr_full_control_plane",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2023"],
+            "source_locator": "Section 'Multi-stage recovery timeline'",
+            "unit": "h",
+            "confidence_level": "high",
+            "confidence_rationale": "Documented staged recovery scope (cold DR); incompatible with 2024 automated failover scope."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    },
+    {
+      "variant_id": "after",
+      "comparability_scope": "pdx04_2024_automated_failover_migrated_services",
+      "observation_window": {
+        "start_utc": "2024-09-25T15:52:00Z",
+        "end_utc": "2024-09-25T18:00:00Z",
+        "duration_label": "Automated failover in minutes for migrated services; brief partial impact on residual unmigrated subset",
+        "notes": "Functional scope: automated failover of Code Orange migrated services; NOT directly comparable to 2023 cold-DR restoration."
+      },
+      "component_observations": [
+        {
+          "component_id": "cf-control-plane",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2024"],
+            "source_locator": "Section 'Automated failover of migrated services'",
+            "confidence_level": "high",
+            "confidence_rationale": "Core Control Plane failed over automatically to independent secondary DC."
+          }
+        },
+        {
+          "component_id": "cf-dashboard",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2024"],
+            "source_locator": "Section 'Automated failover of migrated services'",
+            "confidence_level": "high",
+            "confidence_rationale": "Customer Dashboard remained available via failover Control Plane."
+          }
+        },
+        {
+          "component_id": "cf-unmigrated-legacy-svc",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2024"],
+            "source_locator": "Section 'Automated failover of migrated services vs minor residual impact'",
+            "confidence_level": "high",
+            "confidence_rationale": "Small residual unmigrated subset still experienced PDX-04 power impact."
+          }
+        },
+        {
+          "component_id": "cf-edge-data-plane",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2024"],
+            "source_locator": "Section 'Edge Data Plane continuity preserved'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicit negative control: Edge Data Plane remained uninterrupted."
+          }
+        },
+        {
+          "component_id": "biz-cf-edge-traffic",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2024"],
+            "source_locator": "Section 'Edge Data Plane continuity preserved'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicit negative control: global customer HTTP/CDN/DNS traffic delivery remained uninterrupted."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "failover-2024-effective",
+          "label": "Post-Code Orange Automated Multi-DC Failover Effectiveness",
+          "metric_kind": "failover_effective",
+          "value": true,
+          "comparability_scope": "pdx04_2024_automated_failover_migrated_services",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-power-2024"],
+            "source_locator": "Section 'Automated failover of migrated services'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Code Orange automated failover absorbed PDX-04 power failure for migrated control plane."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

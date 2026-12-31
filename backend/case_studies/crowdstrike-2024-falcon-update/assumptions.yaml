@@ -1,0 +1,73 @@
+case_id: crowdstrike-2024-falcon-update
+reconstruction_disclaimer: >-
+  Abstract representative enterprise hybrid-OS topology illustrating the documented CrowdStrike
+  Channel File 291 failure pattern (July 19, 2024). Because the outage impacted ~8.5 million Windows
+  devices across thousands of distinct customer organizations rather than one single topology, this
+  model evaluates the documented platform-scoped common-cause propagation (Windows hosts & hosted
+  workloads fail via shared domain; Linux hosts & services remain operational).
+topology_simplifications:
+  - id: simp-representative-hybrid-fleet
+    variant_id: default
+    description: "Represents a typical enterprise hybrid Windows + Linux fleet with CrowdStrike Falcon EDR rather than any single victim company's proprietary internal network."
+    impact_on_validation: "Tests platform-scoped common-cause failure propagation and HOSTED_ON cascades while preserving documented Linux/macOS negative-control isolation."
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [cs-falcon-2024]
+      justification: "CrowdStrike post-mortem documents the universal Windows-vs-Linux fault scope across affected enterprises without publishing one specific customer diagram."
+      confidence_level: high
+      confidence_rationale: "Platform-scoped common-cause behavior is directly documented; concrete enterprise service names are an abstract representative model."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: win-dc-host
+    property_key: failure_domain
+    value: "falcon-windows-channel-291"
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cs-falcon-2024]
+      source_locator: "Section 'Platform Scope: Windows hosts impacted (BSOD); Linux and macOS hosts unaffected'"
+      confidence_level: certain
+      confidence_rationale: "All Windows hosts running Falcon sensor >= 7.11 shared the Channel File 291 crash domain."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-linuxapp-falcon
+    property_key: fail_safe_data_plane
+    value: true
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cs-falcon-2024]
+      source_locator: "Section 'Platform Scope: Windows hosts impacted (BSOD); Linux and macOS hosts unaffected'"
+      confidence_level: certain
+      confidence_rationale: "Falcon Linux and macOS sensors did not consume Windows Channel File 291."
+unknown_dependencies:
+  - id: udep-cross-os-ad-auth
+    variant_id: default
+    description: "Whether specific enterprise Linux services depended on Windows Active Directory for interactive operator auth varies by organization."
+    affected_components: [linux-web-api]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Customer-specific cross-OS identity coupling is organization-dependent and tested via sensitivity."
+sensitivity_scenarios:
+  - id: sens-cs2024-cross-os-ad-coupling
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Pessimistic Counterfactual: Linux API Authenticates via Windows AD"
+    description: "Tests impact if an enterprise's Linux hosts lost fail-safe isolation from the Falcon update channel (e.g. a hypothetical cross-OS bug)."
+    kind: pessimistic_assumption
+    engine_target: failure_sim
+    relationship_property_overrides:
+      rel-linuxapp-falcon: {fail_safe_data_plane: false}
+    rationale: "Demonstrates how fail_safe_data_plane isolation on the Linux EDR channel prevented Linux services from failing."
+  - id: sens-cs2024-staged-ring-isolation
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Post-Incident Remediation: Staged Ring Isolates AD Domain Controller"
+    description: "Moves win-dc-host out of the immediate Channel File 291 rollout ring (separate failure_domain) to verify AD protection under staged rollouts."
+    kind: alternative_topology
+    engine_target: failure_sim
+    component_property_overrides:
+      win-dc-host: {failure_domain: "falcon-windows-ring-delayed"}
+    relationship_property_overrides:
+      rel-windc-falcon: {fail_safe_data_plane: true}
+    rationale: "Tests CrowdStrike's post-incident staged deployment ring policy."

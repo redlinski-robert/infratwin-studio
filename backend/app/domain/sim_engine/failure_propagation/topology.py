@@ -522,6 +522,23 @@ def build_shared_topology(
             reverse_resilience_mut[e.target].add(e.source)
         elif e.type_key == "BACKED_UP_BY":
             backup_targets_mut[e.source].append(e.target)
+        elif e.type_key == "MANAGED_BY" and e.properties.get("fail_safe_data_plane") is False:
+            ce = IndexedCausalEdge(
+                edge_id=e.id,
+                source_id=e.source,
+                target_id=e.target,
+                cause_id=e.target,
+                victim_id=e.source,
+                type_key=e.type_key,
+                properties=e.properties,
+                is_structural=False,
+                is_stack_ref=False,
+                is_legacy_bfs_edge=True,
+                resilience_fn_names=_extract_resilience_fn_names(e.properties),
+            )
+            incoming_deps_mut[e.target].append(ce)
+            outgoing_deps_by_victim_mut[e.source].append(ce)
+            causal_adj[e.target].add(e.source)
         elif e.type_key in CRITICAL_DEP_EDGES or e.type_key in SOFT_DEP_EDGES:
             is_legacy = e.type_key in CRITICAL_DEP_EDGES or e.type_key in LEGACY_SOFT_DEP_EDGES
             ce = IndexedCausalEdge(
@@ -711,6 +728,11 @@ def resolve_edge_weight(
 
     if is_structural or rel_type in STRUCTURAL_HARD_REL_TYPES:
         return 1.0, "relation_type_default"
+
+    if rel_type == "MANAGED_BY":
+        if edge_props.get("fail_safe_data_plane") is False:
+            return 1.0, "relation_type_default"
+        return 0.0, "relation_type_default"
 
     if rel_type in NON_AVAILABILITY_PROPAGATING_REL_TYPES:
         return 0.0, "relation_type_default"

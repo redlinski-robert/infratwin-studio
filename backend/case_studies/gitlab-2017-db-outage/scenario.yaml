@@ -1,0 +1,74 @@
+case_id: gitlab-2017-db-outage
+scenario_inputs:
+  - parameter_key: failed_primary_db
+    variant_id: default
+    value: pg-primary
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gitlab-postmortem-2017]
+      source_locator: "Timeline: 23:00 UTC accidental rm -rf on db1"
+      confidence_level: certain
+      confidence_rationale: "Direct documented root trigger of the outage."
+  - parameter_key: broken_standby_and_backups
+    variant_id: default
+    value: ["pg-secondary", "backup-pgdump", "backup-azure-snapshots"]
+    role: scenario_input_topology
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gitlab-postmortem-2017]
+      source_locator: "Section 'Why backups did not work' and 'Timeline'"
+      confidence_level: certain
+      confidence_rationale: "Replication to db2 was already broken and production backups were non-functional before deletion."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: pg-primary
+    reason: "Initial accidental directory deletion trigger on db1."
+  - variant_id: default
+    target_key: pg-secondary
+    reason: "Pre-existing broken replication state prior to deletion."
+  - variant_id: default
+    target_key: backup-pgdump
+    reason: "Pre-existing silent pg_dump version-mismatch failure."
+  - variant_id: default
+    target_key: backup-azure-snapshots
+    reason: "Pre-existing unconfigured Azure snapshot policy on DB nodes."
+engine_runs:
+  - run_id: run-failure-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Deterministic BFS cascade from deleted PG primary (hardware_destruction) with broken standby and failed production backups across HAProxy, GitLab Web/CI/Sidekiq, and Business Service."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_components: [pg-primary, pg-secondary, backup-pgdump, backup-azure-snapshots]
+      propagation_model: deterministic_bfs
+      propagation_params:
+        failure_mode_override: hardware_destruction
+        _failover_works: false
+        _replication_works: false
+      compatibility_mode: standard
+      scenario_name: "GitLab 2017 DB Outage (BFS)"
+  - run_id: run-runtime-prop
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "Native SimulationRuntime propagation driven by built-in fm.hardware_destruction on pg-primary, explicit FailoverContract (manual, broken replication), and 3VL uncertainty sweep."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      seed_component_ids: [pg-primary]
+      seed_failure_mode_id: fm.hardware_destruction
+      initial_state_overrides:
+        pg-secondary:
+          availability: unavailable
+          replication: broken
+      failover_contracts:
+        - primary_uid: pg-primary
+          standby_uid: pg-secondary
+          failover_mode: manual
+          failover_mechanism_works: false
+          replication_mode: async
+      run_uncertainty_variants: true

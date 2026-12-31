@@ -1,0 +1,60 @@
+case_id: google-cloud-2025-service-control
+contract_version: "1.0.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-gcp-sc-multi-region-cascade
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Global policy replication collapses US/EU/Asia Service Control isolation and cascades to APIs"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [failure_cascade_bfs, physical_failure_domains]
+    comparability_scope: gcp_service_control_2025_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies that synchronous global policy replication defeats regional failure boundaries across US, EU, and Asia."
+
+  - check_id: chk-gcp-sc-vm-dataplane-negative-control
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Negative control: pre-existing running Compute Engine VM data plane remains unaffected"
+    metric_type: propagation_scope
+    target_component_ids: [gce-running-vms-dataplane]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [negative_control_isolation]
+    comparability_scope: gcp_service_control_2025_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies control-plane authorization outage does not halt already-running VM data-plane execution."
+
+  - check_id: chk-gcp-sc-runtime-consistency
+    variant_id: default
+    run_id: run-runtime-domain
+    title: "SimulationRuntime explicit FailureDomainSpec reproduces multi-region Service Control cascade"
+    metric_type: component_classification
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    match_threshold: 0.9
+    partial_threshold: 0.5
+    required_capabilities: [physical_failure_domains, uncertainty_variants]
+    comparability_scope: gcp_service_control_2025_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Cross-checks Track B SimulationRuntime consistency with Track A."
+
+  - check_id: chk-gcp-sc-retry-herd-unsupported
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "us-central1 retry-herd recovery lag & exponential backoff dynamics (3h total)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-min
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Client retry-herd congestion dynamics in us-central1 and total 3-hour mitigation duration require queueing/load-redistribution simulation outside current topological engines."
+    comparability_scope: gcp_service_control_2025_single_incident
+    rationale: "Honestly marks retry-herd dynamics and operational recovery time as UNSUPPORTED."

@@ -9,6 +9,7 @@ from app.domain.base_schemas import FrozenStrictModel
 from app.domain.semantics.catalog_contract import (
     DefinitionValidationStatus,
     ExperimentalLabEvidence,
+    HistoricalEmpiricalEvidence,
     ReferenceOracleEvidence,
     SchemaComplianceStatus,
     SimulationSupportStatus,
@@ -42,6 +43,7 @@ class QualityGateEvidence(FrozenStrictModel):
     pre_run_report: PreRunValidationReport | None = None
     reference_oracle_evidence: ReferenceOracleEvidence | None = None
     experimental_lab_evidence: ExperimentalLabEvidence | None = None
+    historical_empirical_evidence: HistoricalEmpiricalEvidence | None = None
     limitations_reviewed: bool = False
 
 

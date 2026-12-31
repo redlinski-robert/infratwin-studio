@@ -1,0 +1,73 @@
+case_id: google-cloud-2025-service-control
+reconstruction_disclaimer: >-
+  Partial architectural reconstruction of Google Cloud Service Control across three representative
+  global regions (us-central1, europe-west1, asia-east1) and major API-gated products documented in
+  incident ow5i3PPK96RduMcb1SsW (June 12, 2025). Internal Borg task counts and database shard
+  topologies are not published.
+topology_simplifications:
+  - id: simp-three-representative-regions
+    variant_id: default
+    description: "All global GCP regions are represented by three regional Service Control planes (us-central1, europe-west1, asia-east1) sharing the global quota-policy replication domain."
+    impact_on_validation: "Demonstrates how synchronous global policy replication collapses multi-region isolation across US, Europe, and Asia simultaneously."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [gcp-incident-2025-sc]
+      source_locator: "Section 'Global Replication: Regional datastores pulled malformed policy globally'"
+      justification: "Derived from Google Cloud's report that Service Control entered crash loops across every region worldwide."
+      confidence_level: high
+      confidence_rationale: "Directly mirrors the documented global multi-region failure mode."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: sc-us-central1
+    property_key: failure_domain
+    value: "gcp-global-policy-replication"
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gcp-incident-2025-sc]
+      source_locator: "Section 'Global Replication: Regional datastores pulled malformed policy globally'"
+      confidence_level: certain
+      confidence_rationale: "All regional Service Control instances pulled the same globally replicated malformed quota record."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-apigw-sc-us
+    property_key: fail_closed
+    value: true
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gcp-incident-2025-sc]
+      source_locator: "Section 'Impacted Products: Compute Engine API, Cloud Run, BigQuery, IAM, API Gateway, Google Workspace'"
+      confidence_level: certain
+      confidence_rationale: "GCP APIs failed closed (returning HTTP 503) when Service Control authorization/quota checks failed."
+unknown_dependencies:
+  - id: udep-retry-herd-amplification
+    variant_id: default
+    description: "Exact client retry-herd multiplier causing us-central1 recovery lag (~1h behind other regions) is not quantified."
+    affected_components: [sc-us-central1]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Incident summary qualitatively describes retry-herd throttling in us-central1 without publishing request multipliers."
+sensitivity_scenarios:
+  - id: sens-gcp-regional-policy-canaries
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Post-Incident Remediation: Regional Policy Isolation (Canary Only in us-central1)"
+    description: "Isolates europe-west1 and asia-east1 from global synchronous policy replication (removing rel-sc-eu-policy, rel-sc-asia-policy and giving them independent failure domains) to verify regional blast-radius containment."
+    kind: alternative_topology
+    engine_target: failure_sim
+    removed_relationship_ids: [rel-sc-eu-policy, rel-sc-asia-policy]
+    component_property_overrides:
+      sc-europe-west1: {failure_domain: "gcp-eu-isolated"}
+      sc-asia-east1: {failure_domain: "gcp-asia-isolated"}
+    rationale: "Demonstrates how regionalized/staged policy rollout preserves Europe and Asia planes when a bad record hits us-central1."
+  - id: sens-gcp-runtime-3vl-check
+    variant_id: default
+    run_id: run-runtime-domain
+    label: "Counterfactual: Single Regional Service Control Loss Without Global Store"
+    description: "Moves sc-asia-east1 into an isolated failure domain to verify regional blast-radius partitioning."
+    kind: alternative_topology
+    engine_target: simulation_runtime
+    component_property_overrides:
+      sc-asia-east1: {failure_domain: "gcp-asia-isolated"}
+    rationale: "Verifies Track B sensitivity to shared global policy domain membership."

@@ -1,0 +1,28 @@
+case_id: cloudflare-2023-2024-dc-power
+sources:
+  - id: cf-power-2023
+    title: "Post-mortem on Cloudflare Control Plane and Analytics outage"
+    url: "https://blog.cloudflare.com/post-mortem-on-cloudflare-control-plane-and-analytics-outage/"
+    publisher: "Cloudflare"
+    published_at: 2023-11-04
+    source_type: official_postmortem
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Power failure cascade at PDX-04 (utility, generator transfer, UPS exhaustion)"
+      - "Control plane, Dashboard, Analytics, and hidden service dependencies impacted"
+      - "Core Edge Data Plane continuity (CDN, WAF, DNS serving unaffected)"
+      - "Multi-stage recovery timeline (~38 hours to full restoration)"
+    reliability_notes: "Primary official post-mortem of the November 2, 2023 PDX-04 outage."
+  - id: cf-power-2024
+    title: "Major data center power failure again: Cloudflare Code Orange tested"
+    url: "https://blog.cloudflare.com/major-data-center-power-failure-again-cloudflare-code-orange-tested/"
+    publisher: "Cloudflare"
+    published_at: 2024-10-08
+    source_type: official_postmortem
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Repeat power loss at PDX-04 (September 25, 2024)"
+      - "Code Orange modernization: multi-DC active/failover control plane"
+      - "Automated failover of migrated services vs minor residual impact on remaining unmigrated components"
+      - "Edge Data Plane continuity preserved"
+    reliability_notes: "Primary official engineering report comparing post-Code Orange architecture resilience under a repeat power failure at the exact same facility."

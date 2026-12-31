@@ -452,6 +452,23 @@ class ExperimentalLabEvidence(SemanticStrictModel):
     limitations_documented: bool = False
 
 
+class HistoricalEmpiricalEvidence(SemanticStrictModel):
+    """Complementary Level 5b empirical evidence derived from documented historical incidents (ADR-015).
+
+    Does not replace ReferenceOracleEvidence (Layer 2) or ExperimentalLabEvidence (Level 5a).
+    """
+
+    benchmark_suite_id: SemanticId
+    engine_version: str = Field(min_length=1, max_length=64)
+    case_study_ids: list[SemanticId] = Field(default_factory=list)
+    report_digest: str = Field(min_length=16, max_length=128)
+    matched_checks: int = Field(default=0, ge=0)
+    partial_match_checks: int = Field(default=0, ge=0)
+    mismatched_checks: int = Field(default=0, ge=0)
+    unsupported_checks: int = Field(default=0, ge=0)
+    limitations_documented: bool = False
+
+
 def validate_catalog_definition(
     payload: dict[str, Any],
     *,

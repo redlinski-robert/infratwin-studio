@@ -8,6 +8,7 @@ import type {
   NamedEntity,
   Selection,
   SnapshotSummary,
+  TemplateFull,
   TwinEntity,
   WorkspaceTab,
 } from '../types/infratwin';
@@ -428,7 +429,11 @@ export function useProjectTwinLifecycle({
   );
 
   const handleQuickStartTemplate = useCallback(
-    (templateKey: string, templateName: string) => {
+    (
+      templateKey: string,
+      templateName: string,
+      options?: { onLoaded?: (tpl: TemplateFull) => void }
+    ) => {
       void run(async () => {
         const suffix = new Date().toLocaleTimeString('pl-PL', { hour12: false }).replace(/:/g, '');
         const baseName = templateName.slice(0, 80);
@@ -445,6 +450,7 @@ export function useProjectTwinLifecycle({
         setTwins(await api.listProjectTwins(p.id));
         await loadTwin(t.id);
         setNotice(`Utworzono i zapisano projekt z szablonu „${tpl.name}”!`);
+        options?.onLoaded?.(tpl);
       });
     },
     [projects, run, setProjects, setPid, setTwins, loadTwin, setNotice]
@@ -530,18 +536,49 @@ export function useProjectTwinLifecycle({
   }, [run, model, twins, tid]);
 
   const handleLoadTemplate = useCallback(
-    (key: string) => {
+    (key: string, options?: { onLoaded?: (tpl: TemplateFull) => void }) => {
       guardUnsaved(() => {
         void run(async () => {
           const tpl = await api.getTemplate(key);
+          if (!tid) {
+            const suffix = new Date().toLocaleTimeString('pl-PL', { hour12: false }).replace(/:/g, '');
+            const baseName = tpl.name.slice(0, 80);
+            const projName = projects.some((p) => p.name === baseName)
+              ? `${baseName.slice(0, 68)} ${suffix}`
+              : baseName;
+            const p = await api.createProject(projName, tpl.description);
+            const t = await api.createProjectTwin(p.id, 'Baseline');
+            await api.saveModel(t.id, tpl.model, 0);
+            setProjects(await api.listProjects());
+            setPid(p.id);
+            setTwins(await api.listProjectTwins(p.id));
+            await loadTwin(t.id);
+            setNotice(`Utworzono i zapisano projekt z szablonu „${tpl.name}”!`);
+            options?.onLoaded?.(tpl);
+            return;
+          }
           mutateModel(() => tpl.model);
           setSelection(null);
           setNotice(`Wczytano szablon „${tpl.name}”. Kliknij „Zapisz”, aby utrwalić.`);
           setTimeout(() => flow.fitView({ padding: 0.18, maxZoom: GRAPH_FIT_MAX_ZOOM }), 120);
+          options?.onLoaded?.(tpl);
         });
       });
     },
-    [guardUnsaved, run, mutateModel, setSelection, setNotice, flow]
+    [
+      tid,
+      projects,
+      guardUnsaved,
+      run,
+      setProjects,
+      setPid,
+      setTwins,
+      loadTwin,
+      mutateModel,
+      setSelection,
+      setNotice,
+      flow,
+    ]
   );
 
   return {

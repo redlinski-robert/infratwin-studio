@@ -1,0 +1,99 @@
+case_id: gitlab-2017-db-outage
+reconstruction_disclaimer: >-
+  Partial reconstruction based strictly on GitLab's official post-mortem and incident summary.
+  Multi-node web, Sidekiq, CI, and NFS fleets are represented as single logical tier components;
+  internal Azure VNet/host details not published in the post-mortem are intentionally omitted.
+topology_simplifications:
+  - id: simp-fleet-aggregation
+    variant_id: default
+    description: "Web, Sidekiq, CI, and Git NFS server fleets are aggregated into single representative tier components."
+    impact_on_validation: "Component counts reflect architectural tiers rather than individual VM counts; evaluation focuses on tier-level cascade and negative controls."
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [gitlab-postmortem-2017]
+      justification: "Exact VM inventory for all GitLab.com tiers on 2017-01-31 is not enumerated in the public post-mortem."
+      confidence_level: medium
+      confidence_rationale: "Tier dependency structure is directly supported by post-mortem descriptions while exact instance counts are abstracted."
+  - id: simp-five-backups-aggregated
+    variant_id: default
+    description: "Five documented failed backup paths (pg_dump, LVM production, Azure DB snapshots, S3/replication) are represented by two failed production backup targets plus the surviving staging LVM snapshot."
+    impact_on_validation: "Preserves the exact binary fact that all production backups failed while a 6h-old staging snapshot survived."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [gitlab-postmortem-2017]
+      source_locator: "Section 'Why backups did not work'"
+      justification: "Consolidated directly from the five failed backup techniques listed in the post-mortem."
+      confidence_level: high
+      confidence_rationale: "Directly derived from GitLab's enumerated list of five failed backup mechanisms."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: pg-primary
+    property_key: data_size_gb
+    value: 300
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gitlab-incident-2017, gitlab-postmortem-2017]
+      source_locator: "Section 'Summary of what happened' (~300 GB data directory)"
+      unit: GB
+      confidence_level: high
+      confidence_rationale: "Directly reported as approximately 300 GB in official GitLab incident documents."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-pg-rep
+    property_key: replication_mode
+    value: async
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [gitlab-postmortem-2017]
+      source_locator: "Section 'Timeline' (streaming replication lag >4 GB)"
+      confidence_level: high
+      confidence_rationale: "Post-mortem explicitly documents PostgreSQL streaming replication lag and WAL exhaustion."
+  - variant_id: default
+    target_kind: component
+    target_id: pg-primary
+    property_key: monthly_cost_pln
+    value: null
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "No audited financial cost figures in PLN or USD were published in GitLab's post-mortem."
+unknown_dependencies:
+  - id: udep-redis-partial-degradation
+    variant_id: default
+    description: "Operational state of Redis cluster independent of PostgreSQL during the maintenance window is not explicitly detailed."
+    affected_components: [gitlab-redis]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Post-mortem does not state whether Redis experienced separate errors; therefore Redis is excluded from observed ground truth."
+sensitivity_scenarios:
+  - id: sens-gitlab-working-failover
+    variant_id: default
+    run_id: run-runtime-prop
+    label: "Counterfactual: Healthy Synchronous Standby & Automatic Failover"
+    description: "Tests sensitivity to the failed replication/failover state by configuring a healthy standby with automatic failover enabled."
+    kind: optimistic_assumption
+    engine_target: simulation_runtime
+    parameter_overrides:
+      initial_state_overrides:
+        pg-primary:
+          availability: unavailable
+          execution: stopped
+      failover_contracts:
+        - primary_uid: pg-primary
+          standby_uid: pg-secondary
+          failover_mode: automatic
+          failover_mechanism_works: true
+          replication_mode: sync
+    rationale: "Demonstrates that failover effectiveness and cascade impact are directly driven by the broken standby/replication state documented in the incident."
+  - id: sens-gitlab-weighted-cascade
+    variant_id: default
+    run_id: run-failure-bfs
+    label: "Parameter Range: Weighted Dependency Cascade"
+    description: "Re-runs the cascade using weighted_cascade with default weights to verify tier blast-radius stability."
+    kind: parameter_range
+    engine_target: failure_sim
+    parameter_overrides:
+      default_dependency_weight: 0.85
+    rationale: "Checks whether dependent service outage predictions remain invariant under weighted propagation parameters."

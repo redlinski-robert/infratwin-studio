@@ -1,0 +1,212 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "gcp-global-policy-store",
+      "name": "GCP Global Quota & Policy Replication Store",
+      "type_key": "consensus_cluster",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "failure_domain": "gcp-global-policy-replication",
+        "description": "Global metadata store replicating quota/policy updates across all regional Service Control planes."
+      },
+      "layout": {"x": 40, "y": 240}
+    },
+    {
+      "id": "sc-us-central1",
+      "name": "Service Control Plane (us-central1)",
+      "type_key": "keycloak",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "gcp-global-policy-replication",
+        "description": "Regional API authorization & quota enforcement plane in us-central1 entering crash loop."
+      },
+      "layout": {"x": 360, "y": 80}
+    },
+    {
+      "id": "sc-europe-west1",
+      "name": "Service Control Plane (europe-west1)",
+      "type_key": "keycloak",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "gcp-global-policy-replication",
+        "description": "Regional API authorization & quota enforcement plane in europe-west1 impacted by same replicated policy."
+      },
+      "layout": {"x": 360, "y": 240}
+    },
+    {
+      "id": "sc-asia-east1",
+      "name": "Service Control Plane (asia-east1)",
+      "type_key": "keycloak",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "gcp-global-policy-replication",
+        "description": "Regional API authorization & quota enforcement plane in asia-east1 impacted by same replicated policy."
+      },
+      "layout": {"x": 360, "y": 400}
+    },
+    {
+      "id": "gce-running-vms-dataplane",
+      "name": "Pre-Existing Compute Engine VMs (Data Plane)",
+      "type_key": "cloud_instance",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "gcp-compute-dataplane",
+        "description": "Already-running VM compute workloads not invoking control-plane APIs remained isolated."
+      },
+      "layout": {"x": 360, "y": 580}
+    },
+    {
+      "id": "gcp-api-gateway",
+      "name": "Google Cloud API Gateway & IAM Edge",
+      "type_key": "kong_gateway",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "API ingress requiring Service Control quota/auth checks (returning HTTP 503)."
+      },
+      "layout": {"x": 700, "y": 40}
+    },
+    {
+      "id": "gcp-compute-control-api",
+      "name": "Compute Engine Control API",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "VM provisioning and management APIs gated by Service Control."
+      },
+      "layout": {"x": 700, "y": 160}
+    },
+    {
+      "id": "gcp-cloud-run",
+      "name": "Google Cloud Run Service",
+      "type_key": "serverless_faas",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Serverless container platform gated by regional Service Control."
+      },
+      "layout": {"x": 700, "y": 280}
+    },
+    {
+      "id": "gcp-bigquery",
+      "name": "Google BigQuery Analytics API",
+      "type_key": "clickhouse",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Analytics query API gated by Service Control authorization and quotas."
+      },
+      "layout": {"x": 700, "y": 400}
+    },
+    {
+      "id": "google-workspace-apis",
+      "name": "Google Workspace Apps (Gmail / Drive / Meet)",
+      "type_key": "frontend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Workspace APIs affected by shared Service Control outage."
+      },
+      "layout": {"x": 700, "y": 520}
+    },
+    {
+      "id": "biz-gcp-api-ecosystem",
+      "name": "Global GCP & Workspace API Ecosystem",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Multi-region GCP and third-party cloud customers returning HTTP 503 during Service Control outage."
+      },
+      "layout": {"x": 1040, "y": 260}
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-sc-us-policy",
+      "source": "sc-us-central1",
+      "target": "gcp-global-policy-store",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-sc-eu-policy",
+      "source": "sc-europe-west1",
+      "target": "gcp-global-policy-store",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-sc-asia-policy",
+      "source": "sc-asia-east1",
+      "target": "gcp-global-policy-store",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-apigw-sc-us",
+      "source": "gcp-api-gateway",
+      "target": "sc-us-central1",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {"fail_closed": true}
+    },
+    {
+      "id": "rel-gce-sc-us",
+      "source": "gcp-compute-control-api",
+      "target": "sc-us-central1",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {"fail_closed": true}
+    },
+    {
+      "id": "rel-cloudrun-sc-eu",
+      "source": "gcp-cloud-run",
+      "target": "sc-europe-west1",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {"fail_closed": true}
+    },
+    {
+      "id": "rel-bq-sc-eu",
+      "source": "gcp-bigquery",
+      "target": "sc-europe-west1",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {"fail_closed": true}
+    },
+    {
+      "id": "rel-ws-sc-asia",
+      "source": "google-workspace-apis",
+      "target": "sc-asia-east1",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {"fail_closed": true}
+    },
+    {
+      "id": "rel-biz-apigw",
+      "source": "biz-gcp-api-ecosystem",
+      "target": "gcp-api-gateway",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-cloudrun",
+      "source": "biz-gcp-api-ecosystem",
+      "target": "gcp-cloud-run",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-ws",
+      "source": "biz-gcp-api-ecosystem",
+      "target": "google-workspace-apis",
+      "type_key": "REQUIRES",
+      "properties": {}
+    }
+  ]
+}

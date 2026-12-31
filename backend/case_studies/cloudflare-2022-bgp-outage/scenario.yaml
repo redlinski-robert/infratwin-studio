@@ -1,0 +1,44 @@
+case_id: cloudflare-2022-bgp-outage
+scenario_inputs:
+  - parameter_key: mcp_bgp_config_domain_trigger
+    variant_id: default
+    value: mcp-bgp-config-rollout
+    role: scenario_trigger
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [cf-postmortem-2022]
+      source_locator: "Section 'What happened: BGP prefix list ordering change'"
+      confidence_level: certain
+      confidence_rationale: "Faulty BGP prefix-list rollout targeted exclusively the 19 MCP data centers."
+calibration_parameters: []
+imposed_end_states:
+  - variant_id: default
+    target_key: cf-bgp-mcp-policy
+    reason: "Initial faulty BGP policy rollout component."
+engine_runs:
+  - run_id: run-failure-domain-bfs
+    variant_id: default
+    engine_track: failure_sim
+    description: "Failure domain rollout (mcp-bgp-config-rollout) computing both unweighted blast_radius_pct and traffic-weighted weighted_blast_radius_pct."
+    deterministic_seed: 42
+    repetitions: 2
+    failure_sim_params:
+      failed_domain_ids: [mcp-bgp-config-rollout]
+      propagation_model: deterministic_bfs
+      compatibility_mode: standard
+      scenario_name: "Cloudflare 2022 MCP BGP Outage (Weighted Blast Radius)"
+  - run_id: run-runtime-domain
+    variant_id: default
+    engine_track: simulation_runtime
+    description: "SimulationRuntime propagation with explicit FailureDomainSpec isolating MCP hubs from standard PoPs."
+    deterministic_seed: 42
+    repetitions: 2
+    runtime_params:
+      mode: propagation
+      unknown_data_policy: conservative_indeterminate
+      failed_domain_ids: [mcp-bgp-config-rollout]
+      failure_domains:
+        - domain_id: mcp-bgp-config-rollout
+          name: "MCP Backbone BGP Prefix Policy Domain"
+          kind: custom
+          member_component_uids: [cf-bgp-mcp-policy, mcp-hub-tier-a, mcp-hub-tier-b]

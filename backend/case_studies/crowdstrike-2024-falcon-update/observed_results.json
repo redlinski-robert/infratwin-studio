@@ -1,0 +1,207 @@
+{
+  "case_id": "crowdstrike-2024-falcon-update",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "crowdstrike_2024_single_incident",
+      "observation_window": {
+        "start_utc": "2024-07-19T04:09:00Z",
+        "end_utc": "2024-07-19T05:27:00Z",
+        "duration_label": "~78 minutes faulty channel file exposure (manual host recovery lasted hours to days)",
+        "notes": "Channel file exposure window from official CrowdStrike technical post-mortem."
+      },
+      "component_observations": [
+        {
+          "component_id": "win-dc-host",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Windows Server hosts running Falcon sensor >= 7.11 suffered kernel BSOD crashes."
+          }
+        },
+        {
+          "component_id": "win-app-host",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Windows application hosts experienced BSOD crashes."
+          }
+        },
+        {
+          "component_id": "win-workstation-fleet",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Windows endpoints entered BSOD boot loops."
+          }
+        },
+        {
+          "component_id": "corp-active-directory",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "justification": "Active Directory hosted on crashed Windows Server domain controllers becomes unavailable.",
+            "confidence_level": "high",
+            "confidence_rationale": "Direct hosting consequence of Windows Server BSOD."
+          }
+        },
+        {
+          "component_id": "win-erp-api",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "justification": "Windows-hosted line-of-business APIs became unavailable when host OS crashed.",
+            "confidence_level": "high",
+            "confidence_rationale": "Direct HOSTED_ON consequence of Windows Server BSOD."
+          }
+        },
+        {
+          "component_id": "win-exchange-mail",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "justification": "Windows-hosted Exchange servers became unavailable on host crash.",
+            "confidence_level": "high",
+            "confidence_rationale": "Direct HOSTED_ON consequence of Windows Server BSOD."
+          }
+        },
+        {
+          "component_id": "biz-windows-enterprise-ops",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Windows hosts impacted (BSOD)'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Enterprise Windows operations worldwide experienced major disruption."
+          }
+        },
+        {
+          "component_id": "linux-app-host",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Linux and macOS hosts unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Linux hosts were explicitly unaffected by Windows Channel File 291."
+          }
+        },
+        {
+          "component_id": "linux-db-host",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Linux and macOS hosts unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Linux database hosts were explicitly unaffected."
+          }
+        },
+        {
+          "component_id": "linux-web-api",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Linux and macOS hosts unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Services hosted on Linux remained operational."
+          }
+        },
+        {
+          "component_id": "linux-pg-db",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Linux and macOS hosts unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Linux PostgreSQL database remained operational."
+          }
+        },
+        {
+          "component_id": "biz-linux-core-platform",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Platform Scope: Linux and macOS hosts unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Linux-only business services remained operational throughout the incident."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "channel-file-exposure-min",
+          "label": "Observed Faulty Channel File 291 Exposure Window (78 min)",
+          "metric_kind": "recovery_time_actual",
+          "value": 78.0,
+          "unit": "min",
+          "comparability_scope": "crowdstrike_2024_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cs-falcon-2024"],
+            "source_locator": "Section 'Remediation: Channel file reverted after ~78 minutes'",
+            "unit": "min",
+            "confidence_level": "high",
+            "confidence_rationale": "Directly reported exposure duration before CrowdStrike reverted Channel File 291."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

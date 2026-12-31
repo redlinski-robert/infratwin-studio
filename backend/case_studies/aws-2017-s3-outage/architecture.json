@@ -1,0 +1,230 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "s3-billing-subsystem",
+      "name": "S3 Billing Subsystem (US-EAST-1)",
+      "type_key": "golang_service",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Billing subsystem undergoing slow-performance debugging when the capacity-removal typo occurred."
+      },
+      "layout": {"x": 40, "y": 40}
+    },
+    {
+      "id": "s3-index-subsystem",
+      "name": "S3 Index Subsystem (US-EAST-1)",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "s3-useast1-index-placement",
+        "description": "Metadata and location tracking subsystem for all S3 objects in US-EAST-1; required full cold restart."
+      },
+      "layout": {"x": 40, "y": 220}
+    },
+    {
+      "id": "s3-placement-subsystem",
+      "name": "S3 Placement Subsystem (US-EAST-1)",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "s3-useast1-index-placement",
+        "description": "Storage allocation subsystem for PUT requests in US-EAST-1; depends on the Index subsystem."
+      },
+      "layout": {"x": 40, "y": 400}
+    },
+    {
+      "id": "s3-api-useast1",
+      "name": "Amazon S3 Object API (US-EAST-1)",
+      "type_key": "object_storage",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Public GET/PUT/LIST/DELETE object API endpoint for US-EAST-1."
+      },
+      "layout": {"x": 360, "y": 220}
+    },
+    {
+      "id": "s3-other-regions",
+      "name": "Amazon S3 Other Regions (US-WEST-2 / EU)",
+      "type_key": "object_storage",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "aws-other-regions",
+        "description": "Independent AWS regions isolated from the US-EAST-1 S3 index/placement restart."
+      },
+      "layout": {"x": 360, "y": 540}
+    },
+    {
+      "id": "ec2-instance-launch",
+      "name": "EC2 New Instance Launch Control Plane",
+      "type_key": "cloud_instance",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "EC2 launch pipeline relying on S3 US-EAST-1 for AMI/image retrieval."
+      },
+      "layout": {"x": 680, "y": 40}
+    },
+    {
+      "id": "ebs-volumes-useast1",
+      "name": "Amazon EBS Volume Hydration (US-EAST-1)",
+      "type_key": "storage",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "EBS volume creation and snapshot hydration backed by S3 US-EAST-1."
+      },
+      "layout": {"x": 680, "y": 180}
+    },
+    {
+      "id": "aws-lambda-useast1",
+      "name": "AWS Lambda Execution & Deploy (US-EAST-1)",
+      "type_key": "serverless_faas",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Serverless function deployment and storage-backed execution in US-EAST-1."
+      },
+      "layout": {"x": 680, "y": 320}
+    },
+    {
+      "id": "aws-health-dashboard",
+      "name": "AWS Service Health Dashboard",
+      "type_key": "frontend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Public status dashboard with hidden administrative dependency on S3 US-EAST-1."
+      },
+      "layout": {"x": 680, "y": 460}
+    },
+    {
+      "id": "ec2-running-instances",
+      "name": "Existing Running EC2 Instances (Data Plane)",
+      "type_key": "cloud_instance",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "aws-ec2-dataplane",
+        "description": "Already-running EC2 instances in US-EAST-1 that did not invoke S3 remained operational."
+      },
+      "layout": {"x": 680, "y": 600}
+    },
+    {
+      "id": "s3-management-console",
+      "name": "AWS S3 Management Console",
+      "type_key": "frontend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Web console for managing S3 buckets and objects in US-EAST-1."
+      },
+      "layout": {"x": 1000, "y": 140}
+    },
+    {
+      "id": "biz-aws-useast1-apps",
+      "name": "US-EAST-1 Customer Cloud Apps & Status Comms",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Customer applications hosted in US-EAST-1 and public incident status communications."
+      },
+      "layout": {"x": 1000, "y": 320}
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-placement-index",
+      "source": "s3-placement-subsystem",
+      "target": "s3-index-subsystem",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-billing-index",
+      "source": "s3-billing-subsystem",
+      "target": "s3-index-subsystem",
+      "type_key": "READS_FROM",
+      "properties": {"dependency_weight": 0.7}
+    },
+    {
+      "id": "rel-s3api-index",
+      "source": "s3-api-useast1",
+      "target": "s3-index-subsystem",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-s3api-placement",
+      "source": "s3-api-useast1",
+      "target": "s3-placement-subsystem",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-ec2launch-s3",
+      "source": "ec2-instance-launch",
+      "target": "s3-api-useast1",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-ebs-s3",
+      "source": "ebs-volumes-useast1",
+      "target": "s3-api-useast1",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-lambda-s3",
+      "source": "aws-lambda-useast1",
+      "target": "s3-api-useast1",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-dashboard-s3",
+      "source": "aws-health-dashboard",
+      "target": "s3-api-useast1",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-console-s3",
+      "source": "s3-management-console",
+      "target": "s3-api-useast1",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-s3",
+      "source": "biz-aws-useast1-apps",
+      "target": "s3-api-useast1",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-ec2launch",
+      "source": "biz-aws-useast1-apps",
+      "target": "ec2-instance-launch",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-dashboard",
+      "source": "biz-aws-useast1-apps",
+      "target": "aws-health-dashboard",
+      "type_key": "REQUIRES",
+      "properties": {}
+    }
+  ]
+}
