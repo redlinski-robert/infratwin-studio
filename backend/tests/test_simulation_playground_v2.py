@@ -22,11 +22,11 @@ from pydantic import ValidationError
 
 from app.domain.sim_engine.ast_dsl import AstValidationError
 from app.domain.sim_engine.compute_contracts import DataPresenceState
+from app.domain.sim_engine.events import SimulationCancelledError
 from app.domain.sim_engine.playground.actors import SimulationGranularity
 from app.domain.sim_engine.playground.behavior import (
     ActorCapabilities,
     ActorPopulationV2,
-    FeatureCorrelationSpec,
     ParameterValueSource,
     build_adaptive_actor_presets,
     compute_radar_spectrum,
@@ -414,10 +414,13 @@ def test_reference_experiments_a_and_b_determinism_and_conservation():
     assert rb.summary.attempt_conservation_ok is True
     assert rb.summary.base_snapshot_immutable is True
 
-    # Cancellation token halts immediately
+    # Non-cancelled token executes cleanly; cancelled token halts with SimulationCancelledError
+    active_tok = CancellationToken()
+    short_ok = run_playground_v2(build_adaptive_actor_experiment(seed=42, duration_sec=10), cancel_token=active_tok)
+    assert short_ok.summary.request_conservation_ok is True
     tok = CancellationToken()
     tok.cancel("user_cancelled")
-    with pytest.raises(Exception):
+    with pytest.raises(SimulationCancelledError):
         run_playground_v2(exp_a, cancel_token=tok)
 
 
@@ -437,6 +440,17 @@ def test_playground_v2_rest_endpoints():
         r_exp_b = client.post("/api/v1/playground/v2/experiments/fault-isolation?seed=42&duration_sec=60")
         assert r_exp_b.status_code == 200
         assert r_exp_b.json()["result"]["summary"]["request_conservation_ok"] is True
+
+        # Schemathesis / OpenAPI boundary safety: out-of-range seed/duration returns 422 (never 500)
+        for bad_url in (
+            "/api/v1/playground/v2/experiments/adaptive-actors?seed=-1&duration_sec=60",
+            f"/api/v1/playground/v2/experiments/adaptive-actors?seed={2**62 + 1}&duration_sec=60",
+            "/api/v1/playground/v2/experiments/fault-isolation?seed=-999&duration_sec=60",
+            "/api/v1/playground/v2/experiments/fault-isolation?seed=42&duration_sec=5",
+            "/api/v1/playground/v2/experiments/fault-isolation?seed=42&duration_sec=9999",
+        ):
+            r_bad = client.post(bad_url)
+            assert r_bad.status_code == 422, f"Expected 422 for {bad_url}, got {r_bad.status_code}"
 
         r_fn = client.post(
             "/api/v1/playground/v2/functions/evaluate",

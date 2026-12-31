@@ -120,6 +120,9 @@ function applySettingLocally(key: string, value: unknown, explicit = true): void
     case 'visualization.experimental_3d_layer_view':
       if (typeof value === 'boolean') workspaceStore.setLayer3DEnabled(value);
       break;
+    case 'visualization.experimental_simulation_playground':
+      if (typeof value === 'boolean') workspaceStore.setExperimentalPlaygroundEnabled(value);
+      break;
     case 'compute.resource_profile':
       if (value === 'eco' || value === 'balanced' || value === 'performance' || value === 'custom') {
         workspaceStore.setResourceProfile(value);
@@ -344,6 +347,28 @@ function buildFallbackItems(): EffectiveSettingItem[] {
       max_value: null,
       default_value: true,
       effective_value: v.layer3d.enabled,
+      effective_scope: 'user',
+      effective_scope_id: 'local',
+      editable_scopes: ['installation', 'user', 'workspace', 'project'],
+      locked_system: false,
+      requires_restart: false,
+      requires_internet: false,
+      advanced_only: false,
+      overrides: {},
+    },
+    {
+      key: 'visualization.experimental_simulation_playground',
+      section: 'visualization',
+      label: 'Experimental Simulation Playground (Do Not Merge)',
+      label_pl: 'Eksperymentalny Simulation Playground (Do Not Merge)',
+      description: 'Enable the procedural Simulation Playground workspace (3D particles, heatmaps & highlighting, Blueprints, custom functions/curves, shared noise, multi-dimensional actors, multi-track timeline).',
+      description_pl: 'Włącza eksperymentalne środowisko proceduralnej symulacji (cząsteczki 3D, heatmapy i podświetlanie, Blueprinty, własne funkcje i krzywe, współdzielony szum, wielowymiarowi aktorzy, wielościeżkowa oś czasu).',
+      value_type: 'bool',
+      allowed_values: [],
+      min_value: null,
+      max_value: null,
+      default_value: true,
+      effective_value: v.experimentalPlaygroundEnabled,
       effective_scope: 'user',
       effective_scope_id: 'local',
       editable_scopes: ['installation', 'user', 'workspace', 'project'],

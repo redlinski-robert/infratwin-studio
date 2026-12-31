@@ -147,6 +147,7 @@ export function App() {
   const inspectorPinned = useWorkspaceStore((s) => s.view.inspectorPinned);
   const dockSizes = useWorkspaceStore((s) => s.view.dockSizes);
   const overlayActive = useWorkspaceStore((s) => s.view.activeOverlayKey !== null);
+  const experimentalPlaygroundEnabled = useWorkspaceStore((s) => s.view.experimentalPlaygroundEnabled);
   const relationshipsFiltered = useWorkspaceStore(
     (s) => s.view.edgeVisibilityMode !== 'all' || s.view.layer3d.hiddenEdgeTypes.length > 0
   );
@@ -158,6 +159,12 @@ export function App() {
     setDismissedInspectorSelection(null);
     setHighlightedDepGroup(null);
   }, [selectionKey]);
+
+  useEffect(() => {
+    if (!experimentalPlaygroundEnabled && activeTab === 'playground') {
+      setActiveTab('editor');
+    }
+  }, [experimentalPlaygroundEnabled, activeTab]);
 
   const closeInspector = () => {
     setInspectorRequested(false);

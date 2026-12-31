@@ -163,6 +163,7 @@ export interface WorkspaceViewState {
   resourceProfile: 'eco' | 'balanced' | 'performance' | 'custom';
   performanceProfilerEnabled: boolean;
   displayCurrency: 'PLN' | 'EUR' | 'USD' | 'GBP';
+  experimentalPlaygroundEnabled: boolean;
   // Experimental 3D Exploded Layer View (strictly presentation-only; never mutates InfraModel)
   layer3d: Layer3DState;
 }
@@ -394,6 +395,7 @@ function initialViewState(): WorkspaceViewState {
     resourceProfile: 'balanced',
     performanceProfilerEnabled: false,
     displayCurrency: 'PLN',
+    experimentalPlaygroundEnabled: true,
     layer3d: createDefaultLayer3DState(),
   };
 }
@@ -1211,6 +1213,7 @@ class WorkspaceStore {
       resourceProfile: curView.resourceProfile,
       performanceProfilerEnabled: curView.performanceProfilerEnabled,
       displayCurrency: curView.displayCurrency,
+      experimentalPlaygroundEnabled: curView.experimentalPlaygroundEnabled,
       uiMode: 'basic',
       explorerPerspective: curView.explorerPerspective,
       builtinLayersRegistry: curView.builtinLayersRegistry,
@@ -1503,6 +1506,10 @@ class WorkspaceStore {
 
   setDisplayCurrency(displayCurrency: 'PLN' | 'EUR' | 'USD' | 'GBP'): void {
     this.patchView({ displayCurrency });
+  }
+
+  setExperimentalPlaygroundEnabled(enabled: boolean): void {
+    this.patchView({ experimentalPlaygroundEnabled: enabled });
   }
 
   // Experimental 3D Exploded Layer View presentation-only mutators

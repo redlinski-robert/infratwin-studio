@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import math
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import Field, model_validator
 

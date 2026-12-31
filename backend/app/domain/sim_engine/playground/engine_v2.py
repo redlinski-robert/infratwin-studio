@@ -24,10 +24,14 @@ from app.domain.base_schemas import FrozenStrictModel
 from app.domain.schemas import Model
 from app.domain.sim_engine.ast_dsl import AstValidationError
 from app.domain.sim_engine.compute_contracts import DataPresenceState
-from app.domain.sim_engine.events import DeterministicEventQueue, SimulationClock, SimulationEvent
+from app.domain.sim_engine.events import (
+    DeterministicEventQueue,
+    SimulationCancelledError,
+    SimulationClock,
+    SimulationEvent,
+)
 from app.domain.sim_engine.playground.actors import RetryStrategyKind, SimulationGranularity
 from app.domain.sim_engine.playground.behavior import (
-    ALL_BUILTIN_ACTOR_STATES,
     ActorPopulationV2,
     build_adaptive_actor_presets,
     compute_radar_spectrum,
@@ -356,7 +360,7 @@ def run_playground_v2(
     clock = SimulationClock(Decimal("0"))
     ev_queue = DeterministicEventQueue()
     events_scheduled = 0
-    for idx, marker in enumerate(scenario.timeline.markers):
+    for marker in scenario.timeline.markers:
         if not marker.enabled:
             continue
         events_scheduled += 1
@@ -445,8 +449,8 @@ def run_playground_v2(
     n_ticks = max(1, int(round(scenario.duration_sec / dt)))
     cp_interval_ticks = max(1, int(round(scenario.checkpoint_interval_sec / dt)))
     for tick in range(n_ticks):
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
+        if cancel_token is not None and cancel_token.is_cancelled():
+            raise SimulationCancelledError(cancel_token.reason or "cancelled_by_caller")
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
         if elapsed_ms > scenario.max_wall_time_ms:
             raise AstValidationError(f"Simulation wall-time budget exceeded ({scenario.max_wall_time_ms} ms).")
@@ -800,9 +804,9 @@ def run_playground_v2(
             )
             pref_weights = pop.preferences.target_weights
 
-            def _dispatch_batch(attempt_num: int, count: int) -> None:
+            for attempt_num, count in [(0, valid_orig_n), *due_entries]:
                 if count <= 0:
-                    return
+                    continue
                 fb_candidates = [tid for tid in pop.fallback_target_ids if tid in comps_by_id and comp_avail_state.get(tid) != "unavailable"]
                 if not fb_candidates:
                     fb_candidates = healthy_apps_any
@@ -853,10 +857,6 @@ def run_playground_v2(
                             assigned += share
                             if share > 0:
                                 app_incoming_batches[aid].append((pop.id, attempt_num, share, False))
-
-            _dispatch_batch(0, valid_orig_n)
-            for att_num, cnt in due_entries:
-                _dispatch_batch(att_num, cnt)
 
             # Store effective Blueprint retry override for failure reaction step below
             if bp_retry_mod is not None:

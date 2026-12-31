@@ -17,7 +17,7 @@ $origin = "http://${site}:$port,http://127.0.0.1:$port,http://localhost:$port,ht
 if ($Action -eq 'start' -and -not (Test-Path -LiteralPath $envFile)) {
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     try {
-        $lines = foreach ($key in 'POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'INFRATWIN_SECRETS_KEY') {
+        $lines = foreach ($key in 'POSTGRES_PASSWORD', 'INFRATWIN_SECRETS_KEY') {
             $bytes = New-Object byte[] 24
             $rng.GetBytes($bytes)
             "$key=$([BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())"

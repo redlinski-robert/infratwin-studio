@@ -23,7 +23,6 @@ import math
 import re
 import threading
 from collections import OrderedDict, defaultdict, deque
-from enum import Enum
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
@@ -35,7 +34,6 @@ from app.domain.sim_engine.playground.prng import (
     DeterministicPRNG,
     NoiseGeneratorSpec,
     NoiseKind,
-    NoiseMode,
     derive_seed,
     sample_noise_series,
     sample_noise_value,
@@ -111,7 +109,7 @@ def sample_named_noise(
     else:
         eff_t = max(0.0, time_sec)
     quantized_t = round(eff_t / source.temporal_resolution_sec) * source.temporal_resolution_sec
-    idx = step_index if step_index is not None else int(round(quantized_t / source.temporal_resolution_sec))
+    _ = step_index
     entity_key = source.id if source.sharing_mode == "shared_signal" else f"{source.id}::{consumer_id}"
     return sample_noise_value(
         source.spec,
@@ -1309,11 +1307,13 @@ def compile_function_definition(
     expr_ast: _ExprNode | None = None
     bp_val: BlueprintValidationResult | None = None
     if definition.kind == "expression":
-        assert definition.expression_spec is not None
+        if definition.expression_spec is None:
+            raise AstValidationError(f"Expression function '{definition.id}' is missing expression_spec.")
         allowed_args = frozenset(a.name for a in definition.expression_spec.arguments)
         expr_ast = _SafeExprParser(definition.expression_spec.expression, allowed_args).parse()
     elif definition.kind == "blueprint":
-        assert definition.blueprint_spec is not None
+        if definition.blueprint_spec is None:
+            raise AstValidationError(f"Blueprint function '{definition.id}' is missing blueprint_spec.")
         bp_val = validate_blueprint_graph(
             definition.blueprint_spec,
             custom_functions=custom_functions,
@@ -1340,7 +1340,8 @@ def evaluate_compiled_expression(
     consumer_id: str = "expr",
     seed: int = 42,
 ) -> float:
-    assert plan.expr_ast is not None and plan.definition.expression_spec is not None
+    if plan.expr_ast is None or plan.definition.expression_spec is None:
+        raise AstEvaluationError(f"Compiled plan '{plan.definition.id}' is not an expression plan.")
     spec = plan.definition.expression_spec
     env = {a.name: float(a.default) for a in spec.arguments}
     env.update(variables)
@@ -1373,7 +1374,8 @@ def evaluate_blueprint_plan(
     """Deterministically execute a compiled Blueprint execution plan and return per-port values."""
     if _depth > 8:
         raise AstEvaluationError("Subgraph nesting depth limit (8) exceeded.")
-    assert plan.definition.blueprint_spec is not None and plan.blueprint_validation is not None
+    if plan.definition.blueprint_spec is None or plan.blueprint_validation is None:
+        raise AstEvaluationError(f"Compiled plan '{plan.definition.id}' is not a blueprint plan.")
     graph = plan.definition.blueprint_spec
     mem = state_memory if state_memory is not None else {}
     nodes_by_id = {n.id: n for n in graph.nodes}

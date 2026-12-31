@@ -61,10 +61,13 @@ export function buildParticleBufferV2(
   if (!config.enabled || !frame || !projectedScene || !layerElevations || frame.emitters.length === 0) return empty;
 
   const nodePos = new Map<string, [number, number, number]>();
+  const nodeIsPrimary = new Set<string>();
   for (const n of projectedScene.nodes) {
-    if (!nodePos.has(n.componentId)) {
+    const isPrimary = n.membershipRole !== 'secondary';
+    if (!nodePos.has(n.componentId) || (isPrimary && !nodeIsPrimary.has(n.componentId))) {
       const y = (layerElevations[n.layerIndex] ?? 0) + n.scaleY * 0.6;
       nodePos.set(n.componentId, [n.x, y, n.z]);
+      if (isPrimary) nodeIsPrimary.add(n.componentId);
     }
   }
   if (nodePos.size === 0) return empty;

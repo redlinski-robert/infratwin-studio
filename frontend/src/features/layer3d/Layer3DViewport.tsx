@@ -117,6 +117,10 @@ export interface Layer3DViewportProps {
   playgroundNoDataNodeIds?: ReadonlySet<string> | null;
   onSceneProjected?: (scene: ProjectedScene3D, layerElevations: Float32Array) => void;
   playgroundDefaultCollapsed?: boolean;
+  /** When true, render `activeOverlayEval` directly instead of resolving `workspaceStore.view.activeOverlayKey`. */
+  useExternalOverlayEval?: boolean;
+  /** When true, ignore global Studio Editor layer/edge hide filters (useful when Editor docks are not mounted). */
+  isolateEditorFilters?: boolean;
 }
 
 interface TooltipState {
@@ -175,6 +179,8 @@ export function Layer3DViewport({
   playgroundNoDataNodeIds,
   onSceneProjected,
   playgroundDefaultCollapsed = false,
+  useExternalOverlayEval = false,
+  isolateEditorFilters = false,
 }: Layer3DViewportProps) {
   const { locale, t } = useI18n();
   const viewState = useWorkspaceStore((s) => s.view);
@@ -275,8 +281,11 @@ export function Layer3DViewport({
   );
 
   const effectiveOverlayEval = useMemo(
-    () => resolveOverlay3DEvaluation(viewState.activeOverlayKey, activeOverlayEval, overlayDataCtx),
-    [viewState.activeOverlayKey, activeOverlayEval, overlayDataCtx]
+    () =>
+      useExternalOverlayEval
+        ? activeOverlayEval
+        : resolveOverlay3DEvaluation(viewState.activeOverlayKey, activeOverlayEval, overlayDataCtx),
+    [useExternalOverlayEval, viewState.activeOverlayKey, activeOverlayEval, overlayDataCtx]
   );
 
   useEffect(() => {
@@ -322,11 +331,11 @@ export function Layer3DViewport({
       builtinLayersRegistry: viewState.builtinLayersRegistry,
       customLayers,
       customMembershipsByUid: viewState.customMembershipsByUid,
-      layerVisibility: viewState.layerVisibility,
+      layerVisibility: isolateEditorFilters ? {} : viewState.layerVisibility,
       layerOpacity: latestSharedOpacityRef.current,
-      soloLayerKeys: viewState.soloLayerKeys,
+      soloLayerKeys: isolateEditorFilters ? [] : viewState.soloLayerKeys,
       showEmptyLayers: viewState.showEmptyLayers,
-      primaryLayerOnly: viewState.showOnlyPrimaryLayer,
+      primaryLayerOnly: isolateEditorFilters ? false : viewState.showOnlyPrimaryLayer,
       layer3d: {
         viewMode: layer3d.viewMode,
         explodeFactor: latestExplodeRef.current,
@@ -339,8 +348,11 @@ export function Layer3DViewport({
         layerShowGrid: layer3d.layerShowGrid,
         layerShowBorder: layer3d.layerShowBorder,
         selectedLayerKey: latestSelectedLayerRef.current,
-        hiddenEdgeTypes:
-          viewState.edgeVisibilityMode === 'selected_types' ? [] : layer3d.hiddenEdgeTypes,
+        hiddenEdgeTypes: isolateEditorFilters
+          ? []
+          : viewState.edgeVisibilityMode === 'selected_types'
+            ? []
+            : layer3d.hiddenEdgeTypes,
       },
       selectedComponentId: latestSelectedCompRef.current,
       selectedEdgeId,
@@ -364,6 +376,7 @@ export function Layer3DViewport({
     viewState.soloLayerKeys,
     viewState.showEmptyLayers,
     viewState.showOnlyPrimaryLayer,
+    isolateEditorFilters,
     layer3d.viewMode,
     layer3d.isolatedLayerKey,
     layer3d.showExternalDepsInIsolated,

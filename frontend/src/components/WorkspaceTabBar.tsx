@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useI18n, type I18nKey } from '../i18n';
+import { useWorkspaceStore } from '../state/workspaceStore';
 import type {
   ModelVulnerabilityMatchResponse,
   WorkspaceTab,
@@ -60,6 +61,10 @@ export function WorkspaceTabBar({
   onOpenGraphExplorer,
 }: WorkspaceTabBarProps) {
   const { t } = useI18n();
+  const experimentalPlaygroundEnabled = useWorkspaceStore((s) => s.view.experimentalPlaygroundEnabled);
+  const simulationTabs = experimentalPlaygroundEnabled
+    ? SIMULATION_TABS
+    : SIMULATION_TABS.filter((tab) => tab !== 'playground');
   const id = useId();
   const navigationRef = useRef<HTMLElement>(null);
   const [openGroup, setOpenGroup] = useState<NavGroup | null>(null);
@@ -190,8 +195,8 @@ export function WorkspaceTabBar({
         'simulation',
         'tabs.simulationGroup',
         Swords,
-        SIMULATION_TABS.map((tab) => renderTab(tab, true)),
-        SIMULATION_TABS,
+        simulationTabs.map((tab) => renderTab(tab, true)),
+        simulationTabs,
       )}
       {renderTab('events')}
       {renderGroup(

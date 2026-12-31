@@ -17,35 +17,22 @@ services:
       timeout: 3s
       retries: 20
 
-  neo4j:
-    environment:
-      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env.playground}
-      NEO4J_server_memory_heap_initial__size: 128m
-      NEO4J_server_memory_heap_max__size: 256m
-      NEO4J_server_memory_pagecache_size: 96m
-    volumes: !override
-      - neodata_playground:/data
-
   migrate:
     environment:
       DATABASE_URL: postgresql+psycopg://infratwin_playground:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.playground}@postgres:5432/infratwin_sim_playground
+      GRAPH_ENGINE: pg_native
       INFRATWIN_ENV: dev
       INFRATWIN_SIMULATION_PLAYGROUND: '1'
 
   api:
     environment:
       DATABASE_URL: postgresql+psycopg://infratwin_playground:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.playground}@postgres:5432/infratwin_sim_playground
+      GRAPH_ENGINE: pg_native
       CORS_ORIGINS: ${INFRATWIN_PLAYGROUND_ORIGIN:-http://127.0.0.1:18186}
       INFRATWIN_ENV: dev
       INFRATWIN_SIMULATION_PLAYGROUND: '1'
     ports:
       - "127.0.0.1:${INFRATWIN_PLAYGROUND_API_PORT:-18187}:8000"
-
-  graph-worker:
-    environment:
-      DATABASE_URL: postgresql+psycopg://infratwin_playground:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.playground}@postgres:5432/infratwin_sim_playground
-      INFRATWIN_ENV: dev
-      INFRATWIN_SIMULATION_PLAYGROUND: '1'
 
   frontend:
     environment:
@@ -58,5 +45,4 @@ services:
 
 volumes:
   pgdata_playground:
-  neodata_playground:
   caddydata_playground:

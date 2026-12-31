@@ -2,9 +2,11 @@
  * Comprehensive unit, integration, parity, independence, UX regression, and CSS tokenization tests
  * for InfraTwin Studio – Experimental Simulation Playground V2.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { computeDomainSignature } from '../../src/state/workspaceStore';
+import { computeDomainSignature, workspaceStore } from '../../src/state/workspaceStore';
+import { WorkspaceTabBar } from '../../src/components/WorkspaceTabBar';
+import { Layer3DViewport } from '../../src/features/layer3d/Layer3DViewport';
 import { buildHeatmapV2Output, DEFAULT_HEATMAP_V2_CONFIG } from '../../src/features/playground/heatmapV2Adapter';
 import { buildParticleBufferV2, DEFAULT_PARTICLE_V2_CONFIG } from '../../src/features/playground/particleSystemV2';
 import {
@@ -492,6 +494,112 @@ describe('Simulation Playground V2 - Core Engine, Validation, UX Regressions & G
     expect(pLow.count).toBeLessThanOrEqual(24);
     expect(pHigh.count).toBeGreaterThanOrEqual(pLow.count);
     expect(JSON.stringify(f35)).toBe(snapBefore);
+  });
+
+  it('Layer3DViewport with useExternalOverlayEval renders Playground Heatmap V2 even when workspaceStore activeOverlayKey is null or another Studio overlay', async () => {
+    const sc = buildDefaultScenarioV2Local('exp_a');
+    const res = runPlaygroundV2FallbackLocal(sc);
+    const hmV2 = buildHeatmapV2Output(sc.model, res.frames[35], DEFAULT_HEATMAP_V2_CONFIG, null, 'app_1');
+    expect(hmV2.overlayEval).not.toBeNull();
+
+    const received: Array<string | null> = [];
+    act(() => {
+      workspaceStore.setActiveOverlayKey(null);
+    });
+
+    const { rerender } = render(
+      <Layer3DViewport
+        contextKey="pg_test_external_overlay"
+        components={sc.model.components}
+        relationships={sc.model.relationships}
+        resolvedEdges={[]}
+        typeMap={new Map()}
+        visibilityByNode={new Map()}
+        liveLayoutById={new Map(sc.model.components.map((c) => [c.id, c.layout]))}
+        selection={null}
+        onSelect={vi.fn()}
+        activeOverlayEval={hmV2.overlayEval}
+        graphDetail="standard"
+        useExternalOverlayEval
+        isolateEditorFilters
+        onEffectiveOverlayEval={(ev) => received.push(ev?.overlay.key ?? null)}
+      />
+    );
+
+    await waitFor(() => {
+      expect(received).toContain(hmV2.overlayEval!.overlay.key);
+    });
+
+    // Even if the main Studio Editor has a different overlay selected, Playground 3D keeps Heatmap V2
+    received.length = 0;
+    act(() => {
+      workspaceStore.setActiveOverlayKey('sec_vulnerabilities');
+    });
+    rerender(
+      <Layer3DViewport
+        contextKey="pg_test_external_overlay"
+        components={sc.model.components}
+        relationships={sc.model.relationships}
+        resolvedEdges={[]}
+        typeMap={new Map()}
+        visibilityByNode={new Map()}
+        liveLayoutById={new Map(sc.model.components.map((c) => [c.id, c.layout]))}
+        selection={null}
+        onSelect={vi.fn()}
+        activeOverlayEval={hmV2.overlayEval}
+        graphDetail="standard"
+        useExternalOverlayEval
+        isolateEditorFilters
+        onEffectiveOverlayEval={(ev) => received.push(ev?.overlay.key ?? null)}
+      />
+    );
+
+    await waitFor(() => {
+      expect(received.every((k) => k === hmV2.overlayEval!.overlay.key)).toBe(true);
+    });
+    act(() => {
+      workspaceStore.setActiveOverlayKey(null);
+    });
+  });
+
+  it('WorkspaceTabBar respects visualization.experimental_simulation_playground flag via workspaceStore', () => {
+    act(() => {
+      workspaceStore.setExperimentalPlaygroundEnabled(true);
+    });
+    const { rerender } = render(
+      <WorkspaceTabBar
+        activeTab="editor"
+        hasTwin
+        busy={false}
+        modelVulnMatch={null}
+        onSelectTab={vi.fn()}
+        onRunAnalysis={vi.fn()}
+        onOpenGraphExplorer={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Symulacje|Simulations/i }));
+    expect(screen.getByRole('button', { name: 'Simulation Playground (Exp)' })).toBeVisible();
+
+    act(() => {
+      workspaceStore.setExperimentalPlaygroundEnabled(false);
+    });
+    rerender(
+      <WorkspaceTabBar
+        activeTab="editor"
+        hasTwin
+        busy={false}
+        modelVulnMatch={null}
+        onSelectTab={vi.fn()}
+        onRunAnalysis={vi.fn()}
+        onOpenGraphExplorer={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'Simulation Playground (Exp)' })).not.toBeInTheDocument();
+
+    act(() => {
+      workspaceStore.setExperimentalPlaygroundEnabled(true);
+    });
   });
 
   it('CSS tokenization guardrail: playground.css contains zero hardcoded hex/rgb/rgba/hsl color literals', async () => {

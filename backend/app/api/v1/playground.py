@@ -1,7 +1,7 @@
 """REST API endpoints for InfraTwin Studio Experimental Simulation Playground (DO NOT MERGE).
 
 Strictly in-memory synthetic simulation endpoints:
-- Never mutates PostgreSQL models, snapshots, or Neo4j graph state.
+- Never mutates PostgreSQL models, snapshots, or graph revision state.
 - Never generates real network traffic or executes user-supplied code.
 - Enforces strict Pydantic v2 validation and server-side resource limits.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
 
 from app.core.auth import Actor, get_current_actor
@@ -74,6 +74,8 @@ from app.domain.sim_engine.playground.timeline import (
 )
 
 router = APIRouter(prefix="/api/v1/playground", tags=["simulation-playground-experimental"])
+
+MAX_PLAYGROUND_SEED = 2**62
 
 
 class NoisePreviewRequest(FrozenStrictModel):
@@ -208,7 +210,7 @@ def validate_scenario_endpoint(
 
 class FunctionEvaluateV2Request(FrozenStrictModel):
     spec: CustomExpressionSpec
-    seed: int = 42
+    seed: int = Field(default=42, ge=0, le=MAX_PLAYGROUND_SEED)
     sample_arg: str | None = None
     sample_min: float = 0.0
     sample_max: float = 120.0
@@ -238,7 +240,7 @@ class NoiseSourcePreviewV2Request(FrozenStrictModel):
 
 class RadarPreviewV2Request(FrozenStrictModel):
     population: ActorPopulationV2
-    seed: int = 42
+    seed: int = Field(default=42, ge=0, le=MAX_PLAYGROUND_SEED)
 
 
 @router.get("/v2/catalog")
@@ -359,12 +361,12 @@ def simulate_playground_v2_endpoint(
 
 @router.post("/v2/experiments/adaptive-actors")
 def run_adaptive_actors_experiment_endpoint(
-    seed: int = 42,
-    duration_sec: int = 120,
+    seed: int = Query(default=42, ge=0, le=MAX_PLAYGROUND_SEED),
+    duration_sec: int = Query(default=120, ge=10, le=600),
     _actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
     try:
-        scenario = build_adaptive_actor_experiment(seed=seed, duration_sec=max(10, min(600, duration_sec)))
+        scenario = build_adaptive_actor_experiment(seed=seed, duration_sec=duration_sec)
         return {
             "scenario": scenario.model_dump(mode="json"),
             "result": run_playground_v2(scenario).model_dump(mode="json"),
@@ -375,12 +377,12 @@ def run_adaptive_actors_experiment_endpoint(
 
 @router.post("/v2/experiments/fault-isolation")
 def run_fault_isolation_experiment_endpoint(
-    seed: int = 42,
-    duration_sec: int = 120,
+    seed: int = Query(default=42, ge=0, le=MAX_PLAYGROUND_SEED),
+    duration_sec: int = Query(default=120, ge=10, le=600),
     _actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
     try:
-        scenario = build_fault_isolation_experiment(seed=seed, duration_sec=max(10, min(600, duration_sec)))
+        scenario = build_fault_isolation_experiment(seed=seed, duration_sec=duration_sec)
         return {
             "scenario": scenario.model_dump(mode="json"),
             "result": run_playground_v2(scenario).model_dump(mode="json"),

@@ -731,13 +731,20 @@ def run_playground_simulation(
         edge_flows: list[EdgeFlowDescriptor] = []
 
         # Helper to fail a batch cleanly
-        def _record_failure(actor_idx: int, attempt_num: int, count: int, cid: str) -> None:
+        def _record_failure(
+            actor_idx: int,
+            attempt_num: int,
+            count: int,
+            cid: str,
+            _comp_fail: dict[str, int] = comp_fail,
+            _failed_by_actor_attempt: dict[int, dict[int, int]] = failed_by_actor_attempt,
+        ) -> None:
             nonlocal tick_failed
             if count <= 0:
                 return
-            comp_fail[cid] += count
+            _comp_fail[cid] += count
             tick_failed += count
-            failed_by_actor_attempt[actor_idx][attempt_num] += count
+            _failed_by_actor_attempt[actor_idx][attempt_num] += count
 
         # Step 6a: Ingress distribution (e.g. Load Balancer -> App Instances)
         # First, any component that has ALREADY failed drops any previously queued requests immediately!
@@ -755,7 +762,6 @@ def run_playground_simulation(
             service_targets_by_ingress[ing_id] = route_edges.get(ing_id, [])
 
         # Distribute incoming_batches across ingress nodes
-        total_incoming = tick_original + tick_retries
         lb_out_counts: dict[str, int] = defaultdict(int)  # rel_id -> count
         lb_retry_counts: dict[str, int] = defaultdict(int)
         lb_err_counts: dict[str, int] = defaultdict(int)

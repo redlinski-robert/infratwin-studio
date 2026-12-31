@@ -5,13 +5,11 @@ import copy
 import math
 import tracemalloc
 import pytest
-from fastapi.testclient import TestClient
 
 from app.domain.schemas import Edge, Model, Node, Position
 from app.domain.settings import SETTINGS_REGISTRY, _validate_value
-from app.domain.sim_engine.ast_dsl import AstEvaluationError, AstValidationError
+from app.domain.sim_engine.ast_dsl import AstEvaluationError
 from app.domain.sim_engine.compute_contracts import DataPresenceState
-from app.domain.sim_engine.conflicts import ConflictPolicy
 from app.domain.sim_engine.playground import (
     ActorProfile,
     ActorRoleKind,
@@ -45,7 +43,6 @@ from app.domain.sim_engine.playground import (
 )
 from app.domain.sim_engine.runtime import CancellationToken
 from app.domain.simulation_contract import compute_model_domain_signature
-from app.main import app
 
 
 def test_playground_setting_flag_registered() -> None:

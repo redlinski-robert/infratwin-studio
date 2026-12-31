@@ -576,6 +576,8 @@ export function SimulationPlaygroundWorkspace({
               playgroundSpatialHeat={heatmapOutput.spatialSamples}
               playgroundNoDataNodeIds={heatmapOutput.noDataNodeIds}
               playgroundDefaultCollapsed
+              useExternalOverlayEval
+              isolateEditorFilters
               onSceneProjected={(sc, elev) => {
                 setProjectedScene(sc);
                 setLayerElevations(elev);
