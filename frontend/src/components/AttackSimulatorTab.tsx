@@ -23,6 +23,7 @@ import {
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
 import type {
+  ActorDefinitionItem,
   AttackPathAnalysisResult,
   AttackPathItem,
   AttackProfile,
@@ -77,6 +78,7 @@ import {
 
 interface AttackSimulatorTabProps {
   hasTwin: boolean;
+  projectId?: string;
   twinId?: string;
   revision?: number;
   model: InfraModel;
@@ -117,6 +119,7 @@ const PROFILES: { value: AttackProfile; label: string; desc: string }[] = [
 
 export function AttackSimulatorTab({
   hasTwin,
+  projectId = '',
   twinId = '',
   revision = 0,
   model,
@@ -146,6 +149,11 @@ export function AttackSimulatorTab({
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState('');
   const [result, setResult] = useState<AttackSimulationResult | null>(null);
+  // ADR-016 Phase 4: Optional global Actor & AI Shared Memory Poisoning vector bridge
+  const [availableActors, setAvailableActors] = useState<ActorDefinitionItem[]>([]);
+  const [adversarialActorId, setAdversarialActorId] = useState<string>('');
+  const [includeMemoryPoisoning, setIncludeMemoryPoisoning] = useState<boolean>(false);
+  const [memoryPoisoningRatio, setMemoryPoisoningRatio] = useState<number>(0.25);
   const [ledgerModal, setLedgerModal] = useState<{ open: boolean; filter: LedgerFilterKey; title: string }>({
     open: false,
     filter: 'all',
@@ -184,6 +192,25 @@ export function AttackSimulatorTab({
       }
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!projectId || typeof api.listActors !== 'function') {
+      setAvailableActors([]);
+      return;
+    }
+    api
+      .listActors(projectId)
+      .then((items) => {
+        if (active && Array.isArray(items)) setAvailableActors(items);
+      })
+      .catch(() => {
+        if (active) setAvailableActors([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   useEffect(() => {
     if (preselectedCve) {
@@ -356,6 +383,18 @@ export function AttackSimulatorTab({
         cost_model: costModel,
         include_path_analysis: true,
         twin_id: startTwinId || undefined,
+        ...(adversarialActorId
+          ? {
+              project_id: projectId || undefined,
+              adversarial_actor_id: adversarialActorId,
+            }
+          : {}),
+        ...(includeMemoryPoisoning
+          ? {
+              include_memory_poisoning: true,
+              memory_poisoning_ratio: memoryPoisoningRatio,
+            }
+          : {}),
       });
       if (latestModelRef.current !== startModel || latestTwinIdRef.current !== startTwinId) {
         return;
@@ -1130,6 +1169,58 @@ export function AttackSimulatorTab({
           onToggleAuto={setOutageAuto}
         />
 
+        {/* ADR-016 Phase 4: Optional BAS Actor & AI Shared Memory Poisoning bridge */}
+        <div className="behavioral-bridge-box">
+          <div className="prop-field-label">
+            <span>{t('attack.behavioralBridge.title')}</span>
+          </div>
+          {availableActors.length > 0 && (
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>{t('attack.behavioralBridge.actorLabel')}</span>
+              </div>
+              <select
+                data-testid="attack-behavioral-actor-select"
+                value={adversarialActorId}
+                onChange={(e) => setAdversarialActorId(e.target.value)}
+              >
+                <option value="">{t('attack.behavioralBridge.actorNone')}</option>
+                {availableActors.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    [{a.archetype}] {isEn ? a.name : a.name_pl || a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="check-box-row">
+            <input
+              type="checkbox"
+              data-testid="attack-memory-poisoning-toggle"
+              checked={includeMemoryPoisoning}
+              onChange={(e) => setIncludeMemoryPoisoning(e.target.checked)}
+            />
+            <span>{t('attack.behavioralBridge.memoryPoisoningLabel')}</span>
+          </label>
+          {includeMemoryPoisoning && (
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>{t('attack.behavioralBridge.memoryRatioLabel')}</span>
+                <span className="unit-tag">{Math.round(memoryPoisoningRatio * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                data-testid="attack-memory-poisoning-ratio"
+                min={0.05}
+                max={1.0}
+                step={0.05}
+                value={memoryPoisoningRatio}
+                onChange={(e) => setMemoryPoisoningRatio(Number(e.target.value))}
+              />
+            </label>
+          )}
+        </div>
+
         <CostModelSelector value={costModel} onChange={setCostModel} />
 
         <button
@@ -1267,6 +1358,93 @@ export function AttackSimulatorTab({
                         : 'PRZEŁAMANIE OBRONY'}
                   </span>
                 </div>
+
+                {/* ADR-016 Phase 4: Behavioral Actor & AI Memory Poisoning Card */}
+                {(activeScope.result.behavioral_actor_context ||
+                  activeScope.result.memory_poisoning_impact) && (
+                  <div
+                    className="behavioral-bridge-result-card"
+                    data-testid="attack-behavioral-bridge-card"
+                  >
+                    <div className="behavioral-bridge-result-head">
+                      <strong>{t('attack.behavioralBridge.cardTitle')}</strong>
+                      {activeScope.result.memory_poisoning_impact && (
+                        <span
+                          className={`sev-pill sev-${activeScope.result.memory_poisoning_impact.severity.toLowerCase()}`}
+                        >
+                          Memory Poisoning · {activeScope.result.memory_poisoning_impact.severity}
+                        </span>
+                      )}
+                    </div>
+                    {activeScope.result.behavioral_actor_context && (
+                      <div className="behavioral-bridge-result-metrics">
+                        <span>
+                          {isEn ? 'Actor' : 'Aktor'}:{' '}
+                          <strong>
+                            {isEn
+                              ? activeScope.result.behavioral_actor_context.name
+                              : activeScope.result.behavioral_actor_context.name_pl ||
+                                activeScope.result.behavioral_actor_context.name}
+                          </strong>{' '}
+                          ({activeScope.result.behavioral_actor_context.archetype})
+                        </span>
+                        <span>
+                          {isEn ? 'Persistence' : 'Wytrwałość'}:{' '}
+                          <strong>
+                            {activeScope.result.behavioral_actor_context.persistence_factor}×
+                          </strong>
+                        </span>
+                        <small className="muted-text">
+                          {activeScope.result.behavioral_actor_context.behavior_note}
+                        </small>
+                      </div>
+                    )}
+                    {activeScope.result.memory_poisoning_impact && (
+                      <div className="behavioral-bridge-result-metrics">
+                        <span>
+                          {isEn ? 'Poisoned ratio' : 'Zatrucie pamięci'}:{' '}
+                          <strong>
+                            {Math.round(
+                              activeScope.result.memory_poisoning_impact.poisoned_ratio * 100
+                            )}
+                            %
+                          </strong>
+                        </span>
+                        <span>
+                          {isEn ? 'Bad decisions' : 'Błędne decyzje'}:{' '}
+                          <strong>
+                            {
+                              activeScope.result.memory_poisoning_impact
+                                .estimated_bad_decision_rate_pct
+                            }
+                            %
+                          </strong>
+                        </span>
+                        <span>
+                          {isEn ? 'Replan amp.' : 'Amplifikacja replanningu'}:{' '}
+                          <strong>
+                            {
+                              activeScope.result.memory_poisoning_impact
+                                .estimated_replan_amplification
+                            }
+                            ×
+                          </strong>
+                        </span>
+                        {activeScope.result.memory_poisoning_impact.targeted_component_names
+                          .length > 0 && (
+                          <span>
+                            {isEn ? 'Targets' : 'Komponenty pamięci'}:{' '}
+                            <strong>
+                              {activeScope.result.memory_poisoning_impact.targeted_component_names.join(
+                                ', '
+                              )}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Global Starting Points & Edge Defense Verification */}
                 <div className="panel-card" data-testid="global-entry-points-card">

@@ -66,6 +66,7 @@ import {
   type PortPreset,
 } from '../utils/ports';
 import { getComponentIacProfile } from '../utils/componentIacProfile';
+import { ComponentBehavioralBindingsPanel } from './ComponentBehavioralBindingsPanel';
 import { ComponentEventsPanel } from './ComponentEventsPanel';
 import { DependencyGroupBuilder } from './DependencyGroupBuilder';
 import { ManualLinkControl } from './ManualLinkControl';
@@ -1235,6 +1236,14 @@ export function PropertiesPanel({
                 </details>
               );
             })()}
+
+            {projectId && (
+              <ComponentBehavioralBindingsPanel
+                projectId={projectId}
+                componentId={selectedNode.id}
+                componentUid={selectedNode.component_uid}
+              />
+            )}
 
             {projectId && onOpenEventExplorer && (
               <ComponentEventsPanel

@@ -27,6 +27,12 @@ from app.domain.attack_sim import (
     run_single_attack_path_evaluation,
     simulate_attack,
 )
+from app.domain.behavioral_libraries import (
+    get_builtin_actor,
+    get_builtin_signal,
+    resolve_accessible_actor_for_project,
+    resolve_accessible_signal_for_project,
+)
 from app.domain.failure_sim import (
     compare_failure_simulations,
     list_failure_propagation_models,
@@ -483,6 +489,52 @@ def evaluate_single_attack_path_endpoint(
     return result
 
 
+def _resolve_optional_attack_actor(
+    db: Session,
+    actor: Actor,
+    project_id: str | None,
+    adversarial_actor_id: str | None,
+) -> dict[str, Any] | None:
+    if not adversarial_actor_id:
+        return None
+    builtin = get_builtin_actor(adversarial_actor_id)
+    if builtin is not None:
+        return builtin
+    if not project_id:
+        raise HTTPException(
+            status_code=422,
+            detail="project_id is required to resolve custom adversarial_actor_id",
+        )
+    require_project_permission(db, actor, project_id, "view:read", resource_type="actor")
+    resolved = resolve_accessible_actor_for_project(db, project_id, actor, adversarial_actor_id)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Actor definition not found")
+    return resolved
+
+
+def _resolve_optional_failure_signal(
+    db: Session,
+    actor: Actor,
+    project_id: str | None,
+    disturbance_signal_id: str | None,
+) -> dict[str, Any] | None:
+    if not disturbance_signal_id:
+        return None
+    builtin = get_builtin_signal(disturbance_signal_id)
+    if builtin is not None:
+        return builtin
+    if not project_id:
+        raise HTTPException(
+            status_code=422,
+            detail="project_id is required to resolve custom disturbance_signal_id",
+        )
+    require_project_permission(db, actor, project_id, "view:read", resource_type="signal")
+    resolved = resolve_accessible_signal_for_project(db, project_id, actor, disturbance_signal_id)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Signal definition not found")
+    return resolved
+
+
 @router.post("/attack")
 def run_attack_simulation(
     body: AttackSimulationRequest,
@@ -493,8 +545,9 @@ def run_attack_simulation(
         db, actor, "security:simulate", resource_type="simulation", resource_id="attack"
     )
     _authorize_optional_threat_refs(db, actor, body.twin_id, body.assessment_id, body.snapshot_id)
+    resolved_adv_actor = _resolve_optional_attack_actor(db, actor, body.project_id, body.adversarial_actor_id)
     try:
-        result = simulate_attack(db, body)
+        result = simulate_attack(db, body, adversarial_actor=resolved_adv_actor)
     except (UnknownCriterionError, InvalidWeightConfigError, ValidationError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit_action(
@@ -509,6 +562,8 @@ def run_attack_simulation(
             "relationships_count": len(body.model.relationships),
             "entry_component_ids_count": len(body.entry_component_ids),
             "include_path_analysis": body.include_path_analysis,
+            "adversarial_actor_id": body.adversarial_actor_id,
+            "include_memory_poisoning": body.include_memory_poisoning,
         },
     )
     db.commit()
@@ -536,8 +591,9 @@ def run_failure_simulation(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure"
     )
+    resolved_signal = _resolve_optional_failure_signal(db, actor, body.project_id, body.disturbance_signal_id)
     try:
-        result = simulate_failure(db, body)
+        result = simulate_failure(db, body, signal_def=resolved_signal)
     except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     conv = result.get("convergence") if isinstance(result.get("convergence"), dict) else {}
@@ -553,6 +609,7 @@ def run_failure_simulation(
             "failed_component_ids_count": len(body.failed_component_ids),
             "propagation_model": body.propagation_model,
             "converged": conv.get("converged", True),
+            "disturbance_signal_id": body.disturbance_signal_id,
         },
     )
     db.commit()

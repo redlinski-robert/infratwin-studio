@@ -31,8 +31,10 @@ import type {
   InfraModel,
   LinearThresholdVariant,
   PropagationModelId,
+  SignalDefinitionItem,
   WeightNormalizationPolicy,
 } from '../types/infratwin';
+import { useI18n } from '../i18n';
 import {
   formatDurationHours,
   formatInt,
@@ -55,6 +57,7 @@ import { DEFAULT_RELATION_TYPE_WEIGHTS } from '../utils/dependencyGroups';
 
 interface FailureSimulatorTabProps {
   hasTwin: boolean;
+  projectId?: string;
   twinId?: string;
   revision?: number;
   model: InfraModel;
@@ -221,6 +224,7 @@ type StatusFilterKey = 'all' | FailureNodeStatus;
 
 export function FailureSimulatorTab({
   hasTwin,
+  projectId = '',
   twinId = '',
   revision = 0,
   model,
@@ -228,6 +232,8 @@ export function FailureSimulatorTab({
   onFocusComponent,
   onResultReady,
 }: FailureSimulatorTabProps) {
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
   // Core scenario controls
   const [failedIds, setFailedIds] = useState<string[]>([]);
   const [mode, setMode] = useState<FailureMode>('crash_outage');
@@ -286,6 +292,10 @@ export function FailureSimulatorTab({
   const [result, setResult] = useState<FailureSimulationResult | null>(null);
   const [compareResult, setCompareResult] = useState<FailureSimulationCompareResult | null>(null);
 
+  // ADR-016 Phase 4: Optional global Signal disturbance bridge
+  const [availableSignals, setAvailableSignals] = useState<SignalDefinitionItem[]>([]);
+  const [disturbanceSignalId, setDisturbanceSignalId] = useState<string>('');
+
   // Interactive visualization filters & explainability inspector
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>('all');
   const [selectedIteration, setSelectedIteration] = useState<number | null>(null);
@@ -325,6 +335,26 @@ export function FailureSimulatorTab({
       active = false;
     };
   }, []);
+
+  // Load BAS Signal library entries for optional disturbance bridge
+  useEffect(() => {
+    let active = true;
+    if (!projectId || typeof api.listSignals !== 'function') {
+      setAvailableSignals([]);
+      return;
+    }
+    api
+      .listSignals(projectId)
+      .then((items) => {
+        if (active && Array.isArray(items)) setAvailableSignals(items);
+      })
+      .catch(() => {
+        if (active) setAvailableSignals([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   useEffect(() => {
     setResult(null);
@@ -584,6 +614,12 @@ export function FailureSimulatorTab({
           propagation_params: buildParamsForModel(propagationModel),
           source_degradation: parsedSourceDeg,
           compatibility_mode: propagationModel === 'deterministic_bfs' ? compatibilityMode : 'standard',
+          ...(disturbanceSignalId
+            ? {
+                project_id: projectId || undefined,
+                disturbance_signal_id: disturbanceSignalId,
+              }
+            : {}),
         });
         setResult(res);
         setCompareResult(null);
@@ -1432,6 +1468,30 @@ export function FailureSimulatorTab({
           )}
         </div>
 
+        {/* 6b. ADR-016 Phase 4: Optional global Signal disturbance overlay */}
+        {availableSignals.length > 0 && (
+          <div className="behavioral-bridge-box">
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>{t('failure.signalBridge.label')}</span>
+              </div>
+              <select
+                data-testid="failure-disturbance-signal-select"
+                value={disturbanceSignalId}
+                onChange={(e) => setDisturbanceSignalId(e.target.value)}
+              >
+                <option value="">{t('failure.signalBridge.none')}</option>
+                {availableSignals.map((sig) => (
+                  <option key={sig.id} value={sig.id}>
+                    [{sig.kind}] {isEn ? sig.name : sig.name_pl || sig.name} ({sig.unit})
+                  </option>
+                ))}
+              </select>
+              <small className="field-hint">{t('failure.signalBridge.hint')}</small>
+            </label>
+          </div>
+        )}
+
         {/* 7. Run Simulation / Compare Button */}
         <button
           type="button"
@@ -1515,6 +1575,54 @@ export function FailureSimulatorTab({
                 </strong>
               </span>
             </div>
+
+            {/* ADR-016 Phase 4: BAS Disturbance Signal Overlay Summary */}
+            {result.behavioral_signal_overlay && (
+              <div
+                className="behavioral-bridge-result-card"
+                data-testid="failure-signal-overlay-card"
+              >
+                <div className="behavioral-bridge-result-head">
+                  <strong>
+                    {t('failure.signalBridge.cardTitle')}:{' '}
+                    {isEn
+                      ? result.behavioral_signal_overlay.signal_name
+                      : result.behavioral_signal_overlay.signal_name_pl ||
+                        result.behavioral_signal_overlay.signal_name}
+                  </strong>
+                  <span className="sev-pill sev-medium">
+                    +{result.behavioral_signal_overlay.effective_impact_boost_pct} pp (
+                    {result.behavioral_signal_overlay.effective_degraded_impact_pct}%)
+                  </span>
+                </div>
+                <div className="behavioral-bridge-result-metrics">
+                  <span>
+                    kind: <strong>{result.behavioral_signal_overlay.kind}</strong>
+                  </span>
+                  <span>
+                    p90:{' '}
+                    <strong>
+                      {result.behavioral_signal_overlay.stats.p90}{' '}
+                      {result.behavioral_signal_overlay.unit}
+                    </strong>
+                  </span>
+                  <span>
+                    max:{' '}
+                    <strong>
+                      {result.behavioral_signal_overlay.stats.max}{' '}
+                      {result.behavioral_signal_overlay.unit}
+                    </strong>
+                  </span>
+                  <span>
+                    severity:{' '}
+                    <strong>
+                      {Math.round(result.behavioral_signal_overlay.disturbance_severity * 100)}%
+                    </strong>
+                  </span>
+                </div>
+                <small className="muted-text">{result.behavioral_signal_overlay.advisory_note}</small>
+              </div>
+            )}
 
             {/* Non-convergence or diagnostic warnings */}
             {result.convergence && !result.convergence.converged && (

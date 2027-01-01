@@ -1695,6 +1695,11 @@ export interface AttackSimulationRequest {
   top_k?: number;
   custom_weights?: CustomWeightConfigInput | null;
   search_options?: AttackPathSearchOptions;
+  project_id?: string | null;
+  adversarial_actor_id?: string | null;
+  include_memory_poisoning?: boolean;
+  memory_poisoning_ratio?: number;
+  memory_target_component_ids?: string[];
 }
 
 export interface AttackEntryPointReport {
@@ -1848,6 +1853,8 @@ export interface AttackSimulationResult {
     detail: string;
     estimated_risk_reduction_pln: number;
   }[];
+  behavioral_actor_context?: AttackBehavioralActorContext | null;
+  memory_poisoning_impact?: AttackMemoryPoisoningImpact | null;
   parent_rollups?: Record<string, ParentRollup>;
   attack_path_analysis?: AttackPathAnalysisResult | null;
   graph_overlay: {
@@ -1957,6 +1964,10 @@ export interface FailureSimulationRequest {
   dependency_groups?: DependencyGroupRuleInput[];
   source_degradation?: number | null;
   compatibility_mode?: CompatibilityMode;
+  project_id?: string | null;
+  disturbance_signal_id?: string | null;
+  disturbance_signal_seed?: number;
+  disturbance_duration_steps?: number;
 }
 
 export interface FailureModelCompareSpec {
@@ -2235,6 +2246,7 @@ export interface FailureSimulationResult {
   };
   iterations?: FailureIterationSnapshot[];
   convergence?: FailureConvergenceReport;
+  behavioral_signal_overlay?: FailureBehavioralSignalOverlay | null;
   metrics?: {
     computation_time_ms: number;
     evaluated_edges_count: number;
@@ -4309,4 +4321,109 @@ export interface ExperimentCAiSwarmResponse {
   c1_naive: BehavioralExecuteResponse;
   c2_guarded: BehavioralExecuteResponse;
   comparison: ExperimentCAiSwarmComparison;
+}
+
+// ADR-016 Phase 4: Bridges to Failure Sim, Attack Sim & 2D/3D Inspector
+export interface FailureBehavioralSignalOverlay {
+  signal_id: string;
+  signal_key: string;
+  signal_name: string;
+  signal_name_pl: string;
+  kind: SignalKind;
+  unit: string;
+  scope: BehavioralLibraryScope;
+  seed: number;
+  steps: number;
+  stats: {
+    min: number;
+    max: number;
+    mean: number;
+    std: number;
+    p10: number;
+    p90: number;
+  };
+  disturbance_severity: number;
+  effective_impact_boost_pct: number;
+  base_degraded_impact_pct: number;
+  effective_degraded_impact_pct: number;
+  advisory_note: string;
+}
+
+export interface AttackBehavioralActorContext {
+  actor_id: string;
+  actor_key: string;
+  name: string;
+  name_pl: string;
+  archetype: ActorArchetype;
+  role_tag: string;
+  scope: BehavioralLibraryScope;
+  default_instance_count: number;
+  persistence_factor: number;
+  capabilities_respected: boolean;
+  behavior_note: string;
+}
+
+export interface AttackMemoryPoisoningImpact {
+  enabled: boolean;
+  vector: 'memory_poisoning';
+  selection_mode: string;
+  poisoned_ratio: number;
+  targeted_component_ids: string[];
+  targeted_component_names: string[];
+  total_evaluated_reads: number;
+  poisoned_reads: number;
+  estimated_bad_decision_rate_pct: number;
+  estimated_replan_amplification: number;
+  severity: SeverityLevel;
+  mitigation_recommendations: string[];
+}
+
+export interface ComponentBehavioralMasRole {
+  role: 'blackboard' | 'shared_memory' | 'a2a_broker' | 'llm_gateway' | 'tool_endpoint' | string;
+  source_kind: 'actor' | 'scenario';
+  source_id: string;
+  source_name: string;
+}
+
+export interface ComponentBehavioralBoundActor {
+  id: string;
+  key: string;
+  name: string;
+  name_pl: string;
+  archetype: ActorArchetype;
+  role_tag: string;
+  scope: BehavioralLibraryScope;
+  binding_kind: string;
+  scenario_name?: string | null;
+}
+
+export interface ComponentBehavioralBoundFlow {
+  id: string;
+  key: string;
+  name: string;
+  name_pl: string;
+  flow_kind: BehaviorFlowKind;
+  scope: BehavioralLibraryScope;
+  sla_target_ms?: number | null;
+  block_ids: string[];
+  block_labels: string[];
+}
+
+export interface ComponentBehavioralBoundScenario {
+  id: string;
+  key: string;
+  name: string;
+  scope: BehavioralPersistedScope;
+}
+
+export interface ComponentBehavioralBindingsResponse {
+  project_id: string;
+  component_ref: string;
+  component_uid?: string | null;
+  read_only: boolean;
+  mas_roles: ComponentBehavioralMasRole[];
+  bound_actors: ComponentBehavioralBoundActor[];
+  bound_flows: ComponentBehavioralBoundFlow[];
+  bound_scenarios: ComponentBehavioralBoundScenario[];
+  total_bindings: number;
 }

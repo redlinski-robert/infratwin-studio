@@ -94,6 +94,57 @@ def list_failure_propagation_models() -> dict[str, Any]:
     }
 
 
+def _evaluate_signal_disturbance(
+    signal_def: dict[str, Any],
+    *,
+    steps: int = 60,
+    seed: int = 42,
+    base_degraded_impact_pct: int = 35,
+) -> dict[str, Any]:
+    """Deterministically evaluate a BAS SignalDefinition as a failure disturbance overlay (zero eval)."""
+    from app.domain.sim_engine.behavioral.signal_eval import preview_signal_definition
+
+    preview = preview_signal_definition(
+        signal_def,
+        steps=max(2, min(500, steps)),
+        dt_sec=1.0,
+        seed=seed,
+        consumer_id="failure_sim_disturbance",
+    )
+    stats = preview["stats"]
+    span = max(0.0, float(stats["max"]) - float(stats["min"]))
+    peak = max(abs(float(stats["p90"])), abs(float(stats["max"])), abs(float(stats["mean"])), 1.0)
+    volatility = span / peak
+    disturbance_severity = round(
+        min(1.0, max(0.05, volatility * 0.65 + (0.20 if float(stats["std"]) > 0.0 else 0.05))),
+        4,
+    )
+    boost_pct = min(30, max(5, int(round(disturbance_severity * 35.0))))
+    effective_degraded_impact_pct = min(95, int(base_degraded_impact_pct) + boost_pct)
+    return {
+        "signal_id": str(signal_def["id"]),
+        "signal_key": str(signal_def["key"]),
+        "signal_name": str(signal_def["name"]),
+        "signal_name_pl": str(signal_def.get("name_pl") or signal_def["name"]),
+        "kind": str(signal_def["kind"]),
+        "unit": str(signal_def.get("unit") or "ratio"),
+        "scope": str(signal_def.get("scope") or "builtin"),
+        "seed": int(seed),
+        "steps": int(steps),
+        "stats": stats,
+        "disturbance_severity": disturbance_severity,
+        "effective_impact_boost_pct": boost_pct,
+        "base_degraded_impact_pct": int(base_degraded_impact_pct),
+        "effective_degraded_impact_pct": effective_degraded_impact_pct,
+        "advisory_note": (
+            f"Sygnał zakłóceń „{signal_def.get('name_pl') or signal_def['name']}” "
+            f"(p90={stats['p90']}, max={stats['max']} {signal_def.get('unit') or 'ratio'}) "
+            f"zwiększa efektywny wpływ kosztowy stanów zdegradowanych o +{boost_pct} pp "
+            f"(z {base_degraded_impact_pct}% do {effective_degraded_impact_pct}%) bez mutacji modelu."
+        ),
+    }
+
+
 def _assemble_failure_result(
     *,
     model: Model,
@@ -104,6 +155,7 @@ def _assemble_failure_result(
     failover_works: bool,
     replication_works: bool,
     mode_info: dict[str, Any],
+    signal_disturbance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the unified Simulation Result contract combining propagation output + impact/financial analysis."""
     nodes = topology.nodes
@@ -130,6 +182,12 @@ def _assemble_failure_result(
 
     cm = get_cost_model(req.cost_model)
     cm_tag = f" [model: {cm['short_name']}]" if cm["key"] != "ponemon_ibm" else ""
+
+    effective_degraded_impact_pct = (
+        int(signal_disturbance["effective_degraded_impact_pct"])
+        if signal_disturbance is not None
+        else int(req.degraded_impact_pct)
+    )
 
     # Financial, Data Loss (RPO) & Legal calculation
     def compute_costs_for_duration(hours: float) -> dict[str, Any]:
@@ -240,7 +298,7 @@ def _assemble_failure_result(
             degraded_mult = (
                 max(0.0, min(1.0, deg_val))
                 if (use_continuous_degradation_cost and deg_val > 0.0)
-                else (req.degraded_impact_pct / 100.0)
+                else (effective_degraded_impact_pct / 100.0)
             )
             if st in ("failed_direct", "failed_cascade"):
                 dt_mult = 1.0
@@ -662,6 +720,16 @@ def _assemble_failure_result(
                 "detail": f"Symulacja zakładała niesprawność mechanizmów: {', '.join(disabled_mechs)} - regularne ćwiczenia DR minimalizują to ryzyko.",
             }
         )
+    if signal_disturbance is not None and float(signal_disturbance["disturbance_severity"]) >= 0.35:
+        recommendations.append(
+            {
+                "priority": "MEDIUM",
+                "component_id": direct_ids[0],
+                "component_name": nodes[direct_ids[0]].name,
+                "title": f"Zabezpiecz krytyczne łącza przed skokami sygnału „{signal_disturbance['signal_name_pl']}”",
+                "detail": signal_disturbance["advisory_note"],
+            }
+        )
 
     status_rank = {
         "failed_direct": 0,
@@ -700,7 +768,7 @@ def _assemble_failure_result(
         and state[cid] in ("failed_direct", "failed_cascade", "degraded")
     )
 
-    return {
+    result_payload = {
         # Legacy & core fields (100% backward compatible)
         "failure_mode": req.failure_mode,
         "failure_mode_label": mode_info["label"],
@@ -789,11 +857,16 @@ def _assemble_failure_result(
         "config_provenance": strat_out.config_provenance,
         "warnings": strat_out.warnings,
     }
+    if signal_disturbance is not None:
+        result_payload["behavioral_signal_overlay"] = signal_disturbance
+    return result_payload
 
 
 def simulate_failure_on_topology(
     topology: SharedFailureTopology,
     req: FailureSimulationRequest,
+    *,
+    signal_disturbance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run a single failure simulation against a pre-built immutable `SharedFailureTopology`."""
     direct_ids = tuple(sorted(dict.fromkeys(cid for cid in req.failed_component_ids if cid in topology.nodes)))
@@ -841,14 +914,35 @@ def simulate_failure_on_topology(
         failover_works=failover_works,
         replication_works=replication_works,
         mode_info=mode_info,
+        signal_disturbance=signal_disturbance,
     )
 
 
-def simulate_failure(db: Session, req: FailureSimulationRequest) -> dict[str, Any]:
+def simulate_failure(
+    db: Session,
+    req: FailureSimulationRequest,
+    *,
+    signal_def: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Validate infrastructure model and execute failure simulation with the chosen propagation model."""
     types = validate_model(db, req.model)
     topology = build_shared_topology(req.model, types)
-    return simulate_failure_on_topology(topology, req)
+    resolved_signal = signal_def
+    if resolved_signal is None and req.disturbance_signal_id:
+        from app.domain.behavioral_libraries import get_builtin_signal
+
+        resolved_signal = get_builtin_signal(req.disturbance_signal_id)
+    signal_disturbance = (
+        _evaluate_signal_disturbance(
+            resolved_signal,
+            steps=req.disturbance_duration_steps,
+            seed=req.disturbance_signal_seed,
+            base_degraded_impact_pct=req.degraded_impact_pct,
+        )
+        if resolved_signal is not None
+        else None
+    )
+    return simulate_failure_on_topology(topology, req, signal_disturbance=signal_disturbance)
 
 
 def compare_failure_simulations(db: Session, req: FailureSimulationCompareRequest) -> dict[str, Any]:

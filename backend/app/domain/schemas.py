@@ -360,6 +360,12 @@ class AttackSimulationRequest(Strict):
     top_k: int = Field(default=5, ge=1, le=20)
     custom_weights: CustomWeightsInput | None = None
     search_options: AttackPathSearchOptionsInput | None = None
+    # ADR-016 Phase 4: Optional global Actor library bridge & AI Shared Memory Poisoning vector
+    project_id: str | None = Field(default=None, max_length=36)
+    adversarial_actor_id: str | None = Field(default=None, max_length=80)
+    include_memory_poisoning: bool = False
+    memory_poisoning_ratio: float = Field(default=0.25, ge=0.0, le=1.0, allow_inf_nan=False)
+    memory_target_component_ids: list[str] = Field(default_factory=list, max_length=64)
 
 
 class FailureSimulationRequest(Strict):
@@ -388,6 +394,11 @@ class FailureSimulationRequest(Strict):
     dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
     source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
     compatibility_mode: CompatibilityMode = "standard"
+    # ADR-016 Phase 4: Optional global Signal library bridge (link/component disturbance overlay)
+    project_id: str | None = Field(default=None, max_length=36)
+    disturbance_signal_id: str | None = Field(default=None, max_length=80)
+    disturbance_signal_seed: int = Field(default=42, ge=0, le=2**62)
+    disturbance_duration_steps: int = Field(default=60, ge=2, le=500)
 
 
 class FailureModelCompareSpec(Strict):

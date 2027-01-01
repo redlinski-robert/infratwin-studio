@@ -62,6 +62,7 @@ from app.domain.behavioral_libraries import (
     get_builtin_actor,
     get_builtin_behavior_flow,
     get_builtin_signal,
+    get_component_behavioral_bindings,
     list_actors,
     list_behavior_flows,
     list_behavioral_scenarios,
@@ -986,3 +987,24 @@ def run_project_experiment_c_ai_swarm(
     """Run ADR-016 Reference Experiment C: AI Swarm Cascade (C1 Naive) vs Stigmergic Guardrails (C2)."""
     _ = (db, project_id, actor)
     return run_experiment_c_ai_swarm(seed=seed, duration_sec=duration_sec)
+
+
+@router.get("/projects/{project_id}/components/{component_ref}/behavioral-bindings")
+def get_project_component_behavioral_bindings(
+    project_id: str,
+    component_ref: str,
+    component_uid: str | None = Query(default=None, max_length=64),
+    db: Session = Depends(get_db),
+    actor: Actor = require_project_access("view:read", resource_type="behavioral"),
+) -> dict[str, Any]:
+    """ADR-016 Phase 4: Read-only lookup of Actors, Behavior Flows, Scenarios, and MAS roles bound to a component.
+
+    Strictly read-only — never mutates `InfraModel`, `Twin.revision`, or any library definition.
+    """
+    return get_component_behavioral_bindings(
+        db,
+        project_id,
+        actor,
+        component_ref,
+        component_uid=component_uid,
+    )

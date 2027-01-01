@@ -1732,3 +1732,304 @@ def update_behavioral_scenario(
     row.updated_at = utcnow()
     db.flush()
     return row
+
+
+# ---------------------------------------------------------------------------
+# ADR-016 Phase 4: Read-only component behavioral / MAS binding resolution
+# & cross-module library lookup helpers (zero InfraModel / Twin mutation)
+# ---------------------------------------------------------------------------
+
+
+def resolve_accessible_signal_for_project(
+    db: Session,
+    project_id: str | None,
+    actor: Actor,
+    signal_id_or_key: str,
+) -> dict[str, Any] | None:
+    """Resolve a builtin or persisted SignalDefinition visible to `actor` in `project_id`."""
+    builtin = get_builtin_signal(signal_id_or_key)
+    if builtin is not None:
+        return builtin
+    if not project_id:
+        return None
+    for item in list_signals(db, project_id, actor, include_builtin=False):
+        if item["id"] == signal_id_or_key or item["key"] == signal_id_or_key:
+            return item
+    return None
+
+
+def resolve_accessible_actor_for_project(
+    db: Session,
+    project_id: str | None,
+    actor: Actor,
+    actor_id_or_key: str,
+) -> dict[str, Any] | None:
+    """Resolve a builtin or persisted ActorDefinition visible to `actor` in `project_id`."""
+    builtin = get_builtin_actor(actor_id_or_key)
+    if builtin is not None:
+        return builtin
+    if not project_id:
+        return None
+    for item in list_actors(db, project_id, actor, include_builtin=False):
+        if item["id"] == actor_id_or_key or item["key"] == actor_id_or_key:
+            return item
+    return None
+
+
+def get_component_behavioral_bindings(
+    db: Session,
+    project_id: str,
+    actor: Actor,
+    component_ref: str,
+    *,
+    component_uid: str | None = None,
+) -> dict[str, Any]:
+    """Read-only lookup of all BAS actors, behavior flows, scenarios, and MAS roles bound to a component.
+
+    Matches against both `component_ref` (typically `component.id`) and optional durable `component_uid`.
+    Strictly read-only — never modifies `InfraModel`, `Twin.revision`, or any library record.
+    """
+    match_refs = {ref.strip() for ref in (component_ref, component_uid) if ref and ref.strip()}
+    all_actors = list_actors(db, project_id, actor, include_builtin=True)
+    all_flows = list_behavior_flows(db, project_id, actor, include_builtin=True)
+    all_scenarios = list_behavioral_scenarios(db, project_id, actor)
+
+    actors_by_ref: dict[str, dict[str, Any]] = {}
+    for item in all_actors:
+        actors_by_ref[item["id"]] = item
+        actors_by_ref[item["key"]] = item
+
+    flows_by_ref: dict[str, dict[str, Any]] = {}
+    for item in all_flows:
+        flows_by_ref[item["id"]] = item
+        flows_by_ref[item["key"]] = item
+
+    mas_roles: list[dict[str, Any]] = []
+    seen_mas_roles: set[tuple[str, str, str]] = set()
+    bound_actors: list[dict[str, Any]] = []
+    seen_actors: set[tuple[str, str]] = set()
+    bound_flows: list[dict[str, Any]] = []
+    seen_flows: set[str] = set()
+    bound_scenarios: list[dict[str, Any]] = []
+    seen_scenarios: set[str] = set()
+
+    def _add_mas_role(role: str, source_kind: str, source_id: str, source_name: str) -> None:
+        key = (role, source_kind, source_id)
+        if key in seen_mas_roles:
+            return
+        seen_mas_roles.add(key)
+        mas_roles.append(
+            {
+                "role": role,
+                "source_kind": source_kind,
+                "source_id": source_id,
+                "source_name": source_name,
+            }
+        )
+
+    def _add_actor(item: dict[str, Any], binding_kind: str, scenario_name: str | None = None) -> None:
+        key = (str(item["id"]), binding_kind)
+        if key in seen_actors:
+            return
+        seen_actors.add(key)
+        bound_actors.append(
+            {
+                "id": item["id"],
+                "key": item["key"],
+                "name": item["name"],
+                "name_pl": item.get("name_pl") or item["name"],
+                "archetype": item["archetype"],
+                "role_tag": item.get("role_tag", ""),
+                "scope": item["scope"],
+                "binding_kind": binding_kind,
+                "scenario_name": scenario_name,
+            }
+        )
+
+    def _add_flow(item: dict[str, Any], block_ids: list[str], block_labels: list[str]) -> None:
+        fid = str(item["id"])
+        if fid in seen_flows:
+            return
+        seen_flows.add(fid)
+        graph = item.get("graph") if isinstance(item.get("graph"), dict) else {}
+        bound_flows.append(
+            {
+                "id": item["id"],
+                "key": item["key"],
+                "name": item["name"],
+                "name_pl": item.get("name_pl") or item["name"],
+                "flow_kind": item["flow_kind"],
+                "scope": item["scope"],
+                "sla_target_ms": graph.get("sla_target_ms"),
+                "block_ids": block_ids,
+                "block_labels": block_labels,
+            }
+        )
+
+    def _str_matches(val: Any) -> bool:
+        return isinstance(val, str) and val.strip() in match_refs
+
+    def _list_matches(vals: Any) -> bool:
+        return isinstance(vals, list) and any(_str_matches(v) for v in vals)
+
+    # 1. Scan ActorDefinitions (archetype_spec & MAS hooks)
+    for item in all_actors:
+        spec = item.get("archetype_spec") if isinstance(item.get("archetype_spec"), dict) else {}
+        if not spec and isinstance(item.get("spec"), dict):
+            spec = item["spec"]
+        archetype = item.get("archetype")
+        if archetype == "ai_agent":
+            mas_hooks = spec.get("mas_hooks") if isinstance(spec.get("mas_hooks"), dict) else {}
+            role_checks = [
+                ("llm_gateway", [spec.get("llm_gateway_component_uid"), mas_hooks.get("llm_gateway_component_uid")]),
+                (
+                    "blackboard",
+                    [
+                        spec.get("blackboard_id"),
+                        spec.get("blackboard_component_uid"),
+                        mas_hooks.get("blackboard_component_uid"),
+                    ],
+                ),
+                (
+                    "shared_memory",
+                    [
+                        spec.get("shared_memory_id"),
+                        spec.get("shared_memory_component_uid"),
+                        mas_hooks.get("shared_memory_component_uid"),
+                    ],
+                ),
+                (
+                    "a2a_broker",
+                    [
+                        spec.get("a2a_broker_component_uid"),
+                        mas_hooks.get("a2a_broker_component_uid"),
+                    ],
+                ),
+            ]
+            for role, vals in role_checks:
+                if any(_str_matches(v) for v in vals):
+                    _add_mas_role(role, "actor", str(item["id"]), str(item["name"]))
+                    _add_actor(item, role)
+            for list_key in ("tool_target_uids", "tool_component_uids", "allowed_tool_uids"):
+                if _list_matches(spec.get(list_key)) or _list_matches(mas_hooks.get(list_key)):
+                    _add_mas_role("tool_endpoint", "actor", str(item["id"]), str(item["name"]))
+                    _add_actor(item, "tool_endpoint")
+        elif archetype == "bot":
+            cb = spec.get("circuit_breaker") if isinstance(spec.get("circuit_breaker"), dict) else {}
+            if (
+                _list_matches(spec.get("fallback_target_uids"))
+                or _str_matches(spec.get("fallback_target_uid"))
+                or _str_matches(cb.get("fallback_target_uid"))
+            ):
+                _add_actor(item, "fallback_target")
+            if _str_matches(spec.get("target_component_uid")) or _list_matches(spec.get("target_component_uids")):
+                _add_actor(item, "bot_target")
+        elif archetype == "human":
+            if _str_matches(spec.get("target_component_uid")) or _str_matches(spec.get("entry_component_uid")):
+                _add_actor(item, "entry_target")
+
+    # 2. Scan BehaviorFlows (including business_process, bot_workflow, ai_agent_policy)
+    for flow in all_flows:
+        graph = flow.get("graph") if isinstance(flow.get("graph"), dict) else {}
+        matched_blocks: list[str] = []
+        matched_labels: list[str] = []
+        for node in graph.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            params = node.get("params") if isinstance(node.get("params"), dict) else {}
+            if (
+                _str_matches(node.get("component_uid"))
+                or _str_matches(params.get("component_uid"))
+                or _str_matches(params.get("target_component_uid"))
+            ):
+                matched_blocks.append(str(node.get("id") or ""))
+                matched_labels.append(str(node.get("label_pl") or node.get("label") or node.get("id") or ""))
+        if matched_blocks or _list_matches(graph.get("target_component_uids")):
+            _add_flow(flow, matched_blocks, matched_labels)
+
+    # 3. Scan BehavioralScenarios (actor_bindings + mas_topology)
+    for scen in all_scenarios:
+        scen_matched = False
+        scen_id = str(scen["id"])
+        scen_name = str(scen["name"])
+
+        for binding in scen.get("actor_bindings") or []:
+            if not isinstance(binding, dict):
+                continue
+            targets = binding.get("target_component_uids") or binding.get("target_component_ids") or []
+            if _list_matches(targets):
+                scen_matched = True
+                actor_ref = str(binding.get("actor_id") or "")
+                actor_item = actors_by_ref.get(actor_ref)
+                if actor_item is not None:
+                    _add_actor(actor_item, "scenario_target", scenario_name=scen_name)
+                flow_ref = str(binding.get("business_flow_id") or "")
+                flow_item = flows_by_ref.get(flow_ref)
+                if flow_item is not None:
+                    _add_flow(flow_item, [], [])
+
+        mas_topo = scen.get("mas_topology") if isinstance(scen.get("mas_topology"), dict) else {}
+        if mas_topo:
+            for bb in mas_topo.get("blackboards") or []:
+                if isinstance(bb, dict) and _str_matches(bb.get("component_uid")):
+                    scen_matched = True
+                    _add_mas_role("blackboard", "scenario", scen_id, scen_name)
+            if isinstance(mas_topo.get("blackboard"), dict) and _str_matches(mas_topo["blackboard"].get("component_uid")):
+                scen_matched = True
+                _add_mas_role("blackboard", "scenario", scen_id, scen_name)
+
+            for sm in mas_topo.get("shared_memories") or []:
+                if isinstance(sm, dict) and (
+                    _str_matches(sm.get("backing_component_uid")) or _str_matches(sm.get("component_uid"))
+                ):
+                    scen_matched = True
+                    _add_mas_role("shared_memory", "scenario", scen_id, scen_name)
+            if isinstance(mas_topo.get("shared_memory"), dict) and (
+                _str_matches(mas_topo["shared_memory"].get("backing_component_uid"))
+                or _str_matches(mas_topo["shared_memory"].get("component_uid"))
+            ):
+                scen_matched = True
+                _add_mas_role("shared_memory", "scenario", scen_id, scen_name)
+
+            for ch in mas_topo.get("a2a_channels") or []:
+                if isinstance(ch, dict) and _str_matches(ch.get("broker_component_uid")):
+                    scen_matched = True
+                    _add_mas_role("a2a_broker", "scenario", scen_id, scen_name)
+
+            hier = mas_topo.get("hierarchy") if isinstance(mas_topo.get("hierarchy"), dict) else {}
+            if hier:
+                if _str_matches(hier.get("llm_gateway_component_uid")):
+                    scen_matched = True
+                    _add_mas_role("llm_gateway", "scenario", scen_id, scen_name)
+                if _list_matches(hier.get("tool_component_ids")):
+                    scen_matched = True
+                    _add_mas_role("tool_endpoint", "scenario", scen_id, scen_name)
+
+            pf = mas_topo.get("pheromone_field") if isinstance(mas_topo.get("pheromone_field"), dict) else {}
+            for ch in pf.get("channels") or []:
+                if isinstance(ch, dict) and _list_matches(ch.get("target_component_uids")):
+                    scen_matched = True
+                    _add_mas_role("tool_endpoint", "scenario", scen_id, scen_name)
+
+        if scen_matched and scen_id not in seen_scenarios:
+            seen_scenarios.add(scen_id)
+            bound_scenarios.append(
+                {
+                    "id": scen_id,
+                    "key": scen["key"],
+                    "name": scen_name,
+                    "scope": scen["scope"],
+                }
+            )
+
+    return {
+        "project_id": project_id,
+        "component_ref": component_ref,
+        "component_uid": component_uid,
+        "read_only": True,
+        "mas_roles": mas_roles,
+        "bound_actors": bound_actors,
+        "bound_flows": bound_flows,
+        "bound_scenarios": bound_scenarios,
+        "total_bindings": len(mas_roles) + len(bound_actors) + len(bound_flows) + len(bound_scenarios),
+    }

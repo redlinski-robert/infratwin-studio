@@ -1603,3 +1603,126 @@
   .studio-docked-editor .analysis-drawer-bar { flex-wrap: wrap; }
   .studio-docked-editor.is-graph-focused .studio-workspace { grid-template-rows: minmax(310px, 72vh); }
 }
+
+/* ADR-016 Phase 4: Read-only Inspector Behavioral/MAS Bindings & Simulator Bridges */
+.behavioral-bindings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.behavioral-bindings-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.behavioral-bindings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.behavioral-bindings-group-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.behavioral-bindings-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.behavioral-mas-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-border);
+}
+
+.behavioral-binding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.behavioral-binding-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.behavioral-binding-row-main strong {
+  color: var(--text-strong);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.behavioral-binding-row-main small {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.behavioral-bindings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.behavioral-bridge-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.behavioral-bridge-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent-border);
+}
+
+.behavioral-bridge-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.behavioral-bridge-result-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}

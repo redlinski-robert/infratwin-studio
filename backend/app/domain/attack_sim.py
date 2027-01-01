@@ -438,7 +438,167 @@ def evaluate_lateral_edge_trust(
     return round(max(0.12, min(0.97, trust_factor)), 3), edge_defenses
 
 
-def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
+def _build_behavioral_actor_attack_context(actor_def: dict[str, Any]) -> dict[str, Any]:
+    """Build deterministic, read-only adversarial context from a BAS ActorDefinition (ADR-016 Phase 4)."""
+    archetype = str(actor_def.get("archetype") or "human")
+    spec = actor_def.get("archetype_spec") if isinstance(actor_def.get("archetype_spec"), dict) else {}
+    if not spec and isinstance(actor_def.get("spec"), dict):
+        spec = actor_def["spec"]
+    default_instances = int(actor_def.get("default_instance_count") or 1)
+    if archetype == "bot":
+        max_retries = int(spec.get("max_retries") or 0)
+        cb = spec.get("circuit_breaker") if isinstance(spec.get("circuit_breaker"), dict) else {}
+        cb_enabled = bool(spec.get("circuit_breaker_enabled", cb.get("enabled", False)))
+        persistence_factor = round(1.0 + min(0.55, max_retries * 0.08 + (0.0 if cb_enabled else 0.15)), 2)
+        behavior_note = (
+            f"Zautomatyzowany bot ({default_instances} inst., max_retries={max_retries}, "
+            f"circuit_breaker={'ON' if cb_enabled else 'OFF'}) — deterministyczny profil próbkowania i ponowień."
+        )
+    elif archetype == "ai_agent":
+        max_turns = int(spec.get("max_turns_per_task") or spec.get("max_tool_calls_per_task") or 6)
+        token_budget = int(spec.get("max_total_tokens_per_task") or spec.get("token_budget_per_task") or 64000)
+        persistence_factor = round(1.0 + min(0.65, max_turns * 0.04), 2)
+        behavior_note = (
+            f"Autonomiczny agent AI ({default_instances} inst., limit {max_turns} tur/zadanie, "
+            f"budżet {token_budget} tokenów/zadanie) — ryzyko zautomatyzowanego łańcuchowania narzędzi i rekonesansu."
+        )
+    else:
+        dims = spec.get("dimensions") if isinstance(spec.get("dimensions"), dict) else {}
+        traits = spec.get("traits") if isinstance(spec.get("traits"), dict) else {}
+        savviness = float(dims.get("technical_skill", traits.get("tech_savviness", 0.5)))
+        persistence_factor = round(0.9 + min(0.5, savviness * 0.4), 2)
+        behavior_note = (
+            f"Aktor ludzki ({default_instances} inst., technical_skill={savviness:.2f}) — "
+            "adaptacyjne działania operatora / przeciwnika bez eskalacji uprawnień ActorCapabilities."
+        )
+    return {
+        "actor_id": str(actor_def["id"]),
+        "actor_key": str(actor_def["key"]),
+        "name": str(actor_def["name"]),
+        "name_pl": str(actor_def.get("name_pl") or actor_def["name"]),
+        "archetype": archetype,
+        "role_tag": str(actor_def.get("role_tag") or ""),
+        "scope": str(actor_def.get("scope") or "builtin"),
+        "default_instance_count": default_instances,
+        "persistence_factor": persistence_factor,
+        "capabilities_respected": True,
+        "behavior_note": behavior_note,
+    }
+
+
+def _evaluate_memory_poisoning_vector(
+    *,
+    nodes: dict[str, Any],
+    types: dict[tuple[str, int], Any],
+    compromised_ids: list[str],
+    poisoned_ratio: float,
+    explicit_target_ids: list[str],
+) -> dict[str, Any]:
+    """Evaluate AI Shared Memory Poisoning vector using BAS Phase 3 SharedMemoryRuntime (deterministic, zero mutation)."""
+    from app.domain.sim_engine.behavioral.mas import (
+        MemoryPoisoningWindow,
+        SharedMemoryRuntime,
+        SharedMemorySpec,
+    )
+    from app.domain.sim_engine.playground.prng import DeterministicPRNG
+
+    memory_type_markers = (
+        "redis",
+        "postgres",
+        "mongo",
+        "elastic",
+        "qdrant",
+        "milvus",
+        "weaviate",
+        "chroma",
+        "vector",
+        "cache",
+        "memory",
+        "llm",
+        "ai",
+        "mysql",
+        "mariadb",
+    )
+    targeted = [cid for cid in explicit_target_ids if cid in nodes]
+    selection_mode = "explicit"
+    if not targeted:
+        selection_mode = "auto_memory_and_storage"
+        for cid, node in nodes.items():
+            ctype = types.get((node.type_key, node.type_version))
+            cat = (ctype.category if ctype else "").lower()
+            tk = node.type_key.lower()
+            if cat in ("database", "cache", "storage", "ai") or any(m in tk for m in memory_type_markers):
+                targeted.append(cid)
+    if not targeted and compromised_ids:
+        selection_mode = "compromised_fallback"
+        targeted = list(compromised_ids[:4])
+
+    targeted = sorted(dict.fromkeys(targeted))
+    target_names = [nodes[cid].name for cid in targeted if cid in nodes]
+
+    ratio = max(0.0, min(1.0, float(poisoned_ratio)))
+    if not targeted or ratio <= 0.0:
+        return {
+            "enabled": True,
+            "vector": "memory_poisoning",
+            "selection_mode": selection_mode,
+            "poisoned_ratio": round(ratio, 4),
+            "targeted_component_ids": targeted,
+            "targeted_component_names": target_names,
+            "total_evaluated_reads": 0,
+            "poisoned_reads": 0,
+            "estimated_bad_decision_rate_pct": 0.0,
+            "estimated_replan_amplification": 1.0,
+            "severity": "LOW",
+            "mitigation_recommendations": [
+                "Brak aktywnego zatrucia pamięci (poisoned_ratio=0 lub brak wskazanych komponentów pamięci/magazynu)."
+            ],
+        }
+
+    sm_spec = SharedMemorySpec(
+        id="attack_sim_memory_poisoning",
+        backing_component_uid=targeted[0],
+        memory_kind="vector_rag",
+        ttl_sec=60.0,
+        poisoning_windows=(MemoryPoisoningWindow(start_sec=0.0, end_sec=30.0, poisoned_ratio=ratio),),
+    )
+    runtime = SharedMemoryRuntime(sm_spec)
+    rng = DeterministicPRNG(seed=42)
+    reads_per_tick = max(10, min(50, len(targeted) * 12))
+    for tick in range(30):
+        runtime.update_poisoning(float(tick), 1.0)
+        runtime.access_batch(reads_per_tick, backing_latency_ms=25.0, rng=rng)
+
+    sm_summary = runtime.summary()
+    bad_rate_pct = round(sm_summary.poisoned_reads / max(1, sm_summary.total_reads) * 100.0, 2)
+    replan_amp = round(1.0 + (bad_rate_pct / 100.0) * 2.5, 2)
+    severity = "CRITICAL" if ratio >= 0.30 else ("HIGH" if ratio >= 0.15 else "MEDIUM")
+    return {
+        "enabled": True,
+        "vector": "memory_poisoning",
+        "selection_mode": selection_mode,
+        "poisoned_ratio": round(ratio, 4),
+        "targeted_component_ids": targeted,
+        "targeted_component_names": target_names,
+        "total_evaluated_reads": sm_summary.total_reads,
+        "poisoned_reads": sm_summary.poisoned_reads,
+        "estimated_bad_decision_rate_pct": bad_rate_pct,
+        "estimated_replan_amplification": replan_amp,
+        "severity": severity,
+        "mitigation_recommendations": [
+            "Ogranicz TTL wpisów wspólnej pamięci AI (Vector RAG / KV) i włącz weryfikację pochodzenia (provenance signing).",
+            "Rozdziel uprawnienia zapisu (write-scope isolation) pomiędzy agentami AI a niezweryfikowanymi wejściami zewnętrznymi.",
+            "Wdróż bramki walidacji i Circuit Breaker dla pętli replanningu agentów po anomaliach odczytu z pamięci.",
+        ],
+    }
+
+
+def simulate_attack(
+    db: Session,
+    req: AttackSimulationRequest,
+    *,
+    adversarial_actor: dict[str, Any] | None = None,
+) -> dict:
     types = validate_model(db, req.model)
     nodes = {n.id: n for n in req.model.components}
     sim_mode = getattr(req, "simulation_mode", "deterministic")
@@ -455,8 +615,17 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
             else None
         ),
     }
+    resolved_adv_actor = adversarial_actor
+    if resolved_adv_actor is None and req.adversarial_actor_id:
+        from app.domain.behavioral_libraries import get_builtin_actor
+
+        resolved_adv_actor = get_builtin_actor(req.adversarial_actor_id)
+    behavioral_actor_ctx = (
+        _build_behavioral_actor_attack_context(resolved_adv_actor) if resolved_adv_actor is not None else None
+    )
+
     if not nodes:
-        return {
+        empty_res: dict[str, Any] = {
             "outcome": "blocked",
             "outcome_label": "Brak celów w modelu",
             "attack_profile": req.attack_profile,
@@ -528,6 +697,17 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
                 "blocked_edge_ids": [],
             },
         }
+        if behavioral_actor_ctx is not None:
+            empty_res["behavioral_actor_context"] = behavioral_actor_ctx
+        if req.include_memory_poisoning:
+            empty_res["memory_poisoning_impact"] = _evaluate_memory_poisoning_vector(
+                nodes=nodes,
+                types=types,
+                compromised_ids=[],
+                poisoned_ratio=req.memory_poisoning_ratio,
+                explicit_target_ids=req.memory_target_component_ids,
+            )
+        return empty_res
 
     scan = match_model_vulnerabilities(db, req.model)
     selected_cve_set = {c.strip().upper() for c in req.selected_cve_ids} if req.selected_cve_ids else None
@@ -1632,6 +1812,31 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
                         "estimated_risk_reduction_pln": round(total_expected * (0.25 if m["severity"] == "CRITICAL" else 0.14), 2),
                     }
                 )
+    memory_poisoning_impact: dict[str, Any] | None = None
+    if req.include_memory_poisoning:
+        memory_poisoning_impact = _evaluate_memory_poisoning_vector(
+            nodes=nodes,
+            types=types,
+            compromised_ids=compromised_ids,
+            poisoned_ratio=req.memory_poisoning_ratio,
+            explicit_target_ids=req.memory_target_component_ids,
+        )
+        if memory_poisoning_impact["targeted_component_ids"]:
+            first_mem_id = memory_poisoning_impact["targeted_component_ids"][0]
+            recommendations.append(
+                {
+                    "priority": memory_poisoning_impact["severity"],
+                    "component_id": first_mem_id,
+                    "component_name": nodes[first_mem_id].name,
+                    "title": (
+                        f"Zabezpiecz wspólną pamięć AI przed zatruciem (Memory Poisoning: "
+                        f"{memory_poisoning_impact['estimated_bad_decision_rate_pct']}% błędnych decyzji)"
+                    ),
+                    "detail": " ".join(memory_poisoning_impact["mitigation_recommendations"][:2]),
+                    "estimated_risk_reduction_pln": round(max(15_000.0, total_expected * 0.18), 2),
+                }
+            )
+
     prio_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
     recommendations.sort(key=lambda r: (prio_rank.get(r["priority"], 9), -r["estimated_risk_reduction_pln"]))
 
@@ -1733,6 +1938,11 @@ def simulate_attack(db: Session, req: AttackSimulationRequest) -> dict:
             "parent_compromised_children": dict(parent_compromised_children),
         },
     }
+
+    if behavioral_actor_ctx is not None:
+        result["behavioral_actor_context"] = behavioral_actor_ctx
+    if memory_poisoning_impact is not None:
+        result["memory_poisoning_impact"] = memory_poisoning_impact
 
     wants_path_analysis = bool(
         getattr(req, "include_path_analysis", False)

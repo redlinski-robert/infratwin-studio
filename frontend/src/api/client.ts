@@ -47,6 +47,7 @@ import type {
   SimulationVisualizeResponse,
   WorkspacePreferencesResponse,
   BulkManualAiResolveResponse,
+  ComponentBehavioralBindingsResponse,
   ComponentSubtreeResponse,
   ComponentTypeDef,
   DeploymentItem,
@@ -1170,6 +1171,16 @@ export const api = {
       `/projects/${projectId}/simulations/behavioral/experiments/ai-swarm-cascade?seed=${seed}&duration_sec=${durationSec}`,
       'POST'
     ),
+  getComponentBehavioralBindings: (
+    projectId: string,
+    componentId: string,
+    componentUid?: string | null
+  ) => {
+    const qs = componentUid ? `?component_uid=${encodeURIComponent(componentUid)}` : '';
+    return request<ComponentBehavioralBindingsResponse>(
+      `/projects/${projectId}/components/${encodeURIComponent(componentId)}/behavioral-bindings${qs}`
+    );
+  },
 
   // Experimental Simulation Playground V2 (DO NOT MERGE)
   playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>

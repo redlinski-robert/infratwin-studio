@@ -291,6 +291,7 @@ export function AppSecondaryTabsHost({
         <Suspense fallback={loadingFallback}>
           <AttackSimulatorTab
             hasTwin={!!tid}
+            projectId={pid}
             twinId={tid}
             revision={revision}
             model={model}
@@ -328,6 +329,7 @@ export function AppSecondaryTabsHost({
         <Suspense fallback={loadingFallback}>
           <FailureSimulatorTab
             hasTwin={!!tid}
+            projectId={pid}
             twinId={tid}
             revision={revision}
             model={model}
