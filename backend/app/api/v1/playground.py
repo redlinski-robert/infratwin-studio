@@ -11,8 +11,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
+from sqlalchemy.orm import Session
 
-from app.core.auth import Actor, get_current_actor
+from app.core.auth import Actor, get_current_actor, require_any_project_permission
+from app.persistence.db import get_db
 from app.domain.base_schemas import FrozenStrictModel
 from app.domain.sim_engine.ast_dsl import SimEngineError
 from app.domain.sim_engine.playground.actors import (
@@ -91,8 +93,12 @@ class OperatorEvaluateRequest(FrozenStrictModel):
 
 
 @router.get("/catalog")
-def get_playground_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[str, Any]:
+def get_playground_catalog(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
     """Return catalogs for operators, noise generators, actor presets, heatmaps, and Retry Storm defaults."""
+    require_any_project_permission(db, actor, "security:read", resource_type="playground", resource_id="catalog")
     default_params = RetryStormParams()
     return {
         "banner": "EXPERIMENTAL – SIMULATION PLAYGROUND – DO NOT MERGE",
@@ -113,8 +119,10 @@ def get_playground_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[s
 @router.post("/noise/preview")
 def preview_noise(
     body: NoisePreviewRequest,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(db, actor, "security:read", resource_type="playground", resource_id="noise_preview")
     try:
         series = sample_noise_series(body.spec, body.steps, dt=body.dt, entity_key=body.entity_key)
     except SimEngineError as exc:
@@ -132,8 +140,12 @@ def preview_noise(
 @router.post("/operators/validate")
 def validate_operators_endpoint(
     graph: OperatorGraph,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="playground", resource_id="operators_validate"
+    )
     res = validate_operator_graph(graph)
     lowered = None
     if res.valid and res.rule_ir_compatible:
@@ -152,8 +164,12 @@ def validate_operators_endpoint(
 @router.post("/operators/evaluate")
 def evaluate_operators_endpoint(
     body: OperatorEvaluateRequest,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="operators_evaluate"
+    )
     try:
         res = evaluate_operator_graph(body.graph, body.context)
     except SimEngineError as exc:
@@ -164,8 +180,11 @@ def evaluate_operators_endpoint(
 @router.post("/simulate")
 def simulate_playground_endpoint(
     body: PlaygroundSimulationRequest,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(db, actor, "security:simulate", resource_type="playground", resource_id="simulate")
+    db.close()
     try:
         res = run_playground_simulation(body)
     except SimEngineError as exc:
@@ -176,8 +195,13 @@ def simulate_playground_endpoint(
 @router.post("/experiments/retry-storm")
 def run_retry_storm_endpoint(
     params: RetryStormParams | None = None,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="retry_storm"
+    )
+    db.close()
     try:
         res = run_retry_storm_experiment(params or RetryStormParams())
     except SimEngineError as exc:
@@ -188,9 +212,13 @@ def run_retry_storm_endpoint(
 @router.post("/scenarios/validate")
 def validate_scenario_endpoint(
     body: PlaygroundSimulationRequest,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
     """Validate a saved/imported Playground scenario payload without executing it."""
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="playground", resource_id="scenarios_validate"
+    )
     return {
         "valid": True,
         "scenario_id": body.scenario_id,
@@ -244,8 +272,12 @@ class RadarPreviewV2Request(FrozenStrictModel):
 
 
 @router.get("/v2/catalog")
-def get_playground_v2_catalog(_actor: Actor = Depends(get_current_actor)) -> dict[str, Any]:
+def get_playground_v2_catalog(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+) -> dict[str, Any]:
     """Return V2 catalogs: Blueprint operators, behavior dimensions, property semantics, Heatmap V2, and Experiments A & B."""
+    require_any_project_permission(db, actor, "security:read", resource_type="playground", resource_id="v2_catalog")
     exp_a = build_adaptive_actor_experiment()
     exp_b = build_fault_isolation_experiment()
     return {
@@ -262,8 +294,12 @@ def get_playground_v2_catalog(_actor: Actor = Depends(get_current_actor)) -> dic
 @router.post("/v2/functions/evaluate")
 def evaluate_custom_function_v2(
     body: FunctionEvaluateV2Request,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="v2_functions_evaluate"
+    )
     try:
         return evaluate_custom_function_with_tests(
             body.spec,
@@ -280,8 +316,12 @@ def evaluate_custom_function_v2(
 @router.post("/v2/curves/evaluate")
 def evaluate_curve_v2(
     body: CurveEvaluateV2Request,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="playground", resource_id="v2_curves_evaluate"
+    )
     try:
         return {
             "curve_id": body.curve.id,
@@ -294,16 +334,24 @@ def evaluate_curve_v2(
 @router.post("/v2/blueprints/validate")
 def validate_blueprint_v2(
     blueprint: BlueprintGraphSpec,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="playground", resource_id="v2_blueprints_validate"
+    )
     return validate_blueprint_graph(blueprint).model_dump(mode="json")
 
 
 @router.post("/v2/blueprints/evaluate")
 def evaluate_blueprint_v2(
     body: BlueprintEvaluateV2Request,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="v2_blueprints_evaluate"
+    )
     try:
         fn_map = {f.id: f for f in body.custom_functions}
         curve_map = {c.id: c for c in body.curves}
@@ -332,8 +380,12 @@ def evaluate_blueprint_v2(
 @router.post("/v2/noise/library/preview")
 def preview_noise_source_v2(
     body: NoiseSourcePreviewV2Request,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="playground", resource_id="v2_noise_preview"
+    )
     try:
         return summarize_noise_source(body.source, steps=body.steps, consumer_id=body.consumer_id)
     except SimEngineError as exc:
@@ -343,16 +395,25 @@ def preview_noise_source_v2(
 @router.post("/v2/radar/preview")
 def preview_radar_v2(
     body: RadarPreviewV2Request,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:read", resource_type="playground", resource_id="v2_radar_preview"
+    )
     return compute_radar_spectrum(body.population, seed=body.seed)
 
 
 @router.post("/v2/simulate")
 def simulate_playground_v2_endpoint(
     body: PlaygroundScenarioV2,
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="v2_simulate"
+    )
+    db.close()
     try:
         return run_playground_v2(body).model_dump(mode="json")
     except SimEngineError as exc:
@@ -363,8 +424,13 @@ def simulate_playground_v2_endpoint(
 def run_adaptive_actors_experiment_endpoint(
     seed: int = Query(default=42, ge=0, le=MAX_PLAYGROUND_SEED),
     duration_sec: int = Query(default=120, ge=10, le=600),
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="v2_adaptive_actors"
+    )
+    db.close()
     try:
         scenario = build_adaptive_actor_experiment(seed=seed, duration_sec=duration_sec)
         return {
@@ -379,8 +445,13 @@ def run_adaptive_actors_experiment_endpoint(
 def run_fault_isolation_experiment_endpoint(
     seed: int = Query(default=42, ge=0, le=MAX_PLAYGROUND_SEED),
     duration_sec: int = Query(default=120, ge=10, le=600),
-    _actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
 ) -> dict[str, Any]:
+    require_any_project_permission(
+        db, actor, "security:simulate", resource_type="playground", resource_id="v2_fault_isolation"
+    )
+    db.close()
     try:
         scenario = build_fault_isolation_experiment(seed=seed, duration_sec=duration_sec)
         return {

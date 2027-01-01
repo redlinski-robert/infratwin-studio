@@ -593,6 +593,12 @@ export function FailureSimulatorTab({
             params: buildParamsForModel(mid),
             compatibility_mode: mid === 'deterministic_bfs' ? compatibilityMode : 'standard',
           })),
+          ...(disturbanceSignalId
+            ? {
+                project_id: projectId || undefined,
+                disturbance_signal_id: disturbanceSignalId,
+              }
+            : {}),
         });
         setCompareResult(cmp);
         const firstRes = Object.values(cmp.results_by_model)[0];

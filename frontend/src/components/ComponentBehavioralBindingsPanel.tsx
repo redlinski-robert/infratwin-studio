@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronRight, GitBranch, Network, Users } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
-import { workspaceStore } from '../state/workspaceStore';
+import { useWorkspaceStore, workspaceStore } from '../state/workspaceStore';
 import type { ComponentBehavioralBindingsResponse } from '../types/infratwin';
 
 interface ComponentBehavioralBindingsPanelProps {
@@ -39,6 +39,7 @@ export function ComponentBehavioralBindingsPanel({
 }: ComponentBehavioralBindingsPanelProps) {
   const { locale, t } = useI18n();
   const isEn = locale === 'en';
+  const librariesVersion = useWorkspaceStore((s) => s.view.behavioralLibrariesVersion);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [bindings, setBindings] = useState<ComponentBehavioralBindingsResponse | null>(null);
@@ -69,7 +70,7 @@ export function ComponentBehavioralBindingsPanel({
     return () => {
       active = false;
     };
-  }, [projectId, componentId, componentUid]);
+  }, [projectId, componentId, componentUid, librariesVersion]);
 
   const totalCount = bindings?.total_bindings ?? 0;
 

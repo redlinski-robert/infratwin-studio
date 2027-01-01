@@ -183,6 +183,11 @@ def _assemble_failure_result(
     cm = get_cost_model(req.cost_model)
     cm_tag = f" [model: {cm['short_name']}]" if cm["key"] != "ponemon_ibm" else ""
 
+    signal_boost_ratio = (
+        float(signal_disturbance["effective_impact_boost_pct"]) / 100.0
+        if signal_disturbance is not None
+        else 0.0
+    )
     effective_degraded_impact_pct = (
         int(signal_disturbance["effective_degraded_impact_pct"])
         if signal_disturbance is not None
@@ -296,7 +301,7 @@ def _assemble_failure_result(
             team_idle_rate = team_sz * emp_rate
 
             degraded_mult = (
-                max(0.0, min(1.0, deg_val))
+                max(0.0, min(1.0, deg_val + signal_boost_ratio))
                 if (use_continuous_degradation_cost and deg_val > 0.0)
                 else (effective_degraded_impact_pct / 100.0)
             )
@@ -945,12 +950,33 @@ def simulate_failure(
     return simulate_failure_on_topology(topology, req, signal_disturbance=signal_disturbance)
 
 
-def compare_failure_simulations(db: Session, req: FailureSimulationCompareRequest) -> dict[str, Any]:
+def compare_failure_simulations(
+    db: Session,
+    req: FailureSimulationCompareRequest,
+    *,
+    signal_def: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Run multiple failure propagation models on one shared immutable topology and compare outcomes."""
     types = validate_model(db, req.model)
     t_prep0 = time.perf_counter()
     topology = build_shared_topology(req.model, types)
     prep_ms = (time.perf_counter() - t_prep0) * 1000.0
+
+    resolved_signal = signal_def
+    if resolved_signal is None and req.disturbance_signal_id:
+        from app.domain.behavioral_libraries import get_builtin_signal
+
+        resolved_signal = get_builtin_signal(req.disturbance_signal_id)
+    signal_disturbance = (
+        _evaluate_signal_disturbance(
+            resolved_signal,
+            steps=req.disturbance_duration_steps,
+            seed=req.disturbance_signal_seed,
+            base_degraded_impact_pct=req.degraded_impact_pct,
+        )
+        if resolved_signal is not None
+        else None
+    )
 
     # Ensure unique model keys even if the user compares two parameter sets of the same model_id
     used_keys: dict[str, int] = {}
@@ -977,10 +1003,16 @@ def compare_failure_simulations(db: Session, req: FailureSimulationCompareReques
             dependency_groups=list(req.dependency_groups),
             source_degradation=req.source_degradation,
             compatibility_mode=item.compatibility_mode,
+            project_id=req.project_id,
+            disturbance_signal_id=req.disturbance_signal_id,
+            disturbance_signal_seed=req.disturbance_signal_seed,
+            disturbance_duration_steps=req.disturbance_duration_steps,
         )
 
         def _make_runner(bound_req: FailureSimulationRequest):
-            return lambda shared_topo: simulate_failure_on_topology(shared_topo, bound_req)
+            return lambda shared_topo: simulate_failure_on_topology(
+                shared_topo, bound_req, signal_disturbance=signal_disturbance
+            )
 
         specs.append((model_key, label, _make_runner(single_req)))
 

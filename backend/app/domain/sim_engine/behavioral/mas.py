@@ -152,6 +152,7 @@ class OrchestrationHierarchySpec(FrozenStrictModel):
     llm_rpm_limit: int = Field(default=120, ge=1, le=1_000_000)
     llm_tpm_limit: int = Field(default=180_000, ge=100, le=1_000_000_000)
     tokens_per_llm_turn: int = Field(default=2200, ge=64, le=200_000)
+    max_tokens_per_root_task: int = Field(default=64_000, ge=256, le=2_000_000)
     tool_component_ids: tuple[str, ...] = ()
     tool_circuit_breaker_enabled: bool = False
     tool_cb_failure_threshold_pct: float = Field(default=50.0, ge=1.0, le=100.0)
@@ -767,6 +768,52 @@ class MasSimulationRuntime:
         self._tool_cb_open_until: dict[str, float] = {}
         self._tool_cb_window: dict[str, deque[bool]] = defaultdict(lambda: deque(maxlen=12))
 
+        # Dynamic post-incident measurement boundary derived from fault_windows (zero hardcoded 70s)
+        if self.fault_windows:
+            max_fault_end = max(fw.end_sec for fw in self.fault_windows)
+            recovery_margin = min(10.0, max(1.0, (float(self.duration_sec) - max_fault_end) * 0.15))
+            self._post_incident_start_sec = min(float(self.duration_sec) - self.dt_sec, max_fault_end + recovery_margin)
+        else:
+            self._post_incident_start_sec = float(self.duration_sec) * 0.60
+
+        # Precompute multi-edge delegation hierarchy fan-out (topological DAG product capped safely)
+        self._effective_fan_out, self._effective_parent_retry, self._effective_worker_retry, self._effective_timeout = (
+            self._compute_hierarchy_dag_params()
+        )
+
+    def _compute_hierarchy_dag_params(self) -> tuple[int, int, int, float]:
+        if self.hierarchy is None or not self.hierarchy.edges:
+            return 2, 1, 1, 15.0
+        edges = self.hierarchy.edges
+        if len(edges) == 1:
+            e = edges[0]
+            return e.fan_out_count, e.parent_retry_max, e.worker_retry_max, e.task_timeout_sec
+        # Walk validated DAG in topological order to compute aggregate leaf fan-out (capped at 64/root for safety)
+        children_by_parent: dict[str, list[DelegationEdge]] = defaultdict(list)
+        child_nodes: set[str] = set()
+        for e in edges:
+            children_by_parent[e.parent_actor_id].append(e)
+            child_nodes.add(e.child_actor_id)
+        roots = [e.parent_actor_id for e in edges if e.parent_actor_id not in child_nodes]
+        if not roots:
+            roots = [edges[0].parent_actor_id]
+        leaf_fan = 0
+        stack: list[tuple[str, int]] = [(r, 1) for r in dict.fromkeys(roots)]
+        while stack:
+            node, mult = stack.pop()
+            out = children_by_parent.get(node)
+            if not out:
+                leaf_fan += mult
+                continue
+            for edge in out:
+                stack.append((edge.child_actor_id, min(64, mult * edge.fan_out_count)))
+        return (
+            max(1, min(64, leaf_fan)),
+            max(e.parent_retry_max for e in edges),
+            max(e.worker_retry_max for e in edges),
+            max(e.task_timeout_sec for e in edges),
+        )
+
     def step_tick(
         self,
         *,
@@ -792,10 +839,6 @@ class MasSimulationRuntime:
             mem.update_poisoning(time_sec, dt)
 
         # 3. Reclaim stale Blackboard claims & process polling overhead
-        primary_bb = next(iter(self.blackboards.values()), None)
-        primary_mem = next(iter(self.memories.values()), None)
-        primary_a2a = next(iter(self.a2a_channels.values()), None)
-
         worker_count = self.hierarchy.worker_count if self.hierarchy else 8
         for bb in self.blackboards.values():
             bb.reclaim_stale_claims(time_sec)
@@ -827,10 +870,10 @@ class MasSimulationRuntime:
         if self.hierarchy is not None:
             h = self.hierarchy
             edge = h.edges[0] if h.edges else None
-            fan_out = edge.fan_out_count if edge else 2
-            parent_retry_max = edge.parent_retry_max if edge else 1
-            worker_retry_max = edge.worker_retry_max if edge else 1
-            task_timeout_sec = edge.task_timeout_sec if edge else 15.0
+            fan_out = self._effective_fan_out
+            parent_retry_max = self._effective_parent_retry
+            worker_retry_max = self._effective_worker_retry
+            task_timeout_sec = self._effective_timeout
 
             # Submit new root tasks deterministically
             self._root_accum += h.root_tasks_per_sec * dt
@@ -854,7 +897,7 @@ class MasSimulationRuntime:
 
             # Check if any tool fault window is active right now (for C1 vs C2 fault-diversion metric)
             in_fault_window = any(fw.start_sec <= time_sec < fw.end_sec for fw in self.fault_windows)
-            post_incident_window = time_sec >= 70.0
+            post_incident_window = time_sec >= self._post_incident_start_sec
             tick_tool_counts: dict[str, int] = defaultdict(int)
 
             # Process active root tasks (bounded by coordinator throughput per tick)
@@ -869,27 +912,26 @@ class MasSimulationRuntime:
                         self.post_incident_done += 1
                     continue
 
-                # Fan out child tasks onto Blackboard & A2A
-                if primary_bb is not None:
-                    primary_bb.post_tasks(fan_out)
-                    record_component_load(primary_bb.spec.backing_component_uid, fan_out)
-                    # Contending workers attempt to claim tasks
-                    contenders = min(worker_count, fan_out + (worker_count // 2 if primary_bb.spec.access_mode == "polling" else 0))
-                    record_component_load(primary_bb.spec.backing_component_uid, contenders)
-                    primary_bb.attempt_claims(
+                # Fan out child tasks across all configured Blackboards & A2A channels
+                for bb in self.blackboards.values():
+                    bb.post_tasks(fan_out)
+                    record_component_load(bb.spec.backing_component_uid, fan_out)
+                    contenders = min(worker_count, fan_out + (worker_count // 2 if bb.spec.access_mode == "polling" else 0))
+                    record_component_load(bb.spec.backing_component_uid, contenders)
+                    bb.attempt_claims(
                         time_sec,
                         contenders,
                         exec_duration_sec=dt,
                         success_prob=0.92,
                         rng=self.rng,
                     )
-                    primary_bb.complete_due_tasks(time_sec + dt)
+                    bb.complete_due_tasks(time_sec + dt)
 
-                if primary_a2a is not None:
+                for ch in self.a2a_channels.values():
                     b_err = 0.0
-                    if primary_a2a.spec.broker_component_uid:
-                        b_err, _ = record_component_load(primary_a2a.spec.broker_component_uid, fan_out)
-                    sent = primary_a2a.send_batch(
+                    if ch.spec.broker_component_uid:
+                        b_err, _ = record_component_load(ch.spec.broker_component_uid, fan_out)
+                    sent = ch.send_batch(
                         tick=tick,
                         dt_sec=dt,
                         count=fan_out,
@@ -900,11 +942,11 @@ class MasSimulationRuntime:
                         a2a_emitters.append(
                             {
                                 "emitter_kind": "a2a_message",
-                                "source_id": primary_a2a.spec.source_actor_id,
-                                "target_id": primary_a2a.spec.broker_component_uid or primary_a2a.spec.target_actor_ids[0],
+                                "source_id": ch.spec.source_actor_id,
+                                "target_id": ch.spec.broker_component_uid or ch.spec.target_actor_ids[0],
                                 "flow_kind": "a2a_message",
                                 "rate_rps": round(sent / dt, 2),
-                                "latency_ms": primary_a2a.spec.base_transfer_ms,
+                                "latency_ms": ch.spec.base_transfer_ms,
                                 "active": True,
                             }
                         )
@@ -915,16 +957,16 @@ class MasSimulationRuntime:
                 for _child_idx in range(fan_out):
                     self.total_worker_calls += 1
 
-                    # Step A: Shared Memory Read (+ poisoning check)
+                    # Step A: Shared Memory Reads across all configured memories (+ poisoning check)
                     extra_replan_turns = 0
-                    if primary_mem is not None:
-                        _, backing_lat = record_component_load(primary_mem.spec.backing_component_uid, 0)
-                        mem_ops, bad_dec, _ = primary_mem.access_batch(
+                    for mem in self.memories.values():
+                        _, backing_lat = record_component_load(mem.spec.backing_component_uid, 0)
+                        mem_ops, bad_dec, _ = mem.access_batch(
                             1, backing_latency_ms=backing_lat, rng=self.rng
                         )
-                        record_component_load(primary_mem.spec.backing_component_uid, mem_ops)
+                        record_component_load(mem.spec.backing_component_uid, mem_ops)
                         if bad_dec > 0:
-                            extra_replan_turns = 1
+                            extra_replan_turns = max(extra_replan_turns, 1)
 
                     # Step B: LLM Turn(s) subject to LLM Gateway RPM/TPM
                     llm_turns_needed = 1 + extra_replan_turns
@@ -946,7 +988,7 @@ class MasSimulationRuntime:
                         self.total_tokens_consumed += h.tokens_per_llm_turn
                         root.tokens_used += h.tokens_per_llm_turn
 
-                    if root.tokens_used > 64_000:
+                    if root.tokens_used > h.max_tokens_per_root_task:
                         budget_hit = True
                         break
                     if not llm_ok:

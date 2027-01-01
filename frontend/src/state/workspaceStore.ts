@@ -150,6 +150,7 @@ export interface WorkspaceViewState {
   navHistory: FocusScopeEntry[];
   explorerPerspective: ExplorerPerspective;
   leftSidebarMode: 'catalog' | 'explorer' | 'signals' | 'actors' | 'flows' | null;
+  behavioralLibrariesVersion: number;
   analysisDrawerOpen: boolean;
   inspectorPinned: boolean;
   dockSizes: Record<WorkspaceDock, number>;
@@ -383,6 +384,7 @@ function initialViewState(): WorkspaceViewState {
     navHistory: [],
     explorerPerspective: 'infrastructure',
     leftSidebarMode: null,
+    behavioralLibrariesVersion: 0,
     analysisDrawerOpen: false,
     inspectorPinned: false,
     dockSizes: { ...DEFAULT_DOCK_SIZES },
@@ -1861,6 +1863,12 @@ class WorkspaceStore {
       focusScope: null,
       navHistory: [],
       neighborhoodHighlight: null,
+    });
+  }
+
+  bumpBehavioralLibrariesVersion(): void {
+    this.patchView({
+      behavioralLibrariesVersion: this.state.view.behavioralLibrariesVersion + 1,
     });
   }
 

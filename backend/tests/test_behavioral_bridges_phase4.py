@@ -376,7 +376,8 @@ def test_component_behavioral_bindings_readonly_mas_roles_and_zero_mutation(clie
                 }
             ],
             "mas_topology": {
-                "blackboards": [{"id": "bb_main", "component_uid": "vec_db"}],
+                "blackboards": [{"id": "bb_main", "backing_component_uid": "vec_db"}],
+                "shared_memories": [{"id": "mem_main", "backing_component_uid": "vec_db"}],
                 "a2a_channels": [
                     {
                         "id": "a2a_main",

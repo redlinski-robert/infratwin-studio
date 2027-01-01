@@ -154,6 +154,7 @@ export function AttackSimulatorTab({
   const [adversarialActorId, setAdversarialActorId] = useState<string>('');
   const [includeMemoryPoisoning, setIncludeMemoryPoisoning] = useState<boolean>(false);
   const [memoryPoisoningRatio, setMemoryPoisoningRatio] = useState<number>(0.25);
+  const [memoryTargetIds, setMemoryTargetIds] = useState<string[]>([]);
   const [ledgerModal, setLedgerModal] = useState<{ open: boolean; filter: LedgerFilterKey; title: string }>({
     open: false,
     filter: 'all',
@@ -393,6 +394,7 @@ export function AttackSimulatorTab({
           ? {
               include_memory_poisoning: true,
               memory_poisoning_ratio: memoryPoisoningRatio,
+              ...(memoryTargetIds.length > 0 ? { memory_target_component_ids: memoryTargetIds } : {}),
             }
           : {}),
       });
@@ -1203,21 +1205,57 @@ export function AttackSimulatorTab({
             <span>{t('attack.behavioralBridge.memoryPoisoningLabel')}</span>
           </label>
           {includeMemoryPoisoning && (
-            <label className="prop-field">
-              <div className="prop-field-label">
-                <span>{t('attack.behavioralBridge.memoryRatioLabel')}</span>
-                <span className="unit-tag">{Math.round(memoryPoisoningRatio * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                data-testid="attack-memory-poisoning-ratio"
-                min={0.05}
-                max={1.0}
-                step={0.05}
-                value={memoryPoisoningRatio}
-                onChange={(e) => setMemoryPoisoningRatio(Number(e.target.value))}
-              />
-            </label>
+            <>
+              <label className="prop-field">
+                <div className="prop-field-label">
+                  <span>{t('attack.behavioralBridge.memoryRatioLabel')}</span>
+                  <span className="unit-tag">{Math.round(memoryPoisoningRatio * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  data-testid="attack-memory-poisoning-ratio"
+                  min={0.05}
+                  max={1.0}
+                  step={0.05}
+                  value={memoryPoisoningRatio}
+                  onChange={(e) => setMemoryPoisoningRatio(Number(e.target.value))}
+                />
+              </label>
+              {model.components.length > 0 && (
+                <div className="prop-field" data-testid="attack-memory-targets-box">
+                  <div className="prop-field-label">
+                    <span>{t('attack.behavioralBridge.memoryTargetsLabel')}</span>
+                    <span className="unit-tag">
+                      {memoryTargetIds.length > 0
+                        ? `${memoryTargetIds.length}`
+                        : t('attack.behavioralBridge.memoryTargetsAuto')}
+                    </span>
+                  </div>
+                  <div className="behavioral-dock-chips">
+                    {model.components.map((comp) => {
+                      const active = memoryTargetIds.includes(comp.id);
+                      return (
+                        <button
+                          key={comp.id}
+                          type="button"
+                          className={`behavioral-dock-chip${active ? ' is-active' : ''}`}
+                          data-testid={`attack-memory-target-${comp.id}`}
+                          onClick={() =>
+                            setMemoryTargetIds((prev) =>
+                              prev.includes(comp.id)
+                                ? prev.filter((id) => id !== comp.id)
+                                : [...prev, comp.id]
+                            )
+                          }
+                        >
+                          {comp.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 

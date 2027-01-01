@@ -36,6 +36,7 @@ import { api, ApiRequestError } from '../../api/client';
 import { BehavioralSimulationRunnerBar } from '../../components/BehavioralSimulationRunnerBar';
 import { LazyErrorBoundary } from '../../components/LazyErrorBoundary';
 import type {
+  BehavioralExecuteResponse,
   ComponentTypeDef,
   InfraModel,
   Position,
@@ -48,6 +49,7 @@ import { resolveComponentBuiltinLayers } from '../../utils/builtinLayers';
 import { clampDockSize, dockLimits } from '../../utils/workspaceDocks';
 import type { ProjectedScene3D, Scene3DTelemetry } from '../layer3d/types3d';
 import { ActorBehaviorEditorV2 } from './ActorBehaviorEditorV2';
+import { adaptBasResultToV2Result } from './basToV2Adapter';
 import { BlueprintEditorV2 } from './BlueprintEditorV2';
 import { buildHeatmapV2Output, DEFAULT_HEATMAP_V2_CONFIG } from './heatmapV2Adapter';
 import { buildParticleBufferV2, DEFAULT_PARTICLE_V2_CONFIG } from './particleSystemV2';
@@ -274,6 +276,33 @@ export function SimulationPlaygroundWorkspace({
     setSelectedRelationshipId(null);
     void executeSimulationV2(nextScenario);
   };
+
+  const handleProjectBasTo3d = useCallback(
+    (basRes: BehavioralExecuteResponse, label: string, modelOverride?: InfraModel) => {
+      const targetModel = modelOverride ?? (activeModel.components.length > 0 ? activeModel : scenario.model);
+      const adapted = adaptBasResultToV2Result(basRes, targetModel, label);
+      if (targetModel !== scenario.model) {
+        setHistory((prev) =>
+          pushScenarioHistory(
+            prev,
+            { ...scenario, name: label, model: targetModel, duration_sec: basRes.duration_sec },
+            'scenario',
+            `Projected ${label} to 3D Viewport`
+          )
+        );
+        setSelectedComponentId(targetModel.components[0]?.id ?? null);
+      }
+      setResult(adapted);
+      setEngineSource('backend_api');
+      setResultsStale(false);
+      setCurrentTick(Math.min(35, Math.max(0, adapted.frames.length - 1)));
+      if (Object.keys(basRes.pheromone_overlay ?? {}).length > 0) {
+        setHeatmapConfig((prev) => ({ ...prev, enabled: true, metric: 'pheromone_intensity' }));
+      }
+      setParticleConfig((prev) => ({ ...prev, enabled: true, emitA2AMessage: true }));
+    },
+    [activeModel, scenario]
+  );
 
   // Playback loop (strictly read-only scrubbing over recorded ticks — never mutates simulation!)
   const maxTick = Math.max(0, result.frames.length - 1);
@@ -613,7 +642,7 @@ export function SimulationPlaygroundWorkspace({
                     y1={sp.y + 30}
                     x2={tp.x + 70}
                     y2={tp.y + 30}
-                    stroke={isRelSel ? '#38bdf8' : ev?.stroke ?? 'var(--border-strong)'}
+                    stroke={isRelSel ? 'var(--accent-strong)' : ev?.stroke ?? 'var(--border-strong)'}
                     strokeWidth={isRelSel ? 4 : ev?.strokeWidth ?? 2}
                     strokeDasharray={ev?.label === 'DOWN' ? '6 4' : undefined}
                   />
@@ -653,7 +682,7 @@ export function SimulationPlaygroundWorkspace({
                     height="64"
                     rx="10"
                     fill="var(--bg-node)"
-                    stroke={isSel ? '#38bdf8' : ev?.borderColor ?? 'var(--border-node)'}
+                    stroke={isSel ? 'var(--accent-strong)' : ev?.borderColor ?? 'var(--border-node)'}
                     strokeWidth={isSel ? 3 : heatmapConfig.outlineMode ? heatmapConfig.outlineWidth : 1.5}
                   />
                   <text x="12" y="22" fontSize="12" fontWeight="700" fill="var(--text-strong)">
@@ -785,12 +814,13 @@ export function SimulationPlaygroundWorkspace({
         </div>
       )}
 
-      {/* ADR-016 Phase 2: Run directly from persisted BAS Libraries (Human / Bot + CB / AI Agent + Business Processes) */}
+      {/* ADR-016 Phase 2/3: Run directly from persisted BAS Libraries & project live to 3D Viewport */}
       {projectId && (
         <BehavioralSimulationRunnerBar
           projectId={projectId}
           twinId={twinId}
           model={activeModel.components.length > 0 ? activeModel : scenario.model}
+          onProjectTo3d={handleProjectBasTo3d}
         />
       )}
 

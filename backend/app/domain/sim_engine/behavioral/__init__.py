@@ -54,7 +54,11 @@ from app.domain.sim_engine.behavioral.models import (
     SignalRef,
 )
 from app.domain.sim_engine.behavioral.signal_eval import (
+    CompiledSignal,
+    compile_signal_definition,
+    evaluate_compiled_signal,
     evaluate_signal_ref,
+    evaluate_signal_value,
     preview_signal_definition,
 )
 
@@ -78,6 +82,7 @@ __all__ = [
     "BusinessProcessSummary",
     "CircuitBreakerSpec",
     "ComponentRunSummary",
+    "CompiledSignal",
     "DelegationEdge",
     "FaultWindowSpec",
     "HumanActorSpec",
@@ -95,7 +100,10 @@ __all__ = [
     "SignalRef",
     "build_experiment_c_model",
     "build_experiment_c_topologies",
+    "compile_signal_definition",
+    "evaluate_compiled_signal",
     "evaluate_signal_ref",
+    "evaluate_signal_value",
     "preview_signal_definition",
     "resolve_actor_archetype_union",
     "run_behavioral_simulation",

@@ -49,7 +49,11 @@ from app.domain.sim_engine.behavioral.models import (
     HumanActorSpec,
     SignalRef,
 )
-from app.domain.sim_engine.behavioral.signal_eval import evaluate_signal_ref
+from app.domain.sim_engine.behavioral.signal_eval import (
+    CompiledSignal,
+    compile_signal_definition,
+    evaluate_signal_ref,
+)
 from app.domain.sim_engine.playground.actors import RetryPolicySpec, RetryStrategyKind
 from app.domain.sim_engine.playground.prng import DeterministicPRNG, derive_seed
 from app.domain.simulation_contract import compute_model_domain_signature
@@ -254,6 +258,7 @@ class _ActorRuntime:
     spec: ActorArchetypeUnion
     capabilities: ActorCapabilities
     instance_count: int
+    default_instance_count: int
     internal_strategy: Literal["discrete_instances", "internal_bucket_aggregation"]
     target_ids: list[str]
     business_flow: dict[str, Any] | None
@@ -420,6 +425,7 @@ def run_behavioral_simulation(
     biz_trackers: dict[str, _BusinessProcessTracker] = {}
     pinned_actors: list[dict[str, Any]] = []
     pinned_signals: dict[str, dict[str, Any]] = {}
+    compiled_signals: dict[str, CompiledSignal] = {}
     pinned_flows: dict[str, dict[str, Any]] = {}
 
     for idx, entry in enumerate(resolved_bindings):
@@ -428,12 +434,13 @@ def run_behavioral_simulation(
         actor_def = entry["actor"]
         spec = resolve_actor_archetype_union(actor_def)
         caps = _resolve_capabilities(actor_def)
-        inst_count = int(entry.get("instance_count") or actor_def.get("default_instance_count") or 10)
+        default_inst = max(1, int(actor_def.get("default_instance_count") or 10))
+        inst_count = max(1, int(entry.get("instance_count") or default_inst))
         strategy: Literal["discrete_instances", "internal_bucket_aggregation"] = (
             "discrete_instances" if inst_count <= INTERNAL_BUCKET_THRESHOLD else "internal_bucket_aggregation"
         )
 
-        # Pin referenced signals
+        # Pin & precompile referenced signals once before the tick loop
         for sig_ref in (
             spec.demand_signal if isinstance(spec, HumanActorSpec) else None,
             spec.trigger.jitter_signal if isinstance(spec, BotActorSpec) else None,
@@ -448,6 +455,8 @@ def run_behavioral_simulation(
                     "kind": s["kind"],
                     "sharing_mode": s["sharing_mode"],
                 }
+                if sig_ref.signal_id not in compiled_signals:
+                    compiled_signals[sig_ref.signal_id] = compile_signal_definition(s)
 
         workflow_flow: dict[str, Any] | None = None
         if isinstance(spec, BotActorSpec) and spec.workflow_flow_id and spec.workflow_flow_id in flows_by_key:
@@ -508,6 +517,7 @@ def run_behavioral_simulation(
             spec=spec,
             capabilities=caps,
             instance_count=inst_count,
+            default_instance_count=default_inst,
             internal_strategy=strategy,
             target_ids=target_ids,
             business_flow=biz_flow,
@@ -572,13 +582,15 @@ def run_behavioral_simulation(
                         dt_sec=dt_sec,
                         consumer_id=rt.actor_key,
                         base_seed=seed,
+                        compiled=compiled_signals.get(rt.spec.demand_signal.signal_id),
                     )
                     sig_mult = max(0.05, sig_val)
 
+                inst_scale = rt.instance_count / max(1, rt.default_instance_count)
                 burst = 1.0 + rt.frustration * (rt.spec.manual_refresh_burst_multiplier - 1.0)
                 raw_rps = min(
                     rt.capabilities.max_requests_per_sec_cap,
-                    rt.spec.base_request_rate_rps * sig_mult * burst,
+                    rt.spec.base_request_rate_rps * inst_scale * sig_mult * burst,
                 )
                 orig_reqs = max(0, int(round(raw_rps * dt_sec)))
                 total_intended = orig_reqs + due_retries
@@ -679,6 +691,7 @@ def run_behavioral_simulation(
                         dt_sec=dt_sec,
                         consumer_id=rt.actor_key,
                         base_seed=seed,
+                        compiled=compiled_signals.get(rt.spec.trigger.jitter_signal.signal_id),
                     )
 
                 if rt.spec.trigger.kind == "fixed_interval":
@@ -801,6 +814,7 @@ def run_behavioral_simulation(
                         dt_sec=dt_sec,
                         consumer_id=rt.actor_key,
                         base_seed=seed,
+                        compiled=compiled_signals.get(ai_spec.budgets.llm_latency_signal.signal_id),
                     )
 
                 tasks_this_tick = min(
@@ -830,6 +844,7 @@ def run_behavioral_simulation(
                 eff_turns = min(ai_spec.budgets.max_turns_per_task, base_turns + extra_replan_turns)
 
                 tokens_per_task = 0
+                actual_turns = 0
                 exhausted = 0
                 for turn_idx in range(eff_turns):
                     turn_tokens = (
@@ -841,9 +856,10 @@ def run_behavioral_simulation(
                         exhausted = tasks_this_tick
                         break
                     tokens_per_task += turn_tokens
+                    actual_turns += 1
 
-                llm_calls_tick = tasks_this_tick * eff_turns
-                tool_calls_tick = tasks_this_tick * max(1, eff_turns - 1)
+                llm_calls_tick = tasks_this_tick * actual_turns
+                tool_calls_tick = tasks_this_tick * max(0, actual_turns - 1)
                 rt.llm_calls += llm_calls_tick
                 rt.tool_calls += tool_calls_tick
                 rt.tokens_consumed += tokens_per_task * tasks_this_tick

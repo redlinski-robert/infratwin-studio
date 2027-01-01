@@ -17,8 +17,10 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n, type I18nKey } from '../i18n';
+import { workspaceStore } from '../state/workspaceStore';
 import { ActorArchetypeEditorModal } from './ActorArchetypeEditorModal';
 import { BehaviorFlowEditorModal } from './BehaviorFlowEditorModal';
+import { SignalEditorModal } from './SignalEditorModal';
 import type {
   ActorArchetype,
   ActorDefinitionItem,
@@ -226,6 +228,7 @@ export function BehavioralLibraryDock({
   const [flows, setFlows] = useState<BehaviorFlowItem[]>([]);
   const [blockCatalog, setBlockCatalog] = useState<BehaviorFlowBlockMeta[]>([]);
   const [signalPreviews, setSignalPreviews] = useState<Record<string, SignalPreviewResponse>>({});
+  const [editingSignal, setEditingSignal] = useState<SignalDefinitionItem | null>(null);
   const [editingActor, setEditingActor] = useState<ActorDefinitionItem | null>(null);
   const [editingFlow, setEditingFlow] = useState<BehaviorFlowItem | null>(null);
   const [loading, setLoading] = useState(false);
@@ -361,6 +364,7 @@ export function BehavioralLibraryDock({
       setKeyInput('');
       setDescInput('');
       setCreateOpen(false);
+      workspaceStore.bumpBehavioralLibrariesVersion();
       onNotify?.(t('behavioral.createdNotice'));
       await loadData();
     } catch (err) {
@@ -381,6 +385,7 @@ export function BehavioralLibraryDock({
       } else {
         await api.cloneBehaviorFlow(projectId, id, { scope: 'project' });
       }
+      workspaceStore.bumpBehavioralLibrariesVersion();
       onNotify?.(t('behavioral.clonedNotice'));
       await loadData();
     } catch (err) {
@@ -399,6 +404,7 @@ export function BehavioralLibraryDock({
       } else {
         await api.deleteBehaviorFlow(projectId, id);
       }
+      workspaceStore.bumpBehavioralLibrariesVersion();
       onNotify?.(t('behavioral.deletedNotice'));
       await loadData();
     } catch (err) {
@@ -751,15 +757,26 @@ export function BehavioralLibraryDock({
                       <code className="behavioral-dock-key">{item.key}</code>
                       <div className="behavioral-dock-card-actions">
                         {mode === 'signals' ? (
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            data-testid={`behavioral-preview-${item.key}`}
-                            onClick={() => void handlePreviewSignal(item.id)}
-                          >
-                            <LineChart size={11} />
-                            {t('behavioral.previewSignal')}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              data-testid={`behavioral-preview-${item.key}`}
+                              onClick={() => void handlePreviewSignal(item.id)}
+                            >
+                              <LineChart size={11} />
+                              {t('behavioral.previewSignal')}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              data-testid={`behavioral-edit-${item.key}`}
+                              onClick={() => setEditingSignal(item as SignalDefinitionItem)}
+                            >
+                              <Pencil size={11} />
+                              {item.is_builtin ? t('behavioral.inspect') : t('behavioral.edit')}
+                            </button>
+                          </>
                         ) : (
                           <button
                             type="button"
@@ -817,8 +834,31 @@ export function BehavioralLibraryDock({
             </div>
           )}
 
+          {editingSignal && (
+            <SignalEditorModal
+              key={editingSignal.id}
+              projectId={projectId}
+              signal={editingSignal}
+              onClose={() => setEditingSignal(null)}
+              onSaved={(updated) => {
+                setEditingSignal(null);
+                setSignals((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+                workspaceStore.bumpBehavioralLibrariesVersion();
+                onNotify?.(t('behavioral.updatedNotice'));
+              }}
+              onCloneAndEdit={async (src) => {
+                const cloned = await api.cloneSignal(projectId, src.id, { scope: 'project' });
+                workspaceStore.bumpBehavioralLibrariesVersion();
+                onNotify?.(t('behavioral.clonedNotice'));
+                await loadData();
+                setEditingSignal(cloned);
+              }}
+            />
+          )}
+
           {editingActor && (
             <ActorArchetypeEditorModal
+              key={editingActor.id}
               projectId={projectId}
               actor={editingActor}
               signals={signals}
@@ -828,10 +868,12 @@ export function BehavioralLibraryDock({
               onSaved={(updated) => {
                 setEditingActor(null);
                 setActors((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                workspaceStore.bumpBehavioralLibrariesVersion();
                 onNotify?.(t('behavioral.updatedNotice'));
               }}
               onCloneAndEdit={async (src) => {
                 const cloned = await api.cloneActor(projectId, src.id, { scope: 'project' });
+                workspaceStore.bumpBehavioralLibrariesVersion();
                 onNotify?.(t('behavioral.clonedNotice'));
                 await loadData();
                 setEditingActor(cloned);
@@ -844,6 +886,7 @@ export function BehavioralLibraryDock({
 
           {editingFlow && (
             <BehaviorFlowEditorModal
+              key={editingFlow.id}
               projectId={projectId}
               flow={editingFlow}
               blockCatalog={blockCatalog}
@@ -852,10 +895,12 @@ export function BehavioralLibraryDock({
               onSaved={(updated) => {
                 setEditingFlow(null);
                 setFlows((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+                workspaceStore.bumpBehavioralLibrariesVersion();
                 onNotify?.(t('behavioral.updatedNotice'));
               }}
               onCloneAndEdit={async (src) => {
                 const cloned = await api.cloneBehaviorFlow(projectId, src.id, { scope: 'project' });
+                workspaceStore.bumpBehavioralLibrariesVersion();
                 onNotify?.(t('behavioral.clonedNotice'));
                 await loadData();
                 setEditingFlow(cloned);

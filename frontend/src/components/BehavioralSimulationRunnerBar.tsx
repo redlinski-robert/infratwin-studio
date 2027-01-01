@@ -14,9 +14,10 @@ interface Props {
   projectId: string;
   twinId?: string;
   model: InfraModel;
+  onProjectTo3d?: (res: BehavioralExecuteResponse, label: string, modelOverride?: InfraModel) => void;
 }
 
-export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Props) {
+export function BehavioralSimulationRunnerBar({ projectId, twinId, model, onProjectTo3d }: Props) {
   const { locale, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [actors, setActors] = useState<ActorDefinitionItem[]>([]);
@@ -33,6 +34,7 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
   const [error, setError] = useState('');
   const [result, setResult] = useState<BehavioralExecuteResponse | null>(null);
   const [expC, setExpC] = useState<ExperimentCAiSwarmResponse | null>(null);
+  const [active3dVariant, setActive3dVariant] = useState<'bas' | 'c1' | 'c2' | null>(null);
 
   const loadLibraries = useCallback(async () => {
     if (!projectId) return;
@@ -97,6 +99,8 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
         persist_execution: true,
       });
       setResult(res);
+      setActive3dVariant('bas');
+      onProjectTo3d?.(res, 'BAS Library Run');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -111,6 +115,8 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
     try {
       const res = await api.runExperimentCAiSwarm(projectId, 42, 120);
       setExpC(res);
+      setActive3dVariant('c2');
+      onProjectTo3d?.(res.c2_guarded, 'Experiment C2: Stigmergic Guardrails', res.model);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -281,10 +287,38 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
             <div className="behavioral-expc-panel" data-testid="bas-expc-comparison">
               <div className="behavioral-runner-head">
                 <strong>{t('behavioral.expC.title')}</strong>
-                <span className="behavioral-runner-badge" data-testid="bas-expc-invariants">
-                  <ShieldCheck size={12} />
-                  {t('behavioral.expC.invariantsOk')} · {expC.comparison.wall_time_total_ms} ms
-                </span>
+                <div className="behavioral-dock-card-actions">
+                  {onProjectTo3d && (
+                    <>
+                      <button
+                        type="button"
+                        className={`btn-xs${active3dVariant === 'c1' ? ' primary' : ''}`}
+                        data-testid="bas-expc-view-c1-3d"
+                        onClick={() => {
+                          setActive3dVariant('c1');
+                          onProjectTo3d(expC.c1_naive, 'Experiment C1: Naive AI Swarm', expC.model);
+                        }}
+                      >
+                        {t('behavioral.expC.viewC1In3d')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-xs${active3dVariant === 'c2' ? ' primary' : ''}`}
+                        data-testid="bas-expc-view-c2-3d"
+                        onClick={() => {
+                          setActive3dVariant('c2');
+                          onProjectTo3d(expC.c2_guarded, 'Experiment C2: Stigmergic Guardrails', expC.model);
+                        }}
+                      >
+                        {t('behavioral.expC.viewC2In3d')}
+                      </button>
+                    </>
+                  )}
+                  <span className="behavioral-runner-badge" data-testid="bas-expc-invariants">
+                    <ShieldCheck size={12} />
+                    {t('behavioral.expC.invariantsOk')} · {expC.comparison.wall_time_total_ms} ms
+                  </span>
+                </div>
               </div>
               <table className="behavioral-expc-table">
                 <thead>

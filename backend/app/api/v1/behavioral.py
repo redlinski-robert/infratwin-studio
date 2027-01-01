@@ -14,15 +14,19 @@ Scope RBAC matrix:
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.helpers import commit, found, integrity_conflict_guard, require_project_access
 from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin, require_project_permission
+from app.core.config import get_sim_exec_max_persisted_bytes
+from app.core.correlation import get_correlation_context
 from app.domain.repository import read_model
 from app.domain.schemas import Model
 from app.domain.sim_engine.behavioral import (
@@ -76,7 +80,7 @@ from app.domain.behavioral_libraries import (
     update_behavioral_scenario,
     update_signal,
 )
-from app.persistence.db import get_db
+from app.persistence.db import SessionLocal, get_db
 from app.persistence.models import (
     ActorDefinition,
     BehavioralScenario,
@@ -166,7 +170,11 @@ def _get_accessible_scenario_row(
     actor: Actor,
 ) -> BehavioralScenario:
     row = db.get(BehavioralScenario, scenario_id)
-    if row is None or row.project_id != project_id:
+    if row is None:
+        raise HTTPException(status_code=404, detail="Behavioral scenario not found")
+    if row.scope == "org":
+        return row
+    if row.project_id != project_id:
         raise HTTPException(status_code=404, detail="Behavioral scenario not found")
     if row.scope == "private" and row.owner_user_id != actor.id:
         raise HTTPException(status_code=404, detail="Behavioral scenario not found")
@@ -908,6 +916,9 @@ def execute_behavioral_simulation(
         except (ValidationError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=f"Invalid mas_topology: {exc}") from exc
 
+    # Phase 1 -> Phase 2 boundary (REV-06): return DB connection to pool BEFORE CPU-bound compute
+    db.close()
+
     result = run_behavioral_simulation(
         model=model,
         resolved_bindings=resolved_bindings,
@@ -922,56 +933,89 @@ def execute_behavioral_simulation(
     payload = result.model_dump(mode="json")
 
     if body.persist_execution:
-        exec_row = SimulationExecution(
-            id=result.execution_id,
-            project_id=project_id,
-            twin_id=resolved_twin_id,
-            snapshot_id=None,
-            model_revision=model_revision,
-            mode="behavioral_actor",
-            status="COMPLETED",
-            completeness_status="COMPLETE",
-            termination_status="COMPLETED",
-            execution_implementation_id="behavioral_engine_v2",
-            contract_version="1.0.0",
-            engine_version="1.0.0",
-            cache_key=result.manifest_digest,
-            input_digest=result.manifest_digest,
-            result_digest=result.result_digest,
-            manifest_json=result.manifest,
-            request_json={
-                "scenario_id": body.scenario_id,
-                "twin_id": resolved_twin_id,
-                "duration_sec": duration_sec,
-                "dt_sec": dt_sec,
-                "seed": seed,
-            },
-            result_json={
+        max_persisted_bytes = get_sim_exec_max_persisted_bytes()
+        corr_id = get_correlation_context().correlation_id
+        persisted_result_json: dict[str, Any] = {
+            "summary": result.summary,
+            "actor_summaries": payload["actor_summaries"],
+            "business_process_summaries": payload["business_process_summaries"],
+            "component_summaries": payload["component_summaries"],
+            "mas_summary": payload.get("mas_summary"),
+        }
+        if len(json.dumps(persisted_result_json, separators=(",", ":"), default=str).encode("utf-8")) > max_persisted_bytes:
+            persisted_result_json = {
                 "summary": result.summary,
-                "actor_summaries": payload["actor_summaries"],
-                "business_process_summaries": payload["business_process_summaries"],
-                "component_summaries": payload["component_summaries"],
-            },
-            wall_time_ms=result.wall_time_ms,
-            created_by=actor.username,
-        )
-        db.add(exec_row)
-        audit_action(
-            db,
-            actor=actor,
-            action="behavioral.simulation.execute",
-            resource_type="simulation_execution",
-            resource_id=result.execution_id,
-            project_id=project_id,
-            revision=model_revision,
-            details={
-                "mode": "behavioral_actor",
-                "twin_id": resolved_twin_id,
-                "result_digest": result.result_digest,
-                "actor_count": len(result.actor_summaries),
-            },
-        )
-        commit(db)
+                "truncated_by_size_limit": True,
+                "actor_count": len(payload["actor_summaries"]),
+                "component_count": len(payload["component_summaries"]),
+            }
+
+        with SessionLocal() as persist_db:
+            existing_ref = persist_db.scalar(
+                select(SimulationExecution.id)
+                .where(
+                    SimulationExecution.project_id == project_id,
+                    SimulationExecution.mode == "behavioral_actor",
+                    SimulationExecution.cache_key == result.manifest_digest,
+                )
+                .order_by(SimulationExecution.created_at.asc())
+                .limit(1)
+            )
+            if existing_ref is not None:
+                persisted_request_json: dict[str, Any] = {
+                    "_storage": "dedup_ref",
+                    "ref_execution_id": existing_ref,
+                    "cache_key": result.manifest_digest,
+                }
+            else:
+                persisted_request_json = {
+                    "scenario_id": body.scenario_id,
+                    "twin_id": resolved_twin_id,
+                    "duration_sec": duration_sec,
+                    "dt_sec": dt_sec,
+                    "seed": seed,
+                }
+
+            exec_row = SimulationExecution(
+                id=result.execution_id,
+                project_id=project_id,
+                twin_id=resolved_twin_id,
+                snapshot_id=None,
+                model_revision=model_revision,
+                mode="behavioral_actor",
+                status="COMPLETED",
+                completeness_status="COMPLETE",
+                termination_status="COMPLETED",
+                execution_implementation_id="behavioral_engine_v2",
+                contract_version="1.0.0",
+                engine_version="1.0.0",
+                cache_key=result.manifest_digest,
+                input_digest=result.manifest_digest,
+                result_digest=result.result_digest,
+                manifest_json=result.manifest,
+                request_json=persisted_request_json,
+                result_json=persisted_result_json,
+                wall_time_ms=result.wall_time_ms,
+                created_by=actor.username,
+                correlation_id=corr_id,
+            )
+            persist_db.add(exec_row)
+            audit_action(
+                persist_db,
+                actor=actor,
+                action="behavioral.simulation.execute",
+                resource_type="simulation_execution",
+                resource_id=result.execution_id,
+                project_id=project_id,
+                revision=model_revision,
+                details={
+                    "mode": "behavioral_actor",
+                    "twin_id": resolved_twin_id,
+                    "result_digest": result.result_digest,
+                    "actor_count": len(result.actor_summaries),
+                },
+            )
+            commit(persist_db)
 
     return payload
 
@@ -985,7 +1029,8 @@ def run_project_experiment_c_ai_swarm(
     actor: Actor = require_project_access("security:simulate", resource_type="behavioral_simulation"),
 ) -> dict[str, Any]:
     """Run ADR-016 Reference Experiment C: AI Swarm Cascade (C1 Naive) vs Stigmergic Guardrails (C2)."""
-    _ = (db, project_id, actor)
+    _ = (project_id, actor)
+    db.close()
     return run_experiment_c_ai_swarm(seed=seed, duration_sec=duration_sec)
 
 

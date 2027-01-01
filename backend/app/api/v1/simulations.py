@@ -501,6 +501,9 @@ def _resolve_optional_attack_actor(
     if builtin is not None:
         return builtin
     if not project_id:
+        org_resolved = resolve_accessible_actor_for_project(db, None, actor, adversarial_actor_id)
+        if org_resolved is not None:
+            return org_resolved
         raise HTTPException(
             status_code=422,
             detail="project_id is required to resolve custom adversarial_actor_id",
@@ -524,6 +527,9 @@ def _resolve_optional_failure_signal(
     if builtin is not None:
         return builtin
     if not project_id:
+        org_resolved = resolve_accessible_signal_for_project(db, None, actor, disturbance_signal_id)
+        if org_resolved is not None:
+            return org_resolved
         raise HTTPException(
             status_code=422,
             detail="project_id is required to resolve custom disturbance_signal_id",
@@ -626,8 +632,9 @@ def run_failure_simulation_comparison(
     role = require_any_project_permission(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure_compare"
     )
+    resolved_signal = _resolve_optional_failure_signal(db, actor, body.project_id, body.disturbance_signal_id)
     try:
-        result = compare_failure_simulations(db, body)
+        result = compare_failure_simulations(db, body, signal_def=resolved_signal)
     except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit_action(
@@ -641,6 +648,7 @@ def run_failure_simulation_comparison(
             "components_count": len(body.model.components),
             "failed_component_ids_count": len(body.failed_component_ids),
             "models": [spec.model_id for spec in body.models],
+            "disturbance_signal_id": body.disturbance_signal_id,
         },
     )
     db.commit()

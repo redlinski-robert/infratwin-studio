@@ -1990,6 +1990,10 @@ export interface FailureSimulationCompareRequest {
   dependency_groups?: DependencyGroupRuleInput[];
   source_degradation?: number | null;
   models: FailureModelCompareSpec[];
+  project_id?: string | null;
+  disturbance_signal_id?: string | null;
+  disturbance_signal_seed?: number;
+  disturbance_duration_steps?: number;
 }
 
 export type FailureNodeStatus =

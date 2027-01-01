@@ -431,6 +431,11 @@ class FailureSimulationCompareRequest(Strict):
     dependency_groups: list[DependencyGroupRuleInput] = Field(default_factory=list, max_length=200)
     source_degradation: float | None = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
     models: list[FailureModelCompareSpec] = Field(min_length=2, max_length=6)
+    # ADR-016 Phase 4: Optional global Signal disturbance overlay applied uniformly across compared models
+    project_id: str | None = Field(default=None, max_length=36)
+    disturbance_signal_id: str | None = Field(default=None, max_length=80)
+    disturbance_signal_seed: int = Field(default=42, ge=0, le=2**62)
+    disturbance_duration_steps: int = Field(default=60, ge=2, le=500)
 
 
 class IacImportRequest(Strict):

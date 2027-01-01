@@ -112,7 +112,9 @@ export function ActorArchetypeEditorModal({
   const [botCbThreshold, setBotCbThreshold] = useState<number>(num(spec.circuit_breaker_failure_threshold_pct, 50));
   const [botCbOpenSec, setBotCbOpenSec] = useState<number>(num(spec.circuit_breaker_open_duration_sec, 15));
   const [botCbProbes, setBotCbProbes] = useState<number>(num(spec.circuit_breaker_half_open_probes, 3));
-  const [botFallbackUid, setBotFallbackUid] = useState<string>(strList(spec.fallback_target_uids)[0] ?? '');
+  const [botRespectRetryAfter, setBotRespectRetryAfter] = useState<boolean>(bool(spec.respect_retry_after, true));
+  const initialBotFallbacks = strList(spec.fallback_target_uids);
+  const [botFallbackUid, setBotFallbackUid] = useState<string>(initialBotFallbacks[0] ?? '');
 
   // Archetype 3: AI Agent state
   const [aiRole, setAiRole] = useState<string>(str(spec.agent_role, 'worker'));
@@ -125,6 +127,7 @@ export function ActorArchetypeEditorModal({
   const [aiBaseLatMs, setAiBaseLatMs] = useState<number>(num(spec.llm_base_latency_ms, 850));
   const [aiLatSignal, setAiLatSignal] = useState<string>(str(spec.llm_latency_signal_key));
   const [aiLlmGwUid, setAiLlmGwUid] = useState<string>(str(spec.llm_gateway_component_uid));
+  const [aiToolTargetUids, setAiToolTargetUids] = useState<string[]>(() => strList(spec.tool_target_uids));
   const [aiReplanProb, setAiReplanProb] = useState<number>(num(spec.replan_probability_on_tool_error, 0.65));
   const [aiBlackboardId, setAiBlackboardId] = useState<string>(str(spec.blackboard_id));
   const [aiSharedMemId, setAiSharedMemId] = useState<string>(str(spec.shared_memory_id));
@@ -166,14 +169,19 @@ export function ActorArchetypeEditorModal({
       let nextArchetypeSpec: Record<string, unknown>;
       if (actor.archetype === 'human') {
         nextArchetypeSpec = {
+          ...spec,
           base_request_rate_rps: humanBaseRps,
           demand_signal_key: humanDemandSignal || null,
           dimensions,
           behavioral_variability: humanVariability,
           manual_refresh_burst_multiplier: humanBurstMult,
+          optional_decision_flow_key: str(spec.optional_decision_flow_key) || null,
         };
       } else if (actor.archetype === 'bot') {
+        const extraFallbacks = strList(spec.fallback_target_uids).slice(1).filter((uid) => uid !== botFallbackUid);
+        const nextFallbacks = botFallbackUid ? [botFallbackUid, ...extraFallbacks] : extraFallbacks;
         nextArchetypeSpec = {
+          ...spec,
           trigger_kind: botTriggerKind,
           interval_sec: botIntervalSec,
           rate_rps: botRateRps,
@@ -187,11 +195,12 @@ export function ActorArchetypeEditorModal({
           circuit_breaker_failure_threshold_pct: botCbThreshold,
           circuit_breaker_open_duration_sec: botCbOpenSec,
           circuit_breaker_half_open_probes: botCbProbes,
-          respect_retry_after: true,
-          fallback_target_uids: botFallbackUid ? [botFallbackUid] : [],
+          respect_retry_after: botRespectRetryAfter,
+          fallback_target_uids: nextFallbacks,
         };
       } else {
         nextArchetypeSpec = {
+          ...spec,
           agent_role: aiRole,
           policy_flow_key: aiPolicyFlowKey || null,
           max_turns_per_task: aiMaxTurns,
@@ -203,6 +212,7 @@ export function ActorArchetypeEditorModal({
           llm_base_latency_ms: aiBaseLatMs,
           llm_latency_signal_key: aiLatSignal || null,
           llm_gateway_component_uid: aiLlmGwUid || null,
+          tool_target_uids: aiToolTargetUids,
           replan_probability_on_tool_error: aiReplanProb,
           blackboard_id: aiBlackboardId || null,
           shared_memory_id: aiSharedMemId || null,
@@ -213,9 +223,11 @@ export function ActorArchetypeEditorModal({
         };
       }
 
+      const trimmedName = name.trim();
       const updated = await api.updateActor(projectId, actor.id, {
-        name: name.trim() || actor.name,
-        name_pl: name.trim() || actor.name_pl,
+        ...(locale === 'pl'
+          ? { name_pl: trimmedName || actor.name_pl || actor.name }
+          : { name: trimmedName || actor.name }),
         description: description.trim(),
         role_tag: roleTag.trim() || actor.role_tag,
         default_instance_count: Math.max(1, Math.min(100000, Math.round(instanceCount || 1))),
@@ -662,6 +674,16 @@ export function ActorArchetypeEditorModal({
                     </select>
                   </label>
                 </div>
+                <label className="behavioral-checkbox-inline">
+                  <input
+                    type="checkbox"
+                    disabled={readOnly}
+                    checked={botRespectRetryAfter}
+                    onChange={(e) => setBotRespectRetryAfter(e.target.checked)}
+                    data-testid="actor-editor-respect-retry-after"
+                  />
+                  <span>{t('behavioral.editor.respectRetryAfter')}</span>
+                </label>
               </div>
             </section>
           )}
@@ -886,6 +908,37 @@ export function ActorArchetypeEditorModal({
                     />
                   </label>
                 </div>
+                {components.length > 0 && (
+                  <div className="behavioral-bindings-group" data-testid="actor-editor-tool-targets">
+                    <span className="behavioral-bindings-group-title">
+                      {t('behavioral.editor.toolTargets')}
+                    </span>
+                    <div className="behavioral-dock-chips">
+                      {components.map((c) => {
+                        const refVal = c.component_uid || c.id;
+                        const active = aiToolTargetUids.includes(refVal) || aiToolTargetUids.includes(c.id);
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            disabled={readOnly}
+                            className={`behavioral-dock-chip${active ? ' is-active' : ''}`}
+                            data-testid={`actor-editor-tool-target-${c.id}`}
+                            onClick={() =>
+                              setAiToolTargetUids((prev) =>
+                                prev.includes(refVal) || prev.includes(c.id)
+                                  ? prev.filter((x) => x !== refVal && x !== c.id)
+                                  : [...prev, refVal]
+                              )
+                            }
+                          >
+                            {c.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           )}

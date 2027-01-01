@@ -283,7 +283,9 @@ def test_crud_validation_conflicts_and_business_process_flows(client):
                     "business_flow_id": biz_flow["id"],
                 }
             ],
-            "mas_topology": {"blackboard_component_uid": "comp-orders-db"},
+            "mas_topology": {
+                "blackboards": [{"id": "bb_orders", "backing_component_uid": "comp-orders-db"}],
+            },
         },
     )
     assert scen_res.status_code == 201, scen_res.text

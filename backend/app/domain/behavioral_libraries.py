@@ -1643,6 +1643,19 @@ def _check_scenario_key_unique(
         raise BehavioralConflictError(f"Scenario key '{key}' already exists in scope '{scope}'")
 
 
+def _validate_scenario_mas_topology(mas_topology: dict[str, Any]) -> dict[str, Any]:
+    """Validate optional scenario `mas_topology` eagerly against `MasTopologySpec` (including DAG cycle checks)."""
+    if not mas_topology:
+        return {}
+    from app.domain.sim_engine.behavioral.mas import MasTopologySpec
+
+    try:
+        parsed = MasTopologySpec.model_validate(mas_topology)
+    except (ValidationError, ValueError) as exc:
+        raise BehavioralLibraryError(f"Invalid mas_topology: {exc}") from exc
+    return parsed.model_dump(mode="json")
+
+
 def list_behavioral_scenarios(
     db: Session,
     project_id: str,
@@ -1652,11 +1665,16 @@ def list_behavioral_scenarios(
     q: str | None = None,
 ) -> list[dict[str, Any]]:
     stmt = select(BehavioralScenario).where(
-        BehavioralScenario.project_id == project_id,
         or_(
-            BehavioralScenario.scope != "private",
-            BehavioralScenario.owner_user_id == actor.id,
-        ),
+            BehavioralScenario.scope == "org",
+            and_(
+                BehavioralScenario.project_id == project_id,
+                or_(
+                    BehavioralScenario.scope != "private",
+                    BehavioralScenario.owner_user_id == actor.id,
+                ),
+            ),
+        )
     )
     if scope is not None:
         stmt = stmt.where(BehavioralScenario.scope == scope)
@@ -1677,6 +1695,7 @@ def create_behavioral_scenario(
 ) -> BehavioralScenario:
     _validate_scenario_twin(db, project_id, payload.twin_id)
     _check_scenario_key_unique(db, project_id, payload.scope, actor.id, payload.key)
+    validated_mas = _validate_scenario_mas_topology(payload.mas_topology)
     row = BehavioralScenario(
         project_id=project_id,
         twin_id=payload.twin_id,
@@ -1689,7 +1708,7 @@ def create_behavioral_scenario(
         dt_sec=payload.dt_sec,
         seed=payload.seed,
         actor_bindings_json=[b.model_dump(mode="json") for b in payload.actor_bindings],
-        mas_topology_json=payload.mas_topology,
+        mas_topology_json=validated_mas,
         timeline_json=payload.timeline,
         version=1,
     )
@@ -1725,7 +1744,7 @@ def update_behavioral_scenario(
     if payload.actor_bindings is not None:
         row.actor_bindings_json = [b.model_dump(mode="json") for b in payload.actor_bindings]
     if payload.mas_topology is not None:
-        row.mas_topology_json = payload.mas_topology
+        row.mas_topology_json = _validate_scenario_mas_topology(payload.mas_topology)
     if payload.timeline is not None:
         row.timeline_json = payload.timeline
     row.version += 1
@@ -1746,12 +1765,18 @@ def resolve_accessible_signal_for_project(
     actor: Actor,
     signal_id_or_key: str,
 ) -> dict[str, Any] | None:
-    """Resolve a builtin or persisted SignalDefinition visible to `actor` in `project_id`."""
+    """Resolve a builtin, org-scoped, or project-visible SignalDefinition for `actor`."""
     builtin = get_builtin_signal(signal_id_or_key)
     if builtin is not None:
         return builtin
     if not project_id:
-        return None
+        row = db.scalar(
+            select(SignalDefinition).where(
+                SignalDefinition.scope == "org",
+                or_(SignalDefinition.id == signal_id_or_key, SignalDefinition.key == signal_id_or_key),
+            )
+        )
+        return serialize_signal(row) if row is not None else None
     for item in list_signals(db, project_id, actor, include_builtin=False):
         if item["id"] == signal_id_or_key or item["key"] == signal_id_or_key:
             return item
@@ -1764,12 +1789,18 @@ def resolve_accessible_actor_for_project(
     actor: Actor,
     actor_id_or_key: str,
 ) -> dict[str, Any] | None:
-    """Resolve a builtin or persisted ActorDefinition visible to `actor` in `project_id`."""
+    """Resolve a builtin, org-scoped, or project-visible ActorDefinition for `actor`."""
     builtin = get_builtin_actor(actor_id_or_key)
     if builtin is not None:
         return builtin
     if not project_id:
-        return None
+        row = db.scalar(
+            select(ActorDefinition).where(
+                ActorDefinition.scope == "org",
+                or_(ActorDefinition.id == actor_id_or_key, ActorDefinition.key == actor_id_or_key),
+            )
+        )
+        return serialize_actor(row) if row is not None else None
     for item in list_actors(db, project_id, actor, include_builtin=False):
         if item["id"] == actor_id_or_key or item["key"] == actor_id_or_key:
             return item
@@ -1971,14 +2002,19 @@ def get_component_behavioral_bindings(
         mas_topo = scen.get("mas_topology") if isinstance(scen.get("mas_topology"), dict) else {}
         if mas_topo:
             for bb in mas_topo.get("blackboards") or []:
-                if isinstance(bb, dict) and _str_matches(bb.get("component_uid")):
+                if isinstance(bb, dict) and (
+                    _str_matches(bb.get("backing_component_uid")) or _str_matches(bb.get("component_uid"))
+                ):
                     scen_matched = True
                     _add_mas_role("blackboard", "scenario", scen_id, scen_name)
-            if isinstance(mas_topo.get("blackboard"), dict) and _str_matches(mas_topo["blackboard"].get("component_uid")):
+            if isinstance(mas_topo.get("blackboard"), dict) and (
+                _str_matches(mas_topo["blackboard"].get("backing_component_uid"))
+                or _str_matches(mas_topo["blackboard"].get("component_uid"))
+            ):
                 scen_matched = True
                 _add_mas_role("blackboard", "scenario", scen_id, scen_name)
 
-            for sm in mas_topo.get("shared_memories") or []:
+            for sm in (mas_topo.get("memories") or []) + (mas_topo.get("shared_memories") or []):
                 if isinstance(sm, dict) and (
                     _str_matches(sm.get("backing_component_uid")) or _str_matches(sm.get("component_uid"))
                 ):
