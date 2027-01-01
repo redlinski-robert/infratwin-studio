@@ -25,6 +25,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from app.domain.schemas import Model
+from app.domain.sim_engine.behavioral.flow_eval import evaluate_block_flow_graph
 from app.domain.sim_engine.behavioral.mas import (
     MasSimulationRuntime,
     MasTopologySpec,
@@ -922,42 +923,90 @@ def run_behavioral_simulation(
                 tracker = biz_trackers[rt.business_flow["id"]]
                 graph = rt.business_flow.get("graph") or {}
                 nodes = graph.get("nodes") or []
+                edges = graph.get("edges") or []
                 exec_count = max(0, int(tick_actor_states[rt.actor_key]["emitted"]))
                 if exec_count > 0:
                     step_lat_sum = 0.0
                     step_fail_prob = 0.0
-                    for node in nodes:
-                        if not isinstance(node, dict):
-                            continue
-                        params = node.get("params") or {}
-                        comp_ref = node.get("component_uid")
-                        if comp_ref:
+                    graph_compensated = False
+                    graph_sla_breached = False
+
+                    if edges:
+                        live_comp_metrics: dict[str, dict[str, float]] = {}
+                        for cid_m, st_m in comps.items():
+                            c_err_m, c_lat_m = _component_effective_profile(
+                                st_m, time_sec, faults, tick_comp_load[cid_m] / dt_sec
+                            )
+                            m_payload = {
+                                "latency_ms": round(c_lat_m, 2),
+                                "error_rate_pct": round(c_err_m * 100.0, 2),
+                                "rps": round(tick_comp_load[cid_m] / dt_sec, 2),
+                            }
+                            live_comp_metrics[cid_m] = m_payload
+                            if st_m.component_uid:
+                                live_comp_metrics[st_m.component_uid] = m_payload
+
+                        eval_res = evaluate_block_flow_graph(
+                            graph,
+                            signals_by_key=signals_by_key,
+                            compiled_signals=compiled_signals,
+                            component_metrics=live_comp_metrics,
+                            time_sec=time_sec,
+                            dt_sec=dt_sec,
+                            seed=seed,
+                            consumer_id=f"{rt.actor_key}::{rt.business_flow['id']}",
+                        )
+                        graph_compensated = eval_res.compensated
+                        graph_sla_breached = eval_res.sla_breached
+                        step_lat_sum = eval_res.total_latency_ms
+                        for comp_ref, call_mult in eval_res.called_components.items():
                             resolved_cids = _resolve_target_ids([str(comp_ref)], comps)
                             if resolved_cids:
                                 cid = resolved_cids[0]
                                 tracker.bound_components.add(cid)
-                                tick_comp_load[cid] += exec_count
+                                comp_reqs = exec_count * max(1, int(call_mult))
+                                tick_comp_load[cid] += comp_reqs
                                 c_err, c_lat = _component_effective_profile(
                                     comps[cid], time_sec, faults, tick_comp_load[cid] / dt_sec
                                 )
-                                comps[cid].total_requests += exec_count
+                                comps[cid].total_requests += comp_reqs
                                 comps[cid].peak_rps = max(comps[cid].peak_rps, tick_comp_load[cid] / dt_sec)
-                                comps[cid].latency_sum_ms += c_lat * exec_count
-                                comps[cid].total_errors += int(round(exec_count * c_err))
-                                step_lat_sum += c_lat
-                                step_fail_prob = 1.0 - (1.0 - step_fail_prob) * (1.0 - c_err)
-                        elif node.get("block_type") in {"business_step", "component_call"}:
-                            step_lat_sum += float(params.get("expected_latency_ms", 120.0))
+                                comps[cid].latency_sum_ms += c_lat * comp_reqs
+                                comps[cid].total_errors += int(round(comp_reqs * c_err))
+                                step_fail_prob = 1.0 - (1.0 - step_fail_prob) * ((1.0 - c_err) ** max(1, int(call_mult)))
+                    else:
+                        for node in nodes:
+                            if not isinstance(node, dict):
+                                continue
+                            params = node.get("params") or {}
+                            comp_ref = node.get("component_uid")
+                            if comp_ref:
+                                resolved_cids = _resolve_target_ids([str(comp_ref)], comps)
+                                if resolved_cids:
+                                    cid = resolved_cids[0]
+                                    tracker.bound_components.add(cid)
+                                    tick_comp_load[cid] += exec_count
+                                    c_err, c_lat = _component_effective_profile(
+                                        comps[cid], time_sec, faults, tick_comp_load[cid] / dt_sec
+                                    )
+                                    comps[cid].total_requests += exec_count
+                                    comps[cid].peak_rps = max(comps[cid].peak_rps, tick_comp_load[cid] / dt_sec)
+                                    comps[cid].latency_sum_ms += c_lat * exec_count
+                                    comps[cid].total_errors += int(round(exec_count * c_err))
+                                    step_lat_sum += c_lat
+                                    step_fail_prob = 1.0 - (1.0 - step_fail_prob) * (1.0 - c_err)
+                            elif node.get("block_type") in {"business_step", "component_call"}:
+                                step_lat_sum += float(params.get("expected_latency_ms", 120.0))
 
                     if step_lat_sum <= 0.0:
                         step_lat_sum = 100.0
-                    compensated = int(round(exec_count * step_fail_prob))
+                    compensated = exec_count if graph_compensated else int(round(exec_count * step_fail_prob))
                     completed = exec_count - compensated
                     tracker.executions += exec_count
                     tracker.completed += completed
                     tracker.compensated += compensated
                     tracker.duration_sum_ms += step_lat_sum * exec_count
-                    if tracker.sla_target_ms is None or step_lat_sum <= tracker.sla_target_ms:
+                    if not graph_sla_breached and (tracker.sla_target_ms is None or step_lat_sum <= tracker.sla_target_ms):
                         tracker.sla_met_count += completed
 
         tick_pheromones: dict[str, float] = {}

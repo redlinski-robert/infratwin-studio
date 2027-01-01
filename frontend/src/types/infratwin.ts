@@ -155,7 +155,7 @@ export type BlueprintPresetKey =
   | 'platform'
   | 'generic';
 
-export type BlueprintEditorTab = 'stack' | 'logical' | 'misconfigs' | 'iac' | 'sync';
+export type BlueprintEditorTab = 'stack' | 'logical' | 'misconfigs' | 'iac' | 'sync' | 'business_flow';
 
 export interface MisconfigCatalogItem {
   code: string;
@@ -2378,7 +2378,8 @@ export type AiUiContextKey =
   | 'bp_logical'
   | 'bp_misconfigs'
   | 'bp_iac'
-  | 'bp_sync';
+  | 'bp_sync'
+  | 'bp_business_flow';
 
 export interface AiActionItem {
   kind: 'add_component' | 'update_component' | 'delete_component' | 'remove_component' | 'add_relationship' | 'harden' | string;
@@ -4158,12 +4159,52 @@ export interface SignalPreviewResponse {
   };
 }
 
+export type BehaviorFlowPinType = 'exec' | 'number' | 'bool' | 'string';
+
+export type BehaviorFlowBlockCategory =
+  | 'control'
+  | 'math'
+  | 'logic'
+  | 'signal'
+  | 'bot'
+  | 'business'
+  | 'ai_mas';
+
+export interface BehaviorFlowPinMeta {
+  name: string;
+  pin_type: BehaviorFlowPinType;
+  label: string;
+}
+
 export interface BehaviorFlowBlockMeta {
   block_type: string;
+  category?: BehaviorFlowBlockCategory;
   flow_kinds: BehaviorFlowKind[];
   label: string;
   label_pl: string;
   default_params: Record<string, unknown>;
+  inputs?: BehaviorFlowPinMeta[];
+  outputs?: BehaviorFlowPinMeta[];
+}
+
+export interface BehaviorFlowPreviewPayload {
+  flow_kind: BehaviorFlowKind;
+  graph: Record<string, unknown>;
+  time_sec?: number;
+  seed?: number;
+  component_metrics?: Record<string, Record<string, number>>;
+}
+
+export interface BehaviorFlowPreviewResponse {
+  steps_executed: number;
+  total_latency_ms: number;
+  called_components: Record<string, number>;
+  variables: Record<string, number>;
+  node_outputs: Record<string, Record<string, unknown>>;
+  visited_node_ids: string[];
+  sla_breached: boolean;
+  compensated: boolean;
+  terminated_by_step_cap: boolean;
 }
 
 export interface BehavioralCatalogResponse {

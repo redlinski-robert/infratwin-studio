@@ -406,7 +406,17 @@
 }
 
 .behavioral-flow-modal {
-  width: min(1040px, 96vw);
+  width: min(1440px, 96vw);
+  height: min(92vh, 920px);
+  max-height: 92vh;
+}
+
+.behavioral-flow-modal .behavioral-editor-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px 12px;
+  gap: 8px;
 }
 
 .behavioral-editor-header {
@@ -1725,4 +1735,547 @@
   gap: 8px;
   font-size: 11.5px;
   color: var(--text-secondary);
+}
+
+/* ============================================================================
+ * Unreal Engine Blueprints-style Visual Behavior Flow Graph Editor (.uflow-*)
+ * Pure semantic design tokens (zero hardcoded colors; WCAG Dark/Light/HC).
+ * ============================================================================ */
+
+.uflow-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 460px;
+  height: 100%;
+  gap: 8px;
+  min-width: 0;
+}
+
+.uflow-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.uflow-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.uflow-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.uflow-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.uflow-pin-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+
+.uflow-pin-swatch.pin-exec {
+  border-radius: 2px;
+  background: var(--text-strong);
+}
+
+.uflow-pin-swatch.pin-number {
+  background: var(--ok);
+}
+
+.uflow-pin-swatch.pin-bool {
+  background: var(--crit);
+}
+
+.uflow-pin-swatch.pin-string {
+  background: var(--purple);
+}
+
+.uflow-preview-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ok-border-soft);
+  background: var(--ok-bg-soft);
+  color: var(--text-strong);
+  font-size: 11px;
+}
+
+.uflow-preview-bar.has-warning {
+  border-color: var(--warn-border-soft);
+  background: var(--warn-bg-soft);
+}
+
+.uflow-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.uflow-preview-chip.warn {
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.uflow-preview-chip.crit {
+  border-color: var(--crit-border);
+  color: var(--crit-text);
+}
+
+.uflow-workspace {
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1fr) 265px;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.uflow-palette,
+.uflow-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.uflow-inspector-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.uflow-search-box {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.uflow-search-box input {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  width: 100%;
+  outline: none;
+}
+
+.uflow-cat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.uflow-cat-pill {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.uflow-cat-pill.active {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.uflow-palette-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.uflow-palette-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.uflow-palette-group-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 2px 2px 0;
+}
+
+.uflow-palette-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.uflow-palette-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent-border);
+}
+
+.uflow-palette-btn.cat-control { border-left-color: var(--accent-strong); }
+.uflow-palette-btn.cat-math { border-left-color: var(--ok); }
+.uflow-palette-btn.cat-logic { border-left-color: var(--crit); }
+.uflow-palette-btn.cat-signal { border-left-color: var(--warn); }
+.uflow-palette-btn.cat-bot { border-left-color: var(--accent); }
+.uflow-palette-btn.cat-business { border-left-color: var(--orange); }
+.uflow-palette-btn.cat-ai_mas { border-left-color: var(--purple); }
+
+.uflow-canvas-wrap {
+  position: relative;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  min-width: 0;
+  min-height: 360px;
+  overflow: hidden;
+}
+
+.uflow-canvas-wrap .react-flow__pane {
+  background: var(--bg-canvas);
+}
+
+.uflow-canvas-wrap .react-flow__controls {
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.uflow-canvas-wrap .react-flow__controls-button {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  fill: var(--text);
+}
+
+.uflow-canvas-wrap .react-flow__controls-button:hover {
+  background: var(--bg-hover);
+}
+
+.uflow-canvas-wrap .react-flow__minimap {
+  background: var(--minimap-bg);
+  border: 1px solid var(--border);
+}
+
+/* Unreal Engine Blueprints Node Card */
+.uflow-node {
+  min-width: 210px;
+  max-width: 260px;
+  border-radius: 7px;
+  border: 1px solid var(--border-node);
+  background: var(--bg-node);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: 11px;
+  overflow: visible;
+}
+
+.uflow-node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--glow-accent), var(--shadow-md);
+}
+
+.uflow-node.is-visited {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 2px var(--glow-ok), var(--shadow-sm);
+}
+
+.uflow-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-top-left-radius: 6px;
+  border-top-right-radius: 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated-strong);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.uflow-node-head.cat-control { background: var(--accent-surface); border-bottom-color: var(--accent-surface-border); }
+.uflow-node-head.cat-math { background: var(--ok-bg); border-bottom-color: var(--ok-border); }
+.uflow-node-head.cat-logic { background: var(--crit-bg); border-bottom-color: var(--crit-border); }
+.uflow-node-head.cat-signal { background: var(--warn-bg); border-bottom-color: var(--warn-border); }
+.uflow-node-head.cat-bot { background: var(--accent-bg); border-bottom-color: var(--accent-border); }
+.uflow-node-head.cat-business { background: var(--orange-bg-soft); border-bottom-color: var(--orange-border-soft); }
+.uflow-node-head.cat-ai_mas { background: var(--purple-bg); border-bottom-color: var(--purple-border); }
+
+.uflow-node-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.uflow-node-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.uflow-node-type-badge {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.uflow-node-del {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.uflow-node-del:hover {
+  color: var(--crit-text);
+  background: var(--crit-bg-soft);
+  border-color: var(--crit-border-soft);
+}
+
+.uflow-node-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 7px;
+}
+
+.uflow-pins-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  align-items: start;
+}
+
+.uflow-pins-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.uflow-pins-col.right {
+  align-items: flex-end;
+}
+
+.uflow-pin-row {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 18px;
+  padding: 0 10px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.uflow-pin-row.pin-exec {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.uflow-pin-handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bg-node);
+}
+
+.uflow-pin-handle.pin-exec {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--text-strong);
+}
+
+.uflow-pin-handle.pin-number {
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.uflow-pin-handle.pin-bool {
+  border-radius: 50%;
+  background: var(--crit);
+}
+
+.uflow-pin-handle.pin-string {
+  border-radius: 50%;
+  background: var(--purple);
+}
+
+.uflow-live-val {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-code);
+  border: 1px solid var(--ok-border-soft);
+  color: var(--ok-text);
+  font-size: 9.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.uflow-node-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 8px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.uflow-meta-chip {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uflow-meta-chip.comp {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+/* Business Process tab inside ComponentBlueprintModal */
+.bp-business-flow-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 10px 14px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.bp-business-flow-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.bp-business-flow-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bp-business-flow-fields label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.bp-business-flow-fields input {
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.bp-business-flow-banner {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  font-size: 11.5px;
+}
+
+.bp-business-flow-saved {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ok-border);
+  background: var(--ok-bg-soft);
+  color: var(--ok-text);
+  font-size: 11.5px;
+}
+
+.playground-legacy-bp-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--warn-border-soft);
+  background: var(--warn-bg-soft);
+  color: var(--warn-text);
+  font-size: 11.5px;
 }

@@ -364,6 +364,7 @@ export function AppModalsHost({
         <Suspense fallback={null}>
           <ComponentBlueprintModal
             open={!!blueprintModal}
+            projectId={pid || undefined}
             initialTab={blueprintModal.tab ?? 'stack'}
             importOnly={blueprintModal.importOnly}
             importSource={blueprintModal.importSource}

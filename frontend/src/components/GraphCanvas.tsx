@@ -2147,7 +2147,8 @@ export function GraphCanvas({
             }}
             onNodeDoubleClick={(_, n) => {
               const d = n.data as InfraNodeData;
-              if (d?.category !== 'Business') onOpenBlueprint(n.id, 'logical');
+              if (d?.category === 'Business') onOpenBlueprint(n.id, 'business_flow');
+              else onOpenBlueprint(n.id, 'logical');
             }}
             onEdgeClick={(_, e) => {
               setContextMenu(null);

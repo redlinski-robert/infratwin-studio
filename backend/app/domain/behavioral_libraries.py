@@ -168,15 +168,19 @@ class BlockFlowEdgeSpec(StrictModel):
     id: str = Field(min_length=1, max_length=64)
     source: str = Field(min_length=1, max_length=64)
     target: str = Field(min_length=1, max_length=64)
+    source_port: str | None = Field(default=None, max_length=48)
+    target_port: str | None = Field(default=None, max_length=48)
+    edge_kind: Literal["exec", "data"] = "exec"
     condition: str = Field(default="always", max_length=120)
     label: str = Field(default="", max_length=80)
 
 
 class BlockFlowGraphSpec(StrictModel):
-    """Validated block-based flow graph used for bot_workflow, ai_agent_policy, and business_process."""
+    """Validated Unreal Blueprints-style block flow graph for bot_workflow, ai_agent_policy, and business_process."""
 
     schema_version: Literal["block_flow_v1"] = "block_flow_v1"
     entry_node_id: str | None = Field(default=None, max_length=64)
+    owner_component_uid: str | None = Field(default=None, max_length=64)
     nodes: list[BlockFlowNodeSpec] = Field(default_factory=list, max_length=256)
     edges: list[BlockFlowEdgeSpec] = Field(default_factory=list, max_length=512)
     target_component_uids: list[str] = Field(default_factory=list, max_length=64)
@@ -1993,7 +1997,11 @@ def get_component_behavioral_bindings(
             ):
                 matched_blocks.append(str(node.get("id") or ""))
                 matched_labels.append(str(node.get("label_pl") or node.get("label") or node.get("id") or ""))
-        if matched_blocks or _list_matches(graph.get("target_component_uids")):
+        if (
+            matched_blocks
+            or _list_matches(graph.get("target_component_uids"))
+            or _str_matches(graph.get("owner_component_uid"))
+        ):
             _add_flow(flow, matched_blocks, matched_labels)
 
     # 3. Scan BehavioralScenarios (actor_bindings + mas_topology)

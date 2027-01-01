@@ -23,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  Workflow,
   X,
 } from 'lucide-react';
 import type {
@@ -911,7 +912,27 @@ export function PropertiesPanel({
               />
             </InspectorSection>
 
-            {selectedType?.category !== 'Business' && (
+            {selectedType?.category === 'Business' ? (
+              <InspectorSection title={t('behavioral.flowEditor.businessFlowTab')}>
+                <div className="inspector-bp-btns">
+                  <button
+                    type="button"
+                    className="bp-launch-btn bp-launch-logical"
+                    data-testid="inspector-edit-business-flow-btn"
+                    onClick={() => onOpenBlueprint(selectedNode.id, 'business_flow')}
+                  >
+                    <span className="bp-launch-icon bp-icon-logical">
+                      <Workflow size={14} />
+                    </span>
+                    <div className="bp-launch-text">
+                      <strong>{t('behavioral.flowEditor.openBusinessFlowBtn')}</strong>
+                      <small>{t('behavioral.flowEditor.openBusinessFlowHint')}</small>
+                    </div>
+                    <ChevronRight size={13} className="bp-launch-arrow" />
+                  </button>
+                </div>
+              </InspectorSection>
+            ) : (
               <InspectorSection title={t('inspector.advanced')}>
                 <div className="inspector-bp-btns">
                   <button

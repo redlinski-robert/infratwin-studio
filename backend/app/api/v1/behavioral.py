@@ -33,8 +33,10 @@ from app.domain.sim_engine.behavioral import (
     BEHAVIOR_FLOW_BLOCK_CATALOG,
     BehavioralActorBindingInput,
     BehavioralExecuteRequest,
+    BehaviorFlowPreviewRequest,
     MasTopologySpec,
     SignalPreviewRequest,
+    evaluate_block_flow_graph,
     preview_signal_definition,
     run_behavioral_simulation,
     run_experiment_c_ai_swarm,
@@ -79,6 +81,7 @@ from app.domain.behavioral_libraries import (
     update_behavior_flow,
     update_behavioral_scenario,
     update_signal,
+    validate_behavior_flow_graph,
     validate_signal_spec,
 )
 from app.persistence.db import SessionLocal, get_db
@@ -363,6 +366,34 @@ def list_project_behavior_flows(
         q=q,
         include_builtin=include_builtin,
     )
+
+
+@router.post("/projects/{project_id}/behavior-flows/evaluate-preview")
+def preview_project_behavior_flow(
+    project_id: str,
+    body: BehaviorFlowPreviewRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = require_project_access("view:read", resource_type="behavior_flow"),
+) -> dict[str, Any]:
+    """Deterministically evaluate a draft Unreal-style Behavior Flow graph without mutating DB or Twin."""
+    normalized_graph, _digest = _map_domain_errors(
+        lambda: validate_behavior_flow_graph(body.flow_kind, body.graph)
+    )
+    all_signals = list_signals(db, project_id, actor, include_builtin=True)
+    signals_by_key: dict[str, dict[str, Any]] = {}
+    for sig in all_signals:
+        signals_by_key[str(sig["key"])] = sig
+        signals_by_key[str(sig["id"])] = sig
+    res = evaluate_block_flow_graph(
+        normalized_graph,
+        signals_by_key=signals_by_key,
+        component_metrics=body.component_metrics,
+        time_sec=body.time_sec,
+        dt_sec=1.0,
+        seed=body.seed,
+        consumer_id="flow_preview",
+    )
+    return res.to_dict()
 
 
 @router.get("/projects/{project_id}/behavior-flows/{flow_id}")

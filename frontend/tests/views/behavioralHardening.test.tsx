@@ -4,7 +4,9 @@ import { ActorArchetypeEditorModal } from '../../src/components/ActorArchetypeEd
 import { AttackSimulatorTab } from '../../src/components/AttackSimulatorTab';
 import { BehavioralLibraryDock } from '../../src/components/BehavioralLibraryDock';
 import { BehavioralSimulationRunnerBar } from '../../src/components/BehavioralSimulationRunnerBar';
+import { BehaviorFlowEditorModal } from '../../src/components/BehaviorFlowEditorModal';
 import { ComponentBehavioralBindingsPanel } from '../../src/components/ComponentBehavioralBindingsPanel';
+import { ComponentBlueprintModal } from '../../src/components/ComponentBlueprintModal';
 import { SignalEditorModal } from '../../src/components/SignalEditorModal';
 import { adaptBasResultToV2Result } from '../../src/features/playground/basToV2Adapter';
 import { workspaceStore } from '../../src/state/workspaceStore';
@@ -28,6 +30,12 @@ const mockGetComponentBehavioralBindings = vi.fn();
 const mockRunExperimentC = vi.fn();
 const mockRunAttackSimulation = vi.fn();
 const mockCloneSignal = vi.fn();
+const mockPreviewBehaviorFlow = vi.fn();
+const mockCreateBehaviorFlow = vi.fn();
+const mockUpdateBehaviorFlow = vi.fn();
+const mockGetBehavioralCatalog = vi.fn();
+const mockListTypeMisconfigs = vi.fn();
+const mockGetTechnologyCatalog = vi.fn();
 
 vi.mock('../../src/api/client', () => ({
   api: {
@@ -38,6 +46,12 @@ vi.mock('../../src/api/client', () => ({
     listSignals: (...args: unknown[]) => mockListSignals(...args),
     listActors: (...args: unknown[]) => mockListActors(...args),
     listBehaviorFlows: (...args: unknown[]) => mockListBehaviorFlows(...args),
+    createBehaviorFlow: (...args: unknown[]) => mockCreateBehaviorFlow(...args),
+    updateBehaviorFlow: (...args: unknown[]) => mockUpdateBehaviorFlow(...args),
+    previewBehaviorFlow: (...args: unknown[]) => mockPreviewBehaviorFlow(...args),
+    getBehavioralCatalog: (...args: unknown[]) => mockGetBehavioralCatalog(...args),
+    listTypeMisconfigs: (...args: unknown[]) => mockListTypeMisconfigs(...args),
+    getTechnologyCatalog: (...args: unknown[]) => mockGetTechnologyCatalog(...args),
     getComponentBehavioralBindings: (...args: unknown[]) => mockGetComponentBehavioralBindings(...args),
     runExperimentCAiSwarm: (...args: unknown[]) => mockRunExperimentC(...args),
     runAttackSimulation: (...args: unknown[]) => mockRunAttackSimulation(...args),
@@ -545,5 +559,151 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     };
     expect(reqArg.include_memory_poisoning).toBe(true);
     expect(reqArg.memory_target_component_ids).toEqual(['vec_db']);
+  });
+
+  it('UnrealFlowGraphEditor in BehaviorFlowEditorModal adds loop & math blocks and evaluates live preview', async () => {
+    mockPreviewBehaviorFlow.mockResolvedValue({
+      steps_executed: 7,
+      total_latency_ms: 360,
+      called_components: { 'uid-llm-gw': 3 },
+      variables: { counter: 3 },
+      node_outputs: { math_op_2: { result: 3 } },
+      visited_node_ids: ['start_1'],
+      sla_breached: false,
+      compensated: false,
+      terminated_by_step_cap: false,
+    });
+
+    const flow = {
+      id: 'flow-unreal-1',
+      project_id: 'proj-1',
+      key: 'bot_loop_test',
+      name: 'Bot Loop Test',
+      name_pl: 'Test pętli bota',
+      description: 'Test',
+      flow_kind: 'bot_workflow' as const,
+      scope: 'project' as const,
+      owner_user_id: 'u1',
+      graph: {
+        schema_version: 'block_flow_v1',
+        nodes: [{ id: 'start_1', block_type: 'trigger', label: 'Trigger', x: 40, y: 60 }],
+        edges: [],
+      },
+      validation_status: 'valid' as const,
+      compiled_digest: 'digest-1',
+      version: 1,
+      is_builtin: false,
+      created_at: '2027-01-01T00:00:00Z',
+      updated_at: '2027-01-01T00:00:00Z',
+    };
+
+    render(
+      <BehaviorFlowEditorModal
+        projectId="proj-1"
+        flow={flow}
+        blockCatalog={[]}
+        components={COMPONENTS}
+        signals={[CUSTOM_SIGNAL]}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onCloneAndEdit={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('unreal-flow-graph-editor')).toBeVisible();
+    fireEvent.click(screen.getByTestId('flow-palette-for_loop'));
+    fireEvent.click(screen.getByTestId('flow-palette-math_op'));
+    fireEvent.click(screen.getByTestId('uflow-preview-btn'));
+
+    await waitFor(() => expect(mockPreviewBehaviorFlow).toHaveBeenCalledTimes(1));
+    const summary = await screen.findByTestId('uflow-preview-summary');
+    expect(summary.textContent).toContain('360 ms');
+    expect(summary.textContent).toContain('uid-llm-gw ×3');
+  });
+
+  it('ComponentBlueprintModal opens Business Process Unreal Flow tab for Business components and persists to Behavior Flows without mutating Twin', async () => {
+    mockListTypeMisconfigs.mockResolvedValue([]);
+    mockGetTechnologyCatalog.mockResolvedValue({ families: [], items: [] });
+    mockListBehaviorFlows.mockResolvedValue([]);
+    mockListSignals.mockResolvedValue([CUSTOM_SIGNAL]);
+    mockGetBehavioralCatalog.mockResolvedValue({ module: 'behavioral_actor', archetypes: [], flow_blocks: [] });
+    mockCreateBehaviorFlow.mockResolvedValue({
+      id: 'flow-bp-ecom',
+      project_id: 'proj-1',
+      key: 'bp_comp_bp_ecom',
+      name: 'E-Commerce Sales',
+      name_pl: 'E-Commerce Sales',
+      description: 'Business Process flow',
+      flow_kind: 'business_process',
+      scope: 'project',
+      owner_user_id: 'u1',
+      graph: { schema_version: 'block_flow_v1', owner_component_uid: 'uid-bp-ecom', nodes: [], edges: [] },
+      validation_status: 'valid',
+      version: 1,
+      is_builtin: false,
+      created_at: '2027-01-01T00:00:00Z',
+      updated_at: '2027-01-01T00:00:00Z',
+    });
+
+    const bizNode: ComponentNode = {
+      id: 'bp_ecom',
+      component_uid: 'uid-bp-ecom',
+      name: 'E-Commerce Sales',
+      type_key: 'bp_ecommerce_sales',
+      type_version: 1,
+      properties: {},
+      layout: { x: 40, y: 200 },
+    };
+    const bizType: ComponentTypeDef = {
+      key: 'bp_ecommerce_sales',
+      version: 1,
+      label: 'E-Commerce Sales',
+      category: 'Business',
+      resource_role: 'logical',
+      schema: { type: 'object', properties: {} },
+    };
+    const bizModel: InfraModel = {
+      schema_version: '0.1',
+      components: [bizNode, ...COMPONENTS],
+      relationships: [
+        { id: 'rel-1', source: 'bp_ecom', target: 'llm_gw', type_key: 'depends_on', properties: {} },
+      ],
+    };
+
+    const onSaveTwin = vi.fn();
+    const versionBefore = workspaceStore.getState().view.behavioralLibrariesVersion;
+
+    render(
+      <ComponentBlueprintModal
+        open={true}
+        projectId="proj-1"
+        initialTab="business_flow"
+        node={bizNode}
+        nodeType={bizType}
+        allTypes={[bizType, ...TYPES]}
+        model={bizModel}
+        vulnMatch={null}
+        onClose={vi.fn()}
+        onApplyInventory={vi.fn()}
+        onSave={onSaveTwin}
+      />
+    );
+
+    expect(screen.getByTestId('bp-tab-business-flow')).toBeVisible();
+    expect(await screen.findByTestId('bp-business-flow-new-banner')).toBeVisible();
+    // Auto-scaffolded connected infra node (LLM Gateway) + added For Loop
+    fireEvent.click(screen.getByTestId('flow-palette-for_loop'));
+    fireEvent.click(screen.getByTestId('bp-save-business-flow-btn'));
+
+    await waitFor(() => expect(mockCreateBehaviorFlow).toHaveBeenCalledTimes(1));
+    const [, payload] = mockCreateBehaviorFlow.mock.calls[0] as [
+      string,
+      { flow_kind: string; graph: { owner_component_uid: string; target_component_uids: string[] } },
+    ];
+    expect(payload.flow_kind).toBe('business_process');
+    expect(payload.graph.owner_component_uid).toBe('uid-bp-ecom');
+    expect(payload.graph.target_component_uids).toContain('uid-llm-gw');
+    expect(onSaveTwin).not.toHaveBeenCalled();
+    expect(workspaceStore.getState().view.behavioralLibrariesVersion).toBeGreaterThan(versionBefore);
   });
 });

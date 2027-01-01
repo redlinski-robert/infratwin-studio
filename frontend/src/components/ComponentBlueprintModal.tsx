@@ -38,12 +38,16 @@ import {
   ShieldAlert,
   Trash2,
   Upload,
+  Workflow,
   X,
   XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
+import { workspaceStore } from '../state/workspaceStore';
 import type {
+  BehaviorFlowBlockMeta,
+  BehaviorFlowItem,
   BlueprintEditorTab,
   BlueprintNode,
   BlueprintPinType,
@@ -70,11 +74,17 @@ import type {
   RelationshipTypeDef,
   RuntimeStackItem,
   RuntimeSubRole,
+  SignalDefinitionItem,
   StackRelationKind,
   TechnologyCatalogItem,
   TechnologyCatalogResponse,
   TechnologyStackSpec,
 } from '../types/infratwin';
+import {
+  UnrealFlowGraphEditor,
+  type FlowGraphEdgeSpec,
+  type FlowGraphNodeSpec,
+} from './UnrealFlowGraphEditor';
 import { downloadTextFile, formatCvss } from '../utils/format';
 import { getAllowedChildTypes, getDescendants } from '../utils/hierarchy';
 import {
@@ -153,6 +163,7 @@ function inferRoleAndRelationForTarget(
 
 interface ComponentBlueprintModalProps {
   open: boolean;
+  projectId?: string;
   initialTab: BlueprintEditorTab;
   importOnly?: boolean;
   importSource?: InventoryImportSource;
@@ -293,6 +304,7 @@ function uid(prefix: string): string {
 
 export function ComponentBlueprintModal({
   open,
+  projectId,
   initialTab,
   importOnly = false,
   importSource,
@@ -316,8 +328,21 @@ export function ComponentBlueprintModal({
   onObservationSaved,
   onSave,
 }: ComponentBlueprintModalProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
+  const isBusinessComponent = (nodeType?.category ?? '').toLowerCase() === 'business';
   const [tab, setTab] = useState<BlueprintEditorTab>(initialTab);
+  // Business Process Unreal Flow state (persisted to Behavior Flows without mutating Twin.revision)
+  const [bizFlowRecord, setBizFlowRecord] = useState<BehaviorFlowItem | null>(null);
+  const [bizFlowLoading, setBizFlowLoading] = useState(false);
+  const [bizFlowSaving, setBizFlowSaving] = useState(false);
+  const [bizFlowError, setBizFlowError] = useState('');
+  const [bizFlowSavedMsg, setBizFlowSavedMsg] = useState('');
+  const [bizFlowName, setBizFlowName] = useState('');
+  const [bizFlowSla, setBizFlowSla] = useState('2500');
+  const [bizFlowNodes, setBizFlowNodes] = useState<FlowGraphNodeSpec[]>([]);
+  const [bizFlowEdges, setBizFlowEdges] = useState<FlowGraphEdgeSpec[]>([]);
+  const [bizBlockCatalog, setBizBlockCatalog] = useState<BehaviorFlowBlockMeta[]>([]);
+  const [bizSignals, setBizSignals] = useState<SignalDefinitionItem[]>([]);
   const [stack, setStack] = useState<RuntimeStackItem[]>([]);
   const [stackTouched, setStackTouched] = useState(false);
   const [enabledRoles, setEnabledRoles] = useState<string[]>([]);
@@ -609,6 +634,269 @@ export function ComponentBlueprintModal({
       cancelled = true;
     };
   }, [open, node?.type_key]);
+
+  // Load or auto-scaffold Business Process Unreal Flow when editing a Business component
+  useEffect(() => {
+    if (!open || !node || !isBusinessComponent || tab !== 'business_flow') return;
+    const ownerRef = node.component_uid || node.id;
+    const defaultSlug = `bp_comp_${node.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'flow'}`;
+
+    const buildStarterGraph = (): { nodes: FlowGraphNodeSpec[]; edges: FlowGraphEdgeSpec[] } => {
+      const neighborIds = new Set<string>();
+      for (const rel of model.relationships) {
+        if (rel.source === node.id) neighborIds.add(rel.target);
+        if (rel.target === node.id) neighborIds.add(rel.source);
+      }
+      const connectedInfra = model.components.filter((c) => {
+        if (!neighborIds.has(c.id)) return false;
+        const ct = allTypes.find((ty) => ty.key === c.type_key && ty.version === c.type_version);
+        return (ct?.category ?? '').toLowerCase() !== 'business';
+      });
+
+      const scaffoldNodes: FlowGraphNodeSpec[] = [
+        {
+          id: 'start_1',
+          block_type: 'business_trigger',
+          label: 'Process Start',
+          label_pl: 'Start procesu',
+          params: {},
+          x: 40,
+          y: 120,
+        },
+      ];
+      const scaffoldEdges: FlowGraphEdgeSpec[] = [];
+      let prevId = 'start_1';
+      let prevPort = 'exec_out';
+      let curX = 320;
+
+      if (connectedInfra.length > 0) {
+        connectedInfra.slice(0, 6).forEach((comp, idx) => {
+          const nid = `call_${idx + 1}`;
+          scaffoldNodes.push({
+            id: nid,
+            block_type: 'component_call',
+            label: `Call ${comp.name}`,
+            label_pl: `Wywołaj ${comp.name}`,
+            component_uid: comp.component_uid || comp.id,
+            params: { expected_latency_ms: 150 },
+            x: curX,
+            y: 120,
+          });
+          scaffoldEdges.push({
+            id: `e_${idx + 1}`,
+            source: prevId,
+            target: nid,
+            source_port: prevPort,
+            target_port: 'exec_in',
+            edge_kind: 'exec',
+            condition: prevPort === 'exec_out' ? 'always' : prevPort,
+          });
+          prevId = nid;
+          prevPort = 'ok';
+          curX += 285;
+        });
+      } else {
+        scaffoldNodes.push({
+          id: 'step_1',
+          block_type: 'business_step',
+          label: 'Core Business Step',
+          label_pl: 'Główny krok biznesowy',
+          params: { expected_latency_ms: 140 },
+          x: curX,
+          y: 120,
+        });
+        scaffoldEdges.push({
+          id: 'e_step_1',
+          source: prevId,
+          target: 'step_1',
+          source_port: prevPort,
+          target_port: 'exec_in',
+          edge_kind: 'exec',
+          condition: 'always',
+        });
+        prevId = 'step_1';
+        prevPort = 'exec_out';
+        curX += 285;
+      }
+
+      scaffoldNodes.push(
+        {
+          id: 'sla_1',
+          block_type: 'sla_timer',
+          label: 'SLA Check',
+          label_pl: 'Kontrola SLA',
+          params: { sla_limit_ms: 2500 },
+          x: curX,
+          y: 120,
+        },
+        {
+          id: 'done_1',
+          block_type: 'business_complete',
+          label: 'Process Complete',
+          label_pl: 'Zakończenie procesu',
+          params: {},
+          x: curX + 285,
+          y: 80,
+        },
+        {
+          id: 'comp_1',
+          block_type: 'business_compensate',
+          label: 'Compensate / Rollback',
+          label_pl: 'Kompensacja / Rollback',
+          params: {},
+          x: curX + 285,
+          y: 230,
+        }
+      );
+      scaffoldEdges.push(
+        {
+          id: 'e_sla',
+          source: prevId,
+          target: 'sla_1',
+          source_port: prevPort,
+          target_port: 'exec_in',
+          edge_kind: 'exec',
+          condition: prevPort === 'exec_out' ? 'always' : prevPort,
+        },
+        {
+          id: 'e_done',
+          source: 'sla_1',
+          target: 'done_1',
+          source_port: 'within_sla',
+          target_port: 'exec_in',
+          edge_kind: 'exec',
+          condition: 'within_sla',
+        },
+        {
+          id: 'e_comp',
+          source: 'sla_1',
+          target: 'comp_1',
+          source_port: 'breached',
+          target_port: 'exec_in',
+          edge_kind: 'exec',
+          condition: 'breached',
+        }
+      );
+      return { nodes: scaffoldNodes, edges: scaffoldEdges };
+    };
+
+    if (!projectId) {
+      const starter = buildStarterGraph();
+      setBizFlowRecord(null);
+      setBizFlowName(node.name);
+      setBizFlowSla('2500');
+      setBizFlowNodes(starter.nodes);
+      setBizFlowEdges(starter.edges);
+      setBizFlowError('');
+      setBizFlowSavedMsg('');
+      return;
+    }
+
+    let cancelled = false;
+    setBizFlowLoading(true);
+    setBizFlowError('');
+    setBizFlowSavedMsg('');
+    void Promise.all([
+      api.listBehaviorFlows(projectId, { flow_kind: 'business_process', include_builtin: true }),
+      api.listSignals(projectId, { include_builtin: true }).catch(() => [] as SignalDefinitionItem[]),
+      api.getBehavioralCatalog(projectId).catch(() => null),
+    ])
+      .then(([flows, sigs, cat]) => {
+        if (cancelled) return;
+        setBizSignals(sigs);
+        setBizBlockCatalog(cat?.flow_blocks ?? []);
+        const matched = flows.find((f) => {
+          const g = (f.graph || {}) as { owner_component_uid?: string | null };
+          return (
+            g.owner_component_uid === ownerRef ||
+            g.owner_component_uid === node.id ||
+            f.key === defaultSlug
+          );
+        });
+        if (matched) {
+          const g = (matched.graph || {}) as {
+            nodes?: FlowGraphNodeSpec[];
+            edges?: FlowGraphEdgeSpec[];
+            sla_target_ms?: number | null;
+          };
+          setBizFlowRecord(matched);
+          setBizFlowName(locale === 'pl' ? matched.name_pl || matched.name : matched.name);
+          setBizFlowSla(g.sla_target_ms != null ? String(g.sla_target_ms) : '2500');
+          setBizFlowNodes(Array.isArray(g.nodes) ? g.nodes.map((n) => ({ ...n, params: { ...(n.params ?? {}) } })) : []);
+          setBizFlowEdges(Array.isArray(g.edges) ? g.edges.map((e) => ({ ...e })) : []);
+        } else {
+          const starter = buildStarterGraph();
+          setBizFlowRecord(null);
+          setBizFlowName(node.name);
+          setBizFlowSla('2500');
+          setBizFlowNodes(starter.nodes);
+          setBizFlowEdges(starter.edges);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setBizFlowError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setBizFlowLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, node?.id, isBusinessComponent, tab, projectId]);
+
+  const handleSaveBusinessFlow = async () => {
+    if (!projectId || !node || bizFlowSaving) return;
+    setBizFlowSaving(true);
+    setBizFlowError('');
+    setBizFlowSavedMsg('');
+    try {
+      const ownerRef = node.component_uid || node.id;
+      const parsedSla = bizFlowSla.trim() ? Number(bizFlowSla) : null;
+      const boundCompUids = Array.from(
+        new Set(bizFlowNodes.map((n) => n.component_uid).filter((v): v is string => Boolean(v)))
+      );
+      const roleTags = Array.from(
+        new Set(bizFlowNodes.map((n) => n.actor_role_tag).filter((v): v is string => Boolean(v)))
+      );
+      const graphPayload = {
+        schema_version: 'block_flow_v1',
+        entry_node_id: bizFlowNodes[0]?.id ?? null,
+        owner_component_uid: ownerRef,
+        nodes: bizFlowNodes,
+        edges: bizFlowEdges,
+        target_component_uids: boundCompUids,
+        actor_role_tags: roleTags,
+        sla_target_ms: parsedSla && Number.isFinite(parsedSla) && parsedSla > 0 ? parsedSla : null,
+      };
+      let saved: BehaviorFlowItem;
+      if (bizFlowRecord && !bizFlowRecord.is_builtin) {
+        saved = await api.updateBehaviorFlow(projectId, bizFlowRecord.id, {
+          name: bizFlowName.trim() || node.name,
+          name_pl: bizFlowName.trim() || node.name,
+          graph: graphPayload,
+        });
+      } else {
+        const keyBase = `bp_comp_${node.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 44) || 'flow'}`;
+        saved = await api.createBehaviorFlow(projectId, {
+          key: keyBase,
+          name: bizFlowName.trim() || node.name,
+          name_pl: bizFlowName.trim() || node.name,
+          description: `Business Process flow for ${node.name}`,
+          flow_kind: 'business_process',
+          scope: 'project',
+          graph: graphPayload,
+        });
+      }
+      setBizFlowRecord(saved);
+      workspaceStore.bumpBehavioralLibrariesVersion();
+      setBizFlowSavedMsg(t('behavioral.flowEditor.businessFlowSaved'));
+    } catch (e) {
+      setBizFlowError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBizFlowSaving(false);
+    }
+  };
 
   // Live IaC generation for this component when on the IaC tab
   useEffect(() => {
@@ -1193,6 +1481,16 @@ export function ComponentBlueprintModal({
           </div>
 
           {!importOnly && <div className="bp-mode-tabs">
+            {isBusinessComponent && (
+              <button
+                type="button"
+                className={`bp-mode-btn${tab === 'business_flow' ? ' bp-mode-active' : ''}`}
+                data-testid="bp-tab-business-flow"
+                onClick={() => setTab('business_flow')}
+              >
+                <Workflow size={14} /> {t('behavioral.flowEditor.businessFlowTab')} ({bizFlowNodes.length})
+              </button>
+            )}
             <button
               type="button"
               className={`bp-mode-btn${tab === 'stack' ? ' bp-mode-active' : ''}`}
@@ -1265,7 +1563,7 @@ export function ComponentBlueprintModal({
                 ? 'OK'
                 : `${compileReport.diagnostics.length} uwag`}
             </button>}
-            {!importOnly && tab !== 'iac' && tab !== 'sync' && tab !== 'misconfigs' && (
+            {!importOnly && tab !== 'iac' && tab !== 'sync' && tab !== 'misconfigs' && tab !== 'business_flow' && (
               <button
                 type="button"
                 className="btn-xs"
@@ -1275,7 +1573,7 @@ export function ComponentBlueprintModal({
                 <RotateCcw size={12} /> Domyślne
               </button>
             )}
-            {(!importOnly || discStatusMsg) && <button
+            {(!importOnly || discStatusMsg) && tab !== 'business_flow' && <button
               type="button"
               className="btn-primary btn-xs"
               onClick={() => {
@@ -1306,6 +1604,84 @@ export function ComponentBlueprintModal({
             </button>
           </div>
         </div>
+
+        {/* TAB 0: BUSINESS PROCESS UNREAL FLOW GRAPH (for Business components) */}
+        {tab === 'business_flow' && isBusinessComponent && (
+          <div className="bp-business-flow-pane" data-testid="bp-business-flow-pane">
+            <div className="bp-business-flow-bar">
+              <div className="bp-business-flow-fields">
+                <label>
+                  <span>{t('behavioral.fieldName')}</span>
+                  <input
+                    type="text"
+                    value={bizFlowName}
+                    onChange={(e) => setBizFlowName(e.target.value)}
+                    data-testid="bp-business-flow-name"
+                  />
+                </label>
+                <label>
+                  <span>{t('behavioral.flowEditor.slaTargetMs')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={86400000}
+                    value={bizFlowSla}
+                    onChange={(e) => setBizFlowSla(e.target.value)}
+                    data-testid="bp-business-flow-sla"
+                  />
+                </label>
+                {bizFlowRecord && (
+                  <span className="behavioral-dock-badge scope-project">
+                    {bizFlowRecord.key} · v{bizFlowRecord.version}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn-primary btn-xs"
+                disabled={!projectId || bizFlowSaving || bizFlowLoading}
+                data-testid="bp-save-business-flow-btn"
+                onClick={() => void handleSaveBusinessFlow()}
+              >
+                <Save size={13} /> {t('behavioral.flowEditor.saveBusinessFlow')}
+              </button>
+            </div>
+
+            {!projectId && (
+              <div className="bp-business-flow-banner">
+                {t('behavioral.flowEditor.businessFlowNoProject')}
+              </div>
+            )}
+            {projectId && !bizFlowLoading && !bizFlowRecord && !bizFlowSavedMsg && (
+              <div className="bp-business-flow-banner" data-testid="bp-business-flow-new-banner">
+                {t('behavioral.flowEditor.businessFlowNewBanner')}
+              </div>
+            )}
+            {bizFlowSavedMsg && (
+              <div className="bp-business-flow-saved" data-testid="bp-business-flow-saved">
+                {bizFlowSavedMsg}
+              </div>
+            )}
+            {bizFlowError && (
+              <div className="behavioral-dock-error" role="alert">
+                {bizFlowError}
+              </div>
+            )}
+
+            <UnrealFlowGraphEditor
+              projectId={projectId}
+              flowKind="business_process"
+              nodes={bizFlowNodes}
+              edges={bizFlowEdges}
+              blockCatalog={bizBlockCatalog}
+              components={model.components.filter((c) => c.id !== node.id)}
+              signals={bizSignals}
+              readOnly={Boolean(bizFlowRecord?.is_builtin)}
+              onChangeNodes={setBizFlowNodes}
+              onChangeEdges={setBizFlowEdges}
+            />
+          </div>
+        )}
 
         {/* TAB 1: TECHNOLOGY STACK (Embedded Technologies, Component References & Product Roles) */}
         {tab === 'stack' && (

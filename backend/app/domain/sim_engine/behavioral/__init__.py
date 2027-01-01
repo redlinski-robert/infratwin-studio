@@ -12,6 +12,10 @@ from app.domain.sim_engine.behavioral.engine import (
     run_behavioral_simulation,
     run_experiment_c_ai_swarm,
 )
+from app.domain.sim_engine.behavioral.flow_eval import (
+    FlowEvalResult,
+    evaluate_block_flow_graph,
+)
 from app.domain.sim_engine.behavioral.mas import (
     A2AChannelRuntime,
     A2AChannelSpec,
@@ -43,6 +47,7 @@ from app.domain.sim_engine.behavioral.models import (
     BehavioralExecuteRequest,
     BehavioralSimulationResult,
     BehavioralTickFrame,
+    BehaviorFlowPreviewRequest,
     BotActorSpec,
     BotTriggerSpec,
     BusinessProcessSummary,
@@ -75,6 +80,7 @@ __all__ = [
     "BehavioralExecuteRequest",
     "BehavioralSimulationResult",
     "BehavioralTickFrame",
+    "BehaviorFlowPreviewRequest",
     "BlackboardRuntime",
     "BlackboardSpec",
     "BotActorSpec",
@@ -85,6 +91,7 @@ __all__ = [
     "CompiledSignal",
     "DelegationEdge",
     "FaultWindowSpec",
+    "FlowEvalResult",
     "HumanActorSpec",
     "MasRunSummary",
     "MasSimulationRuntime",
@@ -101,6 +108,7 @@ __all__ = [
     "build_experiment_c_model",
     "build_experiment_c_topologies",
     "compile_signal_definition",
+    "evaluate_block_flow_graph",
     "evaluate_compiled_signal",
     "evaluate_signal_ref",
     "evaluate_signal_value",

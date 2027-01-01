@@ -137,184 +137,518 @@ ActorArchetypeUnion = Annotated[
 # Behavior Flow Block Catalog (Bot FSM, Business Process, AI Agent Policy)
 # ---------------------------------------------------------------------------
 
+_ALL_FLOW_KINDS = ["bot_workflow", "business_process", "ai_agent_policy", "decision_modifier", "subgraph"]
+
+
 BEHAVIOR_FLOW_BLOCK_CATALOG: tuple[dict[str, Any], ...] = (
-    # Bot Workflow & Protocol FSM blocks
+    # --- Shared Unreal Blueprints Flow Control & Loops ---
+    {
+        "block_type": "branch_if",
+        "category": "control",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Branch (If / Else)",
+        "label_pl": "Warunek (If / Else)",
+        "default_params": {"default_cond": True},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "condition", "pin_type": "bool", "label": "Cond"},
+        ],
+        "outputs": [
+            {"name": "true", "pin_type": "exec", "label": "True"},
+            {"name": "false", "pin_type": "exec", "label": "False"},
+        ],
+    },
+    {
+        "block_type": "for_loop",
+        "category": "control",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "For Loop",
+        "label_pl": "Pętla For",
+        "default_params": {"count": 3, "max_iterations": 32},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "count", "pin_type": "number", "label": "Count"},
+        ],
+        "outputs": [
+            {"name": "loop_body", "pin_type": "exec", "label": "Loop Body"},
+            {"name": "completed", "pin_type": "exec", "label": "Completed"},
+            {"name": "index", "pin_type": "number", "label": "Index"},
+        ],
+    },
+    {
+        "block_type": "while_loop",
+        "category": "control",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "While Loop (Bounded)",
+        "label_pl": "Pętla While (z limitem)",
+        "default_params": {"max_iterations": 16},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "condition", "pin_type": "bool", "label": "Cond"},
+        ],
+        "outputs": [
+            {"name": "loop_body", "pin_type": "exec", "label": "Loop Body"},
+            {"name": "completed", "pin_type": "exec", "label": "Completed"},
+            {"name": "iteration", "pin_type": "number", "label": "Iter"},
+        ],
+    },
+    {
+        "block_type": "sequence",
+        "category": "control",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Sequence",
+        "label_pl": "Sekwencja (Then 0/1/2)",
+        "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "then_0", "pin_type": "exec", "label": "Then 0"},
+            {"name": "then_1", "pin_type": "exec", "label": "Then 1"},
+            {"name": "then_2", "pin_type": "exec", "label": "Then 2"},
+        ],
+    },
+    {
+        "block_type": "delay_wait",
+        "category": "control",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Delay / Wait",
+        "label_pl": "Opóźnienie (Delay)",
+        "default_params": {"seconds": 0.5},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "seconds", "pin_type": "number", "label": "Sec"},
+        ],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Done"}],
+    },
+    # --- Shared Unreal Blueprints Math & Variables ---
+    {
+        "block_type": "const_number",
+        "category": "math",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Constant Number",
+        "label_pl": "Stała liczbowa",
+        "default_params": {"value": 1.0},
+        "inputs": [],
+        "outputs": [{"name": "value", "pin_type": "number", "label": "Val"}],
+    },
+    {
+        "block_type": "math_op",
+        "category": "math",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Math (+ − × ÷ min max clamp)",
+        "label_pl": "Operacja matematyczna",
+        "default_params": {"op": "add", "a": 1.0, "b": 1.0, "min": 0.0, "max": 100.0},
+        "inputs": [
+            {"name": "a", "pin_type": "number", "label": "A"},
+            {"name": "b", "pin_type": "number", "label": "B"},
+        ],
+        "outputs": [{"name": "result", "pin_type": "number", "label": "Out"}],
+    },
+    {
+        "block_type": "var_get",
+        "category": "math",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Get Variable",
+        "label_pl": "Odczyt zmiennej",
+        "default_params": {"var_name": "counter", "default_value": 0.0},
+        "inputs": [],
+        "outputs": [{"name": "value", "pin_type": "number", "label": "Val"}],
+    },
+    {
+        "block_type": "var_set",
+        "category": "math",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Set Variable",
+        "label_pl": "Zapis zmiennej",
+        "default_params": {"var_name": "counter", "value": 0.0},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "value", "pin_type": "number", "label": "Val"},
+        ],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Out"},
+            {"name": "value", "pin_type": "number", "label": "Val"},
+        ],
+    },
+    # --- Shared Unreal Blueprints Logic & Comparisons ---
+    {
+        "block_type": "compare_op",
+        "category": "logic",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Compare (> >= < <= == !=)",
+        "label_pl": "Porównanie (> >= < <= == !=)",
+        "default_params": {"op": "gt", "a": 0.0, "b": 0.5},
+        "inputs": [
+            {"name": "a", "pin_type": "number", "label": "A"},
+            {"name": "b", "pin_type": "number", "label": "B"},
+        ],
+        "outputs": [{"name": "result", "pin_type": "bool", "label": "Bool"}],
+    },
+    {
+        "block_type": "logic_op",
+        "category": "logic",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Logic (AND / OR / NOT / XOR)",
+        "label_pl": "Logika (AND / OR / NOT / XOR)",
+        "default_params": {"op": "and"},
+        "inputs": [
+            {"name": "a", "pin_type": "bool", "label": "A"},
+            {"name": "b", "pin_type": "bool", "label": "B"},
+        ],
+        "outputs": [{"name": "result", "pin_type": "bool", "label": "Bool"}],
+    },
+    # --- Shared Global Signals & Infrastructure Telemetry ---
+    {
+        "block_type": "signal_sample",
+        "category": "signal",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Sample Global Signal",
+        "label_pl": "Pobierz sygnał globalny",
+        "default_params": {"signal_key": "builtin_diurnal_web_curve", "scale": 1.0, "offset": 0.0},
+        "inputs": [],
+        "outputs": [{"name": "value", "pin_type": "number", "label": "Val"}],
+    },
+    {
+        "block_type": "get_metric",
+        "category": "signal",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Read Component Metric",
+        "label_pl": "Odczytaj metrykę komponentu",
+        "default_params": {"metric": "error_rate_pct"},
+        "inputs": [],
+        "outputs": [{"name": "value", "pin_type": "number", "label": "Val"}],
+    },
+    # --- Bot Workflow & Protocol FSM blocks ---
     {
         "block_type": "trigger",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Trigger (Interval / Cron / Event)",
         "label_pl": "Wyzwalacz (Interwał / Cron / Zdarzenie)",
         "default_params": {"interval_sec": 5.0},
+        "inputs": [],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
     },
     {
         "block_type": "circuit_breaker_gate",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Circuit Breaker Gate",
         "label_pl": "Bramka Circuit Breaker",
         "default_params": {"failure_threshold_pct": 50.0, "open_sec": 15.0, "half_open_probes": 3},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "error_rate", "pin_type": "number", "label": "Err %"},
+        ],
+        "outputs": [
+            {"name": "closed", "pin_type": "exec", "label": "Closed"},
+            {"name": "open", "pin_type": "exec", "label": "Open (Trip)"},
+        ],
     },
     {
         "block_type": "http_call",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "HTTP / API Call",
         "label_pl": "Wywołanie HTTP / API",
         "default_params": {"timeout_sec": 2.0, "method": "POST"},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "timeout_sec", "pin_type": "number", "label": "Timeout"},
+        ],
+        "outputs": [
+            {"name": "ok", "pin_type": "exec", "label": "2xx OK"},
+            {"name": "error", "pin_type": "exec", "label": "429/5xx"},
+            {"name": "latency_ms", "pin_type": "number", "label": "Lat ms"},
+        ],
     },
     {
         "block_type": "status_branch",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Status Branch (2xx / 429 / 5xx)",
         "label_pl": "Rozgałęzienie statusu (2xx / 429 / 5xx)",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "ok_2xx", "pin_type": "exec", "label": "2xx"},
+            {"name": "retry_429", "pin_type": "exec", "label": "429/5xx"},
+            {"name": "fatal", "pin_type": "exec", "label": "Fatal"},
+        ],
     },
     {
         "block_type": "backoff_delay",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Backoff Delay",
         "label_pl": "Opóźnienie Backoff",
         "default_params": {"strategy": "exponential_backoff", "base_sec": 1.0, "max_sec": 16.0, "max_retries": 3},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "attempt", "pin_type": "number", "label": "Attempt"},
+        ],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Retry"},
+            {"name": "delay_sec", "pin_type": "number", "label": "Delay s"},
+        ],
     },
     {
         "block_type": "rate_limit_bucket",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Rate Limit Bucket",
         "label_pl": "Kubełek limitu przepustowości",
         "default_params": {"max_rps": 100.0},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "allowed", "pin_type": "exec", "label": "Allowed"},
+            {"name": "throttled", "pin_type": "exec", "label": "429"},
+        ],
     },
     {
         "block_type": "switch_target",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Switch Fallback Target",
         "label_pl": "Przełączenie na cel zapasowy",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
     },
     {
         "block_type": "health_probe",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Health Probe",
         "label_pl": "Sonda dostępności (Health Probe)",
         "default_params": {"timeout_sec": 1.0},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "healthy", "pin_type": "exec", "label": "Healthy"},
+            {"name": "unhealthy", "pin_type": "exec", "label": "Down"},
+            {"name": "is_up", "pin_type": "bool", "label": "Up"},
+        ],
     },
     {
         "block_type": "dead_letter",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Dead Letter Queue",
         "label_pl": "Kolejka błędów (Dead Letter)",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [],
     },
     {
         "block_type": "complete",
+        "category": "bot",
         "flow_kinds": ["bot_workflow"],
         "label": "Complete",
         "label_pl": "Zakończono",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [],
     },
     {
         "block_type": "emit_signal",
-        "flow_kinds": ["bot_workflow", "decision_modifier"],
+        "category": "signal",
+        "flow_kinds": _ALL_FLOW_KINDS,
         "label": "Emit Signal / Metric",
         "label_pl": "Emituj sygnał / metrykę",
-        "default_params": {},
+        "default_params": {"metric_name": "custom_metric"},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "value", "pin_type": "number", "label": "Val"},
+        ],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
     },
-    # Business Process blocks
+    # --- Business Process blocks ---
     {
         "block_type": "business_trigger",
+        "category": "business",
         "flow_kinds": ["business_process"],
         "label": "Process Start Trigger",
         "label_pl": "Start procesu biznesowego",
         "default_params": {},
+        "inputs": [],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Start"}],
     },
     {
         "block_type": "business_step",
+        "category": "business",
         "flow_kinds": ["business_process"],
         "label": "Business Step",
         "label_pl": "Krok biznesowy",
         "default_params": {"expected_latency_ms": 120.0},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "latency_ms", "pin_type": "number", "label": "Lat ms"},
+        ],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Next"},
+            {"name": "elapsed_ms", "pin_type": "number", "label": "Elapsed"},
+        ],
     },
     {
         "block_type": "component_call",
+        "category": "business",
         "flow_kinds": ["business_process"],
         "label": "Infrastructure Component Call",
         "label_pl": "Wywołanie komponentu infrastruktury",
         "default_params": {"expected_latency_ms": 180.0, "critical": True},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "ok", "pin_type": "exec", "label": "OK"},
+            {"name": "error", "pin_type": "exec", "label": "Error"},
+            {"name": "latency_ms", "pin_type": "number", "label": "Lat ms"},
+        ],
     },
     {
         "block_type": "decision_gate",
+        "category": "business",
         "flow_kinds": ["business_process", "decision_modifier"],
         "label": "Decision Gate",
         "label_pl": "Bramka decyzyjna",
-        "default_params": {},
+        "default_params": {"default_cond": True},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "condition", "pin_type": "bool", "label": "Cond"},
+        ],
+        "outputs": [
+            {"name": "true", "pin_type": "exec", "label": "Yes"},
+            {"name": "false", "pin_type": "exec", "label": "No"},
+        ],
     },
     {
         "block_type": "sla_timer",
+        "category": "business",
         "flow_kinds": ["business_process"],
         "label": "SLA Timer Checkpoint",
         "label_pl": "Punkt kontrolny SLA",
         "default_params": {"sla_limit_ms": 2500.0},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "limit_ms", "pin_type": "number", "label": "SLA ms"},
+        ],
+        "outputs": [
+            {"name": "within_sla", "pin_type": "exec", "label": "Within SLA"},
+            {"name": "breached", "pin_type": "exec", "label": "Breached"},
+            {"name": "elapsed_ms", "pin_type": "number", "label": "Elapsed"},
+        ],
     },
     {
         "block_type": "business_complete",
+        "category": "business",
         "flow_kinds": ["business_process"],
         "label": "Process Completed",
         "label_pl": "Zakończenie procesu",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [],
     },
     {
         "block_type": "business_compensate",
+        "category": "business",
         "flow_kinds": ["business_process"],
         "label": "Rollback / Compensation",
         "label_pl": "Kompensacja / Wycofanie",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [],
     },
-    # AI Agent Policy blocks
+    # --- AI Agent Policy & MAS blocks ---
     {
         "block_type": "mas_observe",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "Observe Pheromones & Queue",
         "label_pl": "Obserwacja feromonów i kolejki",
-        "default_params": {},
+        "default_params": {"channel_key": "congestion_avoid"},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Out"},
+            {"name": "intensity", "pin_type": "number", "label": "Pheromone"},
+        ],
     },
     {
         "block_type": "shared_memory_read",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "Shared Memory Read",
         "label_pl": "Odczyt wspólnej pamięci",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Out"},
+            {"name": "hit", "pin_type": "bool", "label": "Cache Hit"},
+            {"name": "poisoned", "pin_type": "bool", "label": "Poisoned"},
+        ],
     },
     {
         "block_type": "shared_memory_write",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "Shared Memory Write",
         "label_pl": "Zapis do wspólnej pamięci",
         "default_params": {},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
     },
     {
         "block_type": "llm_plan",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "LLM Reasoning Turn",
         "label_pl": "Tura wnioskowania LLM",
-        "default_params": {},
+        "default_params": {"tokens": 2200, "latency_ms": 650.0},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "max_tokens", "pin_type": "number", "label": "Budget"},
+        ],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Next"},
+            {"name": "budget_hit", "pin_type": "exec", "label": "Cap Hit"},
+            {"name": "tokens_used", "pin_type": "number", "label": "Tokens"},
+        ],
     },
     {
         "block_type": "tool_call",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "Tool Service Call",
         "label_pl": "Wywołanie narzędzia",
-        "default_params": {},
+        "default_params": {"expected_latency_ms": 140.0},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "ok", "pin_type": "exec", "label": "OK"},
+            {"name": "error", "pin_type": "exec", "label": "Error"},
+            {"name": "latency_ms", "pin_type": "number", "label": "Lat ms"},
+        ],
     },
     {
         "block_type": "a2a_or_blackboard",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "Delegate (A2A / Blackboard)",
         "label_pl": "Delegacja (A2A / Tablica)",
-        "default_params": {},
+        "default_params": {"fan_out": 2},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "fan_out", "pin_type": "number", "label": "Fan-out"},
+        ],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Done"}],
     },
     {
         "block_type": "pheromone_deposit",
+        "category": "ai_mas",
         "flow_kinds": ["ai_agent_policy"],
         "label": "Deposit Digital Pheromone",
         "label_pl": "Depozyt cyfrowego feromonu",
-        "default_params": {"channel_key": "congestion_avoid"},
+        "default_params": {"channel_key": "congestion_avoid", "amount": 0.25},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "amount", "pin_type": "number", "label": "Amount"},
+        ],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
     },
 )
 
@@ -331,6 +665,14 @@ class SignalPreviewRequest(StrictModel):
     consumer_id: str = Field(default="preview", min_length=1, max_length=64)
     spec_override: dict[str, Any] | None = None
     sharing_mode_override: Literal["shared_signal", "independent_stream"] | None = None
+
+
+class BehaviorFlowPreviewRequest(StrictModel):
+    flow_kind: Literal["bot_workflow", "ai_agent_policy", "business_process", "decision_modifier", "subgraph"] = "business_process"
+    graph: dict[str, Any]
+    time_sec: float = Field(default=0.0, ge=0.0, le=86_400.0)
+    seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
+    component_metrics: dict[str, dict[str, float]] = Field(default_factory=dict)
 
 
 class FaultWindowSpec(FrozenStrictModel):

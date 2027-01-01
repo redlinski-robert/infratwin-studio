@@ -35,6 +35,7 @@ import {
 import { api, ApiRequestError } from '../../api/client';
 import { BehavioralSimulationRunnerBar } from '../../components/BehavioralSimulationRunnerBar';
 import { LazyErrorBoundary } from '../../components/LazyErrorBoundary';
+import { useI18n } from '../../i18n';
 import type {
   BehavioralExecuteResponse,
   ComponentTypeDef,
@@ -150,6 +151,7 @@ export function SimulationPlaygroundWorkspace({
   twinId,
   onSwitchToMainEditor,
 }: SimulationPlaygroundWorkspaceProps) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<PlaygroundV2EditorTab>('simulation');
   const [fnSignalsSubTab, setFnSignalsSubTab] = useState<FunctionsSignalsSubTab>('functions');
   const [viewDim, setViewDim] = useState<'3d' | '2d'>('3d');
@@ -940,18 +942,24 @@ export function SimulationPlaygroundWorkspace({
             />
           )}
           {activeTab === 'blueprints' && (
-            <BlueprintEditorV2
-              blueprints={scenario.blueprints}
-              activeBlueprintId={activeBlueprintId}
-              customFunctions={scenario.custom_functions}
-              curves={scenario.curves}
-              noiseLibrary={scenario.noise_library}
-              modelComponents={scenario.model.components}
-              currentFrame={currentFrame}
-              onSelectBlueprint={setActiveBlueprintId}
-              onChangeBlueprint={handleChangeBlueprint}
-              onAddBlueprint={handleAddBlueprint}
-            />
+            <>
+              <div className="playground-legacy-bp-banner" data-testid="playground-legacy-bp-banner">
+                <AlertTriangle size={13} />
+                <span>{t('behavioral.flowEditor.legacyBlueprintsNotice')}</span>
+              </div>
+              <BlueprintEditorV2
+                blueprints={scenario.blueprints}
+                activeBlueprintId={activeBlueprintId}
+                customFunctions={scenario.custom_functions}
+                curves={scenario.curves}
+                noiseLibrary={scenario.noise_library}
+                modelComponents={scenario.model.components}
+                currentFrame={currentFrame}
+                onSelectBlueprint={setActiveBlueprintId}
+                onChangeBlueprint={handleChangeBlueprint}
+                onAddBlueprint={handleAddBlueprint}
+              />
+            </>
           )}
           {activeTab === 'functions_signals' && (
             <FunctionsAndSignalsHubV2

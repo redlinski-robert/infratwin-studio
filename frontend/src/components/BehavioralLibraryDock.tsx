@@ -891,6 +891,7 @@ export function BehavioralLibraryDock({
               flow={editingFlow}
               blockCatalog={blockCatalog}
               components={components}
+              signals={signals}
               onClose={() => setEditingFlow(null)}
               onSaved={(updated) => {
                 setEditingFlow(null);

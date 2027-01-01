@@ -26,6 +26,8 @@ import type {
   BehaviorFlowCreatePayload,
   BehaviorFlowItem,
   BehaviorFlowKind,
+  BehaviorFlowPreviewPayload,
+  BehaviorFlowPreviewResponse,
   SignalCreatePayload,
   SignalDefinitionItem,
   SignalKind,
@@ -1101,6 +1103,12 @@ export const api = {
   cloneBehaviorFlow: (projectId: string, flowId: string, payload: BehavioralLibraryClonePayload = {}) =>
     request<BehaviorFlowItem>(
       `/projects/${projectId}/behavior-flows/${encodeURIComponent(flowId)}/clone`,
+      'POST',
+      payload
+    ),
+  previewBehaviorFlow: (projectId: string, payload: BehaviorFlowPreviewPayload) =>
+    request<BehaviorFlowPreviewResponse>(
+      `/projects/${projectId}/behavior-flows/evaluate-preview`,
       'POST',
       payload
     ),

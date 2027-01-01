@@ -1,6 +1,6 @@
 import { memo, useEffect } from 'react';
 import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { AlertTriangle, Cpu, Eye, GitBranch, Link2, Lock, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Cpu, Eye, GitBranch, Link2, Lock, ShieldAlert, Workflow } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { BlueprintEditorTab, CustomPortConfig, LayerVisMode, NodeOverlayEvaluation } from '../types/infratwin';
 import { getComponentLayerColor } from '../utils/builtinLayers';
@@ -165,6 +165,7 @@ export function NodeOverlayBadge({ overlay, nodeId }: { overlay: NodeOverlayEval
 }
 
 export const InfraNode = memo(function InfraNode({ id, data, selected }: NodeProps) {
+  const { t } = useI18n();
   const d = data as InfraNodeData;
   const securityFindingCount = d.securityFindingCount ?? 0;
   const updateNodeInternals = useUpdateNodeInternals();
@@ -345,6 +346,23 @@ export const InfraNode = memo(function InfraNode({ id, data, selected }: NodePro
             }}
           >
             <Link2 size={10} /> +{d.hiddenDepCount} ukrytych zal.
+          </button>
+        </div>
+      )}
+
+      {d.nodeId && d.onOpenBlueprint && d.category === 'Business' && (
+        <div className="node-bp-actions node-bp-detail nodrag nopan">
+          <button
+            type="button"
+            className="node-bp-btn node-bp-logical"
+            title={t('behavioral.flowEditor.openBusinessFlowHint')}
+            data-testid={`node-open-business-flow-${d.nodeId}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              d.onOpenBlueprint?.(d.nodeId!, 'business_flow');
+            }}
+          >
+            <Workflow size={10} /> {t('behavioral.flowEditor.businessFlowTab')}
           </button>
         </div>
       )}

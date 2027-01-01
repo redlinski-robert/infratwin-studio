@@ -661,3 +661,194 @@ def test_per_tick_component_telemetry_explicit_mas_edge_routing_and_playground_d
     schema = app.openapi()
     assert schema["paths"]["/api/v1/playground/v2/simulate"]["post"].get("deprecated") is True
     assert schema["paths"]["/api/v1/playground/catalog"]["get"].get("deprecated") is True
+
+
+@pytest.mark.contract
+def test_unreal_flow_eval_loops_math_logic_signals_and_step_cap():
+    from app.domain.sim_engine.behavioral import evaluate_block_flow_graph
+
+    # 1. For Loop (count = 3) calls checkout_api 3x per process execution
+    for_graph = {
+        "schema_version": "block_flow_v1",
+        "entry_node_id": "start",
+        "nodes": [
+            {"id": "start", "block_type": "business_trigger", "label": "Start", "params": {}},
+            {"id": "cnt", "block_type": "const_number", "label": "3", "params": {"value": 3}},
+            {"id": "loop", "block_type": "for_loop", "label": "For 3", "params": {"count": 1, "max_iterations": 16}},
+            {"id": "call", "block_type": "component_call", "label": "Call Checkout", "component_uid": "checkout_api", "params": {"expected_latency_ms": 50}},
+            {"id": "done", "block_type": "business_complete", "label": "Done", "params": {}},
+        ],
+        "edges": [
+            {"id": "e1", "source": "start", "target": "loop", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e2", "source": "cnt", "target": "loop", "source_port": "value", "target_port": "count", "edge_kind": "data"},
+            {"id": "e3", "source": "loop", "target": "call", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e4", "source": "loop", "target": "done", "source_port": "completed", "target_port": "exec_in", "edge_kind": "exec"},
+        ],
+    }
+    res_for = evaluate_block_flow_graph(for_graph)
+    assert res_for.called_components == {"checkout_api": 3}
+    assert res_for.total_latency_ms == 150.0
+    assert res_for.terminated_by_step_cap is False
+    assert "done" in res_for.visited_node_ids
+
+    # 2. While Loop + Variables + Math + Compare executes exactly 4 times (i = 0..3 -> 4)
+    while_graph = {
+        "schema_version": "block_flow_v1",
+        "entry_node_id": "start",
+        "nodes": [
+            {"id": "start", "block_type": "business_trigger", "label": "Start", "params": {}},
+            {"id": "get_i", "block_type": "var_get", "label": "i", "params": {"var_name": "i", "default_value": 0}},
+            {"id": "four", "block_type": "const_number", "label": "4", "params": {"value": 4}},
+            {"id": "one", "block_type": "const_number", "label": "1", "params": {"value": 1}},
+            {"id": "cmp", "block_type": "compare_op", "label": "i < 4", "params": {"op": "lt"}},
+            {"id": "wloop", "block_type": "while_loop", "label": "While", "params": {"max_iterations": 16}},
+            {"id": "call", "block_type": "component_call", "label": "Call DB", "component_uid": "vec_db", "params": {"expected_latency_ms": 20}},
+            {"id": "inc", "block_type": "math_op", "label": "i + 1", "params": {"op": "add"}},
+            {"id": "set_i", "block_type": "var_set", "label": "i = i+1", "params": {"var_name": "i"}},
+            {"id": "done", "block_type": "business_complete", "label": "Done", "params": {}},
+        ],
+        "edges": [
+            {"id": "e1", "source": "start", "target": "wloop", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e2", "source": "get_i", "target": "cmp", "source_port": "value", "target_port": "a", "edge_kind": "data"},
+            {"id": "e3", "source": "four", "target": "cmp", "source_port": "value", "target_port": "b", "edge_kind": "data"},
+            {"id": "e4", "source": "cmp", "target": "wloop", "source_port": "result", "target_port": "condition", "edge_kind": "data"},
+            {"id": "e5", "source": "wloop", "target": "call", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e6", "source": "call", "target": "set_i", "source_port": "ok", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e7", "source": "get_i", "target": "inc", "source_port": "value", "target_port": "a", "edge_kind": "data"},
+            {"id": "e8", "source": "one", "target": "inc", "source_port": "value", "target_port": "b", "edge_kind": "data"},
+            {"id": "e9", "source": "inc", "target": "set_i", "source_port": "result", "target_port": "value", "edge_kind": "data"},
+            {"id": "e10", "source": "wloop", "target": "done", "source_port": "completed", "target_port": "exec_in", "edge_kind": "exec"},
+        ],
+    }
+    res_while = evaluate_block_flow_graph(while_graph)
+    assert res_while.variables["i"] == 4.0
+    assert res_while.called_components == {"vec_db": 4}
+    assert res_while.terminated_by_step_cap is False
+
+    # 3. Infinite while loop guard hits safety cap deterministically
+    inf_graph = {
+        "schema_version": "block_flow_v1",
+        "entry_node_id": "start",
+        "nodes": [
+            {"id": "start", "block_type": "business_trigger", "label": "Start", "params": {}},
+            {"id": "always_true", "block_type": "compare_op", "label": "1==1", "params": {"op": "eq", "a": 1, "b": 1}},
+            {"id": "wloop", "block_type": "while_loop", "label": "Inf", "params": {"max_iterations": 64}},
+            {"id": "s1", "block_type": "business_step", "label": "S1", "params": {"expected_latency_ms": 1}},
+            {"id": "s2", "block_type": "business_step", "label": "S2", "params": {"expected_latency_ms": 1}},
+            {"id": "s3", "block_type": "business_step", "label": "S3", "params": {"expected_latency_ms": 1}},
+        ],
+        "edges": [
+            {"id": "e1", "source": "start", "target": "wloop", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e2", "source": "always_true", "target": "wloop", "source_port": "result", "target_port": "condition", "edge_kind": "data"},
+            {"id": "e3", "source": "wloop", "target": "s1", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e4", "source": "s1", "target": "s2", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e5", "source": "s2", "target": "s3", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+        ],
+    }
+    res_inf = evaluate_block_flow_graph(inf_graph)
+    assert res_inf.terminated_by_step_cap is True
+    assert res_inf.steps_executed == 128
+
+    # 4. BAS engine multiplies load on checkout_api by 3x when executing for_graph as business_process
+    model = Model.model_validate(_sample_three_tier_model())
+    custom_flow = {
+        "id": "flow_for3",
+        "key": "flow_for3",
+        "name": "Loop Checkout 3x",
+        "flow_kind": "business_process",
+        "version": 1,
+        "compiled_digest": "digest-for3",
+        "graph": for_graph,
+    }
+    bas_res = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[
+            {
+                "actor": dict(BUILTIN_ACTORS["builtin_standard_web_user"]),
+                "instance_count": 20,
+                "target_component_ids": ["llm_gw"],
+                "business_flow": custom_flow,
+            }
+        ],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"flow_for3": custom_flow},
+        duration_sec=10,
+        seed=42,
+    )
+    assert len(bas_res.business_process_summaries) == 1
+    bp_sum = bas_res.business_process_summaries[0]
+    checkout_sum = next(c for c in bas_res.component_summaries if c.component_id == "checkout_api")
+    assert bp_sum.executions > 0
+    assert checkout_sum.total_requests == bp_sum.executions * 3
+
+
+@pytest.mark.integration
+def test_unreal_flow_preview_endpoint_and_owner_component_binding(client):
+    proj = client.post(f"{P}/projects", json={"name": "Unreal-Flow-Proj"}).json()
+    pid = proj["id"]
+
+    # 1. Catalog exposes Unreal blocks with typed exec & data pins
+    cat_res = client.get(f"{P}/projects/{pid}/behavioral/catalog")
+    assert cat_res.status_code == 200, cat_res.text
+    blocks_by_type = {b["block_type"]: b for b in cat_res.json()["flow_blocks"]}
+    for required in ("branch_if", "for_loop", "while_loop", "math_op", "compare_op", "logic_op", "signal_sample"):
+        assert required in blocks_by_type
+        assert "inputs" in blocks_by_type[required]
+        assert "outputs" in blocks_by_type[required]
+
+    # 2. Evaluate-preview endpoint computes graph deterministically read-only
+    prev_res = client.post(
+        f"{P}/projects/{pid}/behavior-flows/evaluate-preview",
+        json={
+            "flow_kind": "business_process",
+            "graph": {
+                "schema_version": "block_flow_v1",
+                "entry_node_id": "start",
+                "nodes": [
+                    {"id": "start", "block_type": "business_trigger", "label": "Start", "params": {}},
+                    {"id": "n_a", "block_type": "const_number", "label": "A", "params": {"value": 2}},
+                    {"id": "n_b", "block_type": "const_number", "label": "B", "params": {"value": 3}},
+                    {"id": "n_add", "block_type": "math_op", "label": "A+B", "params": {"op": "add"}},
+                    {"id": "loop", "block_type": "for_loop", "label": "For", "params": {"count": 1}},
+                    {"id": "call", "block_type": "component_call", "label": "Call", "component_uid": "uid-pay", "params": {"expected_latency_ms": 40}},
+                ],
+                "edges": [
+                    {"id": "e1", "source": "n_a", "target": "n_add", "source_port": "value", "target_port": "a", "edge_kind": "data"},
+                    {"id": "e2", "source": "n_b", "target": "n_add", "source_port": "value", "target_port": "b", "edge_kind": "data"},
+                    {"id": "e3", "source": "n_add", "target": "loop", "source_port": "result", "target_port": "count", "edge_kind": "data"},
+                    {"id": "e4", "source": "start", "target": "loop", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+                    {"id": "e5", "source": "loop", "target": "call", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+                ],
+            },
+        },
+    )
+    assert prev_res.status_code == 200, prev_res.text
+    pbody = prev_res.json()
+    assert pbody["called_components"] == {"uid-pay": 5}
+    assert pbody["node_outputs"]["n_add"]["result"] == 5.0
+    assert pbody["total_latency_ms"] == 200.0
+
+    # 3. Business Process component-owned flow shows up in component behavioral bindings
+    create_res = client.post(
+        f"{P}/projects/{pid}/behavior-flows",
+        json={
+            "key": "bp_comp_ecommerce_sales",
+            "name": "E-commerce Sales Process",
+            "flow_kind": "business_process",
+            "scope": "project",
+            "graph": {
+                "schema_version": "block_flow_v1",
+                "owner_component_uid": "uid-bp-ecom",
+                "nodes": [
+                    {"id": "s1", "block_type": "business_trigger", "label": "Start", "params": {}},
+                ],
+                "edges": [],
+            },
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+
+    bind_res = client.get(f"{P}/projects/{pid}/components/uid-bp-ecom/behavioral-bindings")
+    assert bind_res.status_code == 200, bind_res.text
+    bdata = bind_res.json()
+    assert any(f["key"] == "bp_comp_ecommerce_sales" for f in bdata["bound_flows"])
