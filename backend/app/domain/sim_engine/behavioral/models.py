@@ -1,0 +1,454 @@
+"""ADR-016 Phase 2: Canonical discriminated 3-archetype actor models, SignalRef, Behavior Flow block catalog, and BAS contracts."""
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, model_validator
+
+from app.domain.base_schemas import FrozenStrictModel, StrictModel
+from app.domain.schemas import Model
+from app.domain.sim_engine.playground.actors import RetryPolicySpec
+
+MAX_BAS_DURATION_SEC = 3600
+MAX_BAS_SEED = 2**62
+INTERNAL_BUCKET_THRESHOLD = 200
+
+
+class SignalRef(FrozenStrictModel):
+    """Reference to a reusable SignalDefinition from the global Signals library."""
+
+    signal_id: str = Field(min_length=1, max_length=80)
+    signal_version: int | None = Field(default=None, ge=1, le=100_000)
+    cadence: Literal["init_actor", "time_varying", "on_event", "env_reactive"] = "time_varying"
+    scale: float = Field(default=1.0, ge=-1e6, le=1e6)
+    offset: float = Field(default=0.0, ge=-1e6, le=1e6)
+    seed_offset: int = Field(default=0, ge=0, le=1_000_000)
+
+
+class ActorCapabilities(FrozenStrictModel):
+    """Hard actor permissions & caps — NEVER escalated by behavioral dimensions, flows, or pheromones."""
+
+    allowed_actions: tuple[str, ...] = ("http_get", "http_post")
+    allowed_protocols: tuple[str, ...] = ("https",)
+    can_switch_target: bool = True
+    can_use_backoff: bool = True
+    max_requests_per_sec_cap: float = Field(default=5000.0, ge=0.0, le=1_000_000.0)
+    max_tokens_per_task: int | None = Field(default=None, ge=64, le=2_000_000)
+
+
+class HumanActorSpec(FrozenStrictModel):
+    """Archetype 1: Continuous radar-driven human actor (end-user, power-user, operator)."""
+
+    archetype: Literal["human"] = "human"
+    base_request_rate_rps: float = Field(default=50.0, ge=0.0, le=500_000.0)
+    demand_signal: SignalRef | None = None
+    dimensions: dict[str, float] = Field(
+        default_factory=lambda: {
+            "patience": 0.65,
+            "frustration_accumulation": 0.35,
+            "persistence": 0.60,
+            "reaction_time": 0.40,
+            "retry_tendency": 0.55,
+            "abandonment_tendency": 0.25,
+            "adaptability": 0.50,
+            "technical_skill": 0.50,
+            "error_probability": 0.08,
+            "risk_tolerance": 0.35,
+        }
+    )
+    behavioral_variability: float = Field(default=0.20, ge=0.0, le=1.0)
+    manual_refresh_burst_multiplier: float = Field(default=1.8, ge=1.0, le=10.0)
+    optional_decision_flow_id: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_dimensions(self) -> "HumanActorSpec":
+        for key, value in self.dimensions.items():
+            if not (0.0 <= value <= 1.0):
+                raise ValueError(f"Human dimension '{key}' must be in [0.0, 1.0], got {value}")
+        return self
+
+
+class BotTriggerSpec(FrozenStrictModel):
+    kind: Literal["fixed_interval", "cron_burst", "continuous_rate", "event_driven", "queue_poll"] = "fixed_interval"
+    interval_sec: float = Field(default=5.0, ge=0.25, le=3600.0)
+    rate_rps: float = Field(default=20.0, ge=0.0, le=500_000.0)
+    jitter_signal: SignalRef | None = None
+
+
+class CircuitBreakerSpec(FrozenStrictModel):
+    enabled: bool = False
+    failure_rate_threshold_pct: float = Field(default=50.0, ge=1.0, le=100.0)
+    open_duration_sec: float = Field(default=15.0, ge=1.0, le=600.0)
+    half_open_probe_count: int = Field(default=3, ge=1, le=50)
+
+
+class BotActorSpec(FrozenStrictModel):
+    """Archetype 2: Deterministic block-flow & protocol bot (strictly ZERO frustration/patience fields)."""
+
+    archetype: Literal["bot"] = "bot"
+    trigger: BotTriggerSpec = Field(default_factory=BotTriggerSpec)
+    workflow_flow_id: str | None = Field(default="builtin_exp_backoff_cb_bot", max_length=80)
+    workflow_flow_version: int | None = Field(default=None, ge=1, le=100_000)
+    retry_policy: RetryPolicySpec = Field(default_factory=RetryPolicySpec)
+    circuit_breaker: CircuitBreakerSpec = Field(default_factory=CircuitBreakerSpec)
+    timeout_sec: float = Field(default=2.0, ge=0.05, le=120.0)
+    concurrency_limit: int = Field(default=32, ge=1, le=100_000)
+    respect_retry_after: bool = True
+    fallback_target_uids: tuple[str, ...] = ()
+
+
+class AiAgentBudgetSpec(FrozenStrictModel):
+    max_turns_per_task: int = Field(default=12, ge=1, le=100)
+    max_delegation_depth: int = Field(default=3, ge=0, le=8)
+    avg_prompt_tokens: int = Field(default=1800, ge=50, le=200_000)
+    avg_completion_tokens: int = Field(default=450, ge=16, le=64_000)
+    context_growth_tokens_per_turn: int = Field(default=350, ge=0, le=32_000)
+    max_total_tokens_per_task: int = Field(default=64_000, ge=256, le=2_000_000)
+    llm_base_latency_ms: float = Field(default=850.0, ge=10.0, le=60_000.0)
+    llm_latency_signal: SignalRef | None = None
+
+
+class AiAgentActorSpec(FrozenStrictModel):
+    """Archetype 3: Cognitive-tool AI agent with explicit MAS hooks (Blackboard, Memory, Pheromones, A2A, Hierarchy)."""
+
+    archetype: Literal["ai_agent"] = "ai_agent"
+    agent_role: Literal["coordinator", "planner", "worker", "evaluator", "monitor", "tool_runner"] = "worker"
+    policy_flow_id: str | None = Field(default="builtin_ai_coordinator_loop", max_length=80)
+    budgets: AiAgentBudgetSpec = Field(default_factory=AiAgentBudgetSpec)
+    llm_gateway_component_uid: str | None = Field(default=None, max_length=64)
+    tool_target_uids: tuple[str, ...] = ()
+    tool_retry_policy: RetryPolicySpec = Field(default_factory=RetryPolicySpec)
+    replan_probability_on_tool_error: float = Field(default=0.65, ge=0.0, le=1.0)
+    blackboard_id: str | None = Field(default=None, max_length=64)
+    shared_memory_id: str | None = Field(default=None, max_length=64)
+    pheromone_channels_read: tuple[str, ...] = ()
+    pheromone_channels_write: tuple[str, ...] = ()
+    a2a_outbound_channel_ids: tuple[str, ...] = ()
+    supervisor_actor_id: str | None = Field(default=None, max_length=80)
+
+
+ActorArchetypeUnion = Annotated[
+    HumanActorSpec | BotActorSpec | AiAgentActorSpec,
+    Field(discriminator="archetype"),
+]
+
+
+# ---------------------------------------------------------------------------
+# Behavior Flow Block Catalog (Bot FSM, Business Process, AI Agent Policy)
+# ---------------------------------------------------------------------------
+
+BEHAVIOR_FLOW_BLOCK_CATALOG: tuple[dict[str, Any], ...] = (
+    # Bot Workflow & Protocol FSM blocks
+    {
+        "block_type": "trigger",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Trigger (Interval / Cron / Event)",
+        "label_pl": "Wyzwalacz (Interwał / Cron / Zdarzenie)",
+        "default_params": {"interval_sec": 5.0},
+    },
+    {
+        "block_type": "circuit_breaker_gate",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Circuit Breaker Gate",
+        "label_pl": "Bramka Circuit Breaker",
+        "default_params": {"failure_threshold_pct": 50.0, "open_sec": 15.0, "half_open_probes": 3},
+    },
+    {
+        "block_type": "http_call",
+        "flow_kinds": ["bot_workflow"],
+        "label": "HTTP / API Call",
+        "label_pl": "Wywołanie HTTP / API",
+        "default_params": {"timeout_sec": 2.0, "method": "POST"},
+    },
+    {
+        "block_type": "status_branch",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Status Branch (2xx / 429 / 5xx)",
+        "label_pl": "Rozgałęzienie statusu (2xx / 429 / 5xx)",
+        "default_params": {},
+    },
+    {
+        "block_type": "backoff_delay",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Backoff Delay",
+        "label_pl": "Opóźnienie Backoff",
+        "default_params": {"strategy": "exponential_backoff", "base_sec": 1.0, "max_sec": 16.0, "max_retries": 3},
+    },
+    {
+        "block_type": "rate_limit_bucket",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Rate Limit Bucket",
+        "label_pl": "Kubełek limitu przepustowości",
+        "default_params": {"max_rps": 100.0},
+    },
+    {
+        "block_type": "switch_target",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Switch Fallback Target",
+        "label_pl": "Przełączenie na cel zapasowy",
+        "default_params": {},
+    },
+    {
+        "block_type": "health_probe",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Health Probe",
+        "label_pl": "Sonda dostępności (Health Probe)",
+        "default_params": {"timeout_sec": 1.0},
+    },
+    {
+        "block_type": "dead_letter",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Dead Letter Queue",
+        "label_pl": "Kolejka błędów (Dead Letter)",
+        "default_params": {},
+    },
+    {
+        "block_type": "complete",
+        "flow_kinds": ["bot_workflow"],
+        "label": "Complete",
+        "label_pl": "Zakończono",
+        "default_params": {},
+    },
+    {
+        "block_type": "emit_signal",
+        "flow_kinds": ["bot_workflow", "decision_modifier"],
+        "label": "Emit Signal / Metric",
+        "label_pl": "Emituj sygnał / metrykę",
+        "default_params": {},
+    },
+    # Business Process blocks
+    {
+        "block_type": "business_trigger",
+        "flow_kinds": ["business_process"],
+        "label": "Process Start Trigger",
+        "label_pl": "Start procesu biznesowego",
+        "default_params": {},
+    },
+    {
+        "block_type": "business_step",
+        "flow_kinds": ["business_process"],
+        "label": "Business Step",
+        "label_pl": "Krok biznesowy",
+        "default_params": {"expected_latency_ms": 120.0},
+    },
+    {
+        "block_type": "component_call",
+        "flow_kinds": ["business_process"],
+        "label": "Infrastructure Component Call",
+        "label_pl": "Wywołanie komponentu infrastruktury",
+        "default_params": {"expected_latency_ms": 180.0, "critical": True},
+    },
+    {
+        "block_type": "decision_gate",
+        "flow_kinds": ["business_process", "decision_modifier"],
+        "label": "Decision Gate",
+        "label_pl": "Bramka decyzyjna",
+        "default_params": {},
+    },
+    {
+        "block_type": "sla_timer",
+        "flow_kinds": ["business_process"],
+        "label": "SLA Timer Checkpoint",
+        "label_pl": "Punkt kontrolny SLA",
+        "default_params": {"sla_limit_ms": 2500.0},
+    },
+    {
+        "block_type": "business_complete",
+        "flow_kinds": ["business_process"],
+        "label": "Process Completed",
+        "label_pl": "Zakończenie procesu",
+        "default_params": {},
+    },
+    {
+        "block_type": "business_compensate",
+        "flow_kinds": ["business_process"],
+        "label": "Rollback / Compensation",
+        "label_pl": "Kompensacja / Wycofanie",
+        "default_params": {},
+    },
+    # AI Agent Policy blocks
+    {
+        "block_type": "mas_observe",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "Observe Pheromones & Queue",
+        "label_pl": "Obserwacja feromonów i kolejki",
+        "default_params": {},
+    },
+    {
+        "block_type": "shared_memory_read",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "Shared Memory Read",
+        "label_pl": "Odczyt wspólnej pamięci",
+        "default_params": {},
+    },
+    {
+        "block_type": "shared_memory_write",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "Shared Memory Write",
+        "label_pl": "Zapis do wspólnej pamięci",
+        "default_params": {},
+    },
+    {
+        "block_type": "llm_plan",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "LLM Reasoning Turn",
+        "label_pl": "Tura wnioskowania LLM",
+        "default_params": {},
+    },
+    {
+        "block_type": "tool_call",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "Tool Service Call",
+        "label_pl": "Wywołanie narzędzia",
+        "default_params": {},
+    },
+    {
+        "block_type": "a2a_or_blackboard",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "Delegate (A2A / Blackboard)",
+        "label_pl": "Delegacja (A2A / Tablica)",
+        "default_params": {},
+    },
+    {
+        "block_type": "pheromone_deposit",
+        "flow_kinds": ["ai_agent_policy"],
+        "label": "Deposit Digital Pheromone",
+        "label_pl": "Depozyt cyfrowego feromonu",
+        "default_params": {"channel_key": "congestion_avoid"},
+    },
+)
+
+
+# ---------------------------------------------------------------------------
+# Request & Result Contracts
+# ---------------------------------------------------------------------------
+
+
+class SignalPreviewRequest(StrictModel):
+    steps: int = Field(default=60, ge=2, le=500)
+    dt_sec: float = Field(default=1.0, ge=0.25, le=60.0)
+    seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
+    consumer_id: str = Field(default="preview", min_length=1, max_length=64)
+
+
+class FaultWindowSpec(FrozenStrictModel):
+    """Deterministic component degradation / outage window during a BAS run."""
+
+    component_id: str = Field(min_length=1, max_length=80)
+    start_sec: float = Field(ge=0.0, le=MAX_BAS_DURATION_SEC)
+    end_sec: float = Field(gt=0.0, le=MAX_BAS_DURATION_SEC)
+    capacity_scale: float = Field(default=0.2, ge=0.0, le=2.0)
+    added_latency_ms: float = Field(default=350.0, ge=0.0, le=60_000.0)
+    forced_error_rate_pct: float = Field(default=80.0, ge=0.0, le=100.0)
+
+    @model_validator(mode="after")
+    def validate_window(self) -> "FaultWindowSpec":
+        if self.end_sec <= self.start_sec:
+            raise ValueError("FaultWindowSpec end_sec must exceed start_sec")
+        return self
+
+
+class BehavioralActorBindingInput(StrictModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    instance_count: int | None = Field(default=None, ge=1, le=100_000)
+    target_component_ids: list[str] = Field(default_factory=list, max_length=64)
+    business_flow_id: str | None = Field(default=None, max_length=80)
+    enabled: bool = True
+
+
+class BehavioralExecuteRequest(StrictModel):
+    scenario_id: str | None = Field(default=None, max_length=36)
+    twin_id: str | None = Field(default=None, max_length=36)
+    model: Model | None = None
+    duration_sec: int = Field(default=60, ge=5, le=MAX_BAS_DURATION_SEC)
+    dt_sec: float = Field(default=1.0, ge=0.25, le=5.0)
+    seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
+    actor_bindings: list[BehavioralActorBindingInput] = Field(default_factory=list, max_length=32)
+    fault_windows: list[FaultWindowSpec] = Field(default_factory=list, max_length=64)
+    persist_execution: bool = True
+
+
+class ActorRunSummary(FrozenStrictModel):
+    actor_id: str
+    actor_key: str
+    name: str
+    archetype: Literal["human", "bot", "ai_agent"]
+    instance_count: int
+    internal_execution_strategy: Literal["discrete_instances", "internal_bucket_aggregation"]
+    total_emitted: int
+    total_succeeded: int
+    total_failed: int
+    total_retried: int
+    total_circuit_blocked: int
+    total_fallback_routed: int
+    total_dead_letter: int
+    total_abandoned: int
+    has_frustration: bool
+    avg_frustration: float | None = None
+    max_frustration: float | None = None
+    circuit_breaker_enabled: bool = False
+    circuit_breaker_trips: int = 0
+    circuit_breaker_recoveries: int = 0
+    final_circuit_state: Literal["disabled", "closed", "open", "half_open"] = "disabled"
+    llm_calls: int = 0
+    tool_calls: int = 0
+    tokens_consumed: int = 0
+    budget_exhausted_tasks: int = 0
+    final_state_distribution: dict[str, int] = Field(default_factory=dict)
+
+
+class BusinessProcessSummary(FrozenStrictModel):
+    flow_id: str
+    flow_key: str
+    name: str
+    sla_target_ms: float | None = None
+    executions: int
+    completed: int
+    compensated: int
+    sla_met_count: int
+    sla_met_pct: float | None = None
+    avg_duration_ms: float | None = None
+    bound_components: tuple[str, ...] = ()
+
+
+class ComponentRunSummary(FrozenStrictModel):
+    component_id: str
+    component_uid: str | None = None
+    name: str
+    data_presence: Literal["OBSERVED", "NOT_APPLICABLE"]
+    total_requests: int
+    total_errors: int
+    peak_rps: float | None = None
+    avg_latency_ms: float | None = None
+    error_rate_pct: float | None = None
+
+
+class BehavioralTickFrame(FrozenStrictModel):
+    tick: int
+    time_sec: float
+    total_emitted: int
+    total_succeeded: int
+    total_failed: int
+    total_circuit_blocked: int
+    total_abandoned: int
+    actor_states: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class BehavioralSimulationResult(FrozenStrictModel):
+    execution_id: str
+    mode: Literal["behavioral_actor"] = "behavioral_actor"
+    model_digest: str
+    manifest_digest: str
+    result_digest: str
+    duration_sec: int
+    dt_sec: float
+    seed: int
+    wall_time_ms: float
+    request_conservation_ok: bool
+    base_snapshot_immutable: bool = True
+    manifest: dict[str, Any] = Field(default_factory=dict)
+    summary: dict[str, Any] = Field(default_factory=dict)
+    actor_summaries: tuple[ActorRunSummary, ...] = ()
+    business_process_summaries: tuple[BusinessProcessSummary, ...] = ()
+    component_summaries: tuple[ComponentRunSummary, ...] = ()
+    frames: tuple[BehavioralTickFrame, ...] = ()

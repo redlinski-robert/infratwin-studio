@@ -4,6 +4,8 @@ import {
   Bot,
   Briefcase,
   Copy,
+  LineChart,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -15,15 +17,20 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n, type I18nKey } from '../i18n';
+import { ActorArchetypeEditorModal } from './ActorArchetypeEditorModal';
+import { BehaviorFlowEditorModal } from './BehaviorFlowEditorModal';
 import type {
   ActorArchetype,
   ActorDefinitionItem,
+  BehaviorFlowBlockMeta,
   BehavioralLibraryScope,
   BehavioralPersistedScope,
   BehaviorFlowItem,
   BehaviorFlowKind,
+  ComponentNode,
   SignalDefinitionItem,
   SignalKind,
+  SignalPreviewResponse,
 } from '../types/infratwin';
 
 export type BehavioralDockMode = 'signals' | 'actors' | 'flows';
@@ -31,6 +38,7 @@ export type BehavioralDockMode = 'signals' | 'actors' | 'flows';
 interface Props {
   mode: BehavioralDockMode;
   projectId: string;
+  components?: ComponentNode[];
   experimentalSimEnabled: boolean;
   onOpenSimulation: () => void;
   onNotify?: (message: string) => void;
@@ -207,6 +215,7 @@ function scopeI18nKey(scope: 'all' | BehavioralLibraryScope): I18nKey {
 export function BehavioralLibraryDock({
   mode,
   projectId,
+  components = [],
   experimentalSimEnabled,
   onOpenSimulation,
   onNotify,
@@ -215,6 +224,10 @@ export function BehavioralLibraryDock({
   const [signals, setSignals] = useState<SignalDefinitionItem[]>([]);
   const [actors, setActors] = useState<ActorDefinitionItem[]>([]);
   const [flows, setFlows] = useState<BehaviorFlowItem[]>([]);
+  const [blockCatalog, setBlockCatalog] = useState<BehaviorFlowBlockMeta[]>([]);
+  const [signalPreviews, setSignalPreviews] = useState<Record<string, SignalPreviewResponse>>({});
+  const [editingActor, setEditingActor] = useState<ActorDefinitionItem | null>(null);
+  const [editingFlow, setEditingFlow] = useState<BehaviorFlowItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -251,9 +264,21 @@ export function BehavioralLibraryDock({
       if (mode === 'signals') {
         setSignals(await api.listSignals(projectId));
       } else if (mode === 'actors') {
-        setActors(await api.listActors(projectId));
+        const [actList, sigList, flowList] = await Promise.all([
+          api.listActors(projectId),
+          api.listSignals(projectId).catch(() => []),
+          api.listBehaviorFlows(projectId).catch(() => []),
+        ]);
+        setActors(actList);
+        if (sigList.length > 0) setSignals(sigList);
+        if (flowList.length > 0) setFlows(flowList);
       } else {
-        setFlows(await api.listBehaviorFlows(projectId));
+        const [flowList, cat] = await Promise.all([
+          api.listBehaviorFlows(projectId),
+          api.getBehavioralCatalog(projectId).catch(() => null),
+        ]);
+        setFlows(flowList);
+        if (cat?.flow_blocks) setBlockCatalog(cat.flow_blocks);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -378,6 +403,37 @@ export function BehavioralLibraryDock({
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePreviewSignal = async (signalId: string) => {
+    if (!projectId) return;
+    if (signalPreviews[signalId]) {
+      setSignalPreviews((prev) => {
+        const next = { ...prev };
+        delete next[signalId];
+        return next;
+      });
+      return;
+    }
+    try {
+      const preview = await api.previewSignal(projectId, signalId, { steps: 48, dt_sec: 1.0, seed: 42 });
+      setSignalPreviews((prev) => ({ ...prev, [signalId]: preview }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleOpenFlowByKey = async (flowKeyOrId: string) => {
+    let target = flows.find((f) => f.key === flowKeyOrId || f.id === flowKeyOrId) ?? null;
+    if (!target && projectId) {
+      const loaded = await api.listBehaviorFlows(projectId).catch(() => []);
+      setFlows(loaded);
+      target = loaded.find((f) => f.key === flowKeyOrId || f.id === flowKeyOrId) ?? null;
+    }
+    if (target) {
+      setEditingActor(null);
+      setEditingFlow(target);
     }
   };
 
@@ -665,9 +721,59 @@ export function BehavioralLibraryDock({
                       <p className="behavioral-dock-card-desc">{item.description}</p>
                     )}
 
+                    {mode === 'signals' && signalPreviews[item.id] && (() => {
+                      const prev = signalPreviews[item.id];
+                      const vals = prev.values;
+                      const minV = prev.stats.min;
+                      const span = Math.max(1e-6, prev.stats.max - minV);
+                      const poly = vals
+                        .map((v, i) => {
+                          const x = vals.length > 1 ? (i / (vals.length - 1)) * 180 : 0;
+                          const y = 34 - ((v - minV) / span) * 28;
+                          return `${x.toFixed(1)},${y.toFixed(1)}`;
+                        })
+                        .join(' ');
+                      return (
+                        <div className="behavioral-sparkline-box" data-testid={`behavioral-signal-sparkline-${item.key}`}>
+                          <svg viewBox="0 0 180 40" className="behavioral-sparkline-svg" role="img" aria-label={displayName}>
+                            <polyline points={poly} className="behavioral-sparkline-line" />
+                          </svg>
+                          <div className="behavioral-sparkline-stats">
+                            <span>min {prev.stats.min}</span>
+                            <span>avg {prev.stats.mean}</span>
+                            <span>max {prev.stats.max}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="behavioral-dock-card-footer">
                       <code className="behavioral-dock-key">{item.key}</code>
                       <div className="behavioral-dock-card-actions">
+                        {mode === 'signals' ? (
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            data-testid={`behavioral-preview-${item.key}`}
+                            onClick={() => void handlePreviewSignal(item.id)}
+                          >
+                            <LineChart size={11} />
+                            {t('behavioral.previewSignal')}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            data-testid={`behavioral-edit-${item.key}`}
+                            onClick={() => {
+                              if (mode === 'actors') setEditingActor(item as ActorDefinitionItem);
+                              else setEditingFlow(item as BehaviorFlowItem);
+                            }}
+                          >
+                            <Pencil size={11} />
+                            {item.is_builtin ? t('behavioral.inspect') : t('behavioral.edit')}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-xs"
@@ -709,6 +815,52 @@ export function BehavioralLibraryDock({
                 {t('behavioral.openSimulation')}
               </button>
             </div>
+          )}
+
+          {editingActor && (
+            <ActorArchetypeEditorModal
+              projectId={projectId}
+              actor={editingActor}
+              signals={signals}
+              flows={flows}
+              components={components}
+              onClose={() => setEditingActor(null)}
+              onSaved={(updated) => {
+                setEditingActor(null);
+                setActors((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+                onNotify?.(t('behavioral.updatedNotice'));
+              }}
+              onCloneAndEdit={async (src) => {
+                const cloned = await api.cloneActor(projectId, src.id, { scope: 'project' });
+                onNotify?.(t('behavioral.clonedNotice'));
+                await loadData();
+                setEditingActor(cloned);
+              }}
+              onOpenFlowEditor={(flowKey) => {
+                void handleOpenFlowByKey(flowKey);
+              }}
+            />
+          )}
+
+          {editingFlow && (
+            <BehaviorFlowEditorModal
+              projectId={projectId}
+              flow={editingFlow}
+              blockCatalog={blockCatalog}
+              components={components}
+              onClose={() => setEditingFlow(null)}
+              onSaved={(updated) => {
+                setEditingFlow(null);
+                setFlows((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+                onNotify?.(t('behavioral.updatedNotice'));
+              }}
+              onCloneAndEdit={async (src) => {
+                const cloned = await api.cloneBehaviorFlow(projectId, src.id, { scope: 'project' });
+                onNotify?.(t('behavioral.clonedNotice'));
+                await loadData();
+                setEditingFlow(cloned);
+              }}
+            />
           )}
         </>
       )}

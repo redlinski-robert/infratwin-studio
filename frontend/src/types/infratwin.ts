@@ -4121,3 +4121,158 @@ export interface BehavioralLibraryClonePayload {
   name_pl?: string;
   scope?: BehavioralPersistedScope;
 }
+
+// ADR-016 Phase 2: Signal Preview, Flow Block Catalog & BAS Execution Engine contracts
+export interface SignalPreviewResponse {
+  signal_id: string;
+  key: string;
+  name: string;
+  kind: SignalKind;
+  unit: string;
+  sharing_mode: SignalSharingMode;
+  times: number[];
+  values: number[];
+  stats: {
+    min: number;
+    max: number;
+    mean: number;
+    std: number;
+    p10: number;
+    p90: number;
+  };
+}
+
+export interface BehaviorFlowBlockMeta {
+  block_type: string;
+  flow_kinds: BehaviorFlowKind[];
+  label: string;
+  label_pl: string;
+  default_params: Record<string, unknown>;
+}
+
+export interface BehavioralCatalogResponse {
+  module: 'behavioral_actor';
+  archetypes: {
+    archetype: ActorArchetype;
+    label: string;
+    label_pl: string;
+    editor_kind: 'radar' | 'block_flow' | 'mas_policy';
+    has_frustration: boolean;
+    supports_circuit_breaker?: boolean;
+    supports_mas?: boolean;
+  }[];
+  flow_blocks: BehaviorFlowBlockMeta[];
+}
+
+export interface BehavioralFaultWindowInput {
+  component_id: string;
+  start_sec: number;
+  end_sec: number;
+  capacity_scale?: number;
+  added_latency_ms?: number;
+  forced_error_rate_pct?: number;
+}
+
+export interface BehavioralActorBindingExecuteInput {
+  actor_id: string;
+  instance_count?: number;
+  target_component_ids?: string[];
+  business_flow_id?: string | null;
+  enabled?: boolean;
+}
+
+export interface BehavioralExecutePayload {
+  scenario_id?: string | null;
+  twin_id?: string | null;
+  model?: InfraModel | null;
+  duration_sec?: number;
+  dt_sec?: number;
+  seed?: number;
+  actor_bindings?: BehavioralActorBindingExecuteInput[];
+  fault_windows?: BehavioralFaultWindowInput[];
+  persist_execution?: boolean;
+}
+
+export interface ActorRunSummaryItem {
+  actor_id: string;
+  actor_key: string;
+  name: string;
+  archetype: ActorArchetype;
+  instance_count: number;
+  internal_execution_strategy: 'discrete_instances' | 'internal_bucket_aggregation';
+  total_emitted: number;
+  total_succeeded: number;
+  total_failed: number;
+  total_retried: number;
+  total_circuit_blocked: number;
+  total_fallback_routed: number;
+  total_dead_letter: number;
+  total_abandoned: number;
+  has_frustration: boolean;
+  avg_frustration: number | null;
+  max_frustration: number | null;
+  circuit_breaker_enabled: boolean;
+  circuit_breaker_trips: number;
+  circuit_breaker_recoveries: number;
+  final_circuit_state: 'disabled' | 'closed' | 'open' | 'half_open';
+  llm_calls: number;
+  tool_calls: number;
+  tokens_consumed: number;
+  budget_exhausted_tasks: number;
+  final_state_distribution: Record<string, number>;
+}
+
+export interface BusinessProcessSummaryItem {
+  flow_id: string;
+  flow_key: string;
+  name: string;
+  sla_target_ms: number | null;
+  executions: number;
+  completed: number;
+  compensated: number;
+  sla_met_count: number;
+  sla_met_pct: number | null;
+  avg_duration_ms: number | null;
+  bound_components: string[];
+}
+
+export interface ComponentRunSummaryItem {
+  component_id: string;
+  component_uid: string | null;
+  name: string;
+  data_presence: 'OBSERVED' | 'NOT_APPLICABLE';
+  total_requests: number;
+  total_errors: number;
+  peak_rps: number | null;
+  avg_latency_ms: number | null;
+  error_rate_pct: number | null;
+}
+
+export interface BehavioralExecuteResponse {
+  execution_id: string;
+  mode: 'behavioral_actor';
+  model_digest: string;
+  manifest_digest: string;
+  result_digest: string;
+  duration_sec: number;
+  dt_sec: number;
+  seed: number;
+  wall_time_ms: number;
+  request_conservation_ok: boolean;
+  base_snapshot_immutable: boolean;
+  manifest: Record<string, unknown>;
+  summary: Record<string, unknown>;
+  actor_summaries: ActorRunSummaryItem[];
+  business_process_summaries: BusinessProcessSummaryItem[];
+  component_summaries: ComponentRunSummaryItem[];
+  frames: {
+    tick: number;
+    time_sec: number;
+    total_emitted: number;
+    total_succeeded: number;
+    total_failed: number;
+    total_circuit_blocked: number;
+    total_abandoned: number;
+    actor_states: Record<string, Record<string, unknown>>;
+  }[];
+}

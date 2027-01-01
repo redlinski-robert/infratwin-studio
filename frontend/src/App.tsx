@@ -1004,6 +1004,7 @@ export function App() {
                 <BehavioralLibraryDock
                   mode={leftSidebarMode}
                   projectId={pid}
+                  components={model.components}
                   experimentalSimEnabled={experimentalPlaygroundEnabled}
                   onOpenSimulation={() => setActiveTab('playground')}
                   onNotify={(msg) => setNotice(msg)}

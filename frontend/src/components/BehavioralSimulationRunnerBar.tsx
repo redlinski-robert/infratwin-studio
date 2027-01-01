@@ -1,0 +1,256 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, Play, ShieldCheck } from 'lucide-react';
+import { api } from '../api/client';
+import { useI18n } from '../i18n';
+import type {
+  ActorDefinitionItem,
+  BehavioralExecuteResponse,
+  BehaviorFlowItem,
+  InfraModel,
+} from '../types/infratwin';
+
+interface Props {
+  projectId: string;
+  twinId?: string;
+  model: InfraModel;
+}
+
+export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Props) {
+  const { locale, t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const [actors, setActors] = useState<ActorDefinitionItem[]>([]);
+  const [businessFlows, setBusinessFlows] = useState<BehaviorFlowItem[]>([]);
+  const [selectedActorIds, setSelectedActorIds] = useState<string[]>([
+    'builtin_standard_web_user',
+    'builtin_retry_api_bot',
+    'builtin_ai_worker',
+  ]);
+  const [selectedBizFlowId, setSelectedBizFlowId] = useState<string>('builtin_checkout_order_process');
+  const [injectFault, setInjectFault] = useState<boolean>(true);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<BehavioralExecuteResponse | null>(null);
+
+  const loadLibraries = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const [actList, flowList] = await Promise.all([
+        api.listActors(projectId),
+        api.listBehaviorFlows(projectId, { flow_kind: 'business_process' }),
+      ]);
+      setActors(actList);
+      setBusinessFlows(flowList);
+    } catch {
+      // Non-fatal in offline/fallback tests
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (expanded) {
+      void loadLibraries();
+    }
+  }, [expanded, loadLibraries]);
+
+  const toggleActor = (id: string) => {
+    setSelectedActorIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleRun = async () => {
+    if (!projectId || selectedActorIds.length === 0 || running) return;
+    setRunning(true);
+    setError('');
+    try {
+      const primaryCompId = model.components[0]?.id;
+      const fallbackCompId = model.components[1]?.id;
+      const faultWindows =
+        injectFault && primaryCompId
+          ? [
+              {
+                component_id: primaryCompId,
+                start_sec: 15,
+                end_sec: 35,
+                capacity_scale: 0.15,
+                added_latency_ms: 500,
+                forced_error_rate_pct: 85,
+              },
+            ]
+          : [];
+      const targetIds = [primaryCompId, fallbackCompId].filter((v): v is string => Boolean(v));
+      const res = await api.executeBehavioralSimulation(projectId, {
+        twin_id: twinId || null,
+        model: model.components.length > 0 ? model : null,
+        duration_sec: 60,
+        dt_sec: 1.0,
+        seed: 42,
+        actor_bindings: selectedActorIds.map((aid, idx) => ({
+          actor_id: aid,
+          target_component_ids: targetIds,
+          business_flow_id: idx === 0 && selectedBizFlowId ? selectedBizFlowId : null,
+          enabled: true,
+        })),
+        fault_windows: faultWindows,
+        persist_execution: true,
+      });
+      setResult(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <section className="behavioral-runner-bar" data-testid="bas-library-runner">
+      <div className="behavioral-runner-head">
+        <button
+          type="button"
+          className="behavioral-runner-toggle"
+          data-testid="bas-runner-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <strong>{t('behavioral.runner.title')}</strong>
+        </button>
+
+        {result && (
+          <span className="behavioral-runner-badge" data-testid="bas-runner-conservation">
+            <ShieldCheck size={12} />
+            {t('behavioral.runner.conservationOk')} · {result.wall_time_ms} ms
+          </span>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="behavioral-runner-body">
+          <div className="behavioral-runner-controls">
+            <div className="behavioral-runner-actors">
+              <span className="behavioral-runner-label">{t('behavioral.runner.selectActors')}</span>
+              <div className="behavioral-dock-chips">
+                {actors.map((a) => {
+                  const active = selectedActorIds.includes(a.id);
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={`behavioral-dock-chip${active ? ' is-active' : ''}`}
+                      data-testid={`bas-runner-actor-${a.key}`}
+                      onClick={() => toggleActor(a.id)}
+                    >
+                      {locale === 'pl' ? a.name_pl || a.name : a.name} ({t(`behavioral.archetype.${a.archetype}`)})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="behavioral-runner-options">
+              <label>
+                <span>{t('behavioral.runner.businessProcess')}</span>
+                <select
+                  value={selectedBizFlowId}
+                  onChange={(e) => setSelectedBizFlowId(e.target.value)}
+                  data-testid="bas-runner-biz-flow"
+                >
+                  <option value="">{t('behavioral.editor.noFlow')}</option>
+                  {businessFlows.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {locale === 'pl' ? f.name_pl || f.name : f.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="behavioral-checkbox-inline">
+                <input
+                  type="checkbox"
+                  checked={injectFault}
+                  onChange={(e) => setInjectFault(e.target.checked)}
+                  data-testid="bas-runner-fault-toggle"
+                />
+                <span>{t('behavioral.runner.faultToggle')}</span>
+              </label>
+
+              <button
+                type="button"
+                className="btn-xs primary"
+                disabled={running || selectedActorIds.length === 0}
+                data-testid="bas-runner-execute-btn"
+                onClick={() => void handleRun()}
+              >
+                <Play size={12} />
+                {running ? t('behavioral.runner.running') : t('behavioral.runner.runBtn')}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="behavioral-dock-error" role="alert">
+              {error}
+            </div>
+          )}
+
+          {result && (
+            <div className="behavioral-runner-results" data-testid="bas-runner-results">
+              {result.actor_summaries.map((as) => (
+                <div key={as.actor_id} className="behavioral-runner-card" data-testid={`bas-result-actor-${as.actor_key}`}>
+                  <div className="behavioral-dock-card-head">
+                    <strong>{as.name}</strong>
+                    <span className="behavioral-dock-type-pill">
+                      {t(`behavioral.archetype.${as.archetype}`)}
+                    </span>
+                  </div>
+                  <div className="behavioral-dock-card-meta">
+                    <span>
+                      Req: {as.total_emitted} (OK {as.total_succeeded} / Err {as.total_failed})
+                    </span>
+                    {as.archetype === 'bot' && (
+                      <>
+                        <span>{t('behavioral.runner.zeroFrustration')}</span>
+                        <span>
+                          {t('behavioral.runner.cbTrips')}: {as.circuit_breaker_trips} ·{' '}
+                          {t('behavioral.runner.cbBlocked')}: {as.total_circuit_blocked}
+                        </span>
+                      </>
+                    )}
+                    {as.archetype === 'human' && (
+                      <span>
+                        Frust. max: {as.max_frustration != null ? as.max_frustration.toFixed(2) : '—'} · Aband: {as.total_abandoned}
+                      </span>
+                    )}
+                    {as.archetype === 'ai_agent' && (
+                      <span>
+                        LLM: {as.llm_calls} · Tools: {as.tool_calls} · Tokens: {as.tokens_consumed}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {result.business_process_summaries.map((bp) => (
+                <div key={bp.flow_id} className="behavioral-runner-card" data-testid={`bas-result-flow-${bp.flow_key}`}>
+                  <div className="behavioral-dock-card-head">
+                    <strong>{bp.name}</strong>
+                    <span className="behavioral-dock-type-pill">
+                      {t('behavioral.flowKind.business_process')}
+                    </span>
+                  </div>
+                  <div className="behavioral-dock-card-meta">
+                    <span>
+                      Exec: {bp.executions} (OK {bp.completed} / Comp {bp.compensated})
+                    </span>
+                    <span>
+                      {t('behavioral.runner.slaMet')}: {bp.sla_met_pct != null ? `${bp.sla_met_pct}%` : '—'} ·{' '}
+                      {bp.avg_duration_ms != null ? `${bp.avg_duration_ms} ms` : '—'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

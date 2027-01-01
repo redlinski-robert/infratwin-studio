@@ -356,6 +356,8 @@ export function AppSecondaryTabsHost({
             activeModel={model}
             types={types}
             rtypes={rtypes}
+            projectId={pid}
+            twinId={tid}
             onSwitchToMainEditor={() => onSetActiveTab('editor')}
           />
         </Suspense>

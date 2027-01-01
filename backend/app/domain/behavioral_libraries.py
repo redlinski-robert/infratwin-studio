@@ -327,6 +327,8 @@ class BotArchetypeSpec(StrictModel):
     concurrency_limit: int = Field(default=32, ge=1, le=100_000)
     circuit_breaker_enabled: bool = True
     circuit_breaker_failure_threshold_pct: float = Field(default=50.0, ge=1.0, le=100.0)
+    circuit_breaker_open_duration_sec: float = Field(default=15.0, ge=1.0, le=600.0)
+    circuit_breaker_half_open_probes: int = Field(default=3, ge=1, le=50)
     respect_retry_after: bool = True
     fallback_target_uids: list[str] = Field(default_factory=list, max_length=32)
 

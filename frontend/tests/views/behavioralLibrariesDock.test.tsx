@@ -37,6 +37,8 @@ vi.mock('../../src/api/client', () => ({
     createBehaviorFlow: (...args: unknown[]) => mockCreateFlow(...args),
     cloneBehaviorFlow: (...args: unknown[]) => mockCloneFlow(...args),
     deleteBehaviorFlow: (...args: unknown[]) => mockDeleteFlow(...args),
+    getBehavioralCatalog: () => Promise.resolve({ module: 'behavioral_actor', archetypes: [], flow_blocks: [] }),
+    previewSignal: () => Promise.resolve({ signal_id: 's', key: 's', name: 's', kind: 'noise', unit: 'ms', sharing_mode: 'shared_signal', times: [0, 1], values: [0, 1], stats: { min: 0, max: 1, mean: 0.5, std: 0.5, p10: 0, p90: 1 } }),
   },
 }));
 

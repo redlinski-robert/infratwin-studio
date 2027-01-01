@@ -16,6 +16,9 @@ import type {
   AttackPathAnalysisResult,
   AttackSimulationRequest,
   AttackSimulationResult,
+  BehavioralCatalogResponse,
+  BehavioralExecutePayload,
+  BehavioralExecuteResponse,
   BehavioralLibraryClonePayload,
   BehavioralLibraryScope,
   BehavioralScenarioCreatePayload,
@@ -26,6 +29,7 @@ import type {
   SignalCreatePayload,
   SignalDefinitionItem,
   SignalKind,
+  SignalPreviewResponse,
   CriterionDefinitionItem,
   SingleAttackPathEvaluateRequest,
   SinglePathEvaluationResult,
@@ -1140,6 +1144,26 @@ export const api = {
     ),
   deleteBehavioralScenario: (projectId: string, scenarioId: string) =>
     request<void>(`/projects/${projectId}/behavioral-scenarios/${encodeURIComponent(scenarioId)}`, 'DELETE'),
+
+  // ADR-016 Phase 2: BAS Catalog, Signal Preview & Execution Engine
+  getBehavioralCatalog: (projectId: string) =>
+    request<BehavioralCatalogResponse>(`/projects/${projectId}/behavioral/catalog`),
+  previewSignal: (
+    projectId: string,
+    signalId: string,
+    payload: { steps?: number; dt_sec?: number; seed?: number; consumer_id?: string } = {}
+  ) =>
+    request<SignalPreviewResponse>(
+      `/projects/${projectId}/signals/${encodeURIComponent(signalId)}/preview`,
+      'POST',
+      payload
+    ),
+  executeBehavioralSimulation: (projectId: string, payload: BehavioralExecutePayload) =>
+    request<BehavioralExecuteResponse>(
+      `/projects/${projectId}/simulations/behavioral/execute`,
+      'POST',
+      payload
+    ),
 
   // Experimental Simulation Playground V2 (DO NOT MERGE)
   playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>

@@ -33,6 +33,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api, ApiRequestError } from '../../api/client';
+import { BehavioralSimulationRunnerBar } from '../../components/BehavioralSimulationRunnerBar';
 import { LazyErrorBoundary } from '../../components/LazyErrorBoundary';
 import type {
   ComponentTypeDef,
@@ -123,6 +124,8 @@ export interface SimulationPlaygroundWorkspaceProps {
   activeModel: InfraModel;
   types: ComponentTypeDef[];
   rtypes: RelationshipTypeDef[];
+  projectId?: string;
+  twinId?: string;
   onSwitchToMainEditor?: () => void;
 }
 
@@ -141,6 +144,8 @@ export function SimulationPlaygroundWorkspace({
   activeModel,
   types,
   rtypes,
+  projectId,
+  twinId,
   onSwitchToMainEditor,
 }: SimulationPlaygroundWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<PlaygroundV2EditorTab>('simulation');
@@ -778,6 +783,15 @@ export function SimulationPlaygroundWorkspace({
             Dismiss
           </button>
         </div>
+      )}
+
+      {/* ADR-016 Phase 2: Run directly from persisted BAS Libraries (Human / Bot + CB / AI Agent + Business Processes) */}
+      {projectId && (
+        <BehavioralSimulationRunnerBar
+          projectId={projectId}
+          twinId={twinId}
+          model={activeModel.components.length > 0 ? activeModel : scenario.model}
+        />
       )}
 
       {/* Main Content Area */}

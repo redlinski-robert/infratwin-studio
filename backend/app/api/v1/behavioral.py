@@ -22,6 +22,16 @@ from sqlalchemy.orm import Session
 from app.api.v1.helpers import commit, found, integrity_conflict_guard, require_project_access
 from app.core.audit import audit_action
 from app.core.auth import Actor, get_current_actor, require_admin, require_project_permission
+from app.domain.repository import read_model
+from app.domain.schemas import Model
+from app.domain.sim_engine.behavioral import (
+    BEHAVIOR_FLOW_BLOCK_CATALOG,
+    BehavioralActorBindingInput,
+    BehavioralExecuteRequest,
+    SignalPreviewRequest,
+    preview_signal_definition,
+    run_behavioral_simulation,
+)
 from app.domain.behavioral_libraries import (
     ActorArchetype,
     ActorCreate,
@@ -69,6 +79,8 @@ from app.persistence.models import (
     BehaviorFlow,
     Project,
     SignalDefinition,
+    SimulationExecution,
+    Twin,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["behavioral"])
@@ -711,3 +723,239 @@ def delete_project_behavioral_scenario(
     )
     commit(db)
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# 5. Phase 2: BAS Catalog, Signal Preview & Execution Engine Endpoint
+# ---------------------------------------------------------------------------
+
+
+@router.get("/projects/{project_id}/behavioral/catalog")
+def get_behavioral_catalog(
+    project_id: str,
+    db: Session = Depends(get_db),
+    actor: Actor = require_project_access("view:read", resource_type="behavioral"),
+) -> dict[str, Any]:
+    """Return Phase 2 block catalog (Bot FSM, Business Process, AI Policy) and archetype metadata."""
+    _ = (db, project_id, actor)
+    return {
+        "module": "behavioral_actor",
+        "archetypes": [
+            {
+                "archetype": "human",
+                "label": "Human",
+                "label_pl": "Człowiek",
+                "editor_kind": "radar",
+                "has_frustration": True,
+            },
+            {
+                "archetype": "bot",
+                "label": "Bot",
+                "label_pl": "Bot",
+                "editor_kind": "block_flow",
+                "has_frustration": False,
+                "supports_circuit_breaker": True,
+            },
+            {
+                "archetype": "ai_agent",
+                "label": "AI Agent",
+                "label_pl": "Agent AI",
+                "editor_kind": "mas_policy",
+                "has_frustration": False,
+                "supports_mas": True,
+            },
+        ],
+        "flow_blocks": list(BEHAVIOR_FLOW_BLOCK_CATALOG),
+    }
+
+
+@router.post("/projects/{project_id}/signals/{signal_id}/preview")
+def preview_project_signal(
+    project_id: str,
+    signal_id: str,
+    body: SignalPreviewRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = require_project_access("view:read", resource_type="signal"),
+) -> dict[str, Any]:
+    """Evaluate a builtin or persisted SignalDefinition over `steps` ticks without mutating state."""
+    source = get_builtin_signal(signal_id)
+    if source is None:
+        row = _get_accessible_library_row(db, SignalDefinition, signal_id, project_id, actor)
+        source = serialize_signal(row)
+    return preview_signal_definition(
+        source,
+        steps=body.steps,
+        dt_sec=body.dt_sec,
+        seed=body.seed,
+        consumer_id=body.consumer_id,
+    )
+
+
+def _lookup_accessible_actor(
+    db: Session,
+    project_id: str,
+    actor: Actor,
+    actor_id_or_key: str,
+    all_actors: list[dict[str, Any]],
+) -> dict[str, Any]:
+    builtin = get_builtin_actor(actor_id_or_key)
+    if builtin is not None:
+        return builtin
+    for item in all_actors:
+        if item["id"] == actor_id_or_key or item["key"] == actor_id_or_key:
+            return item
+    raise HTTPException(status_code=404, detail=f"Actor '{actor_id_or_key}' not found in accessible libraries")
+
+
+def _lookup_accessible_flow(
+    flow_id_or_key: str,
+    all_flows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    builtin = get_builtin_behavior_flow(flow_id_or_key)
+    if builtin is not None:
+        return builtin
+    for item in all_flows:
+        if item["id"] == flow_id_or_key or item["key"] == flow_id_or_key:
+            return item
+    raise HTTPException(status_code=404, detail=f"Behavior flow '{flow_id_or_key}' not found in accessible libraries")
+
+
+@router.post("/projects/{project_id}/simulations/behavioral/execute")
+def execute_behavioral_simulation(
+    project_id: str,
+    body: BehavioralExecuteRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = require_project_access("security:simulate", resource_type="behavioral_simulation"),
+) -> dict[str, Any]:
+    """Execute a deterministic Behavioral Actor Simulation (BAS) using pinned library definitions.
+
+    Never mutates `Twin.revision`, `InfraModel`, or library definitions.
+    """
+    scenario_row: BehavioralScenario | None = None
+    if body.scenario_id is not None:
+        scenario_row = _get_accessible_scenario_row(db, body.scenario_id, project_id, actor)
+
+    resolved_twin_id = body.twin_id or (scenario_row.twin_id if scenario_row else None)
+    model_revision = 0
+    if body.model is not None:
+        model = body.model
+    elif resolved_twin_id is not None:
+        twin = db.get(Twin, resolved_twin_id)
+        if twin is None or twin.project_id != project_id:
+            raise HTTPException(status_code=404, detail="Target twin not found in project")
+        model = read_model(db, twin.id)
+        model_revision = twin.revision
+    else:
+        model = Model(schema_version="0.1", components=[], relationships=[])
+
+    all_signals = list_signals(db, project_id, actor, include_builtin=True)
+    all_flows = list_behavior_flows(db, project_id, actor, include_builtin=True)
+    all_actors = list_actors(db, project_id, actor, include_builtin=True)
+
+    signals_by_key: dict[str, dict[str, Any]] = {}
+    for s in all_signals:
+        signals_by_key[s["key"]] = s
+        signals_by_key[s["id"]] = s
+
+    flows_by_key: dict[str, dict[str, Any]] = {}
+    for f in all_flows:
+        flows_by_key[f["key"]] = f
+        flows_by_key[f["id"]] = f
+
+    bindings_input = body.actor_bindings
+    if not bindings_input and scenario_row is not None:
+        raw_bindings = scenario_row.actor_bindings_json or []
+        bindings_input = [
+            BehavioralActorBindingInput(
+                actor_id=str(b["actor_id"]),
+                instance_count=b.get("instance_count"),
+                target_component_ids=list(b.get("target_component_uids") or b.get("target_component_ids") or []),
+                business_flow_id=b.get("business_flow_id"),
+                enabled=bool(b.get("enabled", True)),
+            )
+            for b in raw_bindings
+        ]
+
+    resolved_bindings: list[dict[str, Any]] = []
+    for b in bindings_input:
+        actor_item = _lookup_accessible_actor(db, project_id, actor, b.actor_id, all_actors)
+        biz_flow = _lookup_accessible_flow(b.business_flow_id, all_flows) if b.business_flow_id else None
+        resolved_bindings.append(
+            {
+                "actor": actor_item,
+                "instance_count": b.instance_count,
+                "target_component_ids": b.target_component_ids,
+                "business_flow": biz_flow,
+                "enabled": b.enabled,
+            }
+        )
+
+    duration_sec = scenario_row.duration_sec if (scenario_row and not body.actor_bindings) else body.duration_sec
+    dt_sec = scenario_row.dt_sec if (scenario_row and not body.actor_bindings) else body.dt_sec
+    seed = scenario_row.seed if (scenario_row and not body.actor_bindings) else body.seed
+
+    result = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=resolved_bindings,
+        signals_by_key=signals_by_key,
+        flows_by_key=flows_by_key,
+        duration_sec=duration_sec,
+        dt_sec=dt_sec,
+        seed=seed,
+        fault_windows=body.fault_windows,
+    )
+    payload = result.model_dump(mode="json")
+
+    if body.persist_execution:
+        exec_row = SimulationExecution(
+            id=result.execution_id,
+            project_id=project_id,
+            twin_id=resolved_twin_id,
+            snapshot_id=None,
+            model_revision=model_revision,
+            mode="behavioral_actor",
+            status="COMPLETED",
+            completeness_status="COMPLETE",
+            termination_status="COMPLETED",
+            execution_implementation_id="behavioral_engine_v2",
+            contract_version="1.0.0",
+            engine_version="1.0.0",
+            cache_key=result.manifest_digest,
+            input_digest=result.manifest_digest,
+            result_digest=result.result_digest,
+            manifest_json=result.manifest,
+            request_json={
+                "scenario_id": body.scenario_id,
+                "twin_id": resolved_twin_id,
+                "duration_sec": duration_sec,
+                "dt_sec": dt_sec,
+                "seed": seed,
+            },
+            result_json={
+                "summary": result.summary,
+                "actor_summaries": payload["actor_summaries"],
+                "business_process_summaries": payload["business_process_summaries"],
+                "component_summaries": payload["component_summaries"],
+            },
+            wall_time_ms=result.wall_time_ms,
+            created_by=actor.username,
+        )
+        db.add(exec_row)
+        audit_action(
+            db,
+            actor=actor,
+            action="behavioral.simulation.execute",
+            resource_type="simulation_execution",
+            resource_id=result.execution_id,
+            project_id=project_id,
+            revision=model_revision,
+            details={
+                "mode": "behavioral_actor",
+                "twin_id": resolved_twin_id,
+                "result_digest": result.result_digest,
+                "actor_count": len(result.actor_summaries),
+            },
+        )
+        commit(db)
+
+    return payload
