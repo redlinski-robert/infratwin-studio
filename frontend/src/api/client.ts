@@ -1,6 +1,9 @@
 import { loadManualSourceOrder } from '../utils/manualSources';
 import type {
   AccessStatus,
+  ActorArchetype,
+  ActorCreatePayload,
+  ActorDefinitionItem,
   AiAssistRequest,
   AiAssistResult,
   AiResolveManualRequest,
@@ -13,6 +16,16 @@ import type {
   AttackPathAnalysisResult,
   AttackSimulationRequest,
   AttackSimulationResult,
+  BehavioralLibraryClonePayload,
+  BehavioralLibraryScope,
+  BehavioralScenarioCreatePayload,
+  BehavioralScenarioItem,
+  BehaviorFlowCreatePayload,
+  BehaviorFlowItem,
+  BehaviorFlowKind,
+  SignalCreatePayload,
+  SignalDefinitionItem,
+  SignalKind,
   CriterionDefinitionItem,
   SingleAttackPathEvaluateRequest,
   SinglePathEvaluationResult,
@@ -1034,6 +1047,99 @@ export const api = {
       'POST'
     );
   },
+
+  // ADR-016: Behavioral Actor Simulation (BAS) persistent libraries & scenarios
+  listSignals: (
+    projectId: string,
+    params?: { scope?: BehavioralLibraryScope; kind?: SignalKind; q?: string; include_builtin?: boolean }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.kind) sp.set('kind', params.kind);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.include_builtin !== undefined) sp.set('include_builtin', String(params.include_builtin));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return request<SignalDefinitionItem[]>(`/projects/${projectId}/signals${qs}`);
+  },
+  createSignal: (projectId: string, payload: SignalCreatePayload) =>
+    request<SignalDefinitionItem>(`/projects/${projectId}/signals`, 'POST', payload),
+  updateSignal: (projectId: string, signalId: string, payload: Partial<SignalCreatePayload>) =>
+    request<SignalDefinitionItem>(`/projects/${projectId}/signals/${encodeURIComponent(signalId)}`, 'PATCH', payload),
+  deleteSignal: (projectId: string, signalId: string) =>
+    request<void>(`/projects/${projectId}/signals/${encodeURIComponent(signalId)}`, 'DELETE'),
+  cloneSignal: (projectId: string, signalId: string, payload: BehavioralLibraryClonePayload = {}) =>
+    request<SignalDefinitionItem>(
+      `/projects/${projectId}/signals/${encodeURIComponent(signalId)}/clone`,
+      'POST',
+      payload
+    ),
+
+  listBehaviorFlows: (
+    projectId: string,
+    params?: { scope?: BehavioralLibraryScope; flow_kind?: BehaviorFlowKind; q?: string; include_builtin?: boolean }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.flow_kind) sp.set('flow_kind', params.flow_kind);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.include_builtin !== undefined) sp.set('include_builtin', String(params.include_builtin));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return request<BehaviorFlowItem[]>(`/projects/${projectId}/behavior-flows${qs}`);
+  },
+  createBehaviorFlow: (projectId: string, payload: BehaviorFlowCreatePayload) =>
+    request<BehaviorFlowItem>(`/projects/${projectId}/behavior-flows`, 'POST', payload),
+  updateBehaviorFlow: (projectId: string, flowId: string, payload: Partial<BehaviorFlowCreatePayload>) =>
+    request<BehaviorFlowItem>(`/projects/${projectId}/behavior-flows/${encodeURIComponent(flowId)}`, 'PATCH', payload),
+  deleteBehaviorFlow: (projectId: string, flowId: string) =>
+    request<void>(`/projects/${projectId}/behavior-flows/${encodeURIComponent(flowId)}`, 'DELETE'),
+  cloneBehaviorFlow: (projectId: string, flowId: string, payload: BehavioralLibraryClonePayload = {}) =>
+    request<BehaviorFlowItem>(
+      `/projects/${projectId}/behavior-flows/${encodeURIComponent(flowId)}/clone`,
+      'POST',
+      payload
+    ),
+
+  listActors: (
+    projectId: string,
+    params?: { scope?: BehavioralLibraryScope; archetype?: ActorArchetype; q?: string; include_builtin?: boolean }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.archetype) sp.set('archetype', params.archetype);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.include_builtin !== undefined) sp.set('include_builtin', String(params.include_builtin));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return request<ActorDefinitionItem[]>(`/projects/${projectId}/actors${qs}`);
+  },
+  createActor: (projectId: string, payload: ActorCreatePayload) =>
+    request<ActorDefinitionItem>(`/projects/${projectId}/actors`, 'POST', payload),
+  updateActor: (projectId: string, actorId: string, payload: Partial<ActorCreatePayload>) =>
+    request<ActorDefinitionItem>(`/projects/${projectId}/actors/${encodeURIComponent(actorId)}`, 'PATCH', payload),
+  deleteActor: (projectId: string, actorId: string) =>
+    request<void>(`/projects/${projectId}/actors/${encodeURIComponent(actorId)}`, 'DELETE'),
+  cloneActor: (projectId: string, actorId: string, payload: BehavioralLibraryClonePayload = {}) =>
+    request<ActorDefinitionItem>(
+      `/projects/${projectId}/actors/${encodeURIComponent(actorId)}/clone`,
+      'POST',
+      payload
+    ),
+
+  listBehavioralScenarios: (projectId: string) =>
+    request<BehavioralScenarioItem[]>(`/projects/${projectId}/behavioral-scenarios`),
+  createBehavioralScenario: (projectId: string, payload: BehavioralScenarioCreatePayload) =>
+    request<BehavioralScenarioItem>(`/projects/${projectId}/behavioral-scenarios`, 'POST', payload),
+  updateBehavioralScenario: (
+    projectId: string,
+    scenarioId: string,
+    payload: Partial<BehavioralScenarioCreatePayload>
+  ) =>
+    request<BehavioralScenarioItem>(
+      `/projects/${projectId}/behavioral-scenarios/${encodeURIComponent(scenarioId)}`,
+      'PATCH',
+      payload
+    ),
+  deleteBehavioralScenario: (projectId: string, scenarioId: string) =>
+    request<void>(`/projects/${projectId}/behavioral-scenarios/${encodeURIComponent(scenarioId)}`, 'DELETE'),
 
   // Experimental Simulation Playground V2 (DO NOT MERGE)
   playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>

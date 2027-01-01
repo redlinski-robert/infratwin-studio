@@ -25,7 +25,7 @@ test('experimental simulation playground opens from Simulations menu, verifies 8
 
   await page.goto('/');
   await page.getByRole('button', { name: /Symulacje|Simulations/i }).click();
-  await page.getByRole('button', { name: 'Simulation Playground (Exp)' }).click();
+  await page.getByRole('button', { name: /Symulacja zachowań aktorów|Behavioral Actor Simulation/i }).click();
 
   await expect(page.getByTestId('playground-experimental-banner')).toContainText(
     'EXPERIMENTAL – SIMULATION PLAYGROUND V2 – DO NOT MERGE'

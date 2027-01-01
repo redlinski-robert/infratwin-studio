@@ -12,7 +12,7 @@
 
 Dotychczasowy prototyp (`Simulation Playground V2`) udowodnił wykonalność deterministycznego silnika dyskretnego w krokach `dt` (zero `eval`, ścisła konserwacja żądań, Heatmap V2 z rozróżnieniem `NO DATA` vs `0` oraz instancjonowane cząsteczki WebGL2). Wykazał jednak cztery strukturalne wady:
 
-1. **Sklejenie bibliotek ze scenariuszem:** populacje aktorów, procesy stochastyczne (szumy), krzywe, funkcje AST i Blueprinty istnieją wyłącznie wewnątrz jednego ulotnego obiektu `PlaygroundScenarioV2` w pamięci RAM — nie są persystowane i nie mogą być reużywane przez inne moduły Studio (*Symulację uszkodzeń*, *Symulację ataków*, *Analizę pojemności*, *Edytor modelu*).
+1. **Sklejenie bibliotek ze scenariuszem:** populacje aktorów, procesy stochastyczne (szumy), krzywe, funkcje AST i grafy przepływów zachowań istnieją wyłącznie wewnątrz jednego ulotnego obiektu `PlaygroundScenarioV2` w pamięci RAM — nie są persystowane i nie mogą być reużywane przez inne moduły Studio (*Symulację uszkodzeń*, *Symulację ataków*, *Analizę pojemności*, *Edytor modelu*).
 2. **Niejasna nazwa:** „Simulation Playground” / „Silnik symulacji” nie odróżnia tego modułu od istniejących *Symulacji uszkodzeń* i *Symulacji ataków*.
 3. **Jednolity „ludzki” model dla wszystkich ról:** boty, sondy monitoringu i klienci API są dziś opisywani wykresem radarowym z osiami psychologicznymi (*cierpliwość*, *frustracja*), zamiast deterministyczno-proceduralną logiką klockową.
 4. **Brak natywnego modelowania systemów wieloagentowych AI (MAS):** dzisiejszy silnik modeluje wyłącznie niezależne populacje wywołujące endpointy HTTP, bez interakcji między agentami i bez zasobów współdzielonych (Blackboard, feromony, komunikacja A2A, wspólna pamięć, hierarchiczna orkiestracja).
@@ -24,9 +24,11 @@ Ponieważ ludzie, boty oraz agenty AI są podtypami jednego nadrzędnego pojęci
 | Kontekst | Nazwa angielska (kanoniczna) | Nazwa polska (UI) | Klucz techniczny / kod |
 | --- | --- | --- | --- |
 | Moduł symulacji | **Behavioral Actor Simulation** | **Symulacja zachowań aktorów** *(w menu: Zachowania aktorów)* | `behavioral_actor` (`bas`) |
-| Stałe biblioteki w lewym pasku | **Signals / Actors / Blueprints** | **Sygnały / Aktorzy / Blueprinty** | `signals`, `actors`, `blueprints` |
+| Stałe biblioteki w lewym pasku | **Signals / Actors / Behavior Flows** | **Sygnały / Aktorzy / Przepływy zachowań** | `signals`, `actors`, `flows` |
 | Silnik backendowy | `behavioral_engine` | Silnik zachowań aktorów | `app.domain.sim_engine.behavioral` |
 | Tryb w `simulation_executions` | `mode = "behavioral_actor"` | Symulacja zachowań aktorów | `simulation_executions.mode` |
+
+> **Rozgraniczenie nazewnicze względem komponentów:** termin **Blueprint** (`LogicalBlueprint`) pozostaje w InfraTwin Studio zarezerwowany wyłącznie dla *wewnętrznej dekompozycji logicznej komponentu* (np. moduły/podprocesy wewnątrz komponentu w `ComponentBlueprintModal`). Klockowe grafy zachowań botów, polityk agentów AI oraz **procesów biznesowych** noszą odrębną, jednoznaczną nazwę **Behavior Flows** (*Przepływy zachowań*, tabela `behavior_flows`).
 
 ---
 
@@ -38,11 +40,11 @@ Zasoby wielokrotnego użytku są **pierwszoklasowymi encjami projektu** (widoczn
 flowchart TB
     subgraph L1["Warstwa 1: Wspólne Biblioteki w Lewym Pasku (PostgreSQL, zawsze widoczne)"]
         SIG["Sygnały i Procesy Stochastyczne<br/>(Noise, Curves, AST Expressions, Rozkłady)"]
-        BP["Blueprinty Zachowań<br/>(Klocki: FSM, Behavior Trees, Polityki)"]
+        FLOW["Przepływy Zachowań (Behavior Flows)<br/>(Klocki: Bot FSM, AI Policy, Procesy Biznesowe)"]
         ACT["Katalog Aktorów (3 Archetypy)<br/>Human (Radar) | Bot (Klocki) | AI Agent (MAS)"]
         SIG --> ACT
-        SIG --> BP
-        BP --> ACT
+        SIG --> FLOW
+        FLOW --> ACT
     end
 
     subgraph L2["Warstwa 2: Model Infrastruktury (InfraModel — niemutowalny)"]
@@ -68,8 +70,8 @@ flowchart TB
 
 ### Niezmienniki architektoniczne (twarde granice)
 1. **Immutability (`ADR-007`):** ani definicje aktorów/sygnałów, ani mapowanie ról MAS, ani wykonanie symulacji nie zmieniają `Twin.revision`, `graph_revisions` ani JSON-a `InfraModel`.
-2. **Capabilities != Behavior:** uprawnienia i twarde limity aktora (`allowed_actions`, `allowed_protocols`, `max_rps_cap`, `max_tokens_per_task`) są oddzielone od zachowania i **nigdy** nie mogą zostać eskalowane przez Radar, Blueprint ani feromony.
-3. **Zero `eval` / `exec`:** wszystkie wyrażenia i Blueprinty kompilują się do istniejącego ograniczonego parsera AST (`ast_dsl` / `_SafeExprParser`) z walidacją typów i jednostek fizycznych.
+2. **Capabilities != Behavior:** uprawnienia i twarde limity aktora (`allowed_actions`, `allowed_protocols`, `max_rps_cap`, `max_tokens_per_task`) są oddzielone od zachowania i **nigdy** nie mogą zostać eskalowane przez Radar, Behavior Flow ani feromony.
+3. **Zero `eval` / `exec`:** wszystkie wyrażenia i Behavior Flows kompilują się do istniejącego ograniczonego parsera AST (`ast_dsl` / `_SafeExprParser`) z walidacją typów i jednostek fizycznych.
 4. **Ortogonalność modelu aktora i optymalizacji obliczeniowej (kohorty poza UI):** archetyp aktora (`human` / `bot` / `ai_agent`) opisuje wyłącznie *jak zachowuje się aktor*. **Kohorty nie są częścią definicji archetypu ani pierwszoplanowego UI** — stanowią wyłącznie opcjonalny, wewnętrzny mechanizm optymalizacji silnika zapobiegający nadmiarowi obliczeń przy dużych liczebnościach `N` (ewentualne jawne modelowanie kohort może zostać dodane w przyszłości jako osobna zakładka, poza obecnym zakresem).
 5. **Determinizm i konserwacja:** każdy bieg dla tej samej krotki `(model_digest, scenario_digest, seed)` daje bitowo identyczny wynik (`result_digest`), a wszystkie bilanse (żądania, zadania na tablicy, wiadomości A2A, zadania hierarchiczne) są weryfikowane na końcu biegu.
 6. **Uczciwe `NO DATA` (`ADR-006`):** komponenty niebiorące udziału w przepływie lub wyłączone raportują `DataPresenceState.NOT_APPLICABLE` / `UNKNOWN`, nigdy fałszywe `0`.
@@ -96,7 +98,7 @@ Zasoby w bibliotekach korzystają z tego samego modelu 4 zakresów co istniejąc
 ```mermaid
 erDiagram
     PROJECTS ||--o{ SIGNAL_DEFINITIONS : owns
-    PROJECTS ||--o{ BEHAVIOR_BLUEPRINTS : owns
+    PROJECTS ||--o{ BEHAVIOR_FLOWS : owns
     PROJECTS ||--o{ ACTOR_DEFINITIONS : owns
     PROJECTS ||--o{ BEHAVIORAL_SCENARIOS : owns
     PROJECTS ||--o{ SIMULATION_EXECUTIONS : logs
@@ -119,12 +121,12 @@ erDiagram
         bool is_builtin
     }
 
-    BEHAVIOR_BLUEPRINTS {
+    BEHAVIOR_FLOWS {
         string id PK
-        string project_id FK "nullable dla builtin/org"
+        string project_id FK "nullable dla org"
         string key
         string name
-        string blueprint_kind "bot_workflow|ai_agent_policy|decision_modifier|subgraph"
+        string flow_kind "bot_workflow|ai_agent_policy|business_process|decision_modifier|subgraph"
         string scope "builtin|private|project|org"
         string owner_user_id
         json graph_json
@@ -187,19 +189,20 @@ erDiagram
 ### Kluczowe decyzje persystencji
 - **Brak nowej tabeli wyników:** uruchomienia BAS zapisują się w istniejącej tabeli `simulation_executions` z `mode = 'behavioral_actor'`, korzystając z istniejącego audytu, RBAC, haszowania wejścia/wyjścia i `completeness_status`.
 - **Trwałe referencje do komponentów (`DOM-04`):** mapowanie ról MAS (`blackboard`, `shared_memory`, `a2a_broker`, `llm_gateway`, `tool_endpoint`) oraz cele aktorów wskazują na trwałe `project_components.uid` (z fallbackiem na `node.id` dla modeli nieutrwalonych), dzięki czemu zmiana nazwy komponentu lub układu grafu nie zrywa scenariusza.
-- **Pinning wersji przy uruchomieniu:** w momencie startu symulacji silnik rozwiązuje wszystkie referencje (`actor_definition_id@version`, `signal_id@version`, `blueprint_id@version`) do zamrożonego `resolved_manifest` zapisanego w `simulation_executions.manifest_json` — późniejsze edycje w bibliotekach **nigdy nie psują odtwarzalności historycznych wyników**.
+- **Pinning wersji przy uruchomieniu:** w momencie startu symulacji silnik rozwiązuje wszystkie referencje (`actor_definition_id@version`, `signal_id@version`, `flow_id@version`) do zamrożonego `resolved_manifest` zapisanego w `simulation_executions.manifest_json` — późniejsze edycje w bibliotekach **nigdy nie psują odtwarzalności historycznych wyników**.
+- **Procesy biznesowe jako klocki (`flow_kind = 'business_process'`):** `behavior_flows` obejmuje obok workflow botów i polityk agentów AI także **procesy biznesowe** (np. *Checkout zamówienia*, *Obsługa incydentu / SLA triage*) budowane z klocków (kroki, rozgałęzienia warunkowe, opóźnienia/SLA, powiązania z komponentami `project_components.uid` oraz rolami aktorów). Dzięki temu jedna biblioteka klockowa obsługuje zarówno zachowania automatyczne, jak i procesy biznesowe obciążające infrastrukturę.
 - **REST API (spójne z `/api/v1/projects/{project_id}/...` i RBAC z `INFRA-74`):**
-  - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/signals` (+ `/preview`)
-  - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/behavior-blueprints` (+ `/validate`, `/evaluate`)
-  - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/actors` (+ `/radar-preview` dla `human`)
+  - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/signals` (+ `/{id}/clone`)
+  - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/behavior-flows` (+ `/{id}/clone`)
+  - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/actors` (+ `/{id}/clone`)
   - `GET/POST/PATCH/DELETE /api/v1/projects/{project_id}/behavioral-scenarios`
-  - `POST /api/v1/projects/{project_id}/simulations/behavioral/execute` (z pełnymi limitami `Query`/`Field` i `require_project_permission`).
+  - `POST /api/v1/projects/{project_id}/simulations/behavioral/execute` (docelowo w Fazie 2/3, z pełnymi limitami `Query`/`Field` i `require_project_permission`).
 
 ---
 
 ## 4. Podział w UI i nawigacji Studio (lewy pasek narzędziowy)
 
-Zamiast rozbudowywać górny pasek zakładek (`WorkspaceTabBar`), **Sygnały**, **Aktorzy** i **Blueprinty** trafiają jako **3 stałe ikonki w lewym pionowym pasku narzędziowym (`workspace-tool-rail`)**, dzięki czemu są widoczne i dostępne jednym kliknięciem z poziomu Edytora Architektury oraz modułów Symulacji:
+Zamiast rozbudowywać górny pasek zakładek (`WorkspaceTabBar`), **Sygnały**, **Aktorzy** i **Przepływy zachowań (Behavior Flows)** trafiają jako **3 stałe ikonki w lewym pionowym pasku narzędziowym (`workspace-tool-rail`)**, dzięki czemu są widoczne i dostępne jednym kliknięciem z poziomu Edytora Architektury oraz modułów Symulacji:
 
 ```text
 Lewy pasek ikon (workspace-tool-rail):
@@ -210,9 +213,9 @@ Lewy pasek ikon (workspace-tool-rail):
 ├── [Nakładki]                (overlays)
 ├── [Inspektor]               (inspector)
 ├── ──────── separator ────────
-├── [Sygnały i procesy]       (signals)     --> Lewy dok: lista szumów/krzywych/wyrażeń + szybki wykres + przycisk pełnego edytora
-├── [Aktorzy]                 (actors)      --> Lewy dok: katalog Ludzi / Botów / Agentów AI + filtr archetypu + otwarcie edytora
-└── [Blueprinty zachowań]     (blueprints)  --> Lewy dok: lista klockowych polityk/workflow + otwarcie pełnoekranowego edytora ReactFlow
+├── [Sygnały i procesy]       (signals)   --> Lewy dok: lista szumów/krzywych/wyrażeń/rozkładów + tworzenie/klonowanie
+├── [Aktorzy]                 (actors)    --> Lewy dok: katalog Ludzi / Botów / Agentów AI + filtr archetypu
+└── [Przepływy zachowań]      (flows)     --> Lewy dok: klockowe workflow botów, polityki AI i procesy biznesowe (Behavior Flows)
 
 Górny pasek zakładek (WorkspaceTabBar — bez nowej grupy menu):
 ├── Architektura (Edytor 2D/3D)
@@ -230,10 +233,11 @@ Górny pasek zakładek (WorkspaceTabBar — bez nowej grupy menu):
 ```
 
 ### Ergonomia edytora aktora (zależna od archetypu)
-- Kliknięcie **Sygnały / Aktorzy / Blueprinty** w lewym pasku otwiera dok boczny z wyszukiwarką, filtrem zakresu (`builtin / project / org / private`) i szybkim podglądem. Edycja szczegółowa otwiera odpowiedni widok roboczy (drawer/modal) dopasowany do typu obiektu:
+- Kliknięcie **Sygnały / Aktorzy / Przepływy zachowań** w lewym pasku otwiera dok boczny z wyszukiwarką, filtrem zakresu (`builtin / project / org / private`) i szybkim podglądem. Edycja szczegółowa otwiera odpowiedni widok roboczy (drawer/modal) dopasowany do typu obiektu:
   - **`human`:** **Interaktywny Wykres Radarowy** + źródła dynamiczne (podpięcie istniejących `Sygnałów`) + preferencje celów + ograniczenia `Capabilities`.
-  - **`bot`:** **Edytor Klockowy (Blueprint / FSM)** (lub wybór istniejącego Blueprintu z biblioteki z podglądem) + Trigger (Interval/Cron/Queue/Event) + Polityka Retry/Timeout/Circuit Breaker — **zero osi frustracji i cierpliwości**.
-  - **`ai_agent`:** **Edytor pętli/polityki klockowej** + konfiguracja **Budżetów (tokeny/tury/LLM GW)**, **Roli w Hierarchii**, **Kanałów A2A**, **Blackboardu**, **Wspólnej Pamięci** i **Feromonów**.
+  - **`bot`:** **Edytor Klockowy (Behavior Flow / FSM)** (lub wybór istniejącego przepływu z biblioteki) + Trigger (Interval/Cron/Queue/Event) + Polityka Retry/Timeout/Circuit Breaker — **zero osi frustracji i cierpliwości**.
+  - **`ai_agent`:** **Edytor pętli/polityki klockowej (Behavior Flow)** + konfiguracja **Budżetów (tokeny/tury/LLM GW)**, **Roli w Hierarchii**, **Kanałów A2A**, **Blackboardu**, **Wspólnej Pamięci** i **Feromonów**.
+  - **`business_process` (w Przepływach zachowań):** **Edytor Klockowy procesu biznesowego** wiążący kroki biznesowe (wejście → walidacja/komponenty infrastruktury → bramka decyzyjna → krok docelowy / SLA) z komponentami `InfraModel` i rolami aktorów.
 
 ---
 
@@ -273,7 +277,7 @@ class HumanActorSpec(FrozenStrictModel):
                                                    # adaptability, technical_skill, error_probability, risk_tolerance
     behavioral_variability: float = Field(default=0.20, ge=0.0, le=1.0)  # rozrzut P10-P90 w populacji
     manual_refresh_burst_multiplier: float = Field(default=1.8, ge=1.0, le=10.0)
-    optional_decision_blueprint_id: str | None = None  # opcjonalny modyfikator regułowy
+    optional_decision_flow_id: str | None = None  # opcjonalny modyfikator regułowy z behavior_flows
 ```
 
 ### Archetyp 2: `BotActorSpec` (`archetype = "bot"`)
@@ -295,8 +299,8 @@ class CircuitBreakerSpec(FrozenStrictModel):
 class BotActorSpec(FrozenStrictModel):
     archetype: Literal["bot"] = "bot"
     trigger: BotTriggerSpec = Field(default_factory=BotTriggerSpec)
-    workflow_blueprint_id: str  # obowiązkowy graf klockowy (FSM / Behavior Tree) z behavior_blueprints
-    workflow_blueprint_version: int | None = None
+    workflow_flow_id: str  # obowiązkowy graf klockowy (FSM / Behavior Tree) z behavior_flows
+    workflow_flow_version: int | None = None
     retry_policy: RetryPolicySpec = Field(default_factory=RetryPolicySpec)
     circuit_breaker: CircuitBreakerSpec = Field(default_factory=CircuitBreakerSpec)
     timeout_sec: float = Field(default=2.0, ge=0.05, le=120.0)
@@ -306,7 +310,7 @@ class BotActorSpec(FrozenStrictModel):
 ```
 
 - **Maszyna stanów bota (czysto techniczna):** `idle → triggered → executing → awaiting_io → (completed | backoff | circuit_open | fallback | dead_letter)`.
-- **Nowe klocki dla botów w `BlueprintEditor`:** `TriggerNode`, `HttpCallNode`, `StatusBranchNode (2xx/429/5xx/timeout)`, `BackoffDelayNode`, `CircuitBreakerGateNode`, `RateLimitBucketNode`, `SwitchTargetNode`, `DeadLetterNode`.
+- **Nowe klocki dla botów i procesów biznesowych w edytorze Behavior Flows:** `TriggerNode`, `HttpCallNode`, `StatusBranchNode (2xx/429/5xx/timeout)`, `BackoffDelayNode`, `CircuitBreakerGateNode`, `RateLimitBucketNode`, `SwitchTargetNode`, `DeadLetterNode`, oraz klocki biznesowe (`BusinessStepNode`, `ComponentCallNode`, `DecisionGateNode`, `SlaTimerNode`).
 
 ### Archetyp 3: `AiAgentActorSpec` (`archetype = "ai_agent"`)
 Dedykowany pojedynczym agentom AI oraz systemom wieloagentowym (MAS). Modeluje **cykl poznawczo-narzędziowy i jego wpływ na infrastrukturę** (bez uruchamiania realnych LLM-ów):
@@ -325,7 +329,7 @@ class AiAgentBudgetSpec(FrozenStrictModel):
 class AiAgentActorSpec(FrozenStrictModel):
     archetype: Literal["ai_agent"] = "ai_agent"
     agent_role: Literal["coordinator", "planner", "worker", "evaluator", "monitor", "tool_runner"] = "worker"
-    policy_blueprint_id: str  # pętla: Observe -> Memory -> LLM -> Tool/Delegate -> Blackboard/A2A/Pheromone
+    policy_flow_id: str  # pętla z behavior_flows: Observe -> Memory -> LLM -> Tool/Delegate -> Blackboard/A2A/Pheromone
     budgets: AiAgentBudgetSpec = Field(default_factory=AiAgentBudgetSpec)
     llm_gateway_component_uid: str | None = None  # komponent API/LLM Gateway w InfraModel (limity RPM/TPM)
     tool_target_uids: tuple[str, ...] = ()
@@ -432,7 +436,7 @@ Referencyjny eksperyment porównawczy na jednej deterministycznej topologii (`se
 
 | Faza | Zakres | Weryfikowalne kryterium ukończenia (DoD) |
 | --- | --- | --- |
-| **Faza 1 — Fundament bibliotek i lewy pasek UI** | Migracja `0022` (`signal_definitions`, `behavior_blueprints`, `actor_definitions`, `behavioral_scenarios`), CRUD REST API z RBAC + `builtin` presety, przemianowanie `playground` → `behavioral`, dodanie 3 stałych ikonek (`signals`, `actors`, `blueprints`) do lewego paska `workspace-tool-rail` i otwieranych doków bibliotek. | Testy CRUD + RBAC (6 ról + cross-project isolation), testy migracji PG17, brak regresji w istniejących symulacjach, 0 błędów `ruff` / Schemathesis / `tsc` / `vitest`. |
+| **Faza 1 — Fundament bibliotek i lewy pasek UI** | Migracja `0022` (`signal_definitions`, `behavior_flows` z `business_process`, `actor_definitions`, `behavioral_scenarios`), CRUD REST API z RBAC + `builtin` presety, przemianowanie UI na *Behavioral Actor Simulation*, dodanie 3 stałych ikonek (`signals`, `actors`, `flows`) do lewego paska `workspace-tool-rail` i otwieranego doku bibliotek. | Testy CRUD + RBAC (6 ról + cross-project isolation), testy migracji `0022`, brak regresji w istniejących symulacjach, 0 błędów `ruff` / `tsc` / `vitest`. |
 | **Faza 2 — Rozdział 3 archetypów aktorów** | Unia dyskryminowana `HumanActorSpec` / `BotActorSpec` / `AiAgentActorSpec`; dla `bot` dedykowany edytor klockowy + klocki FSM/CircuitBreaker (bez Radaru i frustracji); podpięcie `SignalRef` z globalnej biblioteki; ukrycie kohort jako wewnętrznej optymalizacji silnika. | Testy parzystości backend↔frontend dla wszystkich 3 archetypów; test potwierdzający brak frustracji dla botów i poprawne działanie Circuit Breakera. |
 | **Faza 3 — Silnik MAS MVP (5 mechanizmów)** | Deterministyczna implementacja w `behavioral_engine`: Blackboard, Feromony, A2A, Shared Memory, Hierarchia + Eksperyment C (C1 vs C2) + emiter cząsteczek `a2a_message` i warstwa feromonowa w 3D. | Wszystkie 5 twardych inwariantów konserwacji + test parowania feromonów ($T_{1/2}$) + test wykrywania pętli A2A + test multiplikatywnego retry + benchmark (`< 250 ms` dla 120 s). |
 | **Faza 4 — Mosty do reszty Studio** | Opcjonalne użycie `signal_definitions` w *Symulacji uszkodzeń* (zakłócenia łączy), `actor_definitions` + `memory_poisoning` w *Symulacji ataków* oraz podgląd powiązań MAS w `PropertiesPanel` Edytora 2D/3D. | Testy integracyjne bez mutacji `InfraModel`, 0 błędów `tsc`/`vitest`/`pytest`/E2E. |

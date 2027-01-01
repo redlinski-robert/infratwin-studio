@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useReactFlow, type Connection } from '@xyflow/react';
-import { Box, Layers, Link2, Maximize, Minimize, PanelRight, Rows3, Sparkles, X } from 'lucide-react';
+import { Activity, Box, Layers, Link2, Maximize, Minimize, PanelRight, Rows3, Sparkles, Users, Workflow, X } from 'lucide-react';
 import { api } from './api/client';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AppModalsHost } from './components/AppModalsHost';
@@ -8,6 +8,7 @@ import {
   AppSecondaryTabsHost,
   type BlueprintModalRequest,
 } from './components/AppSecondaryTabsHost';
+import { BehavioralLibraryDock } from './components/BehavioralLibraryDock';
 import { ComponentCatalog } from './components/ComponentCatalog';
 import type { DialogConfig } from './components/DialogModal';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -947,6 +948,28 @@ export function App() {
                     </button>
                   );
                 })}
+                <div className="workspace-tool-separator" role="separator" aria-orientation="horizontal" />
+                {([
+                  ['signals', Activity, t('docks.signals')],
+                  ['actors', Users, t('docks.actors')],
+                  ['flows', Workflow, t('docks.flows')],
+                ] as const).map(([tool, Icon, label]) => {
+                  const pressed = leftSidebarMode === tool;
+                  return (
+                    <button
+                      key={tool}
+                      type="button"
+                      className="workspace-tool"
+                      data-testid={`workspace-tool-${tool}`}
+                      aria-label={label}
+                      title={label}
+                      aria-pressed={pressed}
+                      onClick={() => workspaceStore.setLeftSidebarMode(pressed ? null : tool)}
+                    >
+                      <Icon size={17} />
+                    </button>
+                  );
+                })}
               </nav>
             )}
             {leftDockOpen && (
@@ -976,6 +999,14 @@ export function App() {
                   onSaveCurrentAsModule={handleSaveCurrentAsModule}
                   onDeleteCustomModule={handleDeleteCustomModule}
                   onRegisterCustomType={handleRegisterCustomType}
+                />
+              ) : leftSidebarMode === 'signals' || leftSidebarMode === 'actors' || leftSidebarMode === 'flows' ? (
+                <BehavioralLibraryDock
+                  mode={leftSidebarMode}
+                  projectId={pid}
+                  experimentalSimEnabled={experimentalPlaygroundEnabled}
+                  onOpenSimulation={() => setActiveTab('playground')}
+                  onNotify={(msg) => setNotice(msg)}
                 />
               ) : <div ref={setViewDockHost} className="workspace-view-dock" />}
               <WorkspaceResizeHandle dock="left" size={dockSizes.left} controls="workspace-left-dock" label={t('docks.resizeLeft')} onResize={(size, save) => workspaceStore.setDockSize('left', size, save)} />

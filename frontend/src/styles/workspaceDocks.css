@@ -73,6 +73,299 @@
   background: var(--accent-text);
 }
 
+.workspace-tool-rail .workspace-tool-separator {
+  height: 1px;
+  margin: 4px 5px;
+  background: var(--border);
+  opacity: 0.85;
+}
+
+/* ADR-016: Behavioral Actor Simulation (BAS) Libraries Left Dock */
+.behavioral-dock {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg-panel);
+  color: var(--text);
+}
+
+.behavioral-dock-header {
+  padding: 9px 10px 7px;
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  gap: 4px;
+}
+
+.behavioral-dock-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-strong);
+}
+
+.behavioral-dock-title-row strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.behavioral-dock-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.behavioral-dock-subtitle {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.behavioral-dock-controls {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.behavioral-dock-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.behavioral-dock-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 5px 0;
+  font-size: 12px;
+}
+
+.behavioral-dock-search input:focus {
+  outline: none;
+}
+
+.behavioral-dock-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.behavioral-dock-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.behavioral-dock-chip:hover {
+  color: var(--text-strong);
+  background: var(--bg-hover);
+}
+
+.behavioral-dock-chip.is-active {
+  color: var(--accent-text);
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+
+.behavioral-dock-form {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.behavioral-dock-form label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.behavioral-dock-form input,
+.behavioral-dock-form select,
+.behavioral-dock-form textarea {
+  width: 100%;
+  min-width: 0;
+  font-size: 11.5px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+}
+
+.behavioral-dock-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.behavioral-dock-error {
+  margin: 8px 10px 0;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--crit-border, var(--border));
+  background: var(--bg-elevated);
+  color: var(--crit-text, var(--text-strong));
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.behavioral-dock-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.behavioral-dock-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.behavioral-dock-card {
+  display: grid;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.behavioral-dock-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.behavioral-dock-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-strong);
+}
+
+.behavioral-dock-card-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.behavioral-dock-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.behavioral-dock-badge.scope-builtin {
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+
+.behavioral-dock-badge.scope-org {
+  color: var(--ok-text, var(--text-strong));
+  border-color: var(--ok-border, var(--border));
+}
+
+.behavioral-dock-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.behavioral-dock-type-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle, var(--border));
+  color: var(--text-secondary, var(--text));
+  font-weight: 600;
+}
+
+.behavioral-dock-card-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.behavioral-dock-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.behavioral-dock-key {
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.behavioral-dock-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.behavioral-dock-footer {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-chrome);
+}
+
+.behavioral-dock-open-sim {
+  width: 100%;
+  justify-content: center;
+  gap: 6px;
+}
+
 .workspace-layout-reset { margin-top: auto; }
 .workspace-left-dock { grid-area: left; }
 .workspace-right-dock { grid-area: right; }

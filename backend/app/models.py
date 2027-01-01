@@ -1,9 +1,12 @@
 """Compatibility re-exports for persistence.models (used by Alembic and tests)."""
 from app.persistence.models import (
+    ActorDefinition,
     AppSettingEntry,
     Application,
     AuditCheckpoint,
     AuditLog,
+    BehaviorFlow,
+    BehavioralScenario,
     Component,
     ComponentDimensionMembership,
     ComponentType,
@@ -26,6 +29,7 @@ from app.persistence.models import (
     ResourceGroup,
     SecretRecord,
     SecurityZone,
+    SignalDefinition,
     SimulationExecution,
     Snapshot,
     StructuredEvent,
@@ -41,10 +45,13 @@ from app.persistence.models import (
 )
 
 __all__ = [
+    "ActorDefinition",
     "AppSettingEntry",
     "Application",
     "AuditCheckpoint",
     "AuditLog",
+    "BehaviorFlow",
+    "BehavioralScenario",
     "Component",
     "ComponentDimensionMembership",
     "ComponentType",
@@ -67,6 +74,7 @@ __all__ = [
     "ResourceGroup",
     "SecretRecord",
     "SecurityZone",
+    "SignalDefinition",
     "SimulationExecution",
     "Snapshot",
     "StructuredEvent",

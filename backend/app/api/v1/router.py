@@ -4,6 +4,7 @@ from app.api.v1 import (
     access,
     ai,
     analysis,
+    behavioral,
     discovery,
     domain_model,
     events,
@@ -44,6 +45,7 @@ api_router.include_router(misconfigurations.router)
 api_router.include_router(manuals.router)
 api_router.include_router(simulations.router)
 api_router.include_router(simulations.project_router)
+api_router.include_router(behavioral.router)
 api_router.include_router(playground.router)
 api_router.include_router(iac.router)
 api_router.include_router(discovery.router)

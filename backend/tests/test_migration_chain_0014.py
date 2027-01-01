@@ -55,7 +55,7 @@ def test_alembic_single_linear_head_0014():
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0021"], f"Expected single Alembic head ['0021'], got {heads}"
+    assert heads == ["0022"], f"Expected single Alembic head ['0022'], got {heads}"
 
     revisions = list(script.walk_revisions(base="base", head="heads"))
     rev_ids = [r.revision for r in revisions]
@@ -72,6 +72,7 @@ def test_alembic_single_linear_head_0014():
     assert rev_map["0019"].down_revision == "0018"
     assert rev_map["0020"].down_revision == "0019"
     assert rev_map["0021"].down_revision == "0020"
+    assert rev_map["0022"].down_revision == "0021"
     assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
     assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
     assert "0014_sim_sem" in Path(rev_map["0014"].path).name
@@ -82,6 +83,7 @@ def test_alembic_single_linear_head_0014():
     assert "0019_graph_revisions_p07" in Path(rev_map["0019"].path).name
     assert "0020_adr012_drop_legacy_neo4j_outbox" in Path(rev_map["0020"].path).name
     assert "0021_dom05_drop_legacy_environments" in Path(rev_map["0021"].path).name
+    assert "0022_adr016_behavioral_libraries" in Path(rev_map["0022"].path).name
 
 
 def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
@@ -90,6 +92,10 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
     db_url = f"sqlite:///{db_file.as_posix()}"
 
     sim_sem_tables = [
+        "behavioral_scenarios",
+        "actor_definitions",
+        "behavior_flows",
+        "signal_definitions",
         "graph_revisions",
         "app_settings_entries",
         "user_workspace_preferences",
@@ -225,7 +231,7 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
             assert idx_name in idx_names, f"0016 index {idx_name} missing after upgrade head"
         with engine.connect() as conn:
             ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0021"
+            assert ver == "0022"
     finally:
         engine.dispose()
 

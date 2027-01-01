@@ -579,7 +579,9 @@ describe('Simulation Playground V2 - Core Engine, Validation, UX Regressions & G
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Symulacje|Simulations/i }));
-    expect(screen.getByRole('button', { name: 'Simulation Playground (Exp)' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /Symulacja zachowań aktorów|Behavioral Actor Simulation/i })
+    ).toBeVisible();
 
     act(() => {
       workspaceStore.setExperimentalPlaygroundEnabled(false);
@@ -595,7 +597,9 @@ describe('Simulation Playground V2 - Core Engine, Validation, UX Regressions & G
         onOpenGraphExplorer={vi.fn()}
       />
     );
-    expect(screen.queryByRole('button', { name: 'Simulation Playground (Exp)' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Symulacja zachowań aktorów|Behavioral Actor Simulation/i })
+    ).not.toBeInTheDocument();
 
     act(() => {
       workspaceStore.setExperimentalPlaygroundEnabled(true);

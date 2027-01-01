@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -1421,6 +1422,256 @@ class AppSettingEntry(Base):
             name="ck_app_settings_scope",
         ),
         Index("ix_app_settings_scope_lookup", "scope", "scope_id"),
+    )
+
+
+class SignalDefinition(Base):
+    """ADR-016: Reusable stochastic signal / curve / AST expression / distribution library item."""
+
+    __tablename__ = "signal_definitions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(120))
+    name_pl: Mapped[str] = mapped_column(String(120), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(24), default="noise")
+    sharing_mode: Mapped[str] = mapped_column(String(24), default="shared_signal")
+    unit: Mapped[str] = mapped_column(String(24), default="ratio")
+    scope: Mapped[str] = mapped_column(String(20), default="project")
+    owner_user_id: Mapped[str] = mapped_column(String(80), index=True)
+    spec_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    validation_status: Mapped[str] = mapped_column(String(24), default="valid")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("scope IN ('private', 'project', 'org')", name="ck_signal_def_scope"),
+        CheckConstraint(
+            "(scope = 'org' AND project_id IS NULL) OR (scope IN ('private', 'project') AND project_id IS NOT NULL)",
+            name="ck_signal_def_scope_project",
+        ),
+        CheckConstraint("kind IN ('noise', 'curve', 'expression', 'distribution')", name="ck_signal_def_kind"),
+        CheckConstraint(
+            "sharing_mode IN ('shared_signal', 'independent_stream')", name="ck_signal_def_sharing"
+        ),
+        CheckConstraint(
+            "validation_status IN ('draft', 'valid', 'deprecated')", name="ck_signal_def_status"
+        ),
+        Index(
+            "uq_signal_def_private_key",
+            "project_id",
+            "owner_user_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'private'"),
+            sqlite_where=text("scope = 'private'"),
+        ),
+        Index(
+            "uq_signal_def_project_key",
+            "project_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'project'"),
+            sqlite_where=text("scope = 'project'"),
+        ),
+        Index(
+            "uq_signal_def_org_key",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'org'"),
+            sqlite_where=text("scope = 'org'"),
+        ),
+    )
+
+
+class BehaviorFlow(Base):
+    """ADR-016: Reusable block-based behavior flow (bot workflow, AI policy, business process, modifier, subgraph)."""
+
+    __tablename__ = "behavior_flows"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(120))
+    name_pl: Mapped[str] = mapped_column(String(120), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    flow_kind: Mapped[str] = mapped_column(String(32), default="bot_workflow")
+    scope: Mapped[str] = mapped_column(String(20), default="project")
+    owner_user_id: Mapped[str] = mapped_column(String(80), index=True)
+    graph_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    compiled_digest: Mapped[str] = mapped_column(String(64), default="")
+    validation_status: Mapped[str] = mapped_column(String(24), default="valid")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("scope IN ('private', 'project', 'org')", name="ck_behavior_flow_scope"),
+        CheckConstraint(
+            "(scope = 'org' AND project_id IS NULL) OR (scope IN ('private', 'project') AND project_id IS NOT NULL)",
+            name="ck_behavior_flow_scope_project",
+        ),
+        CheckConstraint(
+            "flow_kind IN ('bot_workflow', 'ai_agent_policy', 'business_process', 'decision_modifier', 'subgraph')",
+            name="ck_behavior_flow_kind",
+        ),
+        CheckConstraint(
+            "validation_status IN ('draft', 'valid', 'deprecated')", name="ck_behavior_flow_status"
+        ),
+        Index(
+            "uq_behavior_flow_private_key",
+            "project_id",
+            "owner_user_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'private'"),
+            sqlite_where=text("scope = 'private'"),
+        ),
+        Index(
+            "uq_behavior_flow_project_key",
+            "project_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'project'"),
+            sqlite_where=text("scope = 'project'"),
+        ),
+        Index(
+            "uq_behavior_flow_org_key",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'org'"),
+            sqlite_where=text("scope = 'org'"),
+        ),
+    )
+
+
+class ActorDefinition(Base):
+    """ADR-016: Reusable actor catalog entry across 3 archetypes (human, bot, ai_agent)."""
+
+    __tablename__ = "actor_definitions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(120))
+    name_pl: Mapped[str] = mapped_column(String(120), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    archetype: Mapped[str] = mapped_column(String(24), default="human")
+    role_tag: Mapped[str] = mapped_column(String(48), default="end_user")
+    default_instance_count: Mapped[int] = mapped_column(Integer, default=10)
+    scope: Mapped[str] = mapped_column(String(20), default="project")
+    owner_user_id: Mapped[str] = mapped_column(String(80), index=True)
+    capabilities_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    archetype_spec_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    preferences_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    validation_status: Mapped[str] = mapped_column(String(24), default="valid")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("scope IN ('private', 'project', 'org')", name="ck_actor_def_scope"),
+        CheckConstraint(
+            "(scope = 'org' AND project_id IS NULL) OR (scope IN ('private', 'project') AND project_id IS NOT NULL)",
+            name="ck_actor_def_scope_project",
+        ),
+        CheckConstraint("archetype IN ('human', 'bot', 'ai_agent')", name="ck_actor_def_archetype"),
+        CheckConstraint(
+            "default_instance_count >= 1 AND default_instance_count <= 100000",
+            name="ck_actor_def_instance_count",
+        ),
+        CheckConstraint(
+            "validation_status IN ('draft', 'valid', 'deprecated')", name="ck_actor_def_status"
+        ),
+        Index(
+            "uq_actor_def_private_key",
+            "project_id",
+            "owner_user_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'private'"),
+            sqlite_where=text("scope = 'private'"),
+        ),
+        Index(
+            "uq_actor_def_project_key",
+            "project_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'project'"),
+            sqlite_where=text("scope = 'project'"),
+        ),
+        Index(
+            "uq_actor_def_org_key",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'org'"),
+            sqlite_where=text("scope = 'org'"),
+        ),
+    )
+
+
+class BehavioralScenario(Base):
+    """ADR-016: Persisted Behavioral Actor Simulation (BAS) scenario referencing catalog actors, flows, signals, and MAS topology."""
+
+    __tablename__ = "behavioral_scenarios"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    twin_id: Mapped[str | None] = mapped_column(
+        ForeignKey("digital_twins.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    scope: Mapped[str] = mapped_column(String(20), default="project")
+    owner_user_id: Mapped[str] = mapped_column(String(80), index=True)
+    duration_sec: Mapped[int] = mapped_column(Integer, default=120)
+    dt_sec: Mapped[float] = mapped_column(Float, default=1.0)
+    seed: Mapped[int] = mapped_column(BigInteger, default=42)
+    actor_bindings_json: Mapped[list] = mapped_column(JSONType, default=list)
+    mas_topology_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    timeline_json: Mapped[list] = mapped_column(JSONType, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("scope IN ('private', 'project', 'org')", name="ck_beh_scenario_scope"),
+        CheckConstraint("duration_sec >= 5 AND duration_sec <= 3600", name="ck_beh_scenario_duration"),
+        CheckConstraint("dt_sec >= 0.25 AND dt_sec <= 5.0", name="ck_beh_scenario_dt"),
+        CheckConstraint("seed >= 0", name="ck_beh_scenario_seed"),
+        Index(
+            "uq_beh_scenario_private_key",
+            "project_id",
+            "owner_user_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'private'"),
+            sqlite_where=text("scope = 'private'"),
+        ),
+        Index(
+            "uq_beh_scenario_shared_key",
+            "project_id",
+            "scope",
+            "key",
+            unique=True,
+            postgresql_where=text("scope <> 'private'"),
+            sqlite_where=text("scope <> 'private'"),
+        ),
     )
 
 

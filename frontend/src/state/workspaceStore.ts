@@ -149,7 +149,7 @@ export interface WorkspaceViewState {
   focusScope: FocusScopeEntry | null;
   navHistory: FocusScopeEntry[];
   explorerPerspective: ExplorerPerspective;
-  leftSidebarMode: 'catalog' | 'explorer' | null;
+  leftSidebarMode: 'catalog' | 'explorer' | 'signals' | 'actors' | 'flows' | null;
   analysisDrawerOpen: boolean;
   inspectorPinned: boolean;
   dockSizes: Record<WorkspaceDock, number>;
@@ -510,7 +510,16 @@ function loadDockPreferences(key: string | null): StoredDockPreferences {
     for (const field of ['layerPanelOpen', 'relationshipsPanelOpen', 'overlayPanelOpen', 'analysisDrawerOpen', 'inspectorPinned', 'showMiniMap'] as const) {
       if (typeof saved[field] === 'boolean') result[field] = saved[field];
     }
-    if (left === null || left === 'catalog' || left === 'explorer') result.leftSidebarMode = left;
+    if (
+      left === null ||
+      left === 'catalog' ||
+      left === 'explorer' ||
+      left === 'signals' ||
+      left === 'actors' ||
+      left === 'flows'
+    ) {
+      result.leftSidebarMode = left;
+    }
     if (mode === 'auto' || mode === 'overview' || mode === 'standard' || mode === 'detailed') result.semanticZoomMode = mode;
     if (saved.dockSizes) {
       result.dockSizes = {

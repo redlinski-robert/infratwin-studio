@@ -3963,3 +3963,161 @@ export interface EffectiveSettingsResponse {
   };
   items: EffectiveSettingItem[];
 }
+
+// ADR-016: Behavioral Actor Simulation (BAS) persistent libraries
+export type BehavioralPersistedScope = 'private' | 'project' | 'org';
+export type BehavioralLibraryScope = 'builtin' | BehavioralPersistedScope;
+export type BehavioralValidationStatus = 'draft' | 'valid' | 'deprecated';
+
+export type SignalKind = 'noise' | 'curve' | 'expression' | 'distribution';
+export type SignalSharingMode = 'shared_signal' | 'independent_stream';
+
+export interface SignalDefinitionItem {
+  id: string;
+  project_id: string | null;
+  key: string;
+  name: string;
+  name_pl: string;
+  description: string;
+  kind: SignalKind;
+  sharing_mode: SignalSharingMode;
+  unit: string;
+  scope: BehavioralLibraryScope;
+  owner_user_id: string;
+  spec: Record<string, unknown>;
+  validation_status: BehavioralValidationStatus;
+  version: number;
+  is_builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SignalCreatePayload {
+  key: string;
+  name: string;
+  name_pl?: string;
+  description?: string;
+  kind: SignalKind;
+  sharing_mode?: SignalSharingMode;
+  unit?: string;
+  scope?: BehavioralPersistedScope;
+  spec?: Record<string, unknown>;
+  validation_status?: BehavioralValidationStatus;
+}
+
+export type BehaviorFlowKind =
+  | 'bot_workflow'
+  | 'ai_agent_policy'
+  | 'business_process'
+  | 'decision_modifier'
+  | 'subgraph';
+
+export interface BehaviorFlowItem {
+  id: string;
+  project_id: string | null;
+  key: string;
+  name: string;
+  name_pl: string;
+  description: string;
+  flow_kind: BehaviorFlowKind;
+  scope: BehavioralLibraryScope;
+  owner_user_id: string;
+  graph: Record<string, unknown>;
+  compiled_digest: string;
+  validation_status: BehavioralValidationStatus;
+  version: number;
+  is_builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BehaviorFlowCreatePayload {
+  key: string;
+  name: string;
+  name_pl?: string;
+  description?: string;
+  flow_kind: BehaviorFlowKind;
+  scope?: BehavioralPersistedScope;
+  graph?: Record<string, unknown>;
+  validation_status?: BehavioralValidationStatus;
+}
+
+export type ActorArchetype = 'human' | 'bot' | 'ai_agent';
+
+export interface ActorDefinitionItem {
+  id: string;
+  project_id: string | null;
+  key: string;
+  name: string;
+  name_pl: string;
+  description: string;
+  archetype: ActorArchetype;
+  role_tag: string;
+  default_instance_count: number;
+  scope: BehavioralLibraryScope;
+  owner_user_id: string;
+  capabilities: Record<string, unknown>;
+  archetype_spec: Record<string, unknown>;
+  preferences: Record<string, unknown>;
+  validation_status: BehavioralValidationStatus;
+  version: number;
+  is_builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActorCreatePayload {
+  key: string;
+  name: string;
+  name_pl?: string;
+  description?: string;
+  archetype: ActorArchetype;
+  role_tag?: string;
+  default_instance_count?: number;
+  scope?: BehavioralPersistedScope;
+  capabilities?: Record<string, unknown>;
+  archetype_spec?: Record<string, unknown>;
+  preferences?: Record<string, unknown>;
+  validation_status?: BehavioralValidationStatus;
+}
+
+export interface BehavioralScenarioItem {
+  id: string;
+  project_id: string;
+  twin_id: string | null;
+  key: string;
+  name: string;
+  description: string;
+  scope: BehavioralPersistedScope;
+  owner_user_id: string;
+  duration_sec: number;
+  dt_sec: number;
+  seed: number;
+  actor_bindings: Record<string, unknown>[];
+  mas_topology: Record<string, unknown>;
+  timeline: Record<string, unknown>[];
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BehavioralScenarioCreatePayload {
+  key: string;
+  name: string;
+  description?: string;
+  twin_id?: string | null;
+  scope?: BehavioralPersistedScope;
+  duration_sec?: number;
+  dt_sec?: number;
+  seed?: number;
+  actor_bindings?: Record<string, unknown>[];
+  mas_topology?: Record<string, unknown>;
+  timeline?: Record<string, unknown>[];
+}
+
+export interface BehavioralLibraryClonePayload {
+  key?: string;
+  name?: string;
+  name_pl?: string;
+  scope?: BehavioralPersistedScope;
+}
