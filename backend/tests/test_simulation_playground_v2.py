@@ -431,7 +431,8 @@ def test_playground_v2_rest_endpoints():
         cat = r_cat.json()
         assert "EXPERIMENTAL" in cat["banner"]
         assert len(cat["blueprint_operators"]) >= 45
-        assert len(cat["heatmap_v2_metrics"]) == 13
+        assert len(cat["heatmap_v2_metrics"]) >= 13
+        assert any(m["key"] == "pheromone_intensity" for m in cat["heatmap_v2_metrics"])
         assert "sculpt_v2_tools" not in cat
 
         # Retired Sculpt V2 endpoint must return 404

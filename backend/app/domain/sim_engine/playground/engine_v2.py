@@ -98,6 +98,7 @@ HEATMAP_V2_METRIC_CATALOG: tuple[dict[str, Any], ...] = (
     {"key": "spof", "label": "SPOF", "label_pl": "Pojedynczy punkt awarii (SPOF)", "unit": "score", "kind": "structural", "min": 0, "max": 100, "thresholds": [50, 90]},
     {"key": "risk", "label": "Risk", "label_pl": "Ryzyko kompozytowe", "unit": "%", "kind": "aggregate", "min": 0, "max": 100, "thresholds": [40, 75]},
     {"key": "recovery_status", "label": "Recovery Status", "label_pl": "Status odzyskiwania", "unit": "score", "kind": "aggregate", "min": 0, "max": 100, "thresholds": [35, 75]},
+    {"key": "pheromone_intensity", "label": "Pheromone Intensity", "label_pl": "Intensywność feromonów (MAS)", "unit": "ratio", "kind": "instantaneous", "min": 0, "max": 1, "thresholds": [0.4, 0.75]},
 )
 
 
@@ -132,9 +133,9 @@ class PlaygroundScenarioV2(FrozenStrictModel):
 
 
 class ParticleEmitterDescriptorV2(FrozenStrictModel):
-    """Presentation-only multi-emitter particle descriptor (Section 19)."""
+    """Presentation-only multi-emitter particle descriptor (Section 19 + ADR-016 MAS a2a_message)."""
 
-    emitter_kind: Literal["actor_population", "component", "relation", "event"]
+    emitter_kind: Literal["actor_population", "component", "relation", "event", "a2a_message"]
     source_id: str
     target_id: str
     relationship_id: str | None = None
@@ -149,6 +150,7 @@ class ParticleEmitterDescriptorV2(FrozenStrictModel):
         "abandoned",
         "failure",
         "recovery",
+        "a2a_message",
     ]
     rate_rps: float
     latency_ms: float = 40.0

@@ -574,7 +574,8 @@ export type HeatmapV2MetricKey =
   | 'blast_radius'
   | 'spof'
   | 'risk'
-  | 'recovery_status';
+  | 'recovery_status'
+  | 'pheromone_intensity';
 
 export type HeatmapPaletteId = 'thermal' | 'viridis' | 'okabe_ito' | 'critical';
 
@@ -616,10 +617,11 @@ export interface ParticleV2Config {
   emitComponent: boolean;
   emitRelation: boolean;
   emitEvent: boolean;
+  emitA2AMessage?: boolean;
 }
 
 export interface ParticleEmitterDescriptorV2 {
-  emitter_kind: 'actor_population' | 'component' | 'relation' | 'event';
+  emitter_kind: 'actor_population' | 'component' | 'relation' | 'event' | 'a2a_message';
   source_id: string;
   target_id: string;
   relationship_id?: string | null;
@@ -633,7 +635,8 @@ export interface ParticleEmitterDescriptorV2 {
     | 'target_switch'
     | 'abandoned'
     | 'failure'
-    | 'recovery';
+    | 'recovery'
+    | 'a2a_message';
   rate_rps: number;
   latency_ms: number;
   active: boolean;

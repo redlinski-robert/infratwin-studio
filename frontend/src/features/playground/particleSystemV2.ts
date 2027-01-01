@@ -29,6 +29,7 @@ export const DEFAULT_PARTICLE_V2_CONFIG: ParticleV2Config = {
   emitComponent: true,
   emitRelation: true,
   emitEvent: true,
+  emitA2AMessage: true,
 };
 
 const FLOW_COLORS: Record<ParticleEmitterDescriptorV2['flow_kind'], [number, number, number]> = {
@@ -41,6 +42,7 @@ const FLOW_COLORS: Record<ParticleEmitterDescriptorV2['flow_kind'], [number, num
   abandoned: [0.58, 0.64, 0.72],      // slate gray
   failure: [0.96, 0.25, 0.37],        // crimson red
   recovery: [0.13, 0.77, 0.37],       // emerald green
+  a2a_message: [0.93, 0.28, 0.60],    // magenta (ADR-016 MAS Agent-to-Agent message)
 };
 
 function hashFrac(seed: number): number {
@@ -98,6 +100,7 @@ export function buildParticleBufferV2(
     if (em.emitter_kind === 'component' && !config.emitComponent) continue;
     if (em.emitter_kind === 'relation' && !config.emitRelation) continue;
     if (em.emitter_kind === 'event' && !config.emitEvent) continue;
+    if (em.emitter_kind === 'a2a_message' && config.emitA2AMessage === false) continue;
 
     const rgb = FLOW_COLORS[em.flow_kind] ?? FLOW_COLORS.http_request;
     const tgt = nodePos.get(em.target_id);
@@ -111,7 +114,13 @@ export function buildParticleBufferV2(
 
     const baseN = Math.max(1, Math.min(36, Math.ceil(em.rate_rps / agg)));
     const speed = (0.35 + 65 / Math.max(25, em.latency_ms)) * config.speedScale;
-    const baseSize = (em.emitter_kind === 'event' ? 0.24 : em.flow_kind === 'target_switch' ? 0.22 : 0.17) * config.sizeScale;
+    const baseSize = (
+      em.emitter_kind === 'event'
+        ? 0.24
+        : em.emitter_kind === 'a2a_message' || em.flow_kind === 'target_switch'
+          ? 0.22
+          : 0.17
+    ) * config.sizeScale;
 
     for (let i = 0; i < baseN && count < cap; i++) {
       const phase = (hashFrac(ei * 997 + i * 31) + animTimeSec * speed) % 1;

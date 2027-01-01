@@ -63,6 +63,7 @@ import type {
   EventExplorerMeta,
   EventExplorerQueryParams,
   EventExplorerResponse,
+  ExperimentCAiSwarmResponse,
   FailurePropagationModelsResponse,
   FailureSimulationCompareRequest,
   FailureSimulationCompareResult,
@@ -1163,6 +1164,11 @@ export const api = {
       `/projects/${projectId}/simulations/behavioral/execute`,
       'POST',
       payload
+    ),
+  runExperimentCAiSwarm: (projectId: string, seed = 42, durationSec = 120) =>
+    request<ExperimentCAiSwarmResponse>(
+      `/projects/${projectId}/simulations/behavioral/experiments/ai-swarm-cascade?seed=${seed}&duration_sec=${durationSec}`,
+      'POST'
     ),
 
   // Experimental Simulation Playground V2 (DO NOT MERGE)

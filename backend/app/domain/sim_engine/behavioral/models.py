@@ -365,6 +365,7 @@ class BehavioralExecuteRequest(StrictModel):
     seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
     actor_bindings: list[BehavioralActorBindingInput] = Field(default_factory=list, max_length=32)
     fault_windows: list[FaultWindowSpec] = Field(default_factory=list, max_length=64)
+    mas_topology: dict[str, Any] | None = None
     persist_execution: bool = True
 
 
@@ -432,6 +433,8 @@ class BehavioralTickFrame(FrozenStrictModel):
     total_circuit_blocked: int
     total_abandoned: int
     actor_states: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    pheromone_intensities: dict[str, float] = Field(default_factory=dict)
+    a2a_emitters: tuple[dict[str, Any], ...] = ()
 
 
 class BehavioralSimulationResult(FrozenStrictModel):
@@ -451,4 +454,7 @@ class BehavioralSimulationResult(FrozenStrictModel):
     actor_summaries: tuple[ActorRunSummary, ...] = ()
     business_process_summaries: tuple[BusinessProcessSummary, ...] = ()
     component_summaries: tuple[ComponentRunSummary, ...] = ()
+    mas_summary: dict[str, Any] | None = None
+    pheromone_overlay: dict[str, float] = Field(default_factory=dict)
+    a2a_emitters: tuple[dict[str, Any], ...] = ()
     frames: tuple[BehavioralTickFrame, ...] = ()

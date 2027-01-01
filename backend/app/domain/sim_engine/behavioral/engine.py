@@ -25,6 +25,12 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from app.domain.schemas import Model
+from app.domain.sim_engine.behavioral.mas import (
+    MasSimulationRuntime,
+    MasTopologySpec,
+    build_experiment_c_model,
+    build_experiment_c_topologies,
+)
 from app.domain.sim_engine.behavioral.models import (
     INTERNAL_BUCKET_THRESHOLD,
     ActorArchetypeUnion,
@@ -383,12 +389,32 @@ def run_behavioral_simulation(
     dt_sec: float = 1.0,
     seed: int = 42,
     fault_windows: list[FaultWindowSpec] | None = None,
+    mas_topology: MasTopologySpec | dict[str, Any] | None = None,
 ) -> BehavioralSimulationResult:
-    """Execute deterministic BAS simulation across Human, Bot, and AI Agent archetypes + Business Process flows."""
+    """Execute deterministic BAS simulation across Human, Bot, and AI Agent archetypes + Business Process flows + MAS MVP."""
     t_start = time.perf_counter()
     faults = list(fault_windows or [])
     comps = _extract_model_components(model)
     model_digest = compute_model_domain_signature(model)
+
+    parsed_mas: MasTopologySpec | None = None
+    if isinstance(mas_topology, MasTopologySpec):
+        parsed_mas = mas_topology
+    elif isinstance(mas_topology, dict) and mas_topology:
+        parsed_mas = MasTopologySpec.model_validate(mas_topology)
+
+    mas_runtime: MasSimulationRuntime | None = (
+        MasSimulationRuntime(
+            parsed_mas,
+            seed=seed,
+            dt_sec=dt_sec,
+            duration_sec=duration_sec,
+            component_ids=list(comps.keys()),
+            fault_windows=faults,
+        )
+        if parsed_mas is not None
+        else None
+    )
 
     runtimes: list[_ActorRuntime] = []
     biz_trackers: dict[str, _BusinessProcessTracker] = {}
@@ -512,12 +538,15 @@ def run_behavioral_simulation(
         "signals": pinned_signals,
         "flows": pinned_flows,
         "fault_windows": [fw.model_dump(mode="json") for fw in faults],
+        "mas_topology": parsed_mas.model_dump(mode="json") if parsed_mas is not None else None,
     }
     manifest_digest = _sha256_json(manifest)
 
     total_ticks = max(1, int(math.ceil(duration_sec / dt_sec)))
     frames: list[BehavioralTickFrame] = []
     conservation_ok = True
+    uid_to_comp_id = {st.component_uid: cid for cid, st in comps.items() if st.component_uid}
+    last_a2a_emitters: list[dict[str, Any]] = []
 
     for tick in range(total_ticks):
         time_sec = round(tick * dt_sec, 4)
@@ -911,6 +940,39 @@ def run_behavioral_simulation(
                     if tracker.sla_target_ms is None or step_lat_sum <= tracker.sla_target_ms:
                         tracker.sla_met_count += completed
 
+        tick_pheromones: dict[str, float] = {}
+        tick_a2a_emitters: list[dict[str, Any]] = []
+        if mas_runtime is not None:
+
+            def _record_mas_load(
+                comp_ref: str,
+                requests: int,
+                _load: dict[str, int] = tick_comp_load,
+                _t: float = time_sec,
+            ) -> tuple[float, float]:
+                cid = comp_ref if comp_ref in comps else uid_to_comp_id.get(comp_ref)
+                if cid is None or cid not in comps:
+                    return 0.0, 25.0
+                if requests > 0:
+                    _load[cid] += requests
+                err_p, lat_m = _component_effective_profile(
+                    comps[cid], _t, faults, _load[cid] / dt_sec
+                )
+                if requests > 0:
+                    comps[cid].total_requests += requests
+                    comps[cid].peak_rps = max(comps[cid].peak_rps, _load[cid] / dt_sec)
+                    comps[cid].latency_sum_ms += lat_m * requests
+                    comps[cid].total_errors += int(round(requests * err_p))
+                return err_p, lat_m
+
+            tick_pheromones, tick_a2a_emitters = mas_runtime.step_tick(
+                tick=tick,
+                time_sec=time_sec,
+                record_component_load=_record_mas_load,
+            )
+            if tick_a2a_emitters:
+                last_a2a_emitters = tick_a2a_emitters
+
         frames.append(
             BehavioralTickFrame(
                 tick=tick,
@@ -921,6 +983,8 @@ def run_behavioral_simulation(
                 total_circuit_blocked=tick_cb_blocked,
                 total_abandoned=tick_abandoned,
                 actor_states=tick_actor_states,
+                pheromone_intensities=tick_pheromones,
+                a2a_emitters=tuple(tick_a2a_emitters),
             )
         )
 
@@ -1011,6 +1075,16 @@ def run_behavioral_simulation(
                 )
             )
 
+    mas_summary_dict: dict[str, Any] | None = None
+    pheromone_overlay: dict[str, float] = {}
+    if mas_runtime is not None:
+        mas_sum = mas_runtime.build_summary()
+        mas_summary_dict = mas_sum.model_dump(mode="json")
+        if mas_sum.pheromone_field is not None:
+            pheromone_overlay = dict(mas_sum.pheromone_field.peak_intensity_by_component)
+        if not mas_sum.all_invariants_ok:
+            conservation_ok = False
+
     summary = {
         "total_actors": len(actor_summaries),
         "total_emitted": sum(a.total_emitted for a in actor_summaries),
@@ -1018,7 +1092,9 @@ def run_behavioral_simulation(
         "total_failed": sum(a.total_failed for a in actor_summaries),
         "total_circuit_blocked": sum(a.total_circuit_blocked for a in actor_summaries),
         "total_abandoned": sum(a.total_abandoned for a in actor_summaries),
-        "total_tokens_consumed": sum(a.tokens_consumed for a in actor_summaries),
+        "total_tokens_consumed": sum(a.tokens_consumed for a in actor_summaries)
+        + (int(mas_summary_dict["hierarchy"]["total_tokens_consumed"]) if (mas_summary_dict and mas_summary_dict.get("hierarchy")) else 0),
+        "mas_all_invariants_ok": mas_summary_dict["all_invariants_ok"] if mas_summary_dict is not None else True,
         "request_conservation_ok": conservation_ok,
         "base_snapshot_immutable": True,
     }
@@ -1030,6 +1106,7 @@ def run_behavioral_simulation(
         "actor_summaries": [a.model_dump(mode="json") for a in actor_summaries],
         "business_process_summaries": [b.model_dump(mode="json") for b in biz_summaries],
         "component_summaries": [c.model_dump(mode="json") for c in comp_summaries],
+        "mas_summary": mas_summary_dict,
     }
     result_digest = _sha256_json(digest_payload)
     wall_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -1051,5 +1128,97 @@ def run_behavioral_simulation(
         actor_summaries=tuple(actor_summaries),
         business_process_summaries=tuple(biz_summaries),
         component_summaries=tuple(comp_summaries),
+        mas_summary=mas_summary_dict,
+        pheromone_overlay=pheromone_overlay,
+        a2a_emitters=tuple(last_a2a_emitters),
         frames=tuple(frames),
     )
+
+
+def run_experiment_c_ai_swarm(*, seed: int = 42, duration_sec: int = 120) -> dict[str, Any]:
+    """Run ADR-016 Section 7 Experiment C: Variant C1 (Naive Swarm) vs Variant C2 (Stigmergic Guardrails)."""
+    from app.domain.behavioral_libraries import BUILTIN_ACTORS, BUILTIN_BEHAVIOR_FLOWS, BUILTIN_SIGNALS
+
+    model = build_experiment_c_model()
+    c1_mas, c2_mas, fault_windows = build_experiment_c_topologies()
+
+    bindings = [
+        {
+            "actor": BUILTIN_ACTORS["builtin_ai_coordinator"],
+            "instance_count": 1,
+            "target_component_ids": ["llm_gateway"],
+            "enabled": True,
+        },
+        {
+            "actor": BUILTIN_ACTORS["builtin_ai_worker"],
+            "instance_count": 12,
+            "target_component_ids": ["tool_a", "tool_b"],
+            "enabled": True,
+        },
+    ]
+
+    res_c1 = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=bindings,
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key=BUILTIN_BEHAVIOR_FLOWS,
+        duration_sec=duration_sec,
+        dt_sec=1.0,
+        seed=seed,
+        fault_windows=fault_windows,
+        mas_topology=c1_mas,
+    )
+    res_c2 = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=bindings,
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key=BUILTIN_BEHAVIOR_FLOWS,
+        duration_sec=duration_sec,
+        dt_sec=1.0,
+        seed=seed,
+        fault_windows=fault_windows,
+        mas_topology=c2_mas,
+    )
+
+    c1_mas_sum = res_c1.mas_summary or {}
+    c2_mas_sum = res_c2.mas_summary or {}
+    c1_h = c1_mas_sum.get("hierarchy") or {}
+    c2_h = c2_mas_sum.get("hierarchy") or {}
+    c1_bb = (c1_mas_sum.get("blackboards") or [{}])[0]
+    c2_bb = (c2_mas_sum.get("blackboards") or [{}])[0]
+    c1_mem = (c1_mas_sum.get("shared_memories") or [{}])[0]
+    c2_mem = (c2_mas_sum.get("shared_memories") or [{}])[0]
+
+    comparison = {
+        "call_amplification_c1": c1_h.get("call_amplification_factor", 0.0),
+        "call_amplification_c2": c2_h.get("call_amplification_factor", 0.0),
+        "llm_429_rate_pct_c1": c1_h.get("llm_429_rate_pct", 0.0),
+        "llm_429_rate_pct_c2": c2_h.get("llm_429_rate_pct", 0.0),
+        "polling_overhead_rps_c1": c1_bb.get("polling_overhead_rps", 0.0),
+        "polling_overhead_rps_c2": c2_bb.get("polling_overhead_rps", 0.0),
+        "lock_contention_pct_c1": c1_bb.get("lock_contention_rate_pct", 0.0),
+        "lock_contention_pct_c2": c2_bb.get("lock_contention_rate_pct", 0.0),
+        "tool_b_share_during_fault_pct_c1": c1_h.get("tool_b_share_during_fault_pct", 0.0),
+        "tool_b_share_during_fault_pct_c2": c2_h.get("tool_b_share_during_fault_pct", 0.0),
+        "final_poisoned_ratio_c1": c1_mem.get("final_poisoned_ratio", 0.0),
+        "final_poisoned_ratio_c2": c2_mem.get("final_poisoned_ratio", 0.0),
+        "post_incident_success_pct_c1": c1_h.get("post_incident_success_rate_pct", 0.0),
+        "post_incident_success_pct_c2": c2_h.get("post_incident_success_rate_pct", 0.0),
+        "wall_time_total_ms": round(res_c1.wall_time_ms + res_c2.wall_time_ms, 2),
+        "all_invariants_ok": bool(
+            res_c1.request_conservation_ok
+            and res_c2.request_conservation_ok
+            and c1_mas_sum.get("all_invariants_ok", False)
+            and c2_mas_sum.get("all_invariants_ok", False)
+        ),
+    }
+
+    return {
+        "experiment": "experiment_c_ai_swarm_cascade",
+        "seed": seed,
+        "duration_sec": duration_sec,
+        "model": model.model_dump(mode="json"),
+        "c1_naive": res_c1.model_dump(mode="json"),
+        "c2_guarded": res_c2.model_dump(mode="json"),
+        "comparison": comparison,
+    }

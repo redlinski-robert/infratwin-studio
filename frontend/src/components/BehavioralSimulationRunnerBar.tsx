@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Play, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronRight, Play, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
 import type {
   ActorDefinitionItem,
   BehavioralExecuteResponse,
   BehaviorFlowItem,
+  ExperimentCAiSwarmResponse,
   InfraModel,
 } from '../types/infratwin';
 
@@ -28,8 +29,10 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
   const [selectedBizFlowId, setSelectedBizFlowId] = useState<string>('builtin_checkout_order_process');
   const [injectFault, setInjectFault] = useState<boolean>(true);
   const [running, setRunning] = useState(false);
+  const [runningExpC, setRunningExpC] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<BehavioralExecuteResponse | null>(null);
+  const [expC, setExpC] = useState<ExperimentCAiSwarmResponse | null>(null);
 
   const loadLibraries = useCallback(async () => {
     if (!projectId) return;
@@ -98,6 +101,20 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleRunExpC = async () => {
+    if (!projectId || runningExpC) return;
+    setRunningExpC(true);
+    setError('');
+    try {
+      const res = await api.runExperimentCAiSwarm(projectId, 42, 120);
+      setExpC(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunningExpC(false);
     }
   };
 
@@ -183,6 +200,17 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
                 <Play size={12} />
                 {running ? t('behavioral.runner.running') : t('behavioral.runner.runBtn')}
               </button>
+
+              <button
+                type="button"
+                className="btn-xs"
+                disabled={runningExpC}
+                data-testid="bas-runner-expc-btn"
+                onClick={() => void handleRunExpC()}
+              >
+                <Sparkles size={12} />
+                {runningExpC ? t('behavioral.expC.running') : t('behavioral.expC.runBtn')}
+              </button>
             </div>
           </div>
 
@@ -247,6 +275,58 @@ export function BehavioralSimulationRunnerBar({ projectId, twinId, model }: Prop
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+          {expC && (
+            <div className="behavioral-expc-panel" data-testid="bas-expc-comparison">
+              <div className="behavioral-runner-head">
+                <strong>{t('behavioral.expC.title')}</strong>
+                <span className="behavioral-runner-badge" data-testid="bas-expc-invariants">
+                  <ShieldCheck size={12} />
+                  {t('behavioral.expC.invariantsOk')} · {expC.comparison.wall_time_total_ms} ms
+                </span>
+              </div>
+              <table className="behavioral-expc-table">
+                <thead>
+                  <tr>
+                    <th>{t('behavioral.expC.metric')}</th>
+                    <th>{t('behavioral.expC.c1Col')}</th>
+                    <th>{t('behavioral.expC.c2Col')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>{t('behavioral.expC.callAmp')}</td>
+                    <td>{expC.comparison.call_amplification_c1}x</td>
+                    <td><strong>{expC.comparison.call_amplification_c2}x</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{t('behavioral.expC.llm429')}</td>
+                    <td>{expC.comparison.llm_429_rate_pct_c1}%</td>
+                    <td><strong>{expC.comparison.llm_429_rate_pct_c2}%</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{t('behavioral.expC.pollingRps')}</td>
+                    <td>{expC.comparison.polling_overhead_rps_c1} rps</td>
+                    <td><strong>{expC.comparison.polling_overhead_rps_c2} rps</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{t('behavioral.expC.lockContention')}</td>
+                    <td>{expC.comparison.lock_contention_pct_c1}%</td>
+                    <td><strong>{expC.comparison.lock_contention_pct_c2}%</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{t('behavioral.expC.toolBDiversion')}</td>
+                    <td>{expC.comparison.tool_b_share_during_fault_pct_c1}%</td>
+                    <td><strong>{expC.comparison.tool_b_share_during_fault_pct_c2}%</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{t('behavioral.expC.poisonedEnd')}</td>
+                    <td>{(expC.comparison.final_poisoned_ratio_c1 * 100).toFixed(1)}%</td>
+                    <td><strong>{(expC.comparison.final_poisoned_ratio_c2 * 100).toFixed(1)}%</strong></td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           )}
         </div>

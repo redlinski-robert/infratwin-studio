@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.v1.helpers import commit, found, integrity_conflict_guard, require_project_access
@@ -28,9 +29,11 @@ from app.domain.sim_engine.behavioral import (
     BEHAVIOR_FLOW_BLOCK_CATALOG,
     BehavioralActorBindingInput,
     BehavioralExecuteRequest,
+    MasTopologySpec,
     SignalPreviewRequest,
     preview_signal_definition,
     run_behavioral_simulation,
+    run_experiment_c_ai_swarm,
 )
 from app.domain.behavioral_libraries import (
     ActorArchetype,
@@ -894,6 +897,16 @@ def execute_behavioral_simulation(
     dt_sec = scenario_row.dt_sec if (scenario_row and not body.actor_bindings) else body.dt_sec
     seed = scenario_row.seed if (scenario_row and not body.actor_bindings) else body.seed
 
+    raw_mas = body.mas_topology if body.mas_topology is not None else (
+        scenario_row.mas_topology_json if (scenario_row and scenario_row.mas_topology_json) else None
+    )
+    parsed_mas: MasTopologySpec | None = None
+    if raw_mas:
+        try:
+            parsed_mas = MasTopologySpec.model_validate(raw_mas)
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid mas_topology: {exc}") from exc
+
     result = run_behavioral_simulation(
         model=model,
         resolved_bindings=resolved_bindings,
@@ -903,6 +916,7 @@ def execute_behavioral_simulation(
         dt_sec=dt_sec,
         seed=seed,
         fault_windows=body.fault_windows,
+        mas_topology=parsed_mas,
     )
     payload = result.model_dump(mode="json")
 
@@ -959,3 +973,16 @@ def execute_behavioral_simulation(
         commit(db)
 
     return payload
+
+
+@router.post("/projects/{project_id}/simulations/behavioral/experiments/ai-swarm-cascade")
+def run_project_experiment_c_ai_swarm(
+    project_id: str,
+    seed: int = Query(default=42, ge=0, le=2**62),
+    duration_sec: int = Query(default=120, ge=20, le=300),
+    db: Session = Depends(get_db),
+    actor: Actor = require_project_access("security:simulate", resource_type="behavioral_simulation"),
+) -> dict[str, Any]:
+    """Run ADR-016 Reference Experiment C: AI Swarm Cascade (C1 Naive) vs Stigmergic Guardrails (C2)."""
+    _ = (db, project_id, actor)
+    return run_experiment_c_ai_swarm(seed=seed, duration_sec=duration_sec)

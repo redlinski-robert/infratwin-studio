@@ -942,6 +942,19 @@ export const PL_MESSAGES = {
   'behavioral.runner.cbTrips': 'Otwarcia CB',
   'behavioral.runner.cbBlocked': 'Zablokowane przez CB',
   'behavioral.runner.slaMet': 'Zgodność SLA',
+  'behavioral.expC.runBtn': 'Eksperyment C: Rój AI (C1 vs C2)',
+  'behavioral.expC.running': 'Uruchamiam Eksperyment C…',
+  'behavioral.expC.title': 'Eksperyment C — Kaskada roju AI (C1) vs Feromony i limity (C2)',
+  'behavioral.expC.metric': 'Metryka MAS',
+  'behavioral.expC.c1Col': 'C1: Naiwny rój',
+  'behavioral.expC.c2Col': 'C2: Feromony + CB',
+  'behavioral.expC.callAmp': 'Amplifikacja wywołań (Call Amplification)',
+  'behavioral.expC.llm429': 'Odrzucenia LLM Gateway 429 (%)',
+  'behavioral.expC.pollingRps': 'Narzut pollingu Blackboard (RPS)',
+  'behavioral.expC.lockContention': 'Kontencja locków Blackboard (%)',
+  'behavioral.expC.toolBDiversion': 'Przekierowanie feromonowe na tool_b (%)',
+  'behavioral.expC.poisonedEnd': 'Pozostałe zatrucie pamięci po T=120s',
+  'behavioral.expC.invariantsOk': 'Wszystkie 5 inwariantów MAS: OK',
 } as const;
 
 export type I18nKey = keyof typeof PL_MESSAGES;
@@ -1878,6 +1891,19 @@ export const EN_MESSAGES: Record<I18nKey, string> = {
   'behavioral.runner.cbTrips': 'CB Trips',
   'behavioral.runner.cbBlocked': 'CB Blocked',
   'behavioral.runner.slaMet': 'SLA Met',
+  'behavioral.expC.runBtn': 'Experiment C: AI Swarm (C1 vs C2)',
+  'behavioral.expC.running': 'Running Experiment C…',
+  'behavioral.expC.title': 'Experiment C — Naive AI Swarm Cascade (C1) vs Stigmergic Guardrails (C2)',
+  'behavioral.expC.metric': 'MAS Metric',
+  'behavioral.expC.c1Col': 'C1: Naive Swarm',
+  'behavioral.expC.c2Col': 'C2: Pheromones + CB',
+  'behavioral.expC.callAmp': 'Call Amplification Factor',
+  'behavioral.expC.llm429': 'LLM Gateway 429 Rate (%)',
+  'behavioral.expC.pollingRps': 'Blackboard Polling Overhead (RPS)',
+  'behavioral.expC.lockContention': 'Blackboard Lock Contention (%)',
+  'behavioral.expC.toolBDiversion': 'Pheromone Diversion to tool_b (%)',
+  'behavioral.expC.poisonedEnd': 'Residual Memory Poisoning at T=120s',
+  'behavioral.expC.invariantsOk': 'All 5 MAS Invariants: OK',
 };
 
 export const I18N_DICTIONARIES: Record<AppLocale, Record<I18nKey, string>> = {

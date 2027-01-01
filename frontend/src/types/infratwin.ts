@@ -4265,6 +4265,9 @@ export interface BehavioralExecuteResponse {
   actor_summaries: ActorRunSummaryItem[];
   business_process_summaries: BusinessProcessSummaryItem[];
   component_summaries: ComponentRunSummaryItem[];
+  mas_summary?: Record<string, unknown> | null;
+  pheromone_overlay?: Record<string, number>;
+  a2a_emitters?: Record<string, unknown>[];
   frames: {
     tick: number;
     time_sec: number;
@@ -4274,5 +4277,36 @@ export interface BehavioralExecuteResponse {
     total_circuit_blocked: number;
     total_abandoned: number;
     actor_states: Record<string, Record<string, unknown>>;
+    pheromone_intensities?: Record<string, number>;
+    a2a_emitters?: Record<string, unknown>[];
   }[];
+}
+
+export interface ExperimentCAiSwarmComparison {
+  call_amplification_c1: number;
+  call_amplification_c2: number;
+  llm_429_rate_pct_c1: number;
+  llm_429_rate_pct_c2: number;
+  polling_overhead_rps_c1: number;
+  polling_overhead_rps_c2: number;
+  lock_contention_pct_c1: number;
+  lock_contention_pct_c2: number;
+  tool_b_share_during_fault_pct_c1: number;
+  tool_b_share_during_fault_pct_c2: number;
+  final_poisoned_ratio_c1: number;
+  final_poisoned_ratio_c2: number;
+  post_incident_success_pct_c1: number;
+  post_incident_success_pct_c2: number;
+  wall_time_total_ms: number;
+  all_invariants_ok: boolean;
+}
+
+export interface ExperimentCAiSwarmResponse {
+  experiment: 'experiment_c_ai_swarm_cascade';
+  seed: number;
+  duration_sec: number;
+  model: InfraModel;
+  c1_naive: BehavioralExecuteResponse;
+  c2_guarded: BehavioralExecuteResponse;
+  comparison: ExperimentCAiSwarmComparison;
 }

@@ -54,6 +54,7 @@ export const HEATMAP_V2_METRICS_META: Record<HeatmapV2MetricKey, HeatmapV2Metric
   spof: { key: 'spof', label: 'SPOF', labelPl: 'Pojedynczy punkt awarii (SPOF)', unit: 'score', kind: 'structural', defaultMin: 0, defaultMax: 100, defaultWarn: 50, defaultCrit: 90 },
   risk: { key: 'risk', label: 'Risk', labelPl: 'Ryzyko kompozytowe', unit: '%', kind: 'aggregate', defaultMin: 0, defaultMax: 100, defaultWarn: 40, defaultCrit: 75 },
   recovery_status: { key: 'recovery_status', label: 'Recovery Status', labelPl: 'Status odzyskiwania', unit: 'score', kind: 'aggregate', defaultMin: 0, defaultMax: 100, defaultWarn: 75, defaultCrit: 35, invertSeverity: true },
+  pheromone_intensity: { key: 'pheromone_intensity', label: 'Pheromone Intensity (MAS)', labelPl: 'Intensywność feromonów (MAS)', unit: 'ratio', kind: 'instantaneous', defaultMin: 0, defaultMax: 1, defaultWarn: 0.4, defaultCrit: 0.75 },
 };
 
 export const DEFAULT_HEATMAP_V2_CONFIG: HeatmapV2Config = {
