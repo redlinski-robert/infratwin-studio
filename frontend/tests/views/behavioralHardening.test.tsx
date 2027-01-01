@@ -321,6 +321,15 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     fireEvent.change(exprInput, { target: { value: '1.2 + 0.3 * sin(t)' } });
     fireEvent.click(screen.getByTestId('signal-editor-preview-btn'));
     expect(await screen.findByTestId('signal-editor-sparkline')).toBeTruthy();
+    // Verify Test Preview sends live unsaved draft spec_override BEFORE clicking Save
+    expect(mockPreviewSignal).toHaveBeenCalledWith(
+      'proj-1',
+      'sig-custom-1',
+      expect.objectContaining({
+        sharing_mode_override: 'shared_signal',
+        spec_override: expect.objectContaining({ expression: '1.2 + 0.3 * sin(t)' }),
+      })
+    );
 
     fireEvent.click(screen.getByTestId('signal-editor-save-btn'));
     await waitFor(() => expect(mockUpdateSignal).toHaveBeenCalledTimes(1));
@@ -362,11 +371,29 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
           tick: 0,
           time_sec: 0,
           total_emitted: 10,
-          total_succeeded: 9,
-          total_failed: 1,
+          total_succeeded: 10,
+          total_failed: 0,
           total_circuit_blocked: 0,
           total_abandoned: 0,
           actor_states: {},
+          component_metrics: {
+            vec_db: { rps: 10, latency_ms: 25, error_rate_pct: 0, requests: 10, errors: 0 },
+          },
+          pheromone_intensities: { vec_db: 0.1 },
+          a2a_emitters: [{ source_id: 'llm_gw', target_id: 'vec_db', rate_rps: 6, latency_ms: 30, active: true }],
+        },
+        {
+          tick: 1,
+          time_sec: 1,
+          total_emitted: 10,
+          total_succeeded: 2,
+          total_failed: 8,
+          total_circuit_blocked: 0,
+          total_abandoned: 0,
+          actor_states: {},
+          component_metrics: {
+            vec_db: { rps: 10, latency_ms: 620, error_rate_pct: 80, requests: 10, errors: 8 },
+          },
           pheromone_intensities: { vec_db: 0.72 },
           a2a_emitters: [{ source_id: 'llm_gw', target_id: 'vec_db', rate_rps: 6, latency_ms: 30, active: true }],
         },
@@ -376,9 +403,18 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     };
 
     const adapted = adaptBasResultToV2Result(basRun, MODEL, 'Experiment C2');
-    expect(adapted.frames).toHaveLength(1);
-    expect(adapted.frames[0].components.vec_db.metrics.pheromone_intensity.value).toBe(0.72);
-    expect(adapted.frames[0].emitters.some((e) => e.emitter_kind === 'a2a_message' && e.target_id === 'vec_db')).toBe(
+    expect(adapted.frames).toHaveLength(2);
+    // Per-tick component telemetry animates dynamically from healthy (tick 0) to unavailable spike (tick 1)!
+    expect(adapted.frames[0].components.vec_db.metrics.latency_ms.value).toBe(25);
+    expect(adapted.frames[0].components.vec_db.availability).toBe('operational');
+    expect(adapted.frames[1].components.vec_db.metrics.latency_ms.value).toBe(620);
+    expect(adapted.frames[1].components.vec_db.metrics.error_rate.value).toBe(80);
+    expect(adapted.frames[1].components.vec_db.availability).toBe('unavailable');
+    expect(adapted.frames[1].components.vec_db.metrics.pheromone_intensity.value).toBe(0.72);
+    // Untouched llm_gw remains honest NOT_APPLICABLE (null)
+    expect(adapted.frames[1].components.llm_gw.metrics.latency_ms.presence).toBe('not_applicable');
+    expect(adapted.frames[1].components.llm_gw.metrics.latency_ms.value).toBeNull();
+    expect(adapted.frames[1].emitters.some((e) => e.emitter_kind === 'a2a_message' && e.target_id === 'vec_db')).toBe(
       true
     );
 

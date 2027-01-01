@@ -561,6 +561,10 @@ def run_behavioral_simulation(
     for tick in range(total_ticks):
         time_sec = round(tick * dt_sec, 4)
         tick_comp_load: dict[str, int] = {cid: 0 for cid in comps}
+        tick_start_comp = {
+            cid: (st.total_requests, st.total_errors, st.latency_sum_ms)
+            for cid, st in comps.items()
+        }
         tick_emitted = 0
         tick_succeeded = 0
         tick_failed = 0
@@ -989,6 +993,21 @@ def run_behavioral_simulation(
             if tick_a2a_emitters:
                 last_a2a_emitters = tick_a2a_emitters
 
+        tick_component_metrics: dict[str, dict[str, float]] = {}
+        for cid, st in comps.items():
+            prev_req, prev_err, prev_lat = tick_start_comp[cid]
+            d_req = st.total_requests - prev_req
+            if d_req > 0:
+                d_err = st.total_errors - prev_err
+                d_lat = st.latency_sum_ms - prev_lat
+                tick_component_metrics[cid] = {
+                    "rps": round(d_req / dt_sec, 2),
+                    "latency_ms": round(d_lat / d_req, 2),
+                    "error_rate_pct": round((d_err / d_req) * 100.0, 2),
+                    "requests": float(d_req),
+                    "errors": float(d_err),
+                }
+
         frames.append(
             BehavioralTickFrame(
                 tick=tick,
@@ -999,6 +1018,7 @@ def run_behavioral_simulation(
                 total_circuit_blocked=tick_cb_blocked,
                 total_abandoned=tick_abandoned,
                 actor_states=tick_actor_states,
+                component_metrics=tick_component_metrics,
                 pheromone_intensities=tick_pheromones,
                 a2a_emitters=tuple(tick_a2a_emitters),
             )

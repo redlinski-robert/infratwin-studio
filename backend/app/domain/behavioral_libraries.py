@@ -1608,9 +1608,17 @@ def clone_actor_source(
 # ---------------------------------------------------------------------------
 
 
-def _validate_scenario_twin(db: Session, project_id: str, twin_id: str | None) -> None:
+def _validate_scenario_twin(
+    db: Session,
+    project_id: str | None,
+    twin_id: str | None,
+    *,
+    scope: PersistedScope = "project",
+) -> None:
     if twin_id is None:
         return
+    if scope == "org" or project_id is None:
+        raise BehavioralLibraryError("Organization-scoped scenarios cannot pin a project-specific twin_id")
     twin = db.get(Twin, twin_id)
     if twin is None or twin.project_id != project_id:
         raise BehavioralLibraryError("Referenced twin_id does not exist in this project")
@@ -1618,13 +1626,18 @@ def _validate_scenario_twin(db: Session, project_id: str, twin_id: str | None) -
 
 def _check_scenario_key_unique(
     db: Session,
-    project_id: str,
+    project_id: str | None,
     scope: PersistedScope,
     owner_user_id: str,
     key: str,
     exclude_id: str | None = None,
 ) -> None:
-    if scope == "private":
+    if scope == "org":
+        stmt = select(BehavioralScenario.id).where(
+            BehavioralScenario.scope == "org",
+            BehavioralScenario.key == key,
+        )
+    elif scope == "private":
         stmt = select(BehavioralScenario.id).where(
             BehavioralScenario.project_id == project_id,
             BehavioralScenario.scope == "private",
@@ -1634,7 +1647,7 @@ def _check_scenario_key_unique(
     else:
         stmt = select(BehavioralScenario.id).where(
             BehavioralScenario.project_id == project_id,
-            BehavioralScenario.scope == scope,
+            BehavioralScenario.scope == "project",
             BehavioralScenario.key == key,
         )
     if exclude_id is not None:
@@ -1693,12 +1706,13 @@ def create_behavioral_scenario(
     actor: Actor,
     payload: BehavioralScenarioCreate,
 ) -> BehavioralScenario:
-    _validate_scenario_twin(db, project_id, payload.twin_id)
-    _check_scenario_key_unique(db, project_id, payload.scope, actor.id, payload.key)
+    row_project_id = None if payload.scope == "org" else project_id
+    _validate_scenario_twin(db, row_project_id, payload.twin_id, scope=payload.scope)
+    _check_scenario_key_unique(db, row_project_id, payload.scope, actor.id, payload.key)
     validated_mas = _validate_scenario_mas_topology(payload.mas_topology)
     row = BehavioralScenario(
-        project_id=project_id,
-        twin_id=payload.twin_id,
+        project_id=row_project_id,
+        twin_id=None if payload.scope == "org" else payload.twin_id,
         key=payload.key,
         name=payload.name.strip(),
         description=payload.description.strip(),
@@ -1723,18 +1737,22 @@ def update_behavioral_scenario(
     project_id: str,
     payload: BehavioralScenarioUpdate,
 ) -> BehavioralScenario:
-    if payload.twin_id is not None:
-        _validate_scenario_twin(db, project_id, payload.twin_id)
     next_scope: PersistedScope = payload.scope or row.scope  # type: ignore[assignment]
+    next_project_id = None if next_scope == "org" else (row.project_id or project_id)
+    if payload.twin_id is not None:
+        _validate_scenario_twin(db, next_project_id, payload.twin_id, scope=next_scope)
     if next_scope != row.scope:
-        _check_scenario_key_unique(db, project_id, next_scope, row.owner_user_id, row.key, exclude_id=row.id)
+        _check_scenario_key_unique(db, next_project_id, next_scope, row.owner_user_id, row.key, exclude_id=row.id)
     if payload.name is not None:
         row.name = payload.name.strip()
     if payload.description is not None:
         row.description = payload.description.strip()
-    if payload.twin_id is not None:
-        row.twin_id = payload.twin_id
     row.scope = next_scope
+    row.project_id = next_project_id
+    if next_scope == "org":
+        row.twin_id = None
+    elif payload.twin_id is not None:
+        row.twin_id = payload.twin_id
     if payload.duration_sec is not None:
         row.duration_sec = payload.duration_sec
     if payload.dt_sec is not None:

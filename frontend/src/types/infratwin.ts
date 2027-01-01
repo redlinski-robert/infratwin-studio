@@ -4099,7 +4099,7 @@ export interface ActorCreatePayload {
 
 export interface BehavioralScenarioItem {
   id: string;
-  project_id: string;
+  project_id: string | null;
   twin_id: string | null;
   key: string;
   name: string;
@@ -4293,6 +4293,16 @@ export interface BehavioralExecuteResponse {
     total_circuit_blocked: number;
     total_abandoned: number;
     actor_states: Record<string, Record<string, unknown>>;
+    component_metrics?: Record<
+      string,
+      {
+        rps: number;
+        latency_ms: number;
+        error_rate_pct: number;
+        requests?: number;
+        errors?: number;
+      }
+    >;
     pheromone_intensities?: Record<string, number>;
     a2a_emitters?: Record<string, unknown>[];
   }[];

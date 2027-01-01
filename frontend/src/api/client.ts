@@ -1153,7 +1153,14 @@ export const api = {
   previewSignal: (
     projectId: string,
     signalId: string,
-    payload: { steps?: number; dt_sec?: number; seed?: number; consumer_id?: string } = {}
+    payload: {
+      steps?: number;
+      dt_sec?: number;
+      seed?: number;
+      consumer_id?: string;
+      spec_override?: Record<string, unknown>;
+      sharing_mode_override?: 'shared_signal' | 'independent_stream';
+    } = {}
   ) =>
     request<SignalPreviewResponse>(
       `/projects/${projectId}/signals/${encodeURIComponent(signalId)}/preview`,

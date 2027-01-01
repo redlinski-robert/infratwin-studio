@@ -79,6 +79,7 @@ from app.domain.behavioral_libraries import (
     update_behavior_flow,
     update_behavioral_scenario,
     update_signal,
+    validate_signal_spec,
 )
 from app.persistence.db import SessionLocal, get_db
 from app.persistence.models import (
@@ -789,13 +790,19 @@ def preview_project_signal(
     db: Session = Depends(get_db),
     actor: Actor = require_project_access("view:read", resource_type="signal"),
 ) -> dict[str, Any]:
-    """Evaluate a builtin or persisted SignalDefinition over `steps` ticks without mutating state."""
+    """Evaluate a builtin, persisted, or unsaved-draft (`spec_override`) SignalDefinition without mutating state."""
     source = get_builtin_signal(signal_id)
     if source is None:
         row = _get_accessible_library_row(db, SignalDefinition, signal_id, project_id, actor)
         source = serialize_signal(row)
+    eval_source = dict(source)
+    if body.spec_override is not None:
+        validated_spec = _map_domain_errors(lambda: validate_signal_spec(str(source["kind"]), body.spec_override or {}))
+        eval_source["spec"] = validated_spec
+    if body.sharing_mode_override is not None:
+        eval_source["sharing_mode"] = body.sharing_mode_override
     return preview_signal_definition(
-        source,
+        eval_source,
         steps=body.steps,
         dt_sec=body.dt_sec,
         seed=body.seed,

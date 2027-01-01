@@ -110,6 +110,8 @@ class DelegationEdge(FrozenStrictModel):
     parent_retry_max: int = Field(default=1, ge=0, le=10)
     worker_retry_max: int = Field(default=1, ge=0, le=10)
     task_timeout_sec: float = Field(default=15.0, ge=1.0, le=600.0)
+    blackboard_id: str | None = Field(default=None, max_length=64)
+    a2a_channel_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def validate_edge(self) -> "DelegationEdge":
@@ -170,6 +172,23 @@ class MasTopologySpec(FrozenStrictModel):
     a2a_channels: tuple[A2AChannelSpec, ...] = ()
     shared_memories: tuple[SharedMemorySpec, ...] = ()
     hierarchy: OrchestrationHierarchySpec | None = None
+
+    @model_validator(mode="after")
+    def validate_edge_bindings(self) -> "MasTopologySpec":
+        if self.hierarchy is None:
+            return self
+        bb_ids = {b.id for b in self.blackboards}
+        a2a_ids = {c.id for c in self.a2a_channels}
+        for edge in self.hierarchy.edges:
+            if edge.blackboard_id is not None and edge.blackboard_id not in bb_ids:
+                raise ValueError(
+                    f"DelegationEdge ({edge.parent_actor_id}->{edge.child_actor_id}) references unknown blackboard_id '{edge.blackboard_id}'"
+                )
+            if edge.a2a_channel_id is not None and edge.a2a_channel_id not in a2a_ids:
+                raise ValueError(
+                    f"DelegationEdge ({edge.parent_actor_id}->{edge.child_actor_id}) references unknown a2a_channel_id '{edge.a2a_channel_id}'"
+                )
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -776,29 +795,59 @@ class MasSimulationRuntime:
         else:
             self._post_incident_start_sec = float(self.duration_sec) * 0.60
 
-        # Precompute multi-edge delegation hierarchy fan-out (topological DAG product capped safely)
-        self._effective_fan_out, self._effective_parent_retry, self._effective_worker_retry, self._effective_timeout = (
-            self._compute_hierarchy_dag_params()
-        )
+        # Precompute multi-edge delegation hierarchy fan-out, join policy & explicit BB/A2A edge routing
+        (
+            self._effective_fan_out,
+            self._effective_parent_retry,
+            self._effective_worker_retry,
+            self._effective_timeout,
+            self._effective_req_ok,
+            self._edge_bb_routes,
+            self._edge_a2a_routes,
+        ) = self._compute_hierarchy_dag_params()
 
-    def _compute_hierarchy_dag_params(self) -> tuple[int, int, int, float]:
+    def _compute_hierarchy_dag_params(
+        self,
+    ) -> tuple[int, int, int, float, int, list[tuple[str, int]], list[tuple[str, int]]]:
         if self.hierarchy is None or not self.hierarchy.edges:
-            return 2, 1, 1, 15.0
+            return 2, 1, 1, 15.0, 2, [], []
         edges = self.hierarchy.edges
+
+        def _edge_quorum(edge: DelegationEdge) -> int:
+            if edge.join_policy == "first_success":
+                return 1
+            if edge.join_policy == "quorum":
+                return edge.quorum_k or max(1, (edge.fan_out_count + 1) // 2)
+            return edge.fan_out_count
+
         if len(edges) == 1:
             e = edges[0]
-            return e.fan_out_count, e.parent_retry_max, e.worker_retry_max, e.task_timeout_sec
-        # Walk validated DAG in topological order to compute aggregate leaf fan-out (capped at 64/root for safety)
+            bb_routes = [(e.blackboard_id, e.fan_out_count)] if e.blackboard_id else []
+            a2a_routes = [(e.a2a_channel_id, e.fan_out_count)] if e.a2a_channel_id else []
+            return (
+                e.fan_out_count,
+                e.parent_retry_max,
+                e.worker_retry_max,
+                e.task_timeout_sec,
+                _edge_quorum(e),
+                bb_routes,
+                a2a_routes,
+            )
+
+        # Walk validated DAG in topological order for leaf fan-out, explicit edge BB/A2A volumes & hierarchical join policy
         children_by_parent: dict[str, list[DelegationEdge]] = defaultdict(list)
         child_nodes: set[str] = set()
         for e in edges:
             children_by_parent[e.parent_actor_id].append(e)
             child_nodes.add(e.child_actor_id)
-        roots = [e.parent_actor_id for e in edges if e.parent_actor_id not in child_nodes]
+        roots = list(dict.fromkeys(e.parent_actor_id for e in edges if e.parent_actor_id not in child_nodes))
         if not roots:
             roots = [edges[0].parent_actor_id]
+
         leaf_fan = 0
-        stack: list[tuple[str, int]] = [(r, 1) for r in dict.fromkeys(roots)]
+        bb_vol: dict[str, int] = defaultdict(int)
+        a2a_vol: dict[str, int] = defaultdict(int)
+        stack: list[tuple[str, int]] = [(r, 1) for r in roots]
         while stack:
             node, mult = stack.pop()
             out = children_by_parent.get(node)
@@ -806,12 +855,36 @@ class MasSimulationRuntime:
                 leaf_fan += mult
                 continue
             for edge in out:
-                stack.append((edge.child_actor_id, min(64, mult * edge.fan_out_count)))
+                vol = min(64, mult * edge.fan_out_count)
+                if edge.blackboard_id:
+                    bb_vol[edge.blackboard_id] = min(64, bb_vol[edge.blackboard_id] + vol)
+                if edge.a2a_channel_id:
+                    a2a_vol[edge.a2a_channel_id] = min(64, a2a_vol[edge.a2a_channel_id] + vol)
+                stack.append((edge.child_actor_id, vol))
+
+        eff_fan = max(1, min(64, leaf_fan))
+        req_memo: dict[str, int] = {}
+
+        def _node_req(node_id: str) -> int:
+            if node_id in req_memo:
+                return req_memo[node_id]
+            out = children_by_parent.get(node_id)
+            if not out:
+                req_memo[node_id] = 1
+                return 1
+            total_req = sum(_edge_quorum(ed) * _node_req(ed.child_actor_id) for ed in out)
+            req_memo[node_id] = max(1, total_req)
+            return req_memo[node_id]
+
+        eff_req = max(1, min(eff_fan, sum(_node_req(r) for r in roots)))
         return (
-            max(1, min(64, leaf_fan)),
+            eff_fan,
             max(e.parent_retry_max for e in edges),
             max(e.worker_retry_max for e in edges),
             max(e.task_timeout_sec for e in edges),
+            eff_req,
+            list(bb_vol.items()),
+            list(a2a_vol.items()),
         )
 
     def step_tick(
@@ -869,11 +942,11 @@ class MasSimulationRuntime:
         # 5. Hierarchical Orchestration (Coordinator -> Blackboard/A2A -> Workers -> Memory -> LLM -> Tools)
         if self.hierarchy is not None:
             h = self.hierarchy
-            edge = h.edges[0] if h.edges else None
             fan_out = self._effective_fan_out
             parent_retry_max = self._effective_parent_retry
             worker_retry_max = self._effective_worker_retry
             task_timeout_sec = self._effective_timeout
+            req_ok = self._effective_req_ok
 
             # Submit new root tasks deterministically
             self._root_accum += h.root_tasks_per_sec * dt
@@ -912,11 +985,16 @@ class MasSimulationRuntime:
                         self.post_incident_done += 1
                     continue
 
-                # Fan out child tasks across all configured Blackboards & A2A channels
-                for bb in self.blackboards.values():
-                    bb.post_tasks(fan_out)
-                    record_component_load(bb.spec.backing_component_uid, fan_out)
-                    contenders = min(worker_count, fan_out + (worker_count // 2 if bb.spec.access_mode == "polling" else 0))
+                # Fan out child tasks to explicitly bound Blackboards (or all configured Blackboards if unbound)
+                bb_targets = (
+                    [(self.blackboards[bb_id], vol) for bb_id, vol in self._edge_bb_routes if bb_id in self.blackboards]
+                    if self._edge_bb_routes
+                    else [(bb, fan_out) for bb in self.blackboards.values()]
+                )
+                for bb, bb_fan in bb_targets:
+                    bb.post_tasks(bb_fan)
+                    record_component_load(bb.spec.backing_component_uid, bb_fan)
+                    contenders = min(worker_count, bb_fan + (worker_count // 2 if bb.spec.access_mode == "polling" else 0))
                     record_component_load(bb.spec.backing_component_uid, contenders)
                     bb.attempt_claims(
                         time_sec,
@@ -927,14 +1005,19 @@ class MasSimulationRuntime:
                     )
                     bb.complete_due_tasks(time_sec + dt)
 
-                for ch in self.a2a_channels.values():
+                a2a_targets = (
+                    [(self.a2a_channels[ch_id], vol) for ch_id, vol in self._edge_a2a_routes if ch_id in self.a2a_channels]
+                    if self._edge_a2a_routes
+                    else [(ch, fan_out) for ch in self.a2a_channels.values()]
+                )
+                for ch, ch_fan in a2a_targets:
                     b_err = 0.0
                     if ch.spec.broker_component_uid:
-                        b_err, _ = record_component_load(ch.spec.broker_component_uid, fan_out)
+                        b_err, _ = record_component_load(ch.spec.broker_component_uid, ch_fan)
                     sent = ch.send_batch(
                         tick=tick,
                         dt_sec=dt,
-                        count=fan_out,
+                        count=ch_fan,
                         broker_error_prob=b_err,
                         rng=self.rng,
                     )
@@ -1041,21 +1124,13 @@ class MasSimulationRuntime:
                     if tool_succeeded:
                         child_successes += 1
 
-                # Join policy evaluation (all / quorum / first_success)
+                # Join policy evaluation (multi-edge hierarchical all / quorum / first_success)
                 if budget_hit:
                     self.root_budget_exhausted += 1
                     if post_incident_window:
                         self.post_incident_done += 1
                     continue
 
-                join_pol = edge.join_policy if edge else "all"
-                req_ok = (
-                    1
-                    if join_pol == "first_success"
-                    else (edge.quorum_k or max(1, (fan_out + 1) // 2))
-                    if (join_pol == "quorum" and edge)
-                    else fan_out
-                )
                 if child_successes >= req_ok:
                     self.root_completed += 1
                     if post_incident_window:

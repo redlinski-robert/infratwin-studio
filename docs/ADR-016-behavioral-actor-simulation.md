@@ -440,3 +440,26 @@ Referencyjny eksperyment porównawczy na jednej deterministycznej topologii (`se
 | **Faza 2 — Rozdział 3 archetypów aktorów** | Unia dyskryminowana `HumanActorSpec` / `BotActorSpec` / `AiAgentActorSpec`; dla `bot` dedykowany edytor klockowy + klocki FSM/CircuitBreaker (bez Radaru i frustracji); podpięcie `SignalRef` z globalnej biblioteki; ukrycie kohort jako wewnętrznej optymalizacji silnika. | Testy parzystości backend↔frontend dla wszystkich 3 archetypów; test potwierdzający brak frustracji dla botów i poprawne działanie Circuit Breakera. |
 | **Faza 3 — Silnik MAS MVP (5 mechanizmów)** | Deterministyczna implementacja w `behavioral_engine`: Blackboard, Feromony, A2A, Shared Memory, Hierarchia + Eksperyment C (C1 vs C2) + emiter cząsteczek `a2a_message` i warstwa feromonowa w 3D. | Wszystkie 5 twardych inwariantów konserwacji + test parowania feromonów ($T_{1/2}$) + test wykrywania pętli A2A + test multiplikatywnego retry + benchmark (`< 250 ms` dla 120 s). |
 | **Faza 4 — Mosty do reszty Studio** | Opcjonalne użycie `signal_definitions` w *Symulacji uszkodzeń* (zakłócenia łączy), `actor_definitions` + `memory_poisoning` w *Symulacji ataków* oraz podgląd powiązań MAS w `PropertiesPanel` Edytora 2D/3D. | Testy integracyjne bez mutacji `InfraModel`, 0 błędów `tsc`/`vitest`/`pytest`/E2E. |
+
+---
+
+## 9. Decyzja architektoniczna: konsolidacja i wygaszenie starszego Playground V1/V2 (Sunset Plan)
+
+### Decyzja
+**Behavioral Actor Simulation (BAS)** (`/api/v1/projects/{project_id}/simulations/behavioral/*` oraz biblioteki globalne `signals`, `actors`, `behavior-flows`, `behavioral-scenarios`) jest **jedyną docelową architekturą symulacji zachowań** w InfraTwin Studio. Starszy eksperymentalny **Simulation Playground V1/V2** (`/api/v1/playground/*`, `playground/engine.py`, `playground/engine_v2.py`) zostaje formalnie oznaczony jako **`deprecated=True`** (zamrożony pod kątem nowych funkcji) i zostanie usunięty przed zdjęciem flagi `do_not_merge` i połączeniem z `main`.
+
+### Podział komponentów przy wygaszaniu Playground V2
+
+| Komponent | Status docelowy | Uzasadnienie |
+| --- | --- | --- |
+| `sim_engine/playground/prng.py` (`DeterministicPRNG`, `NoiseGeneratorSpec`) | **Zostaje (przenieść do `sim_engine/behavioral/` lub `sim_engine/common/`)** | Wspólne źródło deterministycznego PRNG i generatorów szumu używane przez `signal_eval.py` i `mas.py`. |
+| `sim_engine/playground/functions.py` (`_SafeExprParser`, `CurveSpec`, `CustomExpressionSpec`) | **Zostaje (wspólny ewaluator zero-`eval`)** | Kanoniczny parser AST używany przez globalne `signal_definitions`. |
+| `frontend/src/features/playground/{heatmapV2,particlesV2,basToV2Adapter,typesV2}.ts` + `Layer3DViewport` | **Zostaje (wspólna warstwa wizualizacji 3D/2D)** | Renderuje live `pheromone_intensity`, `latency_ms`, `error_rate`, `request_density` i cząsteczki `a2a_message` dla BAS. |
+| `backend/app/api/v1/playground.py` (`/api/v1/playground/*`) | **Wygaszenie (`deprecated=True` teraz -> usunięcie przed merge do `main`)** | Zastąpione przez projektowe, RBAC-owane endpointy BAS z persistencją `SimulationExecution`. |
+| `sim_engine/playground/{actors,behavior,operators,timeline,engine,engine_v2}.py` | **Wygaszenie po przeniesieniu presetów A/B do BAS** | Uniknięcie utrzymywania dwóch równoległych silników symulacji aktorów i dwóch definicji populacji. |
+
+### 4 bramki przed zdjęciem flagi `do_not_merge` (Merge Readiness Gates)
+1. **Live PostgreSQL 17 Migration Gate:** przejście pełnego łańcucha `0001..0023` (`upgrade head`, `alembic check`, `downgrade`, re-`upgrade`) z `PG_MIGRATION_TEST_DATABASE_URL` przeciwko żywemu PG17 (w tym symetria `scope = 'org'` z `project_id IS NULL` w `behavioral_scenarios` z migracji `0023`).
+2. **Parzystość presetów w BAS:** migracja referencyjnych presetów Experiment A (*Adaptive Actors*) i Experiment B (*Fault Isolation*) na globalne katalogi BAS (obok gotowego Experiment C *AI Swarm Cascade*), co pozwoli wyłączyć domyślny call do `/api/v1/playground/v2/simulate` przy otwarciu zakładki Symulacji.
+3. **Usunięcie martwego kodu Playground V1/V2:** usunięcie `backend/app/api/v1/playground.py` i legacy silników po przejęciu 100% presetów przez BAS oraz przepięcie `prng.py` / `functions.py` do wspólnego pakietu `sim_engine`.
+4. **Pełne E2E + audyt bezpieczeństwa:** zielony Playwright E2E na BAS + 3D Viewport + mostach Failure/Attack/Inspector oraz ponowne uruchomienie `test_infra74_rbac_security_routes.py`.

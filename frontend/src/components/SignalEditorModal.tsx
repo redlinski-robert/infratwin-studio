@@ -174,7 +174,16 @@ export function SignalEditorModal({
   const handleRefreshPreview = async () => {
     setError('');
     try {
-      const res = await api.previewSignal(projectId, signal.id, { steps: 48, dt_sec: 1.0, seed: 42 });
+      const payload = readOnly
+        ? { steps: 48, dt_sec: 1.0, seed: 42 }
+        : {
+            steps: 48,
+            dt_sec: 1.0,
+            seed: 42,
+            spec_override: buildSpec(),
+            sharing_mode_override: sharingMode,
+          };
+      const res = await api.previewSignal(projectId, signal.id, payload);
       setPreview(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

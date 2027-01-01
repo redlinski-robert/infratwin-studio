@@ -464,3 +464,200 @@ def test_mas_dynamic_post_incident_window_custom_token_cap_multi_edge_dag_and_mu
     assert all(ch["msg_sent"] > 0 and ch["conservation_ok"] for ch in mas["a2a_channels"])
     assert len(mas["shared_memories"]) == 2
     assert all(m["total_reads"] > 0 for m in mas["shared_memories"])
+
+
+@pytest.mark.integration
+def test_org_scenario_survives_creator_project_deletion_and_enforces_global_org_uniqueness(client):
+    proj_a = client.post(f"{P}/projects", json={"name": "OrgScen-Creator-A"}).json()
+    proj_b = client.post(f"{P}/projects", json={"name": "OrgScen-Reader-B"}).json()
+    twin_a = client.post(f"{P}/projects/{proj_a['id']}/twins", json={"name": "Twin-A"}).json()
+    pid_a, pid_b = proj_a["id"], proj_b["id"]
+
+    # 1. Org-scoped scenario cannot pin a project-specific twin_id -> 422
+    bad_org = client.post(
+        f"{P}/projects/{pid_a}/behavioral-scenarios",
+        json={"key": "org_with_twin", "name": "Org With Twin", "scope": "org", "twin_id": twin_a["id"]},
+    )
+    assert bad_org.status_code == 422, bad_org.text
+
+    # 2. Valid org-scoped scenario stores project_id=None and twin_id=None (matches libraries)
+    created = client.post(
+        f"{P}/projects/{pid_a}/behavioral-scenarios",
+        json={"key": "global_org_template", "name": "Global Org Template", "scope": "org"},
+    )
+    assert created.status_code == 201, created.text
+    scen = created.json()
+    assert scen["project_id"] is None
+    assert scen["twin_id"] is None
+    scen_id = scen["id"]
+
+    # 3. Duplicate org key from ANOTHER project returns 409 Conflict (global org uniqueness)
+    dup_org = client.post(
+        f"{P}/projects/{pid_b}/behavioral-scenarios",
+        json={"key": "global_org_template", "name": "Duplicate Org Key", "scope": "org"},
+    )
+    assert dup_org.status_code == 409, dup_org.text
+
+    # 4. Deleting Project A must NOT cascade-delete the org scenario; Project B still reads it!
+    del_a = client.delete(f"{P}/projects/{pid_a}")
+    assert del_a.status_code in (200, 204), del_a.text
+
+    get_b = client.get(f"{P}/projects/{pid_b}/behavioral-scenarios/{scen_id}")
+    assert get_b.status_code == 200, get_b.text
+    assert get_b.json()["key"] == "global_org_template"
+    assert get_b.json()["project_id"] is None
+
+
+@pytest.mark.integration
+def test_signal_preview_spec_override_evaluates_unsaved_draft_without_mutating_db(client):
+    proj = client.post(f"{P}/projects", json={"name": "Draft-Preview-Proj"}).json()
+    pid = proj["id"]
+
+    sig_res = client.post(
+        f"{P}/projects/{pid}/signals",
+        json={
+            "key": "draft_preview_expr",
+            "name": "Draft Preview Expr",
+            "kind": "expression",
+            "unit": "ratio",
+            "spec": {"id": "draft_preview_expr", "name": "Draft Preview Expr", "expression": "1.0"},
+        },
+    )
+    assert sig_res.status_code == 201, sig_res.text
+    sig_id = sig_res.json()["id"]
+
+    # 1. Preview with unsaved spec_override evaluates 7.5 without persisting it
+    draft_prev = client.post(
+        f"{P}/projects/{pid}/signals/{sig_id}/preview",
+        json={
+            "steps": 10,
+            "dt_sec": 1.0,
+            "seed": 42,
+            "spec_override": {"id": "draft_preview_expr", "name": "Draft", "expression": "7.5"},
+        },
+    )
+    assert draft_prev.status_code == 200, draft_prev.text
+    assert draft_prev.json()["stats"]["mean"] == 7.5
+
+    # 2. Subsequent preview without spec_override still sees persisted 1.0
+    saved_prev = client.post(
+        f"{P}/projects/{pid}/signals/{sig_id}/preview",
+        json={"steps": 10, "dt_sec": 1.0, "seed": 42},
+    )
+    assert saved_prev.status_code == 200, saved_prev.text
+    assert saved_prev.json()["stats"]["mean"] == 1.0
+
+    # 3. Malicious/invalid spec_override rejected with HTTP 422
+    bad_prev = client.post(
+        f"{P}/projects/{pid}/signals/{sig_id}/preview",
+        json={
+            "steps": 10,
+            "spec_override": {"id": "draft_preview_expr", "name": "Evil", "expression": "__import__('os').system('id')"},
+        },
+    )
+    assert bad_prev.status_code == 422
+
+
+@pytest.mark.contract
+def test_per_tick_component_telemetry_explicit_mas_edge_routing_and_playground_deprecation():
+    from pydantic import ValidationError
+    from app.domain.sim_engine.behavioral import MasSimulationRuntime
+    from app.main import app
+
+    model = Model.model_validate(_sample_three_tier_model())
+
+    # 1. Per-tick component_metrics animate dynamically across fault window [5, 10] and omit untouched components
+    human_actor = dict(BUILTIN_ACTORS["builtin_standard_web_user"])
+    res = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": human_actor, "instance_count": 100, "target_component_ids": ["llm_gw"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key=BUILTIN_BEHAVIOR_FLOWS,
+        duration_sec=16,
+        seed=42,
+        fault_windows=[
+            FaultWindowSpec(
+                component_id="llm_gw",
+                start_sec=5.0,
+                end_sec=10.0,
+                capacity_scale=0.1,
+                added_latency_ms=500.0,
+                forced_error_rate_pct=90.0,
+            )
+        ],
+    )
+    pre_m = res.frames[2].component_metrics["llm_gw"]
+    fault_m = res.frames[7].component_metrics["llm_gw"]
+    post_m = res.frames[13].component_metrics["llm_gw"]
+    assert pre_m["error_rate_pct"] < 20.0
+    assert fault_m["error_rate_pct"] >= 80.0
+    assert fault_m["latency_ms"] > pre_m["latency_ms"] + 300.0
+    assert post_m["error_rate_pct"] < fault_m["error_rate_pct"]
+    assert "vec_db" not in res.frames[7].component_metrics
+
+    # 2. Explicit DelegationEdge blackboard_id & a2a_channel_id routing avoids blind broadcast + validates references
+    with pytest.raises(ValidationError):
+        MasTopologySpec(
+            blackboards=(BlackboardSpec(id="bb_a", backing_component_uid="vec_db"),),
+            hierarchy=OrchestrationHierarchySpec(
+                edges=(DelegationEdge(parent_actor_id="c", child_actor_id="w", blackboard_id="missing_bb"),),
+                tool_component_ids=("checkout_api",),
+            ),
+        )
+
+    routed_topo = MasTopologySpec(
+        blackboards=(
+            BlackboardSpec(id="bb_bound", backing_component_uid="vec_db", access_mode="event_driven"),
+            BlackboardSpec(id="bb_unused", backing_component_uid="checkout_api", access_mode="event_driven"),
+        ),
+        a2a_channels=(
+            A2AChannelSpec(id="ch_bound", source_actor_id="coord", target_actor_ids=("sub",), broker_component_uid="llm_gw"),
+            A2AChannelSpec(id="ch_unused", source_actor_id="sub", target_actor_ids=("worker",), broker_component_uid="checkout_api"),
+        ),
+        hierarchy=OrchestrationHierarchySpec(
+            edges=(
+                DelegationEdge(
+                    parent_actor_id="coord",
+                    child_actor_id="sub",
+                    fan_out_count=2,
+                    join_policy="first_success",
+                    blackboard_id="bb_bound",
+                    a2a_channel_id="ch_bound",
+                ),
+                DelegationEdge(
+                    parent_actor_id="sub",
+                    child_actor_id="worker",
+                    fan_out_count=2,
+                    join_policy="first_success",
+                ),
+            ),
+            root_tasks_per_sec=1.0,
+            worker_count=6,
+            llm_gateway_component_uid="llm_gw",
+            tool_component_ids=("checkout_api",),
+        ),
+    )
+    rt_check = MasSimulationRuntime(routed_topo, seed=42, dt_sec=1.0, duration_sec=20, component_ids=["llm_gw", "checkout_api", "vec_db"], fault_windows=[])
+    assert rt_check._effective_fan_out == 4
+    assert rt_check._effective_req_ok == 1  # Multi-edge first_success * first_success = 1 (not 4!)
+
+    routed_res = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key=BUILTIN_BEHAVIOR_FLOWS,
+        duration_sec=15,
+        seed=42,
+        mas_topology=routed_topo,
+    )
+    bb_map = {b["id"]: b for b in routed_res.mas_summary["blackboards"]}
+    ch_map = {c["id"]: c for c in routed_res.mas_summary["a2a_channels"]}
+    assert bb_map["bb_bound"]["tasks_posted"] > 0
+    assert bb_map["bb_unused"]["tasks_posted"] == 0
+    assert ch_map["ch_bound"]["msg_sent"] > 0
+    assert ch_map["ch_unused"]["msg_sent"] == 0
+
+    # 3. Legacy /api/v1/playground/* routes are marked deprecated=True in OpenAPI (ADR-016 Sunset Plan)
+    schema = app.openapi()
+    assert schema["paths"]["/api/v1/playground/v2/simulate"]["post"].get("deprecated") is True
+    assert schema["paths"]["/api/v1/playground/catalog"]["get"].get("deprecated") is True

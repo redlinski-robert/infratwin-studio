@@ -1628,8 +1628,8 @@ class BehavioralScenario(Base):
     __tablename__ = "behavioral_scenarios"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    project_id: Mapped[str] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     twin_id: Mapped[str | None] = mapped_column(
         ForeignKey("digital_twins.id", ondelete="SET NULL"), nullable=True, index=True
@@ -1651,6 +1651,10 @@ class BehavioralScenario(Base):
 
     __table_args__ = (
         CheckConstraint("scope IN ('private', 'project', 'org')", name="ck_beh_scenario_scope"),
+        CheckConstraint(
+            "(scope = 'org' AND project_id IS NULL) OR (scope IN ('private', 'project') AND project_id IS NOT NULL)",
+            name="ck_beh_scenario_scope_project",
+        ),
         CheckConstraint("duration_sec >= 5 AND duration_sec <= 3600", name="ck_beh_scenario_duration"),
         CheckConstraint("dt_sec >= 0.25 AND dt_sec <= 5.0", name="ck_beh_scenario_dt"),
         CheckConstraint("seed >= 0", name="ck_beh_scenario_seed"),
@@ -1664,13 +1668,19 @@ class BehavioralScenario(Base):
             sqlite_where=text("scope = 'private'"),
         ),
         Index(
-            "uq_beh_scenario_shared_key",
+            "uq_beh_scenario_project_key",
             "project_id",
-            "scope",
             "key",
             unique=True,
-            postgresql_where=text("scope <> 'private'"),
-            sqlite_where=text("scope <> 'private'"),
+            postgresql_where=text("scope = 'project'"),
+            sqlite_where=text("scope = 'project'"),
+        ),
+        Index(
+            "uq_beh_scenario_org_key",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'org'"),
+            sqlite_where=text("scope = 'org'"),
         ),
     )
 

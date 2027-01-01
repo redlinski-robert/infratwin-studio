@@ -75,7 +75,11 @@ from app.domain.sim_engine.playground.timeline import (
     PROPERTY_SEMANTICS,
 )
 
-router = APIRouter(prefix="/api/v1/playground", tags=["simulation-playground-experimental"])
+router = APIRouter(
+    prefix="/api/v1/playground",
+    tags=["simulation-playground-experimental"],
+    deprecated=True,
+)
 
 MAX_PLAYGROUND_SEED = 2**62
 

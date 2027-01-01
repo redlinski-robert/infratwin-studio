@@ -31,46 +31,87 @@ export function adaptBasResultToV2Result(
   const frames: SimulationTickFrameV2[] = bas.frames.map((fr) => {
     const components: Record<string, ComponentTickSnapshotV2> = {};
     const framePheromones = fr.pheromone_intensities ?? {};
+    const hasTickTelemetry = fr.component_metrics != null;
+    const frameCompMetrics = fr.component_metrics ?? {};
+    let frameLatWeighted = 0;
+    let frameReqTotal = 0;
 
     for (const c of model.components) {
       const csum = compSummaryById.get(c.id);
-      const observed = csum?.data_presence === 'OBSERVED';
-      const errRate = observed && csum?.error_rate_pct != null ? csum.error_rate_pct : 0;
-      const latMs = observed && csum?.avg_latency_ms != null ? csum.avg_latency_ms : 0;
-      const peakRps = observed && csum?.peak_rps != null ? csum.peak_rps : 0;
+      const observedRun = csum?.data_presence === 'OBSERVED';
+      const capRps = Math.max(
+        10,
+        Number(c.properties?.max_rps ?? c.properties?.capacity_rps ?? csum?.peak_rps ?? 60)
+      );
+      const tm = frameCompMetrics[c.id] ?? (c.component_uid ? frameCompMetrics[c.component_uid] : undefined);
+
+      let rps = 0;
+      let latMs = 0;
+      let errRate = 0;
+      let metricPresence: 'value' | 'zero' | 'not_applicable' = 'not_applicable';
+
+      if (hasTickTelemetry) {
+        if (tm && Number.isFinite(tm.rps)) {
+          rps = Math.max(0, tm.rps);
+          latMs = Math.max(0, tm.latency_ms);
+          errRate = Math.max(0, Math.min(100, tm.error_rate_pct));
+          metricPresence = 'value';
+          const reqCount = typeof tm.requests === 'number' && tm.requests > 0 ? tm.requests : rps * dt;
+          frameLatWeighted += latMs * reqCount;
+          frameReqTotal += reqCount;
+        } else if (observedRun) {
+          metricPresence = 'zero';
+        }
+      } else if (observedRun) {
+        errRate = csum?.error_rate_pct != null ? csum.error_rate_pct : 0;
+        latMs = csum?.avg_latency_ms != null ? csum.avg_latency_ms : 0;
+        rps = csum?.peak_rps != null ? csum.peak_rps : 0;
+        metricPresence = 'value';
+        frameLatWeighted += latMs * Math.max(1, rps * dt);
+        frameReqTotal += Math.max(1, rps * dt);
+      }
+
+      const activeThisTick = metricPresence === 'value';
+      const utilPct = activeThisTick ? Math.min(100, Math.round((rps / capRps) * 1000) / 10) : 0;
       const pherVal = framePheromones[c.id] ?? (c.component_uid ? framePheromones[c.component_uid] : undefined);
       const hasPherVal = typeof pherVal === 'number' && Number.isFinite(pherVal);
 
       components[c.id] = {
         component_id: c.id,
-        availability: !observed ? 'operational' : errRate >= 60 ? 'unavailable' : errRate >= 15 ? 'degraded' : 'operational',
-        capacity_rps: Math.max(10, peakRps || 60),
-        incoming_rps: observed ? peakRps : 0,
-        completed_rps: observed ? Math.max(0, peakRps * (1 - errRate / 100)) : 0,
-        failed_rps: observed ? peakRps * (errRate / 100) : 0,
-        queue_length: 0,
-        queue_saturation_pct: observed ? Math.min(100, errRate) : 0,
+        availability: !activeThisTick
+          ? 'operational'
+          : errRate >= 60
+            ? 'unavailable'
+            : errRate >= 15
+              ? 'degraded'
+              : 'operational',
+        capacity_rps: capRps,
+        incoming_rps: rps,
+        completed_rps: activeThisTick ? Math.max(0, Math.round(rps * (1 - errRate / 100) * 100) / 100) : 0,
+        failed_rps: activeThisTick ? Math.round(rps * (errRate / 100) * 100) / 100 : 0,
+        queue_length: activeThisTick && utilPct > 75 ? Math.round((utilPct - 75) * 0.4) : 0,
+        queue_saturation_pct: activeThisTick ? Math.min(100, Math.max(errRate, utilPct)) : 0,
         latency_ms: latMs,
-        p95_latency_ms: latMs * 1.35,
+        p95_latency_ms: Math.round(latMs * 1.35 * 100) / 100,
         error_rate_pct: errRate,
-        cpu_utilization_pct: observed ? Math.min(100, Math.max(10, errRate * 0.8 + 20)) : 0,
-        memory_utilization_pct: observed ? 35 : 0,
-        network_utilization_pct: observed ? Math.min(100, peakRps) : 0,
+        cpu_utilization_pct: activeThisTick ? Math.min(100, Math.max(utilPct, errRate * 0.6 + 15)) : 0,
+        memory_utilization_pct: activeThisTick ? Math.min(95, 25 + utilPct * 0.45) : 0,
+        network_utilization_pct: utilPct,
         active_modifier_ids: [],
         metrics: {
           error_rate: {
-            presence: observed ? 'value' : 'not_applicable',
-            value: observed ? errRate : null,
+            presence: metricPresence,
+            value: metricPresence === 'not_applicable' ? null : errRate,
             unit: '%',
           },
           latency_ms: {
-            presence: observed ? 'value' : 'not_applicable',
-            value: observed ? latMs : null,
+            presence: metricPresence,
+            value: metricPresence === 'not_applicable' ? null : latMs,
             unit: 'ms',
           },
           request_density: {
-            presence: observed ? 'value' : 'not_applicable',
-            value: observed ? peakRps : null,
+            presence: metricPresence,
+            value: metricPresence === 'not_applicable' ? null : rps,
             unit: 'rps',
           },
           pheromone_intensity: {
@@ -119,6 +160,7 @@ export function adaptBasResultToV2Result(
 
     const totalEm = fr.total_emitted || 0;
     const errPct = totalEm > 0 ? Math.round((fr.total_failed / totalEm) * 10000) / 100 : 0;
+    const frameAvgLat = frameReqTotal > 0 ? Math.round((frameLatWeighted / frameReqTotal) * 100) / 100 : 0;
 
     return {
       tick: fr.tick,
@@ -132,8 +174,8 @@ export function adaptBasResultToV2Result(
       pending_requests: 0,
       queue_length: 0,
       throughput_rps: Math.round((fr.total_succeeded / dt) * 100) / 100,
-      latency_ms: 50,
-      p95_latency_ms: 85,
+      latency_ms: frameAvgLat,
+      p95_latency_ms: Math.round(frameAvgLat * 1.35 * 100) / 100,
       error_rate_pct: errPct,
       active_clip_ids: [],
       triggered_marker_ids: [],
@@ -142,6 +184,21 @@ export function adaptBasResultToV2Result(
       emitters,
     };
   });
+
+  const activeFrameLats = frames.map((f) => f.latency_ms).filter((v) => v > 0);
+  const runAvgLat =
+    activeFrameLats.length > 0
+      ? Math.round((activeFrameLats.reduce((a, b) => a + b, 0) / activeFrameLats.length) * 100) / 100
+      : 0;
+  const sortedLats = [...activeFrameLats].sort((a, b) => a - b);
+  const runP95Lat =
+    sortedLats.length > 0
+      ? sortedLats[Math.min(sortedLats.length - 1, Math.floor(sortedLats.length * 0.95))]
+      : 0;
+  const peakUtil = frames.reduce((maxU, f) => {
+    const fMax = Object.values(f.components).reduce((m, c) => Math.max(m, c.cpu_utilization_pct), 0);
+    return Math.max(maxU, fMax);
+  }, 0);
 
   const totalEmitted = Number(bas.summary.total_emitted ?? 0);
   const totalSucceeded = Number(bas.summary.total_succeeded ?? 0);
@@ -167,9 +224,9 @@ export function adaptBasResultToV2Result(
       peak_retry_rps: 0,
       peak_error_rate_pct: frames.reduce((m, f) => Math.max(m, f.error_rate_pct), 0),
       avg_throughput_rps: Math.round((totalSucceeded / Math.max(1, bas.duration_sec)) * 100) / 100,
-      avg_latency_ms: 50,
-      p95_latency_ms: 85,
-      peak_utilization_pct: 60,
+      avg_latency_ms: runAvgLat,
+      p95_latency_ms: runP95Lat,
+      peak_utilization_pct: Math.round(peakUtil * 10) / 10,
       recovery_time_sec: 0,
       request_conservation_ok: bas.request_conservation_ok,
       attempt_conservation_ok: bas.request_conservation_ok,

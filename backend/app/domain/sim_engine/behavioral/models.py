@@ -329,6 +329,8 @@ class SignalPreviewRequest(StrictModel):
     dt_sec: float = Field(default=1.0, ge=0.25, le=60.0)
     seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
     consumer_id: str = Field(default="preview", min_length=1, max_length=64)
+    spec_override: dict[str, Any] | None = None
+    sharing_mode_override: Literal["shared_signal", "independent_stream"] | None = None
 
 
 class FaultWindowSpec(FrozenStrictModel):
@@ -433,6 +435,7 @@ class BehavioralTickFrame(FrozenStrictModel):
     total_circuit_blocked: int
     total_abandoned: int
     actor_states: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    component_metrics: dict[str, dict[str, float]] = Field(default_factory=dict)
     pheromone_intensities: dict[str, float] = Field(default_factory=dict)
     a2a_emitters: tuple[dict[str, Any], ...] = ()
 
