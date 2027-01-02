@@ -1,0 +1,26 @@
+case_id: facebook-2021-global-outage
+sources:
+  - id: fb-engineering-2021
+    title: "More details about the October 4 outage"
+    url: "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/"
+    publisher: "Meta / Facebook Engineering"
+    published_at: 2021-10-05
+    source_type: official_postmortem
+    accessed_at: 2026-12-28
+    document_sections:
+      - "Backbone configuration command"
+      - "Automated BGP route withdrawal from authoritative DNS"
+      - "Impact on internal tools, access systems, and physical data center recovery"
+    reliability_notes: "Primary official engineering post-mortem explaining backbone disconnection, automated BGP withdrawal, internal tools dependency loop, and physical recovery constraints."
+  - id: cf-fb-analysis-2021
+    title: "Understanding how Facebook disappeared from the Internet"
+    url: "https://blog.cloudflare.com/october-2021-facebook-outage/"
+    publisher: "Cloudflare"
+    published_at: 2021-10-04
+    source_type: independent_telemetry
+    accessed_at: 2026-12-28
+    document_sections:
+      - "BGP withdrawals observed for AS32934"
+      - "DNS SERVFAIL surge on 1.1.1.1"
+      - "Timeline (~15:39 UTC to ~21:28 UTC)"
+    reliability_notes: "Independent external network telemetry corroborating AS32934 BGP withdrawal timing, authoritative DNS failure, and ~6h global unreachability window."

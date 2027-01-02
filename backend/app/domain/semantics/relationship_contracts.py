@@ -914,6 +914,10 @@ def propagates_availability_failure_for_edge(
         # fail_closed=True or unknown defaults to conservative blast radius inclusion
         return True
 
+    if contract.key == "MANAGED_BY":
+        # Default (None or True) preserves fail-safe data-plane continuity; explicit False couples availability.
+        return props.get("fail_safe_data_plane") is False
+
     return contract.propagates_availability_failure
 
 
@@ -952,6 +956,25 @@ def evaluate_edge_propagation(
             rationale="AUTHENTICATES_VIA fail_closed is unknown; outage impact is indeterminate.",
             missing_inputs=("fail_closed",),
         )
+
+    if contract.key == "MANAGED_BY" and event_class == EventClass.AVAILABILITY_LOSS:
+        fail_safe = props.get("fail_safe_data_plane")
+        if fail_safe is False:
+            return EdgePropagationDecision(
+                type_key=contract.key,
+                event_class=event_class,
+                outcome=PropagationOutcome.PROPAGATES,
+                affected_dimension=StateDimension.AVAILABILITY,
+                rationale="MANAGED_BY has fail_safe_data_plane=false; management plane outage impacts managed asset availability.",
+            )
+        if fail_safe is True:
+            return EdgePropagationDecision(
+                type_key=contract.key,
+                event_class=event_class,
+                outcome=PropagationOutcome.DOES_NOT_PROPAGATE,
+                affected_dimension=None,
+                rationale="MANAGED_BY has fail_safe_data_plane=true; data plane remains operational when control plane fails.",
+            )
 
     if contract.key == "BACKED_UP_BY" and event_class in (
         EventClass.RANSOMWARE_PROPAGATION,

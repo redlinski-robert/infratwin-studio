@@ -1,0 +1,243 @@
+{
+  "case_id": "facebook-2021-global-outage",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "facebook_2021_single_incident",
+      "observation_window": {
+        "start_utc": "2021-10-04T15:39:00Z",
+        "end_utc": "2021-10-04T21:28:00Z",
+        "duration_label": "~5h 49m (~6 hours) global BGP/DNS outage",
+        "notes": "Corroborated by Meta Engineering post-mortem and Cloudflare BGP/DNS telemetry."
+      },
+      "component_observations": [
+        {
+          "component_id": "fb-bgp-edge",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable",
+            "connectivity": "unreachable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021", "cf-fb-analysis-2021"],
+            "source_locator": "Section 'BGP withdrawals observed for AS32934'",
+            "confidence_level": "certain",
+            "confidence_rationale": "BGP route withdrawal for AS32934 directly observed globally."
+          }
+        },
+        {
+          "component_id": "fb-auth-dns",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable",
+            "connectivity": "unreachable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021", "cf-fb-analysis-2021"],
+            "source_locator": "Section 'DNS SERVFAIL surge on 1.1.1.1'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Authoritative DNS servers stopped being reachable once BGP routes were withdrawn."
+          }
+        },
+        {
+          "component_id": "fb-dc-services",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "execution": "running",
+            "connectivity": "unreachable",
+            "availability": "unavailable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Backbone configuration command' (DCs healthy internally yet cut off)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicitly demonstrates decoupling: DC workloads remained running (execution=running) while connectivity=unreachable and availability=unavailable."
+          }
+        },
+        {
+          "component_id": "fb-internal-iam",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable",
+            "connectivity": "unreachable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Impact on internal tools, access systems, and physical data center recovery'",
+            "confidence_level": "high",
+            "confidence_rationale": "Internal identity, remote access, and physical badge systems were impacted by the network/DNS loss."
+          }
+        },
+        {
+          "component_id": "fb-admin-tools",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable",
+            "connectivity": "unreachable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Impact on internal tools, access systems, and physical data center recovery'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Engineers could not remotely use internal network management tools because those tools depended on the broken backbone/DNS."
+          }
+        },
+        {
+          "component_id": "fb-edge-lb",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021", "cf-fb-analysis-2021"],
+            "source_locator": "Section 'Automated BGP route withdrawal from authoritative DNS'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Global edge ingress became unreachable once DNS and BGP prefixes were withdrawn."
+          }
+        },
+        {
+          "component_id": "fb-bastion",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Impact on internal tools, access systems, and physical data center recovery'",
+            "confidence_level": "high",
+            "confidence_rationale": "Remote engineering access was cut off by internal IAM/DNS and backbone outage."
+          }
+        },
+        {
+          "component_id": "biz-meta-family-apps",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021", "cf-fb-analysis-2021"],
+            "source_locator": "Global outage summary (Facebook, Instagram, WhatsApp unreachable)",
+            "confidence_level": "certain",
+            "confidence_rationale": "All consumer applications in the Meta family were unreachable globally for ~5h 49m."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "admin-deadlock-cycle-detected",
+          "label": "Circular Administrative Remediation Dependency (Deadlock Cycle)",
+          "metric_kind": "cycle_detected",
+          "value": true,
+          "comparability_scope": "facebook_2021_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Impact on internal tools, access systems, and physical data center recovery'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Circular dependency between backbone, DNS/IAM, and administrative remediation tools directly documented."
+          }
+        },
+        {
+          "metric_id": "actual-recovery-duration-hours",
+          "label": "Observed Global Outage Recovery Duration (~6h)",
+          "metric_kind": "recovery_time_actual",
+          "value": 5.82,
+          "unit": "h",
+          "comparability_scope": "facebook_2021_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-fb-analysis-2021", "fb-engineering-2021"],
+            "source_locator": "Timeline (~15:39 UTC to ~21:28 UTC)",
+            "unit": "h",
+            "confidence_level": "high",
+            "confidence_rationale": "Measured external BGP/DNS restoration window (~5h 49m)."
+          }
+        }
+      ],
+      "observed_event_sequence": [
+        {
+          "step_id": "ev-fb-1-backbone",
+          "order_index": 1,
+          "label": "Backbone maintenance command disconnects DCs",
+          "component_id": "fb-backbone",
+          "expected_dimension": "connectivity",
+          "expected_state": "partitioned",
+          "offset_seconds": 0,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Backbone configuration command'",
+            "confidence_level": "certain",
+            "confidence_rationale": "First causal step documented in post-mortem."
+          }
+        },
+        {
+          "step_id": "ev-fb-2-bgp",
+          "order_index": 2,
+          "label": "Edge BGP routers withdraw AS32934 prefixes",
+          "component_id": "fb-bgp-edge",
+          "expected_dimension": "connectivity",
+          "expected_state": "unreachable",
+          "offset_seconds": 1,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021", "cf-fb-analysis-2021"],
+            "source_locator": "Section 'Automated BGP route withdrawal from authoritative DNS'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Automated BGP withdrawal occurred immediately after backbone health-check loss."
+          }
+        },
+        {
+          "step_id": "ev-fb-3-dns",
+          "order_index": 3,
+          "label": "Authoritative DNS becomes globally unreachable",
+          "component_id": "fb-auth-dns",
+          "expected_dimension": "connectivity",
+          "expected_state": "unreachable",
+          "offset_seconds": 3,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-fb-analysis-2021"],
+            "source_locator": "Section 'DNS SERVFAIL surge on 1.1.1.1'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Global DNS SERVFAIL directly followed BGP withdrawal."
+          }
+        },
+        {
+          "step_id": "ev-fb-4-dc-and-admin",
+          "order_index": 4,
+          "label": "DC services unreachable globally while running internally; admin tools blocked",
+          "component_id": "fb-dc-services",
+          "expected_dimension": "connectivity",
+          "expected_state": "unreachable",
+          "offset_seconds": 3,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fb-engineering-2021"],
+            "source_locator": "Section 'Impact on internal tools, access systems, and physical data center recovery'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Documented cascade isolating both public services and internal administrative tooling."
+          }
+        }
+      ]
+    }
+  ]
+}

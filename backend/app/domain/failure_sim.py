@@ -8,6 +8,7 @@ side-by-side multi-model comparison on a shared immutable topology.
 """
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
@@ -25,6 +26,7 @@ from app.domain.schemas import (
     FailureSimulationRequest,
     Model,
 )
+from app.domain.sim_engine.compute_contracts import DataPresenceState
 from app.domain.sim_engine.failure_modes import (
     build_legacy_failure_mode_meta,
     get_failure_mode,
@@ -759,6 +761,49 @@ def _assemble_failure_result(
     blast_radius_count = direct_failed_count + failed_cascade_count + degraded_count
     blast_radius_pct = round((blast_radius_count / total_nodes) * 100.0, 2) if total_nodes > 0 else 0.0
 
+    # Traffic-weighted blast radius (ADR-015): strictly separate from unweighted component count %.
+    # Missing `traffic_share_pct` is never replaced with 0 or uniform 1/N weights.
+    weighted_nodes: dict[str, float] = {}
+    for cid in topology.node_ids:
+        raw_share = topology.nodes[cid].properties.get("traffic_share_pct")
+        if (
+            raw_share is not None
+            and not isinstance(raw_share, bool)
+            and isinstance(raw_share, (int, float))
+            and math.isfinite(float(raw_share))
+            and float(raw_share) >= 0.0
+        ):
+            weighted_nodes[cid] = float(raw_share)
+
+    declared_weight_total = sum(weighted_nodes.values())
+    if not weighted_nodes:
+        weighted_blast_radius_pct: float | None = None
+        degradation_weighted_blast_radius_pct: float | None = None
+        weighted_blast_radius_state = DataPresenceState.NOT_APPLICABLE.value
+    elif declared_weight_total <= 0.0:
+        weighted_blast_radius_pct = None
+        degradation_weighted_blast_radius_pct = None
+        weighted_blast_radius_state = DataPresenceState.UNKNOWN.value
+    else:
+        impacted_weight = sum(
+            w
+            for cid, w in weighted_nodes.items()
+            if state[cid] in ("failed_direct", "failed_cascade", "degraded")
+        )
+        deg_weighted_impact = sum(
+            w * (1.0 if state[cid] in ("failed_direct", "failed_cascade") else degradation[cid])
+            for cid, w in weighted_nodes.items()
+            if state[cid] in ("failed_direct", "failed_cascade", "degraded")
+        )
+        weighted_blast_radius_pct = round((impacted_weight / declared_weight_total) * 100.0, 2)
+        degradation_weighted_blast_radius_pct = round((deg_weighted_impact / declared_weight_total) * 100.0, 2)
+        if declared_weight_total < 99.5:
+            weighted_blast_radius_state = DataPresenceState.INCOMPLETE.value
+        elif weighted_blast_radius_pct == 0.0:
+            weighted_blast_radius_state = DataPresenceState.ZERO.value
+        else:
+            weighted_blast_radius_state = DataPresenceState.VALUE.value
+
     impacted_degs = [
         degradation[cid]
         for cid in topology.node_ids
@@ -854,6 +899,11 @@ def _assemble_failure_result(
             "estimated_outage_duration_hours": duration_hours,
             "blast_radius_count": blast_radius_count,
             "blast_radius_pct": blast_radius_pct,
+            "weighted_blast_radius_pct": weighted_blast_radius_pct,
+            "degradation_weighted_blast_radius_pct": degradation_weighted_blast_radius_pct,
+            "weighted_blast_radius_state": weighted_blast_radius_state,
+            "traffic_weight_declared_total_pct": round(declared_weight_total, 2),
+            "traffic_weighted_component_count": len(weighted_nodes),
             "avg_degradation": avg_degradation,
             "max_degradation": max_degradation,
             "affected_business_services_count": affected_biz_count,
@@ -874,9 +924,21 @@ def simulate_failure_on_topology(
     signal_disturbance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run a single failure simulation against a pre-built immutable `SharedFailureTopology`."""
-    direct_ids = tuple(sorted(dict.fromkeys(cid for cid in req.failed_component_ids if cid in topology.nodes)))
+    direct_set: set[str] = {cid for cid in req.failed_component_ids if cid in topology.nodes}
+    for raw_dom in req.failed_domain_ids:
+        dom = raw_dom.strip()
+        if not dom:
+            continue
+        bare = dom[3:] if dom.startswith("fd:") else dom
+        if bare in topology.explicit_failure_domains:
+            direct_set.update(topology.explicit_failure_domains[bare])
+        prefixed = dom if ":" in dom else f"fd:{dom}"
+        for cid in topology.node_ids:
+            if prefixed in topology.failure_domains_of.get(cid, frozenset()):
+                direct_set.add(cid)
+    direct_ids = tuple(sorted(direct_set))
     if not direct_ids:
-        raise InvalidModel("Wybierz co najmniej jeden istniejący komponent do symulacji uszkodzenia.")
+        raise InvalidModel("Wybierz co najmniej jeden istniejący komponent lub domenę awarii do symulacji uszkodzenia.")
 
     mode_def = get_failure_mode(req.failure_mode)
     mode_info = mode_def.to_legacy_meta()
@@ -991,6 +1053,7 @@ def compare_failure_simulations(
         single_req = FailureSimulationRequest(
             model=req.model,
             failed_component_ids=list(req.failed_component_ids),
+            failed_domain_ids=list(req.failed_domain_ids),
             failure_mode=req.failure_mode,
             duration_hours=req.duration_hours,
             ha_works=req.ha_works,

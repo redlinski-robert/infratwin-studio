@@ -1,0 +1,153 @@
+{
+  "case_id": "cloudflare-2022-bgp-outage",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "cloudflare_2022_single_incident",
+      "observation_window": {
+        "start_utc": "2022-06-21T06:27:00Z",
+        "end_utc": "2022-06-21T07:34:00Z",
+        "duration_label": "~67 minutes global traffic disruption across 19 MCP DCs",
+        "notes": "Exact window reported in Cloudflare's June 21, 2022 post-mortem."
+      },
+      "component_observations": [
+        {
+          "component_id": "mcp-hub-tier-a",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact: 19 MCP DCs affected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "All 19 MCP backbone hubs experienced BGP prefix withdrawal."
+          }
+        },
+        {
+          "component_id": "mcp-hub-tier-b",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact: 19 MCP DCs affected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "All 19 MCP backbone hubs experienced BGP prefix withdrawal."
+          }
+        },
+        {
+          "component_id": "cf-edge-backbone",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact: non-MCP PoPs unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Non-MCP edge routing fabric remained unaffected by the MCP-scoped BGP prefix change."
+          }
+        },
+        {
+          "component_id": "edge-pop-na-east",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact: non-MCP PoPs unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Non-MCP edge PoPs remained unaffected by the MCP BGP policy change."
+          }
+        },
+        {
+          "component_id": "edge-pop-na-west",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact: non-MCP PoPs unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Non-MCP edge PoPs remained unaffected."
+          }
+        },
+        {
+          "component_id": "edge-pop-eu-west",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact: non-MCP PoPs unaffected'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Non-MCP edge PoPs remained unaffected."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "global-http-traffic-impact-pct",
+          "label": "Observed Global HTTP Request Impact (~50%)",
+          "metric_kind": "request_failure_pct",
+          "value": 50.0,
+          "unit": "%",
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Impact' (~50% of total HTTP requests impacted)",
+            "unit": "%",
+            "confidence_level": "high",
+            "confidence_rationale": "Directly reported peak share of global Cloudflare HTTP traffic impacted."
+          }
+        },
+        {
+          "metric_id": "affected-pop-share-pct",
+          "label": "Derived Share of Affected Edge Data Centers (19 / ~275 = ~6.91%)",
+          "metric_kind": "component_count_pct",
+          "value": 6.91,
+          "unit": "%",
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Background' (19 affected MCP DCs out of ~275 global PoPs)",
+            "justification": "19 / 275 * 100 = 6.91% of global data centers.",
+            "unit": "%",
+            "confidence_level": "high",
+            "confidence_rationale": "Directly derived from documented PoP counts."
+          }
+        },
+        {
+          "metric_id": "actual-rollback-duration-min",
+          "label": "Observed Detection and Configuration Rollback Duration (67 min)",
+          "metric_kind": "recovery_time_actual",
+          "value": 67.0,
+          "unit": "min",
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-postmortem-2022"],
+            "source_locator": "Section 'Timeline' (06:27 UTC to 07:34 UTC)",
+            "unit": "min",
+            "confidence_level": "certain",
+            "confidence_rationale": "Exact 67-minute outage timeline reported by Cloudflare."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

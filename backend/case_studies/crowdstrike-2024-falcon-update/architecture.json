@@ -1,0 +1,260 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "cs-falcon-cloud-update",
+      "name": "CrowdStrike Falcon Cloud (Channel File 291)",
+      "type_key": "crowdstrike_edr",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "failure_domain": "falcon-windows-channel-291",
+        "description": "Cloud-delivered Rapid Response Content update (Channel File 291) containing the faulty Windows IPC template."
+      },
+      "layout": {"x": 40, "y": 240}
+    },
+    {
+      "id": "win-dc-host",
+      "name": "Windows Server AD Domain Controller Host",
+      "type_key": "windows_server",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "falcon-windows-channel-291",
+        "description": "Windows Server host running Falcon sensor >= 7.11 impacted by Channel File 291 BSOD."
+      },
+      "layout": {"x": 340, "y": 40}
+    },
+    {
+      "id": "win-app-host",
+      "name": "Windows Server Enterprise App Host",
+      "type_key": "windows_server",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "falcon-windows-channel-291",
+        "description": "Windows Server compute host executing internal .NET and mail services impacted by BSOD."
+      },
+      "layout": {"x": 340, "y": 180}
+    },
+    {
+      "id": "win-workstation-fleet",
+      "name": "Enterprise Windows Workstation Fleet",
+      "type_key": "workstation_fleet",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "falcon-windows-channel-291",
+        "description": "Corporate Windows endpoints trapped in BSOD boot loops requiring Safe Mode / BitLocker remediation."
+      },
+      "layout": {"x": 340, "y": 320}
+    },
+    {
+      "id": "linux-app-host",
+      "name": "Ubuntu Linux Application Host",
+      "type_key": "ubuntu",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "failure_domain": "linux-fleet",
+        "description": "Linux server running Falcon Linux sensor; completely unaffected by Windows Channel File 291."
+      },
+      "layout": {"x": 340, "y": 480}
+    },
+    {
+      "id": "linux-db-host",
+      "name": "Ubuntu Linux Database Host",
+      "type_key": "ubuntu",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "linux-fleet",
+        "description": "Linux database host unaffected by Windows-only Channel File 291."
+      },
+      "layout": {"x": 340, "y": 620}
+    },
+    {
+      "id": "corp-active-directory",
+      "name": "Corporate Active Directory",
+      "type_key": "active_directory",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "On-prem Windows Active Directory hosted on win-dc-host."
+      },
+      "layout": {"x": 680, "y": 40}
+    },
+    {
+      "id": "win-erp-api",
+      "name": "Windows .NET Enterprise API",
+      "type_key": "dotnet_api",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Line-of-business .NET API hosted on Windows Server and authenticating via Active Directory."
+      },
+      "layout": {"x": 680, "y": 180}
+    },
+    {
+      "id": "win-exchange-mail",
+      "name": "Enterprise Exchange Mail Server",
+      "type_key": "exchange_server",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Windows-hosted enterprise messaging server."
+      },
+      "layout": {"x": 680, "y": 320}
+    },
+    {
+      "id": "linux-web-api",
+      "name": "Linux Core Web & API Service",
+      "type_key": "golang_service",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Linux-hosted core service unaffected by the Windows Falcon update."
+      },
+      "layout": {"x": 680, "y": 480}
+    },
+    {
+      "id": "linux-pg-db",
+      "name": "Linux PostgreSQL Database",
+      "type_key": "postgresql",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "PostgreSQL database hosted on Ubuntu Linux."
+      },
+      "layout": {"x": 680, "y": 620}
+    },
+    {
+      "id": "biz-windows-enterprise-ops",
+      "name": "Windows Enterprise Operations & Endpoints",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Internal corporate operations relying on Windows workstations, AD, Exchange, and .NET services."
+      },
+      "layout": {"x": 1020, "y": 180}
+    },
+    {
+      "id": "biz-linux-core-platform",
+      "name": "Linux Core Digital Platform",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Customer-facing Linux services continuing operation throughout the Windows outage."
+      },
+      "layout": {"x": 1020, "y": 540}
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-windc-falcon",
+      "source": "win-dc-host",
+      "target": "cs-falcon-cloud-update",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-winapp-falcon",
+      "source": "win-app-host",
+      "target": "cs-falcon-cloud-update",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-winws-falcon",
+      "source": "win-workstation-fleet",
+      "target": "cs-falcon-cloud-update",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-linuxapp-falcon",
+      "source": "linux-app-host",
+      "target": "cs-falcon-cloud-update",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": true}
+    },
+    {
+      "id": "rel-linuxdb-falcon",
+      "source": "linux-db-host",
+      "target": "cs-falcon-cloud-update",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": true}
+    },
+    {
+      "id": "rel-ad-hosted-windc",
+      "source": "corp-active-directory",
+      "target": "win-dc-host",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-erp-hosted-winapp",
+      "source": "win-erp-api",
+      "target": "win-app-host",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-erp-auth-ad",
+      "source": "win-erp-api",
+      "target": "corp-active-directory",
+      "type_key": "AUTHENTICATES_VIA",
+      "properties": {}
+    },
+    {
+      "id": "rel-exchange-hosted-winapp",
+      "source": "win-exchange-mail",
+      "target": "win-app-host",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-linuxapi-hosted-linuxapp",
+      "source": "linux-web-api",
+      "target": "linux-app-host",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-linuxpg-hosted-linuxdb",
+      "source": "linux-pg-db",
+      "target": "linux-db-host",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-linuxapi-reads-pg",
+      "source": "linux-web-api",
+      "target": "linux-pg-db",
+      "type_key": "READS_WRITES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-win-erp",
+      "source": "biz-windows-enterprise-ops",
+      "target": "win-erp-api",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-win-ws",
+      "source": "biz-windows-enterprise-ops",
+      "target": "win-workstation-fleet",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-linux-api",
+      "source": "biz-linux-core-platform",
+      "target": "linux-web-api",
+      "type_key": "REQUIRES",
+      "properties": {}
+    }
+  ]
+}

@@ -1,0 +1,200 @@
+{
+  "case_id": "gitlab-2017-db-outage",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "gitlab_2017_single_incident",
+      "observation_window": {
+        "start_utc": "2017-01-31T23:00:00Z",
+        "end_utc": "2017-02-01T17:17:00Z",
+        "duration_label": "~18 hours total outage; ~6 hours database data loss window",
+        "notes": "Timestamps per GitLab official post-mortem."
+      },
+      "component_observations": [
+        {
+          "component_id": "gitlab-web",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Timeline' (GitLab.com taken offline)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Official post-mortem confirms complete unavailability of GitLab.com web and API."
+          }
+        },
+        {
+          "component_id": "gitlab-ci",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Data loss summary' (CI builds/pipelines affected)",
+            "confidence_level": "high",
+            "confidence_rationale": "Post-mortem documents outage and lost pipeline/build metadata."
+          }
+        },
+        {
+          "component_id": "gitlab-sidekiq",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {
+            "availability": "unavailable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Timeline' (background workers halted during DB outage)",
+            "confidence_level": "high",
+            "confidence_rationale": "Background job processing could not operate without primary PostgreSQL."
+          }
+        },
+        {
+          "component_id": "git-nfs-cluster",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {
+            "availability": "operational",
+            "data": "consistent"
+          },
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-incident-2017", "gitlab-postmortem-2017"],
+            "source_locator": "Section 'What was not affected (Git repositories and wikis)'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicit negative control: GitLab confirmed Git repositories and wikis on NFS were NOT affected."
+          }
+        },
+        {
+          "component_id": "gitlab-redis",
+          "observed_affected": null,
+          "observed_availability": null,
+          "observed_dimensions": {},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "UNKNOWN",
+            "confidence_level": "unknown",
+            "confidence_rationale": "Redis operational state was not explicitly documented in the public post-mortem; excluded from TN/FP."
+          }
+        },
+        {
+          "component_id": "lvm-snapshot-staging",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {
+            "availability": "operational",
+            "data": "consistent"
+          },
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Recovery' (6-hour-old staging LVM snapshot survived)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Directly documented as the intact snapshot used to restore GitLab.com."
+          }
+        },
+        {
+          "component_id": "gitlab-lb",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Timeline' (GitLab.com public endpoint offline)",
+            "confidence_level": "high",
+            "confidence_rationale": "Public ingress could not serve GitLab.com while web/API backend was down."
+          }
+        },
+        {
+          "component_id": "biz-gitlab-saas",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Timeline' (~18 hours GitLab.com service outage)",
+            "confidence_level": "certain",
+            "confidence_rationale": "GitLab.com platform was offline for end users during recovery."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "failover-effective",
+          "label": "PostgreSQL Standby Failover Effectiveness",
+          "metric_kind": "failover_effective",
+          "value": false,
+          "comparability_scope": "gitlab_2017_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Timeline'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Standby db2 replication had failed and could not absorb primary outage."
+          }
+        },
+        {
+          "metric_id": "rpo-data-loss-detected",
+          "label": "Presence of Irrecoverable RPO Data-Loss Gap (~6h)",
+          "metric_kind": "rpo_actual_data_loss",
+          "value": true,
+          "comparability_scope": "gitlab_2017_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017", "gitlab-incident-2017"],
+            "source_locator": "Section 'Data loss summary' (~6 hours of DB data lost)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Directly documented ~6-hour RPO loss window after restoring from staging snapshot."
+          }
+        },
+        {
+          "metric_id": "actual-recovery-duration-hours",
+          "label": "Observed Total Outage / Recovery Duration",
+          "metric_kind": "recovery_time_actual",
+          "value": 18.0,
+          "unit": "h",
+          "comparability_scope": "gitlab_2017_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["gitlab-postmortem-2017"],
+            "source_locator": "Section 'Timeline' (~18 hours until GitLab.com back online)",
+            "unit": "h",
+            "confidence_level": "high",
+            "confidence_rationale": "Directly documented recovery window (~18h) driven by 300 GB staging restore and manual checks."
+          }
+        },
+        {
+          "metric_id": "financial-outage-cost",
+          "label": "Verified Financial Outage Cost",
+          "metric_kind": "financial_cost",
+          "value": null,
+          "unit": "PLN",
+          "comparability_scope": "gitlab_2017_single_incident",
+          "is_financial_cost": true,
+          "provenance": {
+            "provenance_class": "UNKNOWN",
+            "confidence_level": "unknown",
+            "confidence_rationale": "GitLab did not publish an audited financial loss figure; cost fabrication is prohibited."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

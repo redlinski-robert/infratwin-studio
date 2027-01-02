@@ -1,7 +1,7 @@
 """Pydantic v2 request/response contracts for InfraTwin."""
 from datetime import datetime
 from typing import Annotated, Literal
-from pydantic import AfterValidator, AliasChoices, Field, StringConstraints
+from pydantic import AfterValidator, AliasChoices, Field, StringConstraints, model_validator
 from app.core.security import validate_safe_multiline_text, validate_safe_single_line_text
 from app.domain.base_schemas import StrictModel
 from app.domain.failure_propagation_schemas import (
@@ -370,7 +370,8 @@ class AttackSimulationRequest(Strict):
 
 class FailureSimulationRequest(Strict):
     model: Model
-    failed_component_ids: list[str] = Field(min_length=1, max_length=200)
+    failed_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    failed_domain_ids: list[str] = Field(default_factory=list, max_length=100)
     failure_mode: Literal[
         "crash_outage",
         "hardware_destruction",
@@ -400,6 +401,12 @@ class FailureSimulationRequest(Strict):
     disturbance_signal_seed: int = Field(default=42, ge=0, le=2**62)
     disturbance_duration_steps: int = Field(default=60, ge=2, le=500)
 
+    @model_validator(mode="after")
+    def require_failed_source(self) -> "FailureSimulationRequest":
+        if not self.failed_component_ids and not self.failed_domain_ids:
+            raise ValueError("Provide at least one failed_component_id or failed_domain_id.")
+        return self
+
 
 class FailureModelCompareSpec(Strict):
     model_id: PropagationModelId
@@ -410,7 +417,8 @@ class FailureModelCompareSpec(Strict):
 
 class FailureSimulationCompareRequest(Strict):
     model: Model
-    failed_component_ids: list[str] = Field(min_length=1, max_length=200)
+    failed_component_ids: list[str] = Field(default_factory=list, max_length=200)
+    failed_domain_ids: list[str] = Field(default_factory=list, max_length=100)
     failure_mode: Literal[
         "crash_outage",
         "hardware_destruction",
@@ -436,6 +444,12 @@ class FailureSimulationCompareRequest(Strict):
     disturbance_signal_id: str | None = Field(default=None, max_length=80)
     disturbance_signal_seed: int = Field(default=42, ge=0, le=2**62)
     disturbance_duration_steps: int = Field(default=60, ge=2, le=500)
+
+    @model_validator(mode="after")
+    def require_failed_source(self) -> "FailureSimulationCompareRequest":
+        if not self.failed_component_ids and not self.failed_domain_ids:
+            raise ValueError("Provide at least one failed_component_id or failed_domain_id.")
+        return self
 
 
 class IacImportRequest(Strict):

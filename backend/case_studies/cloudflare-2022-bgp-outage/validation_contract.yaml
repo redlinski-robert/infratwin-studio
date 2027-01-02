@@ -1,0 +1,91 @@
+case_id: cloudflare-2022-bgp-outage
+contract_version: "1.1.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-cf2022-weighted-traffic-blast-radius
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Traffic-weighted blast radius (~50% global HTTP traffic)"
+    metric_type: weighted_blast_radius
+    observed_metric_id: global-http-traffic-impact-pct
+    predicted_source: weighted_blast_radius_pct
+    predicted_semantic_kind: traffic_impact_pct
+    expected_unit: "%"
+    absolute_tolerance: 5.0
+    required_capabilities: [weighted_blast_radius, physical_failure_domains]
+    comparability_scope: cloudflare_2022_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Validates that weighted_blast_radius_pct captures the ~50% traffic impact despite cohort abstraction."
+
+  - check_id: chk-cf2022-block-component-vs-request-conflation
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Semantic guard blocks comparing unweighted component % against HTTP request failure %"
+    metric_type: quantitative_error
+    observed_metric_id: global-http-traffic-impact-pct
+    predicted_source: blast_radius_pct
+    predicted_semantic_kind: component_count_pct
+    expected_unit: "%"
+    comparability_scope: cloudflare_2022_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [NOT_EVALUATED]
+    rationale: "Enforces Section 8 methodological rule: unweighted component_count_pct MUST NOT be compared directly against request_failure_pct."
+
+  - check_id: chk-cf2022-component-share-check
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Unweighted cohort component share (21.43%) vs 1:1 documented PoP share (6.91%)"
+    metric_type: quantitative_error
+    observed_metric_id: affected-pop-share-pct
+    predicted_source: blast_radius_pct
+    predicted_semantic_kind: component_count_pct
+    expected_unit: "%"
+    absolute_tolerance: 5.0
+    required_capabilities: [failure_cascade_bfs]
+    comparability_scope: cloudflare_2022_single_incident
+    hard_regression_gate: false
+    rationale: "Honest exploratory check demonstrating that unweighted component_count_pct is distorted by regional cohort aggregation (3/14 = 21.43% vs 19/275 = 6.91%), whereas weighted_blast_radius_pct remains invariant at 50%."
+
+  - check_id: chk-cf2022-non-mcp-isolation
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Negative control: non-MCP edge fabric and regional PoP cohorts remain operational"
+    metric_type: propagation_scope
+    target_component_ids: [cf-edge-backbone, edge-pop-na-east, edge-pop-na-west, edge-pop-eu-west]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [physical_failure_domains, negative_control_isolation]
+    comparability_scope: cloudflare_2022_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies failure domain isolation: non-MCP edge fabric and regional PoPs were unaffected by the MCP BGP policy failure."
+
+  - check_id: chk-cf2022-runtime-domain-weighted
+    variant_id: default
+    run_id: run-runtime-domain
+    title: "SimulationRuntime FailureDomainSpec reproduces ~50% weighted traffic impact"
+    metric_type: weighted_blast_radius
+    observed_metric_id: global-http-traffic-impact-pct
+    predicted_source: weighted_blast_radius_pct
+    predicted_semantic_kind: traffic_impact_pct
+    expected_unit: "%"
+    absolute_tolerance: 5.0
+    required_capabilities: [weighted_blast_radius, physical_failure_domains]
+    comparability_scope: cloudflare_2022_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Cross-checks Track B SimulationRuntime explicit FailureDomainSpec consistency with Track A."
+
+  - check_id: chk-cf2022-rollback-duration-unsupported
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Operational detection and rollback duration (67 minutes)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-rollback-duration-min
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Human incident detection, diagnosis, and global BGP policy rollback timing (~67 min) is outside topological propagation engines."
+    comparability_scope: cloudflare_2022_single_incident
+    rationale: "Honest reporting of unsupported operational recovery timing."

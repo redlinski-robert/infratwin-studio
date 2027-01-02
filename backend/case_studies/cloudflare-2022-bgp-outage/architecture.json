@@ -1,0 +1,279 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "cf-bgp-mcp-policy",
+      "name": "MCP Backbone BGP Prefix Policy (AS13335)",
+      "type_key": "bgp_router",
+      "type_version": 1,
+      "properties": {
+        "asn": 13335,
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "mcp-bgp-config-rollout",
+        "description": "Faulty BGP prefix-list ordering change scoped exclusively to the 19 MCP backbone hubs."
+      },
+      "layout": { "x": 40, "y": 110 }
+    },
+    {
+      "id": "cf-edge-backbone",
+      "name": "Non-MCP Standard Edge Routing Fabric",
+      "type_key": "core_switch",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "description": "Independent standard edge BGP routing tier unaffected by the MCP backbone prefix-list change."
+      },
+      "layout": { "x": 40, "y": 420 }
+    },
+    {
+      "id": "mcp-hub-tier-a",
+      "name": "MCP Hub Cohort A (10 Major DCs — 26% traffic)",
+      "type_key": "cloudflare_waf",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "mcp-bgp-config-rollout",
+        "traffic_share_pct": 26.0,
+        "description": "Abstract cohort representing 10 highest-volume MCP data centers carrying ~26% of global HTTP requests."
+      },
+      "layout": { "x": 380, "y": 50 }
+    },
+    {
+      "id": "mcp-hub-tier-b",
+      "name": "MCP Hub Cohort B (9 Major DCs — 24% traffic)",
+      "type_key": "cloudflare_waf",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "mcp-bgp-config-rollout",
+        "traffic_share_pct": 24.0,
+        "description": "Abstract cohort representing remaining 9 MCP data centers (combined MCP traffic share = 50%)."
+      },
+      "layout": { "x": 380, "y": 190 }
+    },
+    {
+      "id": "edge-pop-na-east",
+      "name": "Non-MCP Edge Cohort: NA-East (~25 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 380, "y": 340 }
+    },
+    {
+      "id": "edge-pop-na-west",
+      "name": "Non-MCP Edge Cohort: NA-West (~25 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 380, "y": 460 }
+    },
+    {
+      "id": "edge-pop-eu-west",
+      "name": "Non-MCP Edge Cohort: EU-West (~26 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 380, "y": 580 }
+    },
+    {
+      "id": "edge-pop-eu-east",
+      "name": "Non-MCP Edge Cohort: EU-Central/East (~26 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 380, "y": 700 }
+    },
+    {
+      "id": "edge-pop-apac-north",
+      "name": "Non-MCP Edge Cohort: APAC-North (~26 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 700, "y": 340 }
+    },
+    {
+      "id": "edge-pop-apac-south",
+      "name": "Non-MCP Edge Cohort: APAC-South (~26 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 700, "y": 460 }
+    },
+    {
+      "id": "edge-pop-latam",
+      "name": "Non-MCP Edge Cohort: LATAM (~26 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 700, "y": 580 }
+    },
+    {
+      "id": "edge-pop-mea",
+      "name": "Non-MCP Edge Cohort: MEA (~26 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 700, "y": 700 }
+    },
+    {
+      "id": "edge-pop-oceania",
+      "name": "Non-MCP Edge Cohort: Oceania (~25 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 1020, "y": 400 }
+    },
+    {
+      "id": "edge-pop-secondary",
+      "name": "Non-MCP Edge Cohort: Secondary Regional (~25 PoPs)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "network_zone": "public_dmz",
+        "failure_domain": "edge-pop-standard",
+        "traffic_share_pct": 5.0
+      },
+      "layout": { "x": 1020, "y": 540 }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-mcp-a-policy",
+      "source": "mcp-hub-tier-a",
+      "target": "cf-bgp-mcp-policy",
+      "type_key": "ROUTES_TO",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-mcp-b-policy",
+      "source": "mcp-hub-tier-b",
+      "target": "cf-bgp-mcp-policy",
+      "type_key": "ROUTES_TO",
+      "properties": {
+        "dependency_mode": "hard"
+      }
+    },
+    {
+      "id": "rel-edge-01-fabric",
+      "source": "edge-pop-na-east",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-02-fabric",
+      "source": "edge-pop-na-west",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-03-fabric",
+      "source": "edge-pop-eu-west",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-04-fabric",
+      "source": "edge-pop-eu-east",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-05-fabric",
+      "source": "edge-pop-apac-north",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-06-fabric",
+      "source": "edge-pop-apac-south",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-07-fabric",
+      "source": "edge-pop-latam",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-08-fabric",
+      "source": "edge-pop-mea",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-09-fabric",
+      "source": "edge-pop-oceania",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-edge-10-fabric",
+      "source": "edge-pop-secondary",
+      "target": "cf-edge-backbone",
+      "type_key": "ROUTES_TO",
+      "properties": {}
+    }
+  ]
+}

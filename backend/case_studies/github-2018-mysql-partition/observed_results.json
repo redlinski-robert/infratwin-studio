@@ -1,0 +1,283 @@
+{
+  "case_id": "github-2018-mysql-partition",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "github_2018_single_incident",
+      "observation_window": {
+        "start_utc": "2018-10-21T22:52:00Z",
+        "end_utc": "2018-10-22T23:03:00Z",
+        "duration_label": "43-second network partition followed by 24h 11m degraded service and recovery",
+        "notes": "Exact incident timeline from GitHub October 21 post-incident analysis."
+      },
+      "component_observations": [
+        {
+          "component_id": "wan-interconnect",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {
+            "connectivity": "reachable",
+            "availability": "operational"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Incident timeline' (connectivity restored after 43 seconds)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Network link recovered after 43 seconds while database split-brain persisted."
+          }
+        },
+        {
+          "component_id": "mysql-useast-primary",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {
+            "availability": "degraded",
+            "replication": "split_brain",
+            "data": "read_only"
+          },
+          "observed_capabilities": {
+            "read": "available",
+            "write": "unavailable"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Sections 'Failover and split-brain divergence' and 'Degraded service impact'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Post-mortem documents diverging writes across primaries and restriction of write paths while preserving reads."
+          }
+        },
+        {
+          "component_id": "mysql-uswest-replica",
+          "observed_affected": true,
+          "observed_availability": "operational",
+          "observed_dimensions": {
+            "replication": "split_brain",
+            "data": "stale"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Failover and split-brain divergence'",
+            "confidence_level": "high",
+            "confidence_rationale": "US-West replica was promoted and diverged from US-East primaries."
+          }
+        },
+        {
+          "component_id": "gh-write-services",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {
+            "availability": "degraded"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Degraded service impact' (webhooks, Pages builds, inconsistent metadata)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Write-heavy features (webhooks, Pages, issue updates) were paused/degraded."
+          }
+        },
+        {
+          "component_id": "gh-read-services",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {
+            "availability": "degraded"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Degraded service impact' (stale/inconsistent metadata served on web/API)",
+            "confidence_level": "high",
+            "confidence_rationale": "Web/read serving tier remained partially up while serving degraded/stale metadata."
+          }
+        },
+        {
+          "component_id": "gh-edge-lb",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {
+            "availability": "degraded"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Degraded service impact'",
+            "justification": "Public edge ingress reflected degraded upstream read/write availability.",
+            "confidence_level": "high",
+            "confidence_rationale": "Derived from degraded upstream web and write backends."
+          }
+        },
+        {
+          "component_id": "biz-github-platform",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {
+            "availability": "degraded"
+          },
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Summary (24h 11m degraded service impact on GitHub.com)",
+            "confidence_level": "certain",
+            "confidence_rationale": "GitHub.com suffered a 24h 11m customer-visible degraded state."
+          }
+        },
+        {
+          "component_id": "git-storage-fleet",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {
+            "availability": "operational",
+            "data": "consistent"
+          },
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Recovery' (no permanent Git repository data loss)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Explicit negative control: Git repository storage data remained intact."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "partition-duration-s",
+          "label": "Network Partition Duration (Input Parameter)",
+          "metric_kind": "other",
+          "value": 43.0,
+          "unit": "s",
+          "comparability_scope": "github_2018_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Incident timeline' (43 seconds)",
+            "unit": "s",
+            "confidence_level": "certain",
+            "confidence_rationale": "Exact documented partition length; used as scenario input so excluded from validation by anti-tautology guard."
+          }
+        },
+        {
+          "metric_id": "split-brain-detected",
+          "label": "Split-Brain Replication Divergence Persisting After Partition Recovery",
+          "metric_kind": "other",
+          "value": true,
+          "comparability_scope": "github_2018_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Failover and split-brain divergence'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Documented core failure state persisting after the 43s partition resolved."
+          }
+        },
+        {
+          "metric_id": "failover-safe-without-fencing",
+          "label": "Safe Automated Failover Effectiveness (Without Fencing)",
+          "metric_kind": "failover_effective",
+          "value": false,
+          "comparability_scope": "github_2018_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Failover and split-brain divergence'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Failover without strict fencing/sync caused split-brain rather than clean lossless failover."
+          }
+        },
+        {
+          "metric_id": "actual-recovery-duration-min",
+          "label": "Observed Total Recovery Duration (24h 11m)",
+          "metric_kind": "recovery_time_actual",
+          "value": 1451.0,
+          "unit": "min",
+          "comparability_scope": "github_2018_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Recovery' (24 hours and 11 minutes)",
+            "unit": "min",
+            "confidence_level": "certain",
+            "confidence_rationale": "Directly documented total incident recovery duration."
+          }
+        }
+      ],
+      "observed_event_sequence": [
+        {
+          "step_id": "ev-1-partition",
+          "order_index": 1,
+          "label": "US-East / US-West WAN link partitions at t=0s",
+          "component_id": "wan-interconnect",
+          "expected_dimension": "connectivity",
+          "expected_state": "partitioned",
+          "offset_seconds": 0,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Incident timeline'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Directly documented incident start."
+          }
+        },
+        {
+          "step_id": "ev-2-split-brain",
+          "order_index": 2,
+          "label": "Orchestrator promotes US-West causing MySQL split-brain",
+          "component_id": "mysql-useast-primary",
+          "expected_dimension": "replication",
+          "expected_state": "split_brain",
+          "offset_seconds": 10,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Failover and split-brain divergence'",
+            "confidence_level": "high",
+            "confidence_rationale": "Causal ordering documented (exact second offset assumed within 43s window)."
+          }
+        },
+        {
+          "step_id": "ev-3-link-heals",
+          "order_index": 3,
+          "label": "WAN interconnect heals after 43 seconds while split-brain remains",
+          "component_id": "wan-interconnect",
+          "expected_dimension": "connectivity",
+          "expected_state": "reachable",
+          "offset_seconds": 43,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Incident timeline' (43s)",
+            "confidence_level": "certain",
+            "confidence_rationale": "Directly documented network recovery at +43 seconds."
+          }
+        },
+        {
+          "step_id": "ev-4-write-freeze",
+          "order_index": 4,
+          "label": "Inconsistent writes frozen (read_only) while reads remain partially served",
+          "component_id": "mysql-useast-primary",
+          "expected_dimension": "data",
+          "expected_state": "read_only",
+          "offset_seconds": 60,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["github-postmortem-2018"],
+            "source_locator": "Section 'Degraded service impact'",
+            "confidence_level": "high",
+            "confidence_rationale": "Operators restricted inconsistent writes after confirming divergence."
+          }
+        }
+      ]
+    }
+  ]
+}

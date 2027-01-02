@@ -1,0 +1,263 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "srv-mysql-useast",
+      "name": "US-East MySQL Bare-Metal Host",
+      "type_key": "physical_server",
+      "type_version": 1,
+      "properties": {
+        "location": "US-East-DC",
+        "network_zone": "data_restricted",
+        "description": "Primary US-East physical database host running GitHub MySQL cluster."
+      },
+      "layout": { "x": 40, "y": 80 }
+    },
+    {
+      "id": "srv-mysql-uswest",
+      "name": "US-West MySQL Bare-Metal Host",
+      "type_key": "physical_server",
+      "type_version": 1,
+      "properties": {
+        "location": "US-West-DC",
+        "network_zone": "data_restricted",
+        "description": "Secondary US-West physical database host running GitHub MySQL replica."
+      },
+      "layout": { "x": 40, "y": 260 }
+    },
+    {
+      "id": "wan-interconnect",
+      "name": "US-East <-> US-West Optical Hub Interconnect",
+      "type_key": "backbone_network",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Inter-region optical backbone linking US-East and US-West facilities (43s connectivity loss)."
+      },
+      "layout": { "x": 40, "y": 440 }
+    },
+    {
+      "id": "mysql-useast-primary",
+      "name": "MySQL Primary Cluster (US-East)",
+      "type_key": "mysql",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "backup_enabled": true,
+        "description": "Original US-East MySQL primary cluster accepting writes prior to network partition."
+      },
+      "layout": { "x": 360, "y": 80 }
+    },
+    {
+      "id": "mysql-uswest-replica",
+      "name": "MySQL Replica / Promoted Primary (US-West)",
+      "type_key": "mysql",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "backup_enabled": true,
+        "description": "US-West asynchronous replica promoted by Orchestrator during the 43s partition."
+      },
+      "layout": { "x": 360, "y": 260 }
+    },
+    {
+      "id": "orchestrator-raft",
+      "name": "Orchestrator Raft Consensus Cluster (3-DC)",
+      "type_key": "consensus_cluster",
+      "type_version": 1,
+      "properties": {
+        "consensus_protocol": "raft",
+        "node_count": 3,
+        "quorum_size": 2,
+        "network_zone": "app_internal",
+        "description": "3-datacenter Raft cluster governing automated MySQL topology failover."
+      },
+      "layout": { "x": 360, "y": 440 }
+    },
+    {
+      "id": "gh-write-services",
+      "name": "GitHub Write Services (Webhooks, Pages, Metadata)",
+      "type_key": "golang_service",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Write-dependent application paths paused/degraded to prevent inconsistent writes during reconciliation."
+      },
+      "layout": { "x": 700, "y": 80 }
+    },
+    {
+      "id": "gh-read-services",
+      "name": "GitHub Web & Read Serving Tier",
+      "type_key": "backend",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "app_internal",
+        "description": "Read serving tier serving partially stale metadata views while writes were restricted."
+      },
+      "layout": { "x": 700, "y": 250 }
+    },
+    {
+      "id": "git-storage-fleet",
+      "name": "Git Repository Storage Fleet",
+      "type_key": "nfs_nas",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "description": "Dedicated Git object/repository storage isolated from MySQL metadata split-brain."
+      },
+      "layout": { "x": 700, "y": 440 }
+    },
+    {
+      "id": "gh-edge-lb",
+      "name": "HAProxy / GLB Edge Load Balancer",
+      "type_key": "haproxy",
+      "type_version": 1,
+      "properties": {
+        "exposed_public": true,
+        "tls_enabled": true,
+        "network_zone": "public_dmz",
+        "description": "Public load balancing tier routing GitHub web/API traffic to read and write services."
+      },
+      "layout": { "x": 1000, "y": 160 }
+    },
+    {
+      "id": "biz-github-platform",
+      "name": "GitHub.com Metadata & Collaboration",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "criticality": "critical",
+        "description": "Customer-facing GitHub issues, PRs, webhooks, and Pages delivery."
+      },
+      "layout": { "x": 1280, "y": 160 }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-mysql-east-srv",
+      "source": "mysql-useast-primary",
+      "target": "srv-mysql-useast",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-mysql-west-srv",
+      "source": "mysql-uswest-replica",
+      "target": "srv-mysql-uswest",
+      "type_key": "HOSTED_ON",
+      "properties": {}
+    },
+    {
+      "id": "rel-mysql-rep",
+      "source": "mysql-useast-primary",
+      "target": "mysql-uswest-replica",
+      "type_key": "REPLICATES_TO",
+      "properties": {
+        "replication_mode": "async",
+        "protocol": "TCP",
+        "port": 3306
+      }
+    },
+    {
+      "id": "rel-mysql-fo",
+      "source": "mysql-useast-primary",
+      "target": "mysql-uswest-replica",
+      "type_key": "FAILOVER_TO",
+      "properties": {
+        "failover_mode": "automatic"
+      }
+    },
+    {
+      "id": "rel-mysql-mgmt",
+      "source": "mysql-useast-primary",
+      "target": "orchestrator-raft",
+      "type_key": "MANAGED_BY",
+      "properties": {
+        "management_mode": "orchestrator",
+        "fail_safe_data_plane": true
+      }
+    },
+    {
+      "id": "rel-useast-wan",
+      "source": "mysql-useast-primary",
+      "target": "wan-interconnect",
+      "type_key": "CONNECTS_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-uswest-wan",
+      "source": "mysql-uswest-replica",
+      "target": "wan-interconnect",
+      "type_key": "CONNECTS_TO",
+      "properties": {}
+    },
+    {
+      "id": "rel-write-mysql",
+      "source": "gh-write-services",
+      "target": "mysql-useast-primary",
+      "type_key": "WRITES_TO",
+      "properties": {
+        "protocol": "TCP",
+        "port": 3306,
+        "dependency_mode": "hard",
+        "failure_impact": "unavailable"
+      }
+    },
+    {
+      "id": "rel-read-mysql",
+      "source": "gh-read-services",
+      "target": "mysql-useast-primary",
+      "type_key": "READS_FROM",
+      "properties": {
+        "protocol": "TCP",
+        "port": 3306,
+        "dependency_mode": "soft",
+        "failure_impact": "degraded",
+        "dependency_weight": 0.45
+      }
+    },
+    {
+      "id": "rel-read-git",
+      "source": "gh-read-services",
+      "target": "git-storage-fleet",
+      "type_key": "READS_FROM",
+      "properties": {}
+    },
+    {
+      "id": "rel-lb-write",
+      "source": "gh-edge-lb",
+      "target": "gh-write-services",
+      "type_key": "ROUTES_TO",
+      "properties": {
+        "protocol": "HTTPS",
+        "port": 443,
+        "dependency_mode": "soft",
+        "failure_impact": "degraded",
+        "dependency_weight": 0.55
+      }
+    },
+    {
+      "id": "rel-lb-read",
+      "source": "gh-edge-lb",
+      "target": "gh-read-services",
+      "type_key": "ROUTES_TO",
+      "properties": {
+        "protocol": "HTTPS",
+        "port": 443,
+        "dependency_mode": "soft",
+        "failure_impact": "degraded",
+        "dependency_weight": 0.45
+      }
+    },
+    {
+      "id": "rel-biz-lb",
+      "source": "biz-github-platform",
+      "target": "gh-edge-lb",
+      "type_key": "REQUIRES",
+      "properties": {
+        "dependency_mode": "soft",
+        "failure_impact": "degraded"
+      }
+    }
+  ]
+}

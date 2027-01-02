@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { useI18n } from '../i18n';
 import type {
   AggregationMethod,
   CompatibilityMode,
@@ -26,6 +27,7 @@ import type {
   FailureNodeStatus,
   FailurePropagationModelDescriptor,
   FailurePropagationParamsInput,
+  FailureSimPreset,
   FailureSimulationCompareResult,
   FailureSimulationResult,
   InfraModel,
@@ -62,6 +64,7 @@ interface FailureSimulatorTabProps {
   revision?: number;
   model: InfraModel;
   types: ComponentTypeDef[];
+  preset?: FailureSimPreset | null;
   onFocusComponent: (componentId: string, fieldKey?: string, profile?: string) => void;
   onResultReady?: (
     result: FailureSimulationResult,
@@ -229,6 +232,7 @@ export function FailureSimulatorTab({
   revision = 0,
   model,
   types,
+  preset = null,
   onFocusComponent,
   onResultReady,
 }: FailureSimulatorTabProps) {
@@ -356,14 +360,37 @@ export function FailureSimulatorTab({
     };
   }, [projectId]);
 
+  const matchedPresetIds = useMemo(() => {
+    if (!preset) return [];
+    const modelIds = new Set(model.components.map((c) => c.id));
+    return preset.failed_component_ids.filter((id) => modelIds.has(id));
+  }, [model.components, preset]);
+
+  const activeHistoricalPreset = preset && matchedPresetIds.length > 0 ? preset : null;
+
   useEffect(() => {
     setResult(null);
     setCompareResult(null);
-    setFailedIds([]);
     setInspectedComponentId(null);
     setSelectedIteration(null);
     setStatusFilter('all');
-  }, [model]);
+    setErr('');
+    if (preset) {
+      const modelIds = new Set(model.components.map((c) => c.id));
+      const matched = preset.failed_component_ids.filter((id) => modelIds.has(id));
+      if (matched.length > 0) {
+        setFailedIds(matched);
+        setMode(preset.failure_mode);
+        setPropagationModel(preset.propagation_model);
+        setHaWorks(preset.ha_works);
+        setFailoverWorks(preset.failover_works);
+        setReplicationWorks(preset.replication_works);
+        setViewMode('single');
+        return;
+      }
+    }
+    setFailedIds([]);
+  }, [model, preset]);
 
   const typeMap = useMemo(
     () => new Map(types.map((t) => [`${t.key}@${t.version}`, t])),
@@ -473,6 +500,13 @@ export function FailureSimulatorTab({
   };
 
   const quickDefaultScenario = useMemo<{ label: string; ids: string[]; mode: FailureMode } | null>(() => {
+    if (activeHistoricalPreset && matchedPresetIds.length > 0) {
+      return {
+        label: activeHistoricalPreset.label,
+        ids: matchedPresetIds,
+        mode: activeHistoricalPreset.failure_mode,
+      };
+    }
     if (presets.length > 0) return presets[0];
     if (model.components.length > 0) {
       return {
@@ -482,7 +516,7 @@ export function FailureSimulatorTab({
       };
     }
     return null;
-  }, [presets, model.components]);
+  }, [activeHistoricalPreset, matchedPresetIds, presets, model.components]);
 
   const runQuickDefaultSim = () => {
     if (!quickDefaultScenario) return;
@@ -1527,6 +1561,18 @@ export function FailureSimulatorTab({
       <section className="sim-results">
         {err && <div className="inline-error">{err}</div>}
 
+        {activeHistoricalPreset && (
+          <div className="fp-warning-banner is-info" data-testid="historical-failure-preset-banner">
+            <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+            <div>
+              <strong>
+                {t('caseStudies.presetBanner')}: {activeHistoricalPreset.label}
+              </strong>{' '}
+              — {t('caseStudies.presetHint')}
+            </div>
+          </div>
+        )}
+
         {viewMode === 'compare' && compareResult ? (
           <FailureModelComparisonPanel
             model={model}
@@ -1755,6 +1801,15 @@ export function FailureSimulatorTab({
                   {Math.round((result.metrics?.avg_degradation ?? 0) * 100)}%/
                   {Math.round((result.metrics?.max_degradation ?? 0) * 100)}% ·{' '}
                   <span className="text-ok">Ochronione: {result.summary.protected_failover_count}</span>
+                  {typeof result.metrics?.weighted_blast_radius_pct === 'number' && (
+                    <>
+                      {' · '}
+                      <strong>
+                        {t('caseStudies.weightedBlastRadius')}:{' '}
+                        {result.metrics.weighted_blast_radius_pct.toFixed(1)}%
+                      </strong>
+                    </>
+                  )}
                   {(result.summary.indeterminate_count ?? 0) > 0 && (
                     <> · <span className="text-warn">Nieustalone: {result.summary.indeterminate_count}</span></>
                   )}

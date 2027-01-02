@@ -887,6 +887,7 @@ class SimulationRuntime:
                 sim_engine = SimulationEngine(
                     max_events=limits.max_events,
                     max_waves_per_timestamp=limits.max_waves_per_timestamp,
+                    max_sim_time_ms=limits.max_sim_time_ms,
                     conflict_policy=req.conflict_policy,
                     unknown_data_policy_override=req.unknown_data_policy,
                 )

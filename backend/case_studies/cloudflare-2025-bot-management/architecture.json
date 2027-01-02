@@ -1,0 +1,175 @@
+{
+  "schema_version": "0.1",
+  "components": [
+    {
+      "id": "cf-clickhouse-bot-db",
+      "name": "ClickHouse Bot Metadata Cluster",
+      "type_key": "clickhouse",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "data_restricted",
+        "failure_domain": "cf-bot-config-pipeline",
+        "description": "ClickHouse cluster where a permissions update caused duplicate rows in the Bot Management metadata query."
+      },
+      "layout": {"x": 40, "y": 180}
+    },
+    {
+      "id": "cf-bot-feature-generator",
+      "name": "Bot Management Feature File Generator",
+      "type_key": "worker",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "failure_domain": "cf-bot-config-pipeline",
+        "description": "Periodic control-plane generator emitting the doubled feature file exceeding the 200-feature hard limit."
+      },
+      "layout": {"x": 360, "y": 180}
+    },
+    {
+      "id": "cf-config-distributor",
+      "name": "Global Edge Config Distribution Plane",
+      "type_key": "argocd",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "management",
+        "description": "Global edge push channel distributing Bot Management feature files every few minutes to all edge proxies."
+      },
+      "layout": {"x": 660, "y": 180}
+    },
+    {
+      "id": "cf-core-fl2-proxy",
+      "name": "Cloudflare Core HTTP Proxy (FL2 / Rust)",
+      "type_key": "cloudflare_waf",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Next-gen FL2 edge proxy crashing/panicking when parsing >200 Bot Management features."
+      },
+      "layout": {"x": 960, "y": 80}
+    },
+    {
+      "id": "cf-core-fl-proxy",
+      "name": "Cloudflare Legacy HTTP Proxy (FL)",
+      "type_key": "envoy_proxy",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "description": "Legacy FL proxy tier experiencing cascading HTTP 5xx / Bot score failures on oversized feature file."
+      },
+      "layout": {"x": 960, "y": 240}
+    },
+    {
+      "id": "cf-authoritative-dns",
+      "name": "Cloudflare Authoritative DNS Plane",
+      "type_key": "bind_dns",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "cf-non-http-edge",
+        "description": "Authoritative DNS infrastructure outside the HTTP Bot Management feature-file parser path."
+      },
+      "layout": {"x": 960, "y": 420}
+    },
+    {
+      "id": "cf-magic-transit-l3",
+      "name": "Cloudflare Magic Transit (L3/BGP)",
+      "type_key": "bgp_router",
+      "type_version": 1,
+      "properties": {
+        "network_zone": "public_dmz",
+        "exposed_public": true,
+        "failure_domain": "cf-non-http-edge",
+        "description": "Network-layer BGP/L3 routing plane not parsing L7 Bot Management feature files."
+      },
+      "layout": {"x": 960, "y": 560}
+    },
+    {
+      "id": "biz-cf-http-edge",
+      "name": "Global Customer HTTP/S Web Traffic",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "Global customer websites returning widespread HTTP 5xx errors due to core proxy panic."
+      },
+      "layout": {"x": 1280, "y": 160}
+    },
+    {
+      "id": "biz-cf-l3-dns-plane",
+      "name": "Out-of-Band DNS & L3 Network Routing",
+      "type_key": "business_service",
+      "type_version": 1,
+      "properties": {
+        "description": "DNS resolution and L3 routing services operating independently of the L7 Bot Management feature parser."
+      },
+      "layout": {"x": 1280, "y": 480}
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-gen-clickhouse",
+      "source": "cf-bot-feature-generator",
+      "target": "cf-clickhouse-bot-db",
+      "type_key": "READS_FROM",
+      "properties": {}
+    },
+    {
+      "id": "rel-dist-gen",
+      "source": "cf-config-distributor",
+      "target": "cf-bot-feature-generator",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-fl2-managed-dist",
+      "source": "cf-core-fl2-proxy",
+      "target": "cf-config-distributor",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-fl-managed-dist",
+      "source": "cf-core-fl-proxy",
+      "target": "cf-config-distributor",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": false}
+    },
+    {
+      "id": "rel-dns-managed-dist",
+      "source": "cf-authoritative-dns",
+      "target": "cf-config-distributor",
+      "type_key": "MANAGED_BY",
+      "properties": {"fail_safe_data_plane": true}
+    },
+    {
+      "id": "rel-biz-http-fl2",
+      "source": "biz-cf-http-edge",
+      "target": "cf-core-fl2-proxy",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-http-fl",
+      "source": "biz-cf-http-edge",
+      "target": "cf-core-fl-proxy",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-l3-dns",
+      "source": "biz-cf-l3-dns-plane",
+      "target": "cf-authoritative-dns",
+      "type_key": "REQUIRES",
+      "properties": {}
+    },
+    {
+      "id": "rel-biz-l3-magic",
+      "source": "biz-cf-l3-dns-plane",
+      "target": "cf-magic-transit-l3",
+      "type_key": "REQUIRES",
+      "properties": {}
+    }
+  ]
+}

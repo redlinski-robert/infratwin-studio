@@ -1,0 +1,4655 @@
+{
+  "aggregate_status_counts": {
+    "INSUFFICIENT_DATA": 1,
+    "MATCH": 36,
+    "MISMATCH": 2,
+    "NOT_EVALUATED": 3,
+    "PARTIAL_MATCH": 2,
+    "UNSUPPORTED": 16
+  },
+  "all_deterministic": true,
+  "all_hard_regression_gates_passed": true,
+  "all_source_models_unmutated": true,
+  "app_version": "0.3.0-rc.1",
+  "case_count": 11,
+  "cases": [
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 3,
+      "bundle_digest": "77c470d480e31b819a171f3148a24674169ad0ba11a7998843e3d79a0ea8c6ea",
+      "calibration_parameters_count": 0,
+      "case_id": "aws-2017-s3-outage",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-aws-s3-cascade-classification",
+          "classification": {
+            "evaluated_observed_count": 9,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "ec2-running-instances",
+              "s3-other-regions"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 90.0,
+            "partial_ground_truth": true,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 2,
+            "total_model_components": 10,
+            "tp": 7,
+            "unobserved_component_ids": [
+              "s3-billing-subsystem"
+            ]
+          },
+          "comparability_scope": "aws_s3_2017_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "aws-health-dashboard",
+            "aws-lambda-useast1",
+            "biz-aws-useast1-apps",
+            "ebs-volumes-useast1",
+            "ec2-instance-launch",
+            "s3-api-useast1",
+            "s3-management-console"
+          ],
+          "predicted_value": [
+            "aws-health-dashboard",
+            "aws-lambda-useast1",
+            "biz-aws-useast1-apps",
+            "ebs-volumes-useast1",
+            "ec2-instance-launch",
+            "s3-api-useast1",
+            "s3-billing-subsystem",
+            "s3-index-subsystem",
+            "s3-management-console",
+            "s3-placement-subsystem"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 9/10 observed components (partial_ground_truth=True).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "US-EAST-1 S3 cascade including EC2 launches, EBS, Lambda, Console & Health Dashboard",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-aws-s3-negative-controls",
+          "classification": {
+            "evaluated_observed_count": 2,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "ec2-running-instances",
+              "s3-other-regions"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 2,
+            "total_model_components": 2,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "aws_s3_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 2 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "Negative control: existing running EC2 instances and other AWS regions stay operational",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-aws-s3-runtime-consistency",
+          "classification": {
+            "evaluated_observed_count": 9,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "ec2-running-instances",
+              "s3-other-regions"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 90.0,
+            "partial_ground_truth": true,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 2,
+            "total_model_components": 10,
+            "tp": 7,
+            "unobserved_component_ids": [
+              "s3-billing-subsystem"
+            ]
+          },
+          "comparability_scope": "aws_s3_2017_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "aws-health-dashboard",
+            "aws-lambda-useast1",
+            "biz-aws-useast1-apps",
+            "ebs-volumes-useast1",
+            "ec2-instance-launch",
+            "s3-api-useast1",
+            "s3-management-console"
+          ],
+          "predicted_value": [
+            "aws-health-dashboard",
+            "aws-lambda-useast1",
+            "biz-aws-useast1-apps",
+            "ebs-volumes-useast1",
+            "ec2-instance-launch",
+            "s3-api-useast1",
+            "s3-billing-subsystem",
+            "s3-index-subsystem",
+            "s3-management-console",
+            "s3-placement-subsystem"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 9/10 observed components (partial_ground_truth=True).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-runtime-prop",
+          "status": "MATCH",
+          "title": "SimulationRuntime propagation matches US-EAST-1 S3 cascade and regional isolation",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-aws-s3-index-rebuild-rto-unsupported",
+          "classification": null,
+          "comparability_scope": "aws_s3_2017_single_incident",
+          "depends_on_assumptions": true,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Cold-start metadata index rebuild duration scaling with object store volume (~4h 17m) cannot be derived from static topology graphs.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Cold-start S3 Index rebuild recovery duration (~4h 17m)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "partial",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:22.517641+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2017-02-28",
+      "infrastructure_category": "distributed_storage",
+      "organization": "Amazon Web Services",
+      "reconstruction_scope": "partial_reconstruction",
+      "report_digest": "6eedd9c471ec4393ca7015e2ba0d09cc14acd8d5dd17e49547d272c19bfac859",
+      "runs": [
+        {
+          "affected_component_count": 10,
+          "affected_component_ids": [
+            "aws-health-dashboard",
+            "aws-lambda-useast1",
+            "biz-aws-useast1-apps",
+            "ebs-volumes-useast1",
+            "ec2-instance-launch",
+            "s3-api-useast1",
+            "s3-billing-subsystem",
+            "s3-index-subsystem",
+            "s3-management-console",
+            "s3-placement-subsystem"
+          ],
+          "blast_radius_pct": 83.33,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "605f79cf18765bf3b24d1a4211bb30b4ac8f883d19907b0a74ab36aff8cb1695",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 10,
+              "blast_radius_pct": 83.33,
+              "computation_time_ms": 1.93,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 4.0,
+              "evaluated_edges_count": 12,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 8,
+              "degraded_count": 0,
+              "direct_failed_count": 2,
+              "healthy_count": 2,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 10,
+          "affected_component_ids": [
+            "aws-health-dashboard",
+            "aws-lambda-useast1",
+            "biz-aws-useast1-apps",
+            "ebs-volumes-useast1",
+            "ec2-instance-launch",
+            "s3-api-useast1",
+            "s3-billing-subsystem",
+            "s3-index-subsystem",
+            "s3-management-console",
+            "s3-placement-subsystem"
+          ],
+          "blast_radius_pct": 83.33,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "dcbe64283881b8abacafb977d52a16656b15a76ac2143af9c10663c7ef60d10d",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "33ab3983f065bcddf8bfa71def8ac0bde8f2cc0f249f8320c884ee9e1dd36577",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 10,
+            "error_detail": null,
+            "events_processed": 10,
+            "limit_reason": null,
+            "steps_executed": 3
+          },
+          "run_id": "run-runtime-prop",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [],
+        "empirically_invariant_check_ids": [
+          "chk-aws-s3-cascade-classification",
+          "chk-aws-s3-negative-controls",
+          "chk-aws-s3-runtime-consistency"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 3; assumption-sensitive checks: 0.",
+        "scenarios": [
+          {
+            "affected_component_count": 9,
+            "affected_component_delta": -1,
+            "changed_component_ids": [
+              "aws-health-dashboard"
+            ],
+            "kind": "alternative_topology",
+            "label": "Post-Incident Remediation: Multi-Region Health Dashboard Decoupled from S3 US-EAST-1",
+            "rationale": "Confirms the dashboard outage in 2017 was directly driven by the hidden S3 US-EAST-1 dependency.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-aws-s3-post-incident-dashboard-decoupled",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 10,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "alternative_topology",
+            "label": "Counterfactual: Index Subsystem Only Fails (Placement Cascades via REQUIRES)",
+            "rationale": "Verifies structural dependency of Placement on Index even if capacity removal hit Index alone.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-aws-s3-index-only-trigger",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 0,
+            "optimistic_impacted_count": 0,
+            "pessimistic_impacted_count": 0,
+            "run_id": "run-runtime-prop",
+            "summary_rationale": "Confirmed impacted=0, optimistic=0, pessimistic=0, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-31",
+          "document_sections": [
+            "Root Cause: S3 billing debugging command removing larger-than-intended server set",
+            "Impact on S3 Index and Placement Subsystems in US-EAST-1",
+            "Cascading impact on S3 API, S3 Console, EC2 new instance launches, EBS, and AWS Lambda",
+            "AWS Service Health Dashboard hidden dependency on S3 US-EAST-1",
+            "Unaffected scope: existing running EC2 instances and other AWS regions",
+            "Timeline: 9:37 AM PST to 1:54 PM PST (~4h 17m full recovery)"
+          ],
+          "id": "aws-s3-postmortem-2017",
+          "published_at": "2017-03-02",
+          "publisher": "Amazon Web Services",
+          "reliability_notes": "Primary official AWS post-mortem detailing subsystem dependencies, hidden Service Health Dashboard coupling to S3 US-EAST-1, and unaffected scope.",
+          "source_type": "official_postmortem",
+          "title": "Summary of the Amazon S3 Service Disruption in the Northern Virginia (US-EAST-1) Region",
+          "url": "https://aws.amazon.com/message/41926/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 1
+      },
+      "title": "AWS S3 US-EAST-1 Service Disruption (2017)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 75.0
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 4,
+      "bundle_digest": "a128006df8d2e94053273007c9dff0254cb823b83c70065ba3f1786ed5324b4e",
+      "calibration_parameters_count": 0,
+      "case_id": "cloudflare-2022-bgp-outage",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-cf2022-weighted-traffic-blast-radius",
+          "classification": null,
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "weighted_blast_radius",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": 50.0,
+          "predicted_value": 50.0,
+          "quantitative_error": {
+            "absolute_error": 0.0,
+            "comparison_unit": "%",
+            "mae": 0.0,
+            "observed_value": 50.0,
+            "predicted_value": 50.0,
+            "relative_error_pct": 0.0,
+            "rmse": 0.0,
+            "within_tolerance": true
+          },
+          "rationale": "Predicted=50.0 vs observed=50.0 (%); abs_err=0.0, rel_err_pct=0.0.",
+          "reason_code": "WITHIN_TOLERANCE",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Traffic-weighted blast radius (~50% global HTTP traffic)",
+          "unit": "%",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2022-block-component-vs-request-conflation",
+          "classification": null,
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "quantitative_error",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Prohibited comparison between predicted semantic kind 'component_count_pct' and observed metric kind 'request_failure_pct'.",
+          "reason_code": "INCOMPATIBLE_SEMANTIC_METRICS",
+          "run_id": "run-failure-domain-bfs",
+          "status": "NOT_EVALUATED",
+          "title": "Semantic guard blocks comparing unweighted component % against HTTP request failure %",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2022-component-share-check",
+          "classification": null,
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "quantitative_error",
+          "observed_provenance_class": "DERIVED",
+          "observed_value": 6.91,
+          "predicted_value": 21.43,
+          "quantitative_error": {
+            "absolute_error": 14.52,
+            "comparison_unit": "%",
+            "mae": 14.52,
+            "observed_value": 6.91,
+            "predicted_value": 21.43,
+            "relative_error_pct": 210.1302,
+            "rmse": 14.52,
+            "within_tolerance": false
+          },
+          "rationale": "Predicted=21.43 vs observed=6.91 (%); abs_err=14.52, rel_err_pct=210.1302.",
+          "reason_code": "OUTSIDE_TOLERANCE",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MISMATCH",
+          "title": "Unweighted cohort component share (21.43%) vs 1:1 documented PoP share (6.91%)",
+          "unit": "%",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2022-non-mcp-isolation",
+          "classification": {
+            "evaluated_observed_count": 4,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "cf-edge-backbone",
+              "edge-pop-eu-west",
+              "edge-pop-na-east",
+              "edge-pop-na-west"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 4,
+            "total_model_components": 4,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 4 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Negative control: non-MCP edge fabric and regional PoP cohorts remain operational",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2022-runtime-domain-weighted",
+          "classification": null,
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "weighted_blast_radius",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": 50.0,
+          "predicted_value": 50.0,
+          "quantitative_error": {
+            "absolute_error": 0.0,
+            "comparison_unit": "%",
+            "mae": 0.0,
+            "observed_value": 50.0,
+            "predicted_value": 50.0,
+            "relative_error_pct": 0.0,
+            "rmse": 0.0,
+            "within_tolerance": true
+          },
+          "rationale": "Predicted=50.0 vs observed=50.0 (%); abs_err=0.0, rel_err_pct=0.0.",
+          "reason_code": "WITHIN_TOLERANCE",
+          "run_id": "run-runtime-domain",
+          "status": "MATCH",
+          "title": "SimulationRuntime FailureDomainSpec reproduces ~50% weighted traffic impact",
+          "unit": "%",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2022-rollback-duration-unsupported",
+          "classification": null,
+          "comparability_scope": "cloudflare_2022_single_incident",
+          "depends_on_assumptions": true,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Human incident detection, diagnosis, and global BGP policy rollback timing (~67 min) is outside topological propagation engines.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Operational detection and rollback duration (67 minutes)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "abstract",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:22.590162+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2022-06-21",
+      "infrastructure_category": "cdn_edge",
+      "organization": "Cloudflare",
+      "reconstruction_scope": "abstract_reconstruction",
+      "report_digest": "37c975a0fa9c6fd9747c09aab578885ced6479980c5e0463779abd883b1eb429",
+      "runs": [
+        {
+          "affected_component_count": 3,
+          "affected_component_ids": [
+            "cf-bgp-mcp-policy",
+            "mcp-hub-tier-a",
+            "mcp-hub-tier-b"
+          ],
+          "blast_radius_pct": 21.43,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "49b492c09a0447de7e5e9aafaca2763f7d5263fa18290d8be25b6d211a64ff43",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 0,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 3,
+              "blast_radius_pct": 21.43,
+              "computation_time_ms": 0.335,
+              "degradation_weighted_blast_radius_pct": 50.0,
+              "estimated_outage_duration_hours": 4.0,
+              "evaluated_edges_count": 2,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 100.0,
+              "traffic_weighted_component_count": 12,
+              "weighted_blast_radius_pct": 50.0,
+              "weighted_blast_radius_state": "value"
+            },
+            "summary": {
+              "cascade_failed_count": 0,
+              "degraded_count": 0,
+              "direct_failed_count": 3,
+              "healthy_count": 11,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-domain-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": 50.0,
+          "weighted_blast_radius_presence": "value"
+        },
+        {
+          "affected_component_count": 3,
+          "affected_component_ids": [
+            "cf-bgp-mcp-policy",
+            "mcp-hub-tier-a",
+            "mcp-hub-tier-b"
+          ],
+          "blast_radius_pct": 21.43,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "ca0e4dcb0ac4c60fa4c58d6e04d7124891168a7dd2abf085055ca7ce3c052084",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "1766559732ecb6b8e37f8e101c0a9460878d5691b55d2f8c45c9e67e82045c16",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 3,
+            "error_detail": null,
+            "events_processed": 3,
+            "limit_reason": null,
+            "steps_executed": 1
+          },
+          "run_id": "run-runtime-domain",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": 50.0,
+          "weighted_blast_radius_presence": "value"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [],
+        "empirically_invariant_check_ids": [
+          "chk-cf2022-weighted-traffic-blast-radius",
+          "chk-cf2022-component-share-check",
+          "chk-cf2022-non-mcp-isolation",
+          "chk-cf2022-runtime-domain-weighted"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 0 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 4; assumption-sensitive checks: 0.",
+        "scenarios": [
+          {
+            "affected_component_count": 3,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "parameter_range",
+            "label": "Parameter Range (Lower Bound): MCP Traffic Share 45%",
+            "rationale": "Tests sensitivity of weighted_blast_radius_pct against lower-bound MCP traffic skew.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-cf2022-mcp-share-45pct",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": 45.0
+          },
+          {
+            "affected_component_count": 3,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "parameter_range",
+            "label": "Parameter Range (Upper Bound): MCP Traffic Share 55%",
+            "rationale": "Tests sensitivity of weighted_blast_radius_pct against upper-bound MCP traffic skew.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-cf2022-mcp-share-55pct",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": 55.0
+          }
+        ],
+        "uncertainty_policy_summaries": []
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Background: 19 MCP data centers (~50% of total requests)",
+            "What happened: BGP prefix list ordering change",
+            "Impact: ~50% HTTP 500 error rate across affected traffic; non-MCP PoPs unaffected",
+            "Timeline (06:27 UTC to 07:34 UTC, ~67 minutes)"
+          ],
+          "id": "cf-postmortem-2022",
+          "published_at": "2022-06-21",
+          "publisher": "Cloudflare",
+          "reliability_notes": "Primary official post-mortem explicitly contrasting affected data center count (19 MCP hubs out of ~275 PoPs) against affected global HTTP traffic share (~50%).",
+          "source_type": "official_postmortem",
+          "title": "Cloudflare outage on June 21, 2022",
+          "url": "https://blog.cloudflare.com/cloudflare-outage-on-june-21-2022/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 1,
+        "NOT_EVALUATED": 1,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 1
+      },
+      "title": "Cloudflare 19-DC Backbone BGP Configuration Outage (2022)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 66.67
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 4,
+      "bundle_digest": "740ad571f4169684fcbb6203eab30679941df034caab1cab7b1ce87120da07bd",
+      "calibration_parameters_count": 0,
+      "case_id": "cloudflare-2023-2024-dc-power",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-cf2023-before-control-plane-cascade",
+          "classification": {
+            "evaluated_observed_count": 7,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-cf-edge-traffic",
+              "cf-edge-data-plane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 2,
+            "total_model_components": 7,
+            "tp": 5,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "pdx04_2023_cold_dr_full_control_plane",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-cf-control-plane",
+            "cf-analytics-pipeline",
+            "cf-control-plane",
+            "cf-dashboard",
+            "cf-hidden-dep-builds"
+          ],
+          "predicted_value": [
+            "biz-cf-control-plane",
+            "cf-analytics-pipeline",
+            "cf-control-plane",
+            "cf-dashboard",
+            "cf-hidden-dep-builds",
+            "pdx04-facility",
+            "pdx04-ups-a",
+            "pdx04-ups-b",
+            "pdx04-utility-power"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 7/7 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-before-bfs",
+          "status": "MATCH",
+          "title": "2023 (Before): PDX-04 power cascade impacts Control Plane, Analytics, Dashboard & hidden dependencies",
+          "unit": null,
+          "variant_id": "before"
+        },
+        {
+          "check_id": "chk-cf2023-before-data-plane-isolated",
+          "classification": {
+            "evaluated_observed_count": 1,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "cf-edge-data-plane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 1,
+            "total_model_components": 1,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "pdx04_2023_cold_dr_full_control_plane",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 1 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-before-bfs",
+          "status": "MATCH",
+          "title": "2023 (Before) Negative Control: Global Edge Data Plane stays operational (fail_safe_data_plane=true)",
+          "unit": null,
+          "variant_id": "before"
+        },
+        {
+          "check_id": "chk-cf2024-after-classification",
+          "classification": {
+            "evaluated_observed_count": 5,
+            "f1_score": 0.6667,
+            "fn": 0,
+            "fp": 1,
+            "jaccard_similarity": 0.5,
+            "negative_controls_checked": [
+              "biz-cf-edge-traffic",
+              "cf-edge-data-plane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 45.45,
+            "partial_ground_truth": true,
+            "precision": 0.5,
+            "recall": 1.0,
+            "tn": 3,
+            "total_model_components": 11,
+            "tp": 1,
+            "unobserved_component_ids": [
+              "biz-cf-control-plane",
+              "cf-analytics-dr",
+              "cf-analytics-pipeline",
+              "cf-control-plane-dr",
+              "cf-hidden-dep-builds",
+              "secondary-dc-facility"
+            ]
+          },
+          "comparability_scope": "pdx04_2024_automated_failover_migrated_services",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "cf-unmigrated-legacy-svc"
+          ],
+          "predicted_value": [
+            "cf-analytics-pipeline",
+            "cf-control-plane",
+            "cf-unmigrated-legacy-svc",
+            "pdx04-facility",
+            "pdx04-ups-a",
+            "pdx04-ups-b",
+            "pdx04-utility-power"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=0.6667, Jaccard=0.5, Precision=0.5, Recall=1.0 on 5/11 observed components (partial_ground_truth=True).",
+          "reason_code": "CLASSIFICATION_PARTIAL_AGREEMENT",
+          "run_id": "run-after-bfs",
+          "status": "PARTIAL_MATCH",
+          "title": "2024 (After Code Orange): Migrated Control Plane/Dashboard survive via failover while unmigrated subset fails",
+          "unit": null,
+          "variant_id": "after"
+        },
+        {
+          "check_id": "chk-cf2024-after-failover-contract",
+          "classification": null,
+          "comparability_scope": "pdx04_2024_automated_failover_migrated_services",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "failover_effectiveness",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": true,
+          "predicted_value": true,
+          "quantitative_error": null,
+          "rationale": "Predicted=True vs observed=True.",
+          "reason_code": "EXACT_MATCH",
+          "run_id": "run-after-runtime",
+          "status": "MATCH",
+          "title": "2024 (After Code Orange): SimulationRuntime FailoverContract succeeds across independent DCs",
+          "unit": null,
+          "variant_id": "after"
+        },
+        {
+          "check_id": "chk-cf2024-after-data-plane-isolated",
+          "classification": {
+            "evaluated_observed_count": 1,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "cf-edge-data-plane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 1,
+            "total_model_components": 1,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "pdx04_2024_automated_failover_migrated_services",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 1 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-after-bfs",
+          "status": "MATCH",
+          "title": "2024 (After) Negative Control: Global Edge Data Plane stays operational",
+          "unit": null,
+          "variant_id": "after"
+        },
+        {
+          "check_id": "chk-cf-before-vs-after-resilience",
+          "classification": null,
+          "comparability_scope": "structural_blast_radius_same_trigger",
+          "depends_on_assumptions": false,
+          "details": {
+            "after": 7,
+            "before": 9,
+            "delta": -2.0
+          },
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "before_after_comparison",
+          "observed_provenance_class": null,
+          "observed_value": {
+            "direction": "reduction_after_modernization"
+          },
+          "predicted_value": {
+            "after": 7,
+            "before": 9,
+            "delta": -2.0
+          },
+          "quantitative_error": null,
+          "rationale": "Comparing 'affected_component_count': before=9 vs after=7 (delta=-2.0).",
+          "reason_code": "RESILIENCE_IMPROVEMENT_CONFIRMED",
+          "run_id": "run-before-bfs",
+          "status": "MATCH",
+          "title": "Before vs After Modernization: Affected component count strictly decreases under identical PDX-04 trigger",
+          "unit": "count",
+          "variant_id": "before"
+        },
+        {
+          "check_id": "chk-cf-block-noncomparable-recovery-times",
+          "classification": null,
+          "comparability_scope": "cross_incident_recovery_time_guard",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "before_after_comparison",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Direct recovery-time comparison is prohibited across distinct functional scopes: 'pdx04_2023_cold_dr_full_control_plane' vs 'pdx04_2024_automated_failover_migrated_services'.",
+          "reason_code": "INCOMPARABLE_FUNCTIONAL_SCOPE",
+          "run_id": "run-before-bfs",
+          "status": "NOT_EVALUATED",
+          "title": "Scope Guard: Direct comparison of 2023 cold-DR vs 2024 automated failover recovery times is prohibited",
+          "unit": null,
+          "variant_id": "before"
+        },
+        {
+          "check_id": "chk-cf2023-cold-dr-duration-unsupported",
+          "classification": null,
+          "comparability_scope": "pdx04_2023_cold_dr_full_control_plane",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Multi-stage manual cold-DR bring-up and physical power stabilization (~38h) cannot be predicted from static topology graphs.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-before-bfs",
+          "status": "UNSUPPORTED",
+          "title": "2023 staged cold-DR restoration duration (~38h)",
+          "unit": null,
+          "variant_id": "before"
+        }
+      ],
+      "completeness_status": "partial",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:22.696426+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2023-11-02",
+      "infrastructure_category": "datacenter_power",
+      "organization": "Cloudflare",
+      "reconstruction_scope": "partial_reconstruction",
+      "report_digest": "d90cd0a8694e470add2e3edeb4e36e2405e858713ca8f7df429832e45bd41c28",
+      "runs": [
+        {
+          "affected_component_count": 9,
+          "affected_component_ids": [
+            "biz-cf-control-plane",
+            "cf-analytics-pipeline",
+            "cf-control-plane",
+            "cf-dashboard",
+            "cf-hidden-dep-builds",
+            "pdx04-facility",
+            "pdx04-ups-a",
+            "pdx04-ups-b",
+            "pdx04-utility-power"
+          ],
+          "blast_radius_pct": 81.82,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "34be47681a5207d6946dd8514122143e346ad0dc5cfbfbca8204ba3309f67b5c",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 9,
+              "blast_radius_pct": 81.82,
+              "computation_time_ms": 0.52,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 24.0,
+              "evaluated_edges_count": 9,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 5,
+              "degraded_count": 0,
+              "direct_failed_count": 4,
+              "healthy_count": 2,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-before-bfs",
+          "variant_id": "before",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 7,
+          "affected_component_ids": [
+            "cf-analytics-pipeline",
+            "cf-control-plane",
+            "cf-unmigrated-legacy-svc",
+            "pdx04-facility",
+            "pdx04-ups-a",
+            "pdx04-ups-b",
+            "pdx04-utility-power"
+          ],
+          "blast_radius_pct": 46.67,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "1c1f174ed2b61b670c5291b304e1a173aca192a574eca2f52174ea3f313c881f",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 0,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 7,
+              "blast_radius_pct": 46.67,
+              "computation_time_ms": 0.632,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 24.0,
+              "evaluated_edges_count": 9,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 3,
+              "degraded_count": 0,
+              "direct_failed_count": 4,
+              "healthy_count": 5,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 3
+            },
+            "warnings": []
+          },
+          "run_id": "run-after-bfs",
+          "variant_id": "after",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 8,
+          "affected_component_ids": [
+            "biz-cf-control-plane",
+            "cf-analytics-pipeline",
+            "cf-control-plane",
+            "cf-unmigrated-legacy-svc",
+            "pdx04-facility",
+            "pdx04-ups-a",
+            "pdx04-ups-b",
+            "pdx04-utility-power"
+          ],
+          "blast_radius_pct": 53.33,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "47663d8fcc1ab517c70bb79dc9c68e766f36f1f4847f21aa60ff5d9f3649f1b9",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "cd8f954af3c6c0c6d95f7209104a4498aa1cbc62ea3a178ed276ba7cd2a03a2b",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 8,
+            "error_detail": null,
+            "events_processed": 8,
+            "limit_reason": null,
+            "steps_executed": 2
+          },
+          "run_id": "run-after-runtime",
+          "variant_id": "after",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-cf2023-before-control-plane-cascade",
+          "chk-cf2023-before-data-plane-isolated"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-cf2024-after-classification",
+          "chk-cf2024-after-failover-contract",
+          "chk-cf2024-after-data-plane-isolated",
+          "chk-cf-before-vs-after-resilience"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 4; assumption-sensitive checks: 2.",
+        "scenarios": [
+          {
+            "affected_component_count": 11,
+            "affected_component_delta": 2,
+            "changed_component_ids": [
+              "biz-cf-edge-traffic",
+              "cf-edge-data-plane"
+            ],
+            "kind": "pessimistic_assumption",
+            "label": "Counterfactual: Coupled Data Plane (fail_safe_data_plane=false)",
+            "rationale": "Demonstrates that Edge Data Plane survival critically depends on fail-safe decoupling from Control Plane.",
+            "run_id": "run-before-bfs",
+            "scenario_id": "sens-cf2023-non-failsafe-data-plane",
+            "status_changes": {
+              "chk-cf2023-before-control-plane-cascade": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              },
+              "chk-cf2023-before-data-plane-isolated": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "before",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 10,
+            "affected_component_delta": 3,
+            "changed_component_ids": [
+              "biz-cf-control-plane",
+              "cf-dashboard",
+              "cf-hidden-dep-builds"
+            ],
+            "kind": "pessimistic_assumption",
+            "label": "Pessimistic Assumption: Automated Failover Fails in 2024",
+            "rationale": "Verifies that 2024 resilience gains depend on tested, operational automated failover.",
+            "run_id": "run-after-bfs",
+            "scenario_id": "sens-cf2024-failover-mechanism-fails",
+            "status_changes": {},
+            "variant_id": "after",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 0,
+            "optimistic_impacted_count": 0,
+            "pessimistic_impacted_count": 0,
+            "run_id": "run-after-runtime",
+            "summary_rationale": "Confirmed impacted=0, optimistic=0, pessimistic=0, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "after"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Power failure cascade at PDX-04 (utility, generator transfer, UPS exhaustion)",
+            "Control plane, Dashboard, Analytics, and hidden service dependencies impacted",
+            "Core Edge Data Plane continuity (CDN, WAF, DNS serving unaffected)",
+            "Multi-stage recovery timeline (~38 hours to full restoration)"
+          ],
+          "id": "cf-power-2023",
+          "published_at": "2023-11-04",
+          "publisher": "Cloudflare",
+          "reliability_notes": "Primary official post-mortem of the November 2, 2023 PDX-04 outage.",
+          "source_type": "official_postmortem",
+          "title": "Post-mortem on Cloudflare Control Plane and Analytics outage",
+          "url": "https://blog.cloudflare.com/post-mortem-on-cloudflare-control-plane-and-analytics-outage/"
+        },
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Repeat power loss at PDX-04 (September 25, 2024)",
+            "Code Orange modernization: multi-DC active/failover control plane",
+            "Automated failover of migrated services vs minor residual impact on remaining unmigrated components",
+            "Edge Data Plane continuity preserved"
+          ],
+          "id": "cf-power-2024",
+          "published_at": "2024-10-08",
+          "publisher": "Cloudflare",
+          "reliability_notes": "Primary official engineering report comparing post-Code Orange architecture resilience under a repeat power failure at the exact same facility.",
+          "source_type": "official_postmortem",
+          "title": "Major data center power failure again: Cloudflare Code Orange tested",
+          "url": "https://blog.cloudflare.com/major-data-center-power-failure-again-cloudflare-code-orange-tested/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 5,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 1,
+        "PARTIAL_MATCH": 1,
+        "UNSUPPORTED": 1
+      },
+      "title": "Cloudflare Data Center Power Failures: PDX-04 Before vs After Modernization (2023/2024)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 75.0
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 3,
+      "bundle_digest": "5f6eefbe14c6a91d9055b01fb602158760cdf6643538768217518acfaaddd625",
+      "calibration_parameters_count": 0,
+      "case_id": "cloudflare-2025-bot-management",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-cf2025-bot-proxy-crash-cascade",
+          "classification": {
+            "evaluated_observed_count": 8,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-cf-l3-dns-plane",
+              "cf-authoritative-dns",
+              "cf-magic-transit-l3"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 3,
+            "total_model_components": 8,
+            "tp": 5,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_bot_mgmt_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-cf-http-edge",
+            "cf-bot-feature-generator",
+            "cf-config-distributor",
+            "cf-core-fl-proxy",
+            "cf-core-fl2-proxy"
+          ],
+          "predicted_value": [
+            "biz-cf-http-edge",
+            "cf-bot-feature-generator",
+            "cf-clickhouse-bot-db",
+            "cf-config-distributor",
+            "cf-core-fl-proxy",
+            "cf-core-fl2-proxy"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 8/8 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "ClickHouse -> Bot Feature File -> Core HTTP Proxy crash cascade (fail_safe_data_plane=false)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2025-dns-l3-negative-controls",
+          "classification": {
+            "evaluated_observed_count": 3,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "biz-cf-l3-dns-plane",
+              "cf-authoritative-dns",
+              "cf-magic-transit-l3"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 3,
+            "total_model_components": 3,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_bot_mgmt_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 3 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "Negative control: Authoritative DNS and L3 Magic Transit remain operational",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2025-runtime-consistency",
+          "classification": {
+            "evaluated_observed_count": 8,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-cf-l3-dns-plane",
+              "cf-authoritative-dns",
+              "cf-magic-transit-l3"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 3,
+            "total_model_components": 8,
+            "tp": 5,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_bot_mgmt_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-cf-http-edge",
+            "cf-bot-feature-generator",
+            "cf-config-distributor",
+            "cf-core-fl-proxy",
+            "cf-core-fl2-proxy"
+          ],
+          "predicted_value": [
+            "biz-cf-http-edge",
+            "cf-bot-feature-generator",
+            "cf-config-distributor",
+            "cf-core-fl-proxy",
+            "cf-core-fl2-proxy"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 8/8 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-runtime-prop",
+          "status": "MATCH",
+          "title": "SimulationRuntime propagation reproduces ClickHouse -> Proxy crash cascade",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf2025-feature-limit-oscillation-unsupported",
+          "classification": null,
+          "comparability_scope": "cloudflare_bot_mgmt_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Memory preallocation limit panics (>200 features) and periodic 5-minute partial-shard regeneration oscillation require stateful config-artifact schema/timing simulation outside current topological engines.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Hard-coded 200-feature parser panic threshold & 5-minute regeneration oscillation",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "partial",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:22.774597+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2025-11-18",
+      "infrastructure_category": "cdn_edge",
+      "organization": "Cloudflare",
+      "reconstruction_scope": "partial_reconstruction",
+      "report_digest": "ecfc6459cc42867344a579c6f50d19406a6beae1a5f84a978c0065b13a8fbc2d",
+      "runs": [
+        {
+          "affected_component_count": 6,
+          "affected_component_ids": [
+            "biz-cf-http-edge",
+            "cf-bot-feature-generator",
+            "cf-clickhouse-bot-db",
+            "cf-config-distributor",
+            "cf-core-fl-proxy",
+            "cf-core-fl2-proxy"
+          ],
+          "blast_radius_pct": 66.67,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "8a68bdf72ad1515e722e6dcbcb772ab4cfbcd615d7bfb0a04afac16554f3048f",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 6,
+              "blast_radius_pct": 66.67,
+              "computation_time_ms": 0.614,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 8.0,
+              "evaluated_edges_count": 6,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 5,
+              "degraded_count": 0,
+              "direct_failed_count": 1,
+              "healthy_count": 3,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 5,
+          "affected_component_ids": [
+            "biz-cf-http-edge",
+            "cf-bot-feature-generator",
+            "cf-config-distributor",
+            "cf-core-fl-proxy",
+            "cf-core-fl2-proxy"
+          ],
+          "blast_radius_pct": 55.56,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "5793ca0545daf442075f0602de55170944733061f673bfab2a68090ce00db8ae",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "b407f1af8955c689b5953533d1d336ed32f0a00813815e283428dfbb59ca2249",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 5,
+            "error_detail": null,
+            "events_processed": 6,
+            "limit_reason": null,
+            "steps_executed": 5
+          },
+          "run_id": "run-runtime-prop",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-cf2025-bot-proxy-crash-cascade"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-cf2025-dns-l3-negative-controls",
+          "chk-cf2025-runtime-consistency"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 2; assumption-sensitive checks: 1.",
+        "scenarios": [
+          {
+            "affected_component_count": 3,
+            "affected_component_delta": -3,
+            "changed_component_ids": [
+              "biz-cf-http-edge",
+              "cf-core-fl-proxy",
+              "cf-core-fl2-proxy"
+            ],
+            "kind": "optimistic_assumption",
+            "label": "Post-Incident Remediation (Code Orange: Fail Small): fail_safe_data_plane=True on FL/FL2",
+            "rationale": "Demonstrates how Cloudflare's Code Orange: Fail Small architecture prevents control-plane config artifacts from crashing core HTTP proxies.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-cf2025-code-orange-fail-small",
+            "status_changes": {
+              "chk-cf2025-bot-proxy-crash-cascade": {
+                "baseline": "MATCH",
+                "perturbed": "PARTIAL_MATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 5,
+            "affected_component_delta": -1,
+            "changed_component_ids": [
+              "cf-core-fl-proxy"
+            ],
+            "kind": "alternative_topology",
+            "label": "Counterfactual: Legacy FL Isolates While FL2 Panics",
+            "rationale": "Explores the documented architectural difference between FL and FL2 proxy paths.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-cf2025-fl-partial-degradation",
+            "status_changes": {
+              "chk-cf2025-bot-proxy-crash-cascade": {
+                "baseline": "MATCH",
+                "perturbed": "PARTIAL_MATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 5,
+            "optimistic_impacted_count": 5,
+            "pessimistic_impacted_count": 5,
+            "run_id": "run-runtime-prop",
+            "summary_rationale": "Confirmed impacted=5, optimistic=5, pessimistic=5, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-31",
+          "document_sections": [
+            "Root Cause: ClickHouse database permissions change producing duplicate rows in Bot Management feature file",
+            "Proxy Panic: Oversized feature file exceeding hard-coded 200-feature preallocated memory limit in core proxy (FL/FL2)",
+            "Impact: Widespread HTTP 5xx errors across core proxy data plane; non-cyberattack internal configuration failure",
+            "Remediation: Code Orange Fail Small \u2014 bounded config parsing and safe fallback on malformed artifacts"
+          ],
+          "id": "cf-bot-mgmt-2025",
+          "published_at": "2025-11-18",
+          "publisher": "Cloudflare",
+          "reliability_notes": "Primary official Cloudflare technical post-mortem documenting the ClickHouse -> Bot Management feature file -> core proxy crash causal chain.",
+          "source_type": "official_postmortem",
+          "title": "Cloudflare outage on November 18, 2025",
+          "url": "https://blog.cloudflare.com/18-november-2025-outage/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 1
+      },
+      "title": "Cloudflare Bot Management Feature File Outage (2025)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 75.0
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 3,
+      "bundle_digest": "d0810af5d98f10595945e78a275f65233a92d0614dd0dfe87101df9a7444c3eb",
+      "calibration_parameters_count": 0,
+      "case_id": "cloudflare-2025-workers-kv",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-cf-kv-cascade-classification",
+          "classification": {
+            "evaluated_observed_count": 11,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-cf-core-cdn",
+              "cf-core-cdn-proxy",
+              "cf-dns-1111"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 3,
+            "total_model_components": 11,
+            "tp": 8,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-cf-developer-zero-trust",
+            "cf-access-gateway",
+            "cf-images-delivery",
+            "cf-pages-dashboard",
+            "cf-turnstile-challenges",
+            "cf-warp-routing",
+            "cf-workers-ai-stream",
+            "cf-workers-kv"
+          ],
+          "predicted_value": [
+            "biz-cf-developer-zero-trust",
+            "cf-access-gateway",
+            "cf-images-delivery",
+            "cf-pages-dashboard",
+            "cf-turnstile-challenges",
+            "cf-warp-routing",
+            "cf-workers-ai-stream",
+            "cf-workers-kv",
+            "gcp-origin-storage-iam"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 11/11 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-weighted",
+          "status": "MATCH",
+          "title": "Weighted cascade through Workers KV to Access, WARP, Workers AI, Turnstile, Dashboard & degraded Images",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf-kv-core-edge-negative-controls",
+          "classification": {
+            "evaluated_observed_count": 3,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "biz-cf-core-cdn",
+              "cf-core-cdn-proxy",
+              "cf-dns-1111"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 3,
+            "total_model_components": 3,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 3 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-weighted",
+          "status": "MATCH",
+          "title": "Negative control: Core CDN/WAF, DNS and Core Edge Business Service remain operational",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf-kv-runtime-consistency",
+          "classification": {
+            "evaluated_observed_count": 11,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-cf-core-cdn",
+              "cf-core-cdn-proxy",
+              "cf-dns-1111"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 3,
+            "total_model_components": 11,
+            "tp": 8,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-cf-developer-zero-trust",
+            "cf-access-gateway",
+            "cf-images-delivery",
+            "cf-pages-dashboard",
+            "cf-turnstile-challenges",
+            "cf-warp-routing",
+            "cf-workers-ai-stream",
+            "cf-workers-kv"
+          ],
+          "predicted_value": [
+            "biz-cf-developer-zero-trust",
+            "cf-access-gateway",
+            "cf-images-delivery",
+            "cf-pages-dashboard",
+            "cf-turnstile-challenges",
+            "cf-warp-routing",
+            "cf-workers-ai-stream",
+            "cf-workers-kv"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 11/11 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-runtime-prop",
+          "status": "MATCH",
+          "title": "SimulationRuntime propagation matches KV cascade and core edge isolation",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf-kv-uncached-hit-ratio-unsupported",
+          "classification": null,
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "depends_on_assumptions": true,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Predicting exact uncached KV read error percentages (90.22%) requires per-key edge cache hit-ratio and TTL telemetry modeling not present in topological engines.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-weighted",
+          "status": "UNSUPPORTED",
+          "title": "Edge cache-hit vs uncached KV read error rate (90.22%)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cf-kv-recovery-duration-unsupported",
+          "classification": null,
+          "comparability_scope": "cloudflare_workers_kv_2025_single_incident",
+          "depends_on_assumptions": true,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "External third-party cloud provider incident remediation duration (148 min) cannot be derived from topological propagation graphs.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-weighted",
+          "status": "UNSUPPORTED",
+          "title": "Third-party cloud outage recovery duration (2h 28m)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "partial",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:22.857931+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2025-06-12",
+      "infrastructure_category": "distributed_storage",
+      "organization": "Cloudflare",
+      "reconstruction_scope": "partial_reconstruction",
+      "report_digest": "022a6aaf7ac007be3885180e2b403d09b45f750d36c59ce195e950cb8f07a622",
+      "runs": [
+        {
+          "affected_component_count": 9,
+          "affected_component_ids": [
+            "biz-cf-developer-zero-trust",
+            "cf-access-gateway",
+            "cf-images-delivery",
+            "cf-pages-dashboard",
+            "cf-turnstile-challenges",
+            "cf-warp-routing",
+            "cf-workers-ai-stream",
+            "cf-workers-kv",
+            "gcp-origin-storage-iam"
+          ],
+          "blast_radius_pct": 75.0,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "d0e43ceb356490dea1216093078a52a462796be18020b9d0d007300351aa34b6",
+            "propagation_model": "weighted_cascade",
+            "propagation_model_version": "1.0.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 0.9333,
+              "blast_radius_count": 9,
+              "blast_radius_pct": 75.0,
+              "computation_time_ms": 1.178,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 4.0,
+              "evaluated_edges_count": 16,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 7,
+              "degraded_count": 1,
+              "direct_failed_count": 1,
+              "healthy_count": 3,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-weighted",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 8,
+          "affected_component_ids": [
+            "biz-cf-developer-zero-trust",
+            "cf-access-gateway",
+            "cf-images-delivery",
+            "cf-pages-dashboard",
+            "cf-turnstile-challenges",
+            "cf-warp-routing",
+            "cf-workers-ai-stream",
+            "cf-workers-kv"
+          ],
+          "blast_radius_pct": 66.67,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "60b9ae4cd5c8c3dcc81d76262b88e8f67eb21fcd33573ca412c5af514e424920",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "861af213a877ea73c36cb102c0b899a898981335a77d0253a6c4ab58e2231c4d",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 8,
+            "error_detail": null,
+            "events_processed": 9,
+            "limit_reason": null,
+            "steps_executed": 4
+          },
+          "run_id": "run-runtime-prop",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-cf-kv-cascade-classification",
+          "chk-cf-kv-core-edge-negative-controls"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-cf-kv-runtime-consistency"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 1; assumption-sensitive checks: 2.",
+        "scenarios": [
+          {
+            "affected_component_count": 11,
+            "affected_component_delta": 2,
+            "changed_component_ids": [
+              "biz-cf-core-cdn",
+              "cf-core-cdn-proxy"
+            ],
+            "kind": "pessimistic_assumption",
+            "label": "Pessimistic Counterfactual: fail_safe_data_plane=False on Core CDN",
+            "rationale": "Proves core edge isolation depends directly on fail-safe separation from KV-backed management planes.",
+            "run_id": "run-failure-weighted",
+            "scenario_id": "sens-cf-kv-fail-safe-disabled",
+            "status_changes": {
+              "chk-cf-kv-cascade-classification": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              },
+              "chk-cf-kv-core-edge-negative-controls": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 1,
+            "affected_component_delta": -8,
+            "changed_component_ids": [
+              "biz-cf-developer-zero-trust",
+              "cf-access-gateway",
+              "cf-images-delivery",
+              "cf-pages-dashboard",
+              "cf-turnstile-challenges",
+              "cf-warp-routing",
+              "cf-workers-ai-stream",
+              "cf-workers-kv"
+            ],
+            "kind": "alternative_topology",
+            "label": "Post-Incident Remediation: Workers KV Decoupled from Third-Party Cloud",
+            "rationale": "Tests Cloudflare's post-incident remediation removing the single third-party cloud dependency.",
+            "run_id": "run-failure-weighted",
+            "scenario_id": "sens-cf-kv-native-storage-migration",
+            "status_changes": {
+              "chk-cf-kv-cascade-classification": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 8,
+            "optimistic_impacted_count": 8,
+            "pessimistic_impacted_count": 8,
+            "run_id": "run-runtime-prop",
+            "summary_rationale": "Confirmed impacted=8, optimistic=8, pessimistic=8, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-31",
+          "document_sections": [
+            "Root Cause: Third-party cloud storage and IAM authorization dependency behind Workers KV",
+            "Affected Services: Workers KV (~90.22% uncached errors), Access, Gateway, WARP, Workers AI, Stream, Turnstile, Pages Builds, Dashboard APIs",
+            "Partially Affected: Cloudflare Images (batch uploads failed while cached delivery continued)",
+            "Unaffected Core Edge Services: Core CDN/Caching, DNS, WAF, Magic Transit",
+            "Duration: 2 hours and 28 minutes (148 minutes)"
+          ],
+          "id": "cf-workers-kv-2025",
+          "published_at": "2025-06-13",
+          "publisher": "Cloudflare",
+          "reliability_notes": "Primary official Cloudflare post-mortem documenting the third-party cloud dependency behind Workers KV, exact list of impacted vs unaffected services, and 2h 28m timeline.",
+          "source_type": "official_postmortem",
+          "title": "Cloudflare service outage June 12, 2025",
+          "url": "https://blog.cloudflare.com/cloudflare-service-outage-june-12-2025/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 2
+      },
+      "title": "Cloudflare Workers KV Third-Party Cloud Outage (2025)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 60.0
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 3,
+      "bundle_digest": "e0d5835a84db3459dfb6eddf264dc4cf01f12d20d2b33f2ea5b795f37eef580e",
+      "calibration_parameters_count": 0,
+      "case_id": "crowdstrike-2024-falcon-update",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-cs2024-windows-cascade",
+          "classification": {
+            "evaluated_observed_count": 12,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-linux-core-platform",
+              "linux-app-host",
+              "linux-db-host",
+              "linux-pg-db",
+              "linux-web-api"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 5,
+            "total_model_components": 12,
+            "tp": 7,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "crowdstrike_2024_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-windows-enterprise-ops",
+            "corp-active-directory",
+            "win-app-host",
+            "win-dc-host",
+            "win-erp-api",
+            "win-exchange-mail",
+            "win-workstation-fleet"
+          ],
+          "predicted_value": [
+            "biz-windows-enterprise-ops",
+            "corp-active-directory",
+            "cs-falcon-cloud-update",
+            "win-app-host",
+            "win-dc-host",
+            "win-erp-api",
+            "win-exchange-mail",
+            "win-workstation-fleet"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 12/12 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Windows common-cause BSOD cascade across hosts, AD, .NET ERP, Exchange & workstations",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cs2024-linux-negative-controls",
+          "classification": {
+            "evaluated_observed_count": 5,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "biz-linux-core-platform",
+              "linux-app-host",
+              "linux-db-host",
+              "linux-pg-db",
+              "linux-web-api"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 5,
+            "total_model_components": 5,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "crowdstrike_2024_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 5 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Negative control: Ubuntu Linux hosts and Linux services remain completely unaffected",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cs2024-runtime-consistency",
+          "classification": {
+            "evaluated_observed_count": 12,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "biz-linux-core-platform",
+              "linux-app-host",
+              "linux-db-host",
+              "linux-pg-db",
+              "linux-web-api"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 5,
+            "total_model_components": 12,
+            "tp": 7,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "crowdstrike_2024_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-windows-enterprise-ops",
+            "corp-active-directory",
+            "win-app-host",
+            "win-dc-host",
+            "win-erp-api",
+            "win-exchange-mail",
+            "win-workstation-fleet"
+          ],
+          "predicted_value": [
+            "biz-windows-enterprise-ops",
+            "corp-active-directory",
+            "cs-falcon-cloud-update",
+            "win-app-host",
+            "win-dc-host",
+            "win-erp-api",
+            "win-exchange-mail",
+            "win-workstation-fleet"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 12/12 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-runtime-domain",
+          "status": "MATCH",
+          "title": "SimulationRuntime explicit FailureDomainSpec reproduces Windows-only blast radius",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cs2024-os-predicate-auto-unsupported",
+          "classification": null,
+          "comparability_scope": "crowdstrike_2024_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Current engines require explicit failure_domain membership tagging rather than dynamically deriving push-update domains from OS/agent predicates.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Automatic OS/agent predicate failure domain derivation (os_family == windows AND agent == falcon_sensor)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-cs2024-bitlocker-recovery-queue-unsupported",
+          "classification": null,
+          "comparability_scope": "crowdstrike_2024_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Manual per-endpoint Safe Mode boot and BitLocker recovery queue duration (hours to days across enterprise fleets) cannot be predicted from static topology graphs.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Fleet-scale manual Safe Mode / BitLocker remediation duration",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "abstract",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:22.943130+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2024-07-19",
+      "infrastructure_category": "endpoint_fleet",
+      "organization": "CrowdStrike",
+      "reconstruction_scope": "abstract_reconstruction",
+      "report_digest": "4b13a390249440e3509b2d2ada9b4f81ae7c05ae595679b5d0828d1ee90176b8",
+      "runs": [
+        {
+          "affected_component_count": 8,
+          "affected_component_ids": [
+            "biz-windows-enterprise-ops",
+            "corp-active-directory",
+            "cs-falcon-cloud-update",
+            "win-app-host",
+            "win-dc-host",
+            "win-erp-api",
+            "win-exchange-mail",
+            "win-workstation-fleet"
+          ],
+          "blast_radius_pct": 61.54,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "5ae2d21d024122d2fa559dd9ba69481faf0a39664bb0fe8b2e4b669083fafd0d",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 8,
+              "blast_radius_pct": 61.54,
+              "computation_time_ms": 0.658,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 4.0,
+              "evaluated_edges_count": 9,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 4,
+              "degraded_count": 0,
+              "direct_failed_count": 4,
+              "healthy_count": 5,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-domain-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 8,
+          "affected_component_ids": [
+            "biz-windows-enterprise-ops",
+            "corp-active-directory",
+            "cs-falcon-cloud-update",
+            "win-app-host",
+            "win-dc-host",
+            "win-erp-api",
+            "win-exchange-mail",
+            "win-workstation-fleet"
+          ],
+          "blast_radius_pct": 61.54,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "589b12f15f6751bd3d926c03c518cc81da4ab1b1b532a753e61d433b1cd7a8a7",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "4acad6ac4c6d88797235b4d2b581cfb3ef3a613a511b7d6343792fa3ab665ee4",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 8,
+            "error_detail": null,
+            "events_processed": 8,
+            "limit_reason": null,
+            "steps_executed": 2
+          },
+          "run_id": "run-runtime-domain",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-cs2024-linux-negative-controls",
+          "chk-cs2024-windows-cascade"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-cs2024-runtime-consistency"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 1; assumption-sensitive checks: 2.",
+        "scenarios": [
+          {
+            "affected_component_count": 9,
+            "affected_component_delta": 1,
+            "changed_component_ids": [
+              "linux-app-host"
+            ],
+            "kind": "pessimistic_assumption",
+            "label": "Pessimistic Counterfactual: Linux API Authenticates via Windows AD",
+            "rationale": "Demonstrates how fail_safe_data_plane isolation on the Linux EDR channel prevented Linux services from failing.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-cs2024-cross-os-ad-coupling",
+            "status_changes": {
+              "chk-cs2024-linux-negative-controls": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              },
+              "chk-cs2024-windows-cascade": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 6,
+            "affected_component_delta": -2,
+            "changed_component_ids": [
+              "corp-active-directory",
+              "win-dc-host"
+            ],
+            "kind": "alternative_topology",
+            "label": "Post-Incident Remediation: Staged Ring Isolates AD Domain Controller",
+            "rationale": "Tests CrowdStrike's post-incident staged deployment ring policy.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-cs2024-staged-ring-isolation",
+            "status_changes": {
+              "chk-cs2024-windows-cascade": {
+                "baseline": "MATCH",
+                "perturbed": "PARTIAL_MATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 0,
+            "optimistic_impacted_count": 0,
+            "pessimistic_impacted_count": 0,
+            "run_id": "run-runtime-domain",
+            "summary_rationale": "Confirmed impacted=0, optimistic=0, pessimistic=0, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-31",
+          "document_sections": [
+            "Root Cause: Rapid Response Content Channel File 291 out-of-bounds read on Windows sensor v7.11+",
+            "Platform Scope: Windows hosts impacted (BSOD); Linux and macOS hosts unaffected",
+            "Remediation: Channel file reverted after ~78 minutes; crashed hosts required Safe Mode / BitLocker manual deletion"
+          ],
+          "id": "cs-falcon-2024",
+          "published_at": "2024-07-20",
+          "publisher": "CrowdStrike",
+          "reliability_notes": "Primary official CrowdStrike technical post-mortem confirming Windows-only platform scope, Linux/macOS non-impact, and ~78-minute channel file rollback window.",
+          "source_type": "official_postmortem",
+          "title": "Technical Details: Falcon Content Update for Windows Hosts",
+          "url": "https://www.crowdstrike.com/en-us/blog/falcon-update-for-windows-hosts-technical-details/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 2
+      },
+      "title": "CrowdStrike Falcon Channel File 291 Windows Outage (2024)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 60.0
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 4,
+      "bundle_digest": "5345bba2f231f8ac7be2413c8351daf9e696910ec6d2ba566ea9f4212dfab578",
+      "calibration_parameters_count": 0,
+      "case_id": "facebook-2021-global-outage",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-fb-cascade-classification",
+          "classification": {
+            "evaluated_observed_count": 8,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 0,
+            "total_model_components": 8,
+            "tp": 8,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "facebook_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-meta-family-apps",
+            "fb-admin-tools",
+            "fb-auth-dns",
+            "fb-bastion",
+            "fb-bgp-edge",
+            "fb-dc-services",
+            "fb-edge-lb",
+            "fb-internal-iam"
+          ],
+          "predicted_value": [
+            "biz-meta-family-apps",
+            "fb-admin-tools",
+            "fb-auth-dns",
+            "fb-backbone",
+            "fb-bastion",
+            "fb-bgp-edge",
+            "fb-dc-services",
+            "fb-edge-lb",
+            "fb-internal-iam"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 8/8 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "Cascading outage across BGP, DNS, Edge LB, DC services, IAM, bastion, admin tooling & business service",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fb-admin-cycle-deadlock",
+          "classification": null,
+          "comparability_scope": "facebook_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "cycle_detection",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": true,
+          "predicted_value": true,
+          "quantitative_error": null,
+          "rationale": "Predicted=True vs observed=True.",
+          "reason_code": "EXACT_MATCH",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "Tarjan SCC detects circular remediation deadlock (backbone <-> admin tools)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fb-3dim-state-decoupling",
+          "classification": null,
+          "comparability_scope": "facebook_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "agreement_ratio": 0.3333,
+            "components": {
+              "fb-dc-services": {
+                "capabilities": {},
+                "dimensions": {
+                  "availability": {
+                    "matched": false,
+                    "observed": "unavailable",
+                    "predicted": "degraded"
+                  },
+                  "connectivity": {
+                    "matched": false,
+                    "observed": "unreachable",
+                    "predicted": "reachable"
+                  },
+                  "execution": {
+                    "matched": true,
+                    "observed": "running",
+                    "predicted": "running"
+                  }
+                }
+              }
+            }
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "final_state_agreement",
+          "observed_provenance_class": null,
+          "observed_value": 1.0,
+          "predicted_value": 0.3333,
+          "quantitative_error": null,
+          "rationale": "Matched 1/3 observed state/capability assertions (agreement=0.3333).",
+          "reason_code": "FINAL_STATE_MISMATCH",
+          "run_id": "run-runtime-9dim",
+          "status": "MISMATCH",
+          "title": "Native 9-dim state decoupling on DC clusters (execution=running, connectivity=unreachable, availability=unavailable)",
+          "unit": "ratio",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fb-event-order",
+          "classification": null,
+          "comparability_scope": "facebook_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "comparable_pairs": 6,
+            "concordant_pairs": 5,
+            "missing_steps": [],
+            "simulated_positions": {
+              "ev-fb-1-backbone": 0.0,
+              "ev-fb-2-bgp": 1.0,
+              "ev-fb-3-dns": 2.0,
+              "ev-fb-4-dc-and-admin": 1.0
+            },
+            "total_pairs": 6
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "event_order_agreement",
+          "observed_provenance_class": null,
+          "observed_value": 1.0,
+          "predicted_value": 0.8333,
+          "quantitative_error": null,
+          "rationale": "Event order concordance=0.8333 (5/6 ordered pairs; missing_steps=0).",
+          "reason_code": "EVENT_ORDER_MATCH",
+          "run_id": "run-runtime-9dim",
+          "status": "MATCH",
+          "title": "Native PropagationEngine causal hop ordering (backbone -> BGP -> DNS -> DC/IAM)",
+          "unit": "ratio",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fb-bgp-ttl-unsupported",
+          "classification": null,
+          "comparability_scope": "facebook_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Current deterministic engines do not simulate packet-level BGP convergence dynamics or worldwide recursive resolver DNS TTL expiration curves.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-runtime-9dim",
+          "status": "UNSUPPORTED",
+          "title": "Global BGP route convergence and external recursive DNS TTL cache decay",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fb-recovery-time-unsupported",
+          "classification": null,
+          "comparability_scope": "facebook_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Physical travel time, manual cage access without electronic badges, and staged traffic ramp-up cannot be derived from topological graphs alone.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Physical data center recovery duration (~5h 49m)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "abstract",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:23.034575+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2021-10-04",
+      "infrastructure_category": "network_backbone",
+      "organization": "Meta (Facebook)",
+      "reconstruction_scope": "abstract_reconstruction",
+      "report_digest": "65addeaaaa709a18f1c15c8d42f5405fa21369214df115d12cbe838be59505e1",
+      "runs": [
+        {
+          "affected_component_count": 9,
+          "affected_component_ids": [
+            "biz-meta-family-apps",
+            "fb-admin-tools",
+            "fb-auth-dns",
+            "fb-backbone",
+            "fb-bastion",
+            "fb-bgp-edge",
+            "fb-dc-services",
+            "fb-edge-lb",
+            "fb-internal-iam"
+          ],
+          "blast_radius_pct": 100.0,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "ef715f4e254600a96b50624cb2e999c2c2a37de0cc4e15e874eb9001bd5a749b",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 9,
+              "blast_radius_pct": 100.0,
+              "computation_time_ms": 0.568,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 2.5,
+              "evaluated_edges_count": 13,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 8,
+              "degraded_count": 0,
+              "direct_failed_count": 1,
+              "healthy_count": 0,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 9,
+          "affected_component_ids": [
+            "biz-meta-family-apps",
+            "fb-admin-tools",
+            "fb-auth-dns",
+            "fb-backbone",
+            "fb-bastion",
+            "fb-bgp-edge",
+            "fb-dc-services",
+            "fb-edge-lb",
+            "fb-internal-iam"
+          ],
+          "blast_radius_pct": 100.0,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "0483c7b097581ea15e1673af1d812cfd6bed3e99895ff188cf404d611aa888c0",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "14577d2908daa67610b570f841c6177e0d0334ac77e821096e326c546157c527",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 8,
+            "error_detail": null,
+            "events_processed": 9,
+            "limit_reason": null,
+            "steps_executed": 4
+          },
+          "run_id": "run-runtime-9dim",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-fb-admin-cycle-deadlock"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-fb-cascade-classification",
+          "chk-fb-3dim-state-decoupling",
+          "chk-fb-event-order"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 3; assumption-sensitive checks: 1.",
+        "scenarios": [
+          {
+            "affected_component_count": 9,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "alternative_topology",
+            "label": "Counterfactual: Out-of-Band Management Breaks Circular Deadlock",
+            "rationale": "Verifies that Tarjan SCC cycle detection disappears when backbone management is decoupled from the in-band network.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-fb-decoupled-oob-admin",
+            "status_changes": {
+              "chk-fb-admin-cycle-deadlock": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 9,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "parameter_range",
+            "label": "Parameter Range: Weighted Dependency Cascade",
+            "rationale": "Confirms blast radius invariance across propagation weights.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-fb-weighted-cascade",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 8,
+            "optimistic_impacted_count": 8,
+            "pessimistic_impacted_count": 8,
+            "run_id": "run-runtime-9dim",
+            "summary_rationale": "Confirmed impacted=8, optimistic=8, pessimistic=8, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Backbone configuration command",
+            "Automated BGP route withdrawal from authoritative DNS",
+            "Impact on internal tools, access systems, and physical data center recovery"
+          ],
+          "id": "fb-engineering-2021",
+          "published_at": "2021-10-05",
+          "publisher": "Meta / Facebook Engineering",
+          "reliability_notes": "Primary official engineering post-mortem explaining backbone disconnection, automated BGP withdrawal, internal tools dependency loop, and physical recovery constraints.",
+          "source_type": "official_postmortem",
+          "title": "More details about the October 4 outage",
+          "url": "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/"
+        },
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "BGP withdrawals observed for AS32934",
+            "DNS SERVFAIL surge on 1.1.1.1",
+            "Timeline (~15:39 UTC to ~21:28 UTC)"
+          ],
+          "id": "cf-fb-analysis-2021",
+          "published_at": "2021-10-04",
+          "publisher": "Cloudflare",
+          "reliability_notes": "Independent external network telemetry corroborating AS32934 BGP withdrawal timing, authoritative DNS failure, and ~6h global unreachability window.",
+          "source_type": "independent_telemetry",
+          "title": "Understanding how Facebook disappeared from the Internet",
+          "url": "https://blog.cloudflare.com/october-2021-facebook-outage/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 1,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 2
+      },
+      "title": "Facebook Global Backbone, BGP & DNS Outage (2021)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 66.67
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 2,
+      "bundle_digest": "844a609e5e7b7ca3ef8bcb2e8df64af6ef41de1012e4fd9d0f4c20f4c29ef414",
+      "calibration_parameters_count": 0,
+      "case_id": "fastly-2021-cdn-outage",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-fastly-weighted-85pct-blast-radius",
+          "classification": null,
+          "comparability_scope": "fastly_2021_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "weighted_blast_radius",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": 85.0,
+          "predicted_value": 85.0,
+          "quantitative_error": {
+            "absolute_error": 0.0,
+            "comparison_unit": "%",
+            "mae": 0.0,
+            "observed_value": 85.0,
+            "predicted_value": 85.0,
+            "relative_error_pct": 0.0,
+            "rmse": 0.0,
+            "within_tolerance": true
+          },
+          "rationale": "Predicted=85.0 vs observed=85.0 (%); abs_err=0.0, rel_err_pct=0.0.",
+          "reason_code": "WITHIN_TOLERANCE",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Traffic-weighted blast radius reproduces 85% global CDN impact",
+          "unit": "%",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fastly-surviving-pops-negative-controls",
+          "classification": {
+            "evaluated_observed_count": 3,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "customer-origin-backends",
+              "fastly-pop-surviving-a",
+              "fastly-pop-surviving-b"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 3,
+            "total_model_components": 3,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "fastly_2021_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 3 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Negative control: surviving ~15% edge PoP cohorts and customer origins remain healthy",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fastly-runtime-weighted-consistency",
+          "classification": null,
+          "comparability_scope": "fastly_2021_single_incident",
+          "depends_on_assumptions": true,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "weighted_blast_radius",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": 85.0,
+          "predicted_value": 85.0,
+          "quantitative_error": {
+            "absolute_error": 0.0,
+            "comparison_unit": "%",
+            "mae": 0.0,
+            "observed_value": 85.0,
+            "predicted_value": 85.0,
+            "relative_error_pct": 0.0,
+            "rmse": 0.0,
+            "within_tolerance": true
+          },
+          "rationale": "Predicted=85.0 vs observed=85.0 (%); abs_err=0.0, rel_err_pct=0.0.",
+          "reason_code": "WITHIN_TOLERANCE",
+          "run_id": "run-runtime-domain",
+          "status": "MATCH",
+          "title": "SimulationRuntime explicit FailureDomainSpec reproduces 85% weighted blast radius",
+          "unit": "%",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fastly-latent-bug-trigger-unsupported",
+          "classification": null,
+          "comparability_scope": "fastly_2021_single_incident",
+          "depends_on_assumptions": true,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Latent software-bug activation via valid tenant VCL config changes and surviving-PoP overload rerouting are outside current topological engines.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Latent software defect activation by valid tenant configuration & origin rerouting saturation",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-fastly-recovery-duration-unsupported",
+          "classification": null,
+          "comparability_scope": "fastly_2021_single_incident",
+          "depends_on_assumptions": true,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Human diagnosis and global customer configuration disablement timing (49 min) cannot be predicted from static topology graphs.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Operational detection and configuration disable timing (49 minutes)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "abstract",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:23.098735+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2021-06-08",
+      "infrastructure_category": "cdn_edge",
+      "organization": "Fastly",
+      "reconstruction_scope": "abstract_reconstruction",
+      "report_digest": "3f6a91160ced71f06d9201af13341470b0ae39401327c08945e1aa1d022b2145",
+      "runs": [
+        {
+          "affected_component_count": 5,
+          "affected_component_ids": [
+            "biz-global-cdn-customers",
+            "fastly-config-push",
+            "fastly-pop-apac-impacted",
+            "fastly-pop-eu-impacted",
+            "fastly-pop-na-impacted"
+          ],
+          "blast_radius_pct": 55.56,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "5b832b642c124fbaa757f4c21103ec0b60da764e46d13f4054dbd6fbd1e3f470",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 5,
+              "blast_radius_pct": 55.56,
+              "computation_time_ms": 0.33,
+              "degradation_weighted_blast_radius_pct": 85.0,
+              "estimated_outage_duration_hours": 4.0,
+              "evaluated_edges_count": 5,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 100.0,
+              "traffic_weighted_component_count": 5,
+              "weighted_blast_radius_pct": 85.0,
+              "weighted_blast_radius_state": "value"
+            },
+            "summary": {
+              "cascade_failed_count": 1,
+              "degraded_count": 0,
+              "direct_failed_count": 4,
+              "healthy_count": 4,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-domain-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": 85.0,
+          "weighted_blast_radius_presence": "value"
+        },
+        {
+          "affected_component_count": 5,
+          "affected_component_ids": [
+            "biz-global-cdn-customers",
+            "fastly-config-push",
+            "fastly-pop-apac-impacted",
+            "fastly-pop-eu-impacted",
+            "fastly-pop-na-impacted"
+          ],
+          "blast_radius_pct": 55.56,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "31ab9b65350056b93d4d9df63f0dcf59ec641d4d88374a40679934ee75c4c2ff",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "093fd85fe2850f56c4340cdfaff206f0128a6a1d3e3931be9e366c0be9f26693",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 5,
+            "error_detail": null,
+            "events_processed": 5,
+            "limit_reason": null,
+            "steps_executed": 2
+          },
+          "run_id": "run-runtime-domain",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": 85.0,
+          "weighted_blast_radius_presence": "value"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [],
+        "empirically_invariant_check_ids": [
+          "chk-fastly-weighted-85pct-blast-radius",
+          "chk-fastly-surviving-pops-negative-controls",
+          "chk-fastly-runtime-weighted-consistency"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 3; assumption-sensitive checks: 0.",
+        "scenarios": [
+          {
+            "affected_component_count": 5,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "parameter_range",
+            "label": "Parameter Range (Lower Bound): 80% Impacted Network Share",
+            "rationale": "Tests sensitivity of weighted_blast_radius_pct against lower-bound network error share.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-fastly-share-80pct",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": 80.0
+          },
+          {
+            "affected_component_count": 5,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "parameter_range",
+            "label": "Parameter Range (Upper Bound): 90% Impacted Network Share",
+            "rationale": "Tests sensitivity of weighted_blast_radius_pct against upper-bound network error share.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-fastly-share-90pct",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": 90.0
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 0,
+            "optimistic_impacted_count": 0,
+            "pessimistic_impacted_count": 0,
+            "run_id": "run-runtime-domain",
+            "summary_rationale": "Confirmed impacted=0, optimistic=0, pessimistic=0, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-31",
+          "document_sections": [
+            "Root Cause: Latent software bug introduced May 12 triggered by valid customer configuration change",
+            "Impact: 85% of global Fastly network returning HTTP 503 errors; remaining ~15% operational",
+            "Timeline: Detected within 1 minute of 09:47 UTC; 95% of network restored within 49 minutes"
+          ],
+          "id": "fastly-postmortem-2021",
+          "published_at": "2021-06-08",
+          "publisher": "Fastly",
+          "reliability_notes": "Primary official Fastly engineering post-mortem reporting the 85% network error scope and 49-minute recovery timeline.",
+          "source_type": "official_postmortem",
+          "title": "Summary of June 8 outage",
+          "url": "https://www.fastly.com/blog/summary-of-june-8-outage"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 2
+      },
+      "title": "Fastly Global CDN Outage (2021)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 60.0
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 4,
+      "bundle_digest": "7be7ef5cbdcbe05d126b864ae22b5a72422aa2f7baa53c5cb53558a3b76aa60c",
+      "calibration_parameters_count": 0,
+      "case_id": "github-2018-mysql-partition",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-github-weighted-cascade-scope",
+          "classification": {
+            "evaluated_observed_count": 7,
+            "f1_score": 0.8889,
+            "fn": 1,
+            "fp": 0,
+            "jaccard_similarity": 0.8,
+            "negative_controls_checked": [
+              "git-storage-fleet"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 70.0,
+            "partial_ground_truth": true,
+            "precision": 1.0,
+            "recall": 0.8,
+            "tn": 2,
+            "total_model_components": 10,
+            "tp": 4,
+            "unobserved_component_ids": [
+              "orchestrator-raft",
+              "srv-mysql-useast",
+              "srv-mysql-uswest"
+            ]
+          },
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-github-platform",
+            "gh-edge-lb",
+            "gh-read-services",
+            "gh-write-services",
+            "mysql-useast-primary",
+            "mysql-uswest-replica"
+          ],
+          "predicted_value": [
+            "biz-github-platform",
+            "gh-edge-lb",
+            "gh-read-services",
+            "gh-write-services",
+            "mysql-useast-primary"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=0.8889, Jaccard=0.8, Precision=1.0, Recall=0.8 on 7/10 observed components (partial_ground_truth=True).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-weighted",
+          "status": "MATCH",
+          "title": "Weighted Cascade impact on GitHub write/read services and isolation of Git storage",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-github-failover-without-fencing",
+          "classification": null,
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "failover_effectiveness",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": false,
+          "predicted_value": false,
+          "quantitative_error": null,
+          "rationale": "Predicted=False vs observed=False.",
+          "reason_code": "EXACT_MATCH",
+          "run_id": "run-quorum-propagation",
+          "status": "MATCH",
+          "title": "FailoverContract rejects unsafe automatic failover when fencing is missing",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-github-git-storage-negative-control",
+          "classification": null,
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "agreement_ratio": 1.0,
+            "components": {
+              "git-storage-fleet": {
+                "capabilities": {},
+                "dimensions": {
+                  "availability": {
+                    "matched": true,
+                    "observed": "operational",
+                    "predicted": "operational"
+                  },
+                  "data": {
+                    "matched": true,
+                    "observed": "consistent",
+                    "predicted": "consistent"
+                  }
+                }
+              }
+            }
+          },
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "final_state_agreement",
+          "observed_provenance_class": null,
+          "observed_value": 1.0,
+          "predicted_value": 1.0,
+          "quantitative_error": null,
+          "rationale": "Matched 2/2 observed state/capability assertions (agreement=1.0).",
+          "reason_code": "FINAL_STATE_MATCH",
+          "run_id": "run-quorum-propagation",
+          "status": "MATCH",
+          "title": "Negative control: Git repository storage retains operational state and consistent data",
+          "unit": "ratio",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-github-downstream-degradation-state",
+          "classification": null,
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "agreement_ratio": 0.5,
+            "components": {
+              "gh-read-services": {
+                "capabilities": {},
+                "dimensions": {
+                  "availability": {
+                    "matched": true,
+                    "observed": "degraded",
+                    "predicted": "degraded"
+                  }
+                }
+              },
+              "gh-write-services": {
+                "capabilities": {},
+                "dimensions": {
+                  "availability": {
+                    "matched": false,
+                    "observed": "degraded",
+                    "predicted": "operational"
+                  }
+                }
+              }
+            }
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "final_state_agreement",
+          "observed_provenance_class": null,
+          "observed_value": 1.0,
+          "predicted_value": 0.5,
+          "quantitative_error": null,
+          "rationale": "Matched 1/2 observed state/capability assertions (agreement=0.5).",
+          "reason_code": "FINAL_STATE_PARTIAL_MATCH",
+          "run_id": "run-quorum-propagation",
+          "status": "PARTIAL_MATCH",
+          "title": "Native 9-dim degradation on downstream GitHub write & read services (unscripted)",
+          "unit": "ratio",
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-github-partition-duration-anti-tautology",
+          "classification": null,
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "quantitative_error",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Anti-tautology guard excluded check 'chk-github-partition-duration-anti-tautology': keys ['partition-duration-s'] are declared as scenario inputs, calibration parameters, or imposed end states.",
+          "reason_code": "TAUTOLOGY_EXCLUDED",
+          "run_id": "run-quorum-propagation",
+          "status": "NOT_EVALUATED",
+          "title": "Anti-tautology check: 43s input partition duration cannot be scored as predicted output",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-github-post-heal-divergence-unsupported",
+          "classification": null,
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": [
+              "orchestrator_raft_async_divergence_model"
+            ]
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "InfraTwin Iteration 1 engines do not yet implement an autonomous Raft/Orchestrator failover election state machine that induces irreversible asynchronous binlog divergence after a transient 43s WAN partition heals; scripting target states via custom transition_rules is prohibited by the anti-scripting guard.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-quorum-propagation",
+          "status": "UNSUPPORTED",
+          "title": "Autonomous Orchestrator Raft failover election & persistent post-heal binlog divergence after 43s WAN recovery",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-github-recovery-time-unsupported",
+          "classification": null,
+          "comparability_scope": "github_2018_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Extended max_sim_time_ms supports >24h simulation clocks, but predicting actual 24h 11m MySQL backup restoration and binlog reconciliation duration requires operational throughput modeling not present in Iteration 1 engines.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-quorum-propagation",
+          "status": "UNSUPPORTED",
+          "title": "Actual full recovery duration (24h 11m backup restore + binlog replay)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "abstract",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:23.197523+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2018-10-21",
+      "infrastructure_category": "database",
+      "organization": "GitHub",
+      "reconstruction_scope": "abstract_reconstruction",
+      "report_digest": "0124f5cb9b30e2f2b956fa3dc5427ad4282b415dc965af2107df0512c6b0ae4f",
+      "runs": [
+        {
+          "affected_component_count": 5,
+          "affected_component_ids": [
+            "biz-github-platform",
+            "gh-edge-lb",
+            "gh-read-services",
+            "gh-write-services",
+            "mysql-useast-primary"
+          ],
+          "blast_radius_pct": 45.45,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "35cfa041304df379407db0e87d624006612b16094257ee20f28ebca123b727d9",
+            "propagation_model": "weighted_cascade",
+            "propagation_model_version": "1.0.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 0.625,
+              "blast_radius_count": 5,
+              "blast_radius_pct": 45.45,
+              "computation_time_ms": 0.885,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 2.5,
+              "evaluated_edges_count": 4,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 1,
+              "degraded_count": 3,
+              "direct_failed_count": 1,
+              "healthy_count": 6,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-weighted",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 4,
+          "affected_component_ids": [
+            "biz-github-platform",
+            "gh-edge-lb",
+            "gh-read-services",
+            "mysql-useast-primary"
+          ],
+          "blast_radius_pct": 36.36,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "56ce916cde77757b25d2fcd535e987ec841f3b555182c28b6a0d4270221fcb06",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "d5a3fc81493c31630d90e9037f734cbbc58210258305829e0fca475997883090",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 3,
+            "error_detail": null,
+            "events_processed": 4,
+            "limit_reason": null,
+            "steps_executed": 4
+          },
+          "run_id": "run-quorum-propagation",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-github-downstream-degradation-state",
+          "chk-github-failover-without-fencing"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-github-weighted-cascade-scope",
+          "chk-github-git-storage-negative-control"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 2; assumption-sensitive checks: 2.",
+        "scenarios": [
+          {
+            "affected_component_count": 1,
+            "affected_component_delta": -3,
+            "changed_component_ids": [
+              "biz-github-platform",
+              "gh-edge-lb",
+              "gh-read-services"
+            ],
+            "kind": "optimistic_assumption",
+            "label": "Counterfactual: Strict Fencing + Synchronous Replication",
+            "rationale": "Demonstrates how synchronous replication and strict fencing alter the FailoverContract evaluation.",
+            "run_id": "run-quorum-propagation",
+            "scenario_id": "sens-github-strict-fencing-blocks-split-brain",
+            "status_changes": {
+              "chk-github-downstream-degradation-state": {
+                "baseline": "PARTIAL_MATCH",
+                "perturbed": "MISMATCH"
+              },
+              "chk-github-failover-without-fencing": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 4,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "unknown_data_policy",
+            "label": "UnknownDataPolicy: Pessimistic Assume Exposed",
+            "rationale": "Tests sensitivity of quorum and failover checks to missing/unknown operational inputs.",
+            "run_id": "run-quorum-propagation",
+            "scenario_id": "sens-github-pessimistic-unknown-policy",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 3,
+            "optimistic_impacted_count": 3,
+            "pessimistic_impacted_count": 3,
+            "run_id": "run-quorum-propagation",
+            "summary_rationale": "Confirmed impacted=3, optimistic=3, pessimistic=3, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Background: MySQL architecture and Orchestrator",
+            "Incident timeline (43-second partition)",
+            "Failover and split-brain divergence",
+            "Degraded service impact (webhooks, Pages, read vs write)",
+            "Recovery (24 hours 11 minutes)"
+          ],
+          "id": "github-postmortem-2018",
+          "published_at": "2018-10-30",
+          "publisher": "GitHub",
+          "reliability_notes": "Primary official post-incident analysis authored by GitHub engineering; documents exact 43-second partition, Orchestrator Raft topology, async replication divergence, read vs write degradation, zero permanent Git data loss, and 24h 11m recovery window.",
+          "source_type": "official_postmortem",
+          "title": "October 21 post-incident analysis",
+          "url": "https://github.blog/news-insights/company-news/oct21-post-incident-analysis/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 1,
+        "PARTIAL_MATCH": 1,
+        "UNSUPPORTED": 2
+      },
+      "title": "GitHub Database & Network Partition Incident (2018)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 57.14
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 5,
+      "bundle_digest": "d59eb437bf03e7885c7cf06081483419274d3f74f4ded7d05fa299e76fa4f859",
+      "calibration_parameters_count": 0,
+      "case_id": "gitlab-2017-db-outage",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-gitlab-cascade-classification",
+          "classification": {
+            "evaluated_observed_count": 7,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "git-nfs-cluster",
+              "lvm-snapshot-staging"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 70.0,
+            "partial_ground_truth": true,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 2,
+            "total_model_components": 10,
+            "tp": 5,
+            "unobserved_component_ids": [
+              "gitlab-redis",
+              "vm-db1",
+              "vm-db2"
+            ]
+          },
+          "comparability_scope": "gitlab_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-gitlab-saas",
+            "gitlab-ci",
+            "gitlab-lb",
+            "gitlab-sidekiq",
+            "gitlab-web"
+          ],
+          "predicted_value": [
+            "backup-azure-snapshots",
+            "backup-pgdump",
+            "biz-gitlab-saas",
+            "gitlab-ci",
+            "gitlab-lb",
+            "gitlab-sidekiq",
+            "gitlab-web",
+            "pg-primary",
+            "pg-secondary"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 7/10 observed components (partial_ground_truth=True).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "Cascade impact on DB-dependent tiers (excluding imposed triggers & UNKNOWN Redis)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gitlab-negative-control-git-nfs",
+          "classification": {
+            "evaluated_observed_count": 2,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "git-nfs-cluster",
+              "lvm-snapshot-staging"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 2,
+            "total_model_components": 2,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "gitlab_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 2 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-bfs",
+          "status": "MATCH",
+          "title": "Negative control: Git NFS storage and staging LVM snapshot remain unaffected",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gitlab-failover-ineffective",
+          "classification": null,
+          "comparability_scope": "gitlab_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "failover_effectiveness",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": false,
+          "predicted_value": false,
+          "quantitative_error": null,
+          "rationale": "Predicted=False vs observed=False.",
+          "reason_code": "EXACT_MATCH",
+          "run_id": "run-runtime-prop",
+          "status": "MATCH",
+          "title": "Standby failover failure under broken replication (SimulationRuntime FailoverContract)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gitlab-rpo-data-loss",
+          "classification": null,
+          "comparability_scope": "gitlab_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "rto_rpo",
+          "observed_provenance_class": "OBSERVED",
+          "observed_value": true,
+          "predicted_value": true,
+          "quantitative_error": null,
+          "rationale": "Predicted=True vs observed=True.",
+          "reason_code": "EXACT_MATCH",
+          "run_id": "run-runtime-prop",
+          "status": "MATCH",
+          "title": "Detection of RPO data-loss condition on destroyed primary database",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gitlab-actual-rto-unsupported",
+          "classification": null,
+          "comparability_scope": "gitlab_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Current deterministic engines do not derive multi-hour operational restore time (diagnosis + 300 GB cross-host copy) from first principles; supplying 18h as input would be tautological.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-bfs",
+          "status": "UNSUPPORTED",
+          "title": "Operational recovery duration (~18h restore of 300 GB staging snapshot)",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gitlab-financial-cost-unknown",
+          "classification": null,
+          "comparability_scope": "gitlab_2017_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "quantitative_error",
+          "observed_provenance_class": "UNKNOWN",
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Observed metric 'financial-outage-cost' has provenance=UNKNOWN or null value.",
+          "reason_code": "OBSERVED_VALUE_UNKNOWN",
+          "run_id": "run-failure-bfs",
+          "status": "INSUFFICIENT_DATA",
+          "title": "Financial outage cost (unreported in official post-mortem)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "partial",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:23.318368+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2017-01-31",
+      "infrastructure_category": "database",
+      "organization": "GitLab",
+      "reconstruction_scope": "partial_reconstruction",
+      "report_digest": "567ac54d656d154a9b30f0fbb3d82150da8c51a392b0ed56bb3df3a10fc6af7e",
+      "runs": [
+        {
+          "affected_component_count": 9,
+          "affected_component_ids": [
+            "backup-azure-snapshots",
+            "backup-pgdump",
+            "biz-gitlab-saas",
+            "gitlab-ci",
+            "gitlab-lb",
+            "gitlab-sidekiq",
+            "gitlab-web",
+            "pg-primary",
+            "pg-secondary"
+          ],
+          "blast_radius_pct": 64.29,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "0ee1cf70c56c6b8325371d2815624c9b939a4232690e67ce482f0f77aae36e41",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 9,
+              "blast_radius_pct": 64.29,
+              "computation_time_ms": 0.754,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 24.0,
+              "evaluated_edges_count": 6,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 5,
+              "degraded_count": 0,
+              "direct_failed_count": 4,
+              "healthy_count": 5,
+              "indeterminate_count": 0,
+              "lost_records_total": 150000,
+              "permanent_data_loss": true,
+              "protected_failover_count": 0
+            },
+            "warnings": [
+              {
+                "code": "RESILIENCE_ASSUMPTION",
+                "message": "Component 'PostgreSQL Primary (db1)' has BACKED_UP_BY target(s); backups protect RPO/data recovery only and do NOT prevent real-time service outage propagation.",
+                "severity": "info"
+              }
+            ]
+          },
+          "run_id": "run-failure-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 7,
+          "affected_component_ids": [
+            "biz-gitlab-saas",
+            "gitlab-ci",
+            "gitlab-lb",
+            "gitlab-sidekiq",
+            "gitlab-web",
+            "pg-primary",
+            "pg-secondary"
+          ],
+          "blast_radius_pct": 50.0,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "3319758c1047dfedeb7892b4e9c827908f396dd0d60ca6c434233714685a8dd1",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "5072f802099fedd7dfb16065537f8ecd662a9afebf60f9d1ff41410508b0e017",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 5,
+            "error_detail": null,
+            "events_processed": 6,
+            "limit_reason": null,
+            "steps_executed": 3
+          },
+          "run_id": "run-runtime-prop",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-gitlab-failover-ineffective"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-gitlab-cascade-classification",
+          "chk-gitlab-negative-control-git-nfs",
+          "chk-gitlab-rpo-data-loss"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 3; assumption-sensitive checks: 1.",
+        "scenarios": [
+          {
+            "affected_component_count": 1,
+            "affected_component_delta": -6,
+            "changed_component_ids": [
+              "biz-gitlab-saas",
+              "gitlab-ci",
+              "gitlab-lb",
+              "gitlab-sidekiq",
+              "gitlab-web",
+              "pg-secondary"
+            ],
+            "kind": "optimistic_assumption",
+            "label": "Counterfactual: Healthy Synchronous Standby & Automatic Failover",
+            "rationale": "Demonstrates that failover effectiveness and cascade impact are directly driven by the broken standby/replication state documented in the incident.",
+            "run_id": "run-runtime-prop",
+            "scenario_id": "sens-gitlab-working-failover",
+            "status_changes": {
+              "chk-gitlab-failover-ineffective": {
+                "baseline": "MATCH",
+                "perturbed": "MISMATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 9,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "parameter_range",
+            "label": "Parameter Range: Weighted Dependency Cascade",
+            "rationale": "Checks whether dependent service outage predictions remain invariant under weighted propagation parameters.",
+            "run_id": "run-failure-bfs",
+            "scenario_id": "sens-gitlab-weighted-cascade",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 5,
+            "optimistic_impacted_count": 5,
+            "pessimistic_impacted_count": 5,
+            "run_id": "run-runtime-prop",
+            "summary_rationale": "Confirmed impacted=5, optimistic=5, pessimistic=5, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Timeline",
+            "Why backups did not work",
+            "Data loss summary",
+            "Recovery"
+          ],
+          "id": "gitlab-postmortem-2017",
+          "published_at": "2017-02-10",
+          "publisher": "GitLab",
+          "reliability_notes": "Primary official technical post-mortem authored by GitLab engineering; documents root cause, 5 failed backup mechanisms, ~6h RPO gap, ~18h downtime, and preservation of Git repositories.",
+          "source_type": "official_postmortem",
+          "title": "Postmortem of database outage of January 31",
+          "url": "https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/"
+        },
+        {
+          "accessed_at": "2026-12-28",
+          "document_sections": [
+            "Summary of what happened",
+            "What data was affected",
+            "What was not affected (Git repositories and wikis)"
+          ],
+          "id": "gitlab-incident-2017",
+          "published_at": "2017-02-01",
+          "publisher": "GitLab",
+          "reliability_notes": "Initial official incident summary confirming ~300 GB database directory size, ~6h data loss window, and non-impact to Git repositories stored separately.",
+          "source_type": "engineering_blog",
+          "title": "GitLab.com Database Incident",
+          "url": "https://about.gitlab.com/blog/gitlab-dot-com-database-incident/"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 1,
+        "MATCH": 4,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 1
+      },
+      "title": "GitLab.com Production Database Outage (2017)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 66.67
+    },
+    {
+      "app_version": "0.3.0-rc.1",
+      "assumptions_count": 3,
+      "bundle_digest": "c8fbb1fe0c8d82b7dbb1b8d669c856336a6a7b625db1fddc2ece898df8b58187",
+      "calibration_parameters_count": 0,
+      "case_id": "google-cloud-2025-service-control",
+      "case_version": "1.0.0",
+      "checks": [
+        {
+          "check_id": "chk-gcp-sc-multi-region-cascade",
+          "classification": {
+            "evaluated_observed_count": 10,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "gce-running-vms-dataplane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 1,
+            "total_model_components": 10,
+            "tp": 9,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "gcp_service_control_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-gcp-api-ecosystem",
+            "gcp-api-gateway",
+            "gcp-bigquery",
+            "gcp-cloud-run",
+            "gcp-compute-control-api",
+            "google-workspace-apis",
+            "sc-asia-east1",
+            "sc-europe-west1",
+            "sc-us-central1"
+          ],
+          "predicted_value": [
+            "biz-gcp-api-ecosystem",
+            "gcp-api-gateway",
+            "gcp-bigquery",
+            "gcp-cloud-run",
+            "gcp-compute-control-api",
+            "gcp-global-policy-store",
+            "google-workspace-apis",
+            "sc-asia-east1",
+            "sc-europe-west1",
+            "sc-us-central1"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 10/10 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Global policy replication collapses US/EU/Asia Service Control isolation and cascades to APIs",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gcp-sc-vm-dataplane-negative-control",
+          "classification": {
+            "evaluated_observed_count": 1,
+            "f1_score": null,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": null,
+            "negative_controls_checked": [
+              "gce-running-vms-dataplane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": null,
+            "recall": null,
+            "tn": 1,
+            "total_model_components": 1,
+            "tp": 0,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "gcp_service_control_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "propagation_scope",
+          "observed_provenance_class": null,
+          "observed_value": [],
+          "predicted_value": [],
+          "quantitative_error": null,
+          "rationale": "All 1 observed negative-control component(s) remained unaffected.",
+          "reason_code": "NEGATIVE_CONTROLS_PRESERVED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "MATCH",
+          "title": "Negative control: pre-existing running Compute Engine VM data plane remains unaffected",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gcp-sc-runtime-consistency",
+          "classification": {
+            "evaluated_observed_count": 10,
+            "f1_score": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "jaccard_similarity": 1.0,
+            "negative_controls_checked": [
+              "gce-running-vms-dataplane"
+            ],
+            "negative_controls_violated": [],
+            "observation_coverage_pct": 100.0,
+            "partial_ground_truth": false,
+            "precision": 1.0,
+            "recall": 1.0,
+            "tn": 1,
+            "total_model_components": 10,
+            "tp": 9,
+            "unobserved_component_ids": []
+          },
+          "comparability_scope": "gcp_service_control_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {},
+          "hard_regression_gate": true,
+          "hard_regression_passed": true,
+          "metric_type": "component_classification",
+          "observed_provenance_class": null,
+          "observed_value": [
+            "biz-gcp-api-ecosystem",
+            "gcp-api-gateway",
+            "gcp-bigquery",
+            "gcp-cloud-run",
+            "gcp-compute-control-api",
+            "google-workspace-apis",
+            "sc-asia-east1",
+            "sc-europe-west1",
+            "sc-us-central1"
+          ],
+          "predicted_value": [
+            "biz-gcp-api-ecosystem",
+            "gcp-api-gateway",
+            "gcp-bigquery",
+            "gcp-cloud-run",
+            "gcp-compute-control-api",
+            "gcp-global-policy-store",
+            "google-workspace-apis",
+            "sc-asia-east1",
+            "sc-europe-west1",
+            "sc-us-central1"
+          ],
+          "quantitative_error": null,
+          "rationale": "F1=1.0, Jaccard=1.0, Precision=1.0, Recall=1.0 on 10/10 observed components (partial_ground_truth=False).",
+          "reason_code": "CLASSIFICATION_WITHIN_THRESHOLD",
+          "run_id": "run-runtime-domain",
+          "status": "MATCH",
+          "title": "SimulationRuntime explicit FailureDomainSpec reproduces multi-region Service Control cascade",
+          "unit": null,
+          "variant_id": "default"
+        },
+        {
+          "check_id": "chk-gcp-sc-retry-herd-unsupported",
+          "classification": null,
+          "comparability_scope": "gcp_service_control_2025_single_incident",
+          "depends_on_assumptions": false,
+          "details": {
+            "missing_capabilities": []
+          },
+          "hard_regression_gate": false,
+          "hard_regression_passed": null,
+          "metric_type": "unsupported_capability",
+          "observed_provenance_class": null,
+          "observed_value": null,
+          "predicted_value": null,
+          "quantitative_error": null,
+          "rationale": "Client retry-herd congestion dynamics in us-central1 and total 3-hour mitigation duration require queueing/load-redistribution simulation outside current topological engines.",
+          "reason_code": "ENGINE_UNSUPPORTED",
+          "run_id": "run-failure-domain-bfs",
+          "status": "UNSUPPORTED",
+          "title": "us-central1 retry-herd recovery lag & exponential backoff dynamics (3h total)",
+          "unit": null,
+          "variant_id": "default"
+        }
+      ],
+      "completeness_status": "partial",
+      "compute_engine_version": "0.3.0-rc.1",
+      "deterministic_verified": true,
+      "engine_support_status": "PARTIALLY_SUPPORTED",
+      "executed_at_utc": "2026-12-31T15:52:23.411688+00:00",
+      "hard_regression_gates_passed": true,
+      "incident_date": "2025-06-12",
+      "infrastructure_category": "cloud_control_plane",
+      "organization": "Google Cloud",
+      "reconstruction_scope": "partial_reconstruction",
+      "report_digest": "11a3ac2af1bcb5661b9a6c65f078564061a35eced5b4c3202288111a434d59db",
+      "runs": [
+        {
+          "affected_component_count": 10,
+          "affected_component_ids": [
+            "biz-gcp-api-ecosystem",
+            "gcp-api-gateway",
+            "gcp-bigquery",
+            "gcp-cloud-run",
+            "gcp-compute-control-api",
+            "gcp-global-policy-store",
+            "google-workspace-apis",
+            "sc-asia-east1",
+            "sc-europe-west1",
+            "sc-us-central1"
+          ],
+          "blast_radius_pct": 90.91,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "failure_sim",
+            "initial_state_id": "536afcaf5302e65cd23dedb2cebde470c177e0d7772c1743e963112e4fddb213",
+            "propagation_model": "deterministic_bfs",
+            "propagation_model_version": "1.1.0",
+            "repetitions": 2
+          },
+          "engine_track": "failure_sim",
+          "raw_summary": {
+            "metrics": {
+              "affected_business_services_count": 1,
+              "avg_degradation": 1.0,
+              "blast_radius_count": 10,
+              "blast_radius_pct": 90.91,
+              "computation_time_ms": 1.128,
+              "degradation_weighted_blast_radius_pct": null,
+              "estimated_outage_duration_hours": 2.0,
+              "evaluated_edges_count": 11,
+              "indeterminate_count": 0,
+              "iteration_time_semantics": "abstract_propagation_step_not_real_time",
+              "max_degradation": 1.0,
+              "simulated_time_ms": null,
+              "traffic_weight_declared_total_pct": 0,
+              "traffic_weighted_component_count": 0,
+              "weighted_blast_radius_pct": null,
+              "weighted_blast_radius_state": "not_applicable"
+            },
+            "summary": {
+              "cascade_failed_count": 6,
+              "degraded_count": 0,
+              "direct_failed_count": 4,
+              "healthy_count": 1,
+              "indeterminate_count": 0,
+              "lost_records_total": 0,
+              "permanent_data_loss": false,
+              "protected_failover_count": 0
+            },
+            "warnings": []
+          },
+          "run_id": "run-failure-domain-bfs",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        },
+        {
+          "affected_component_count": 10,
+          "affected_component_ids": [
+            "biz-gcp-api-ecosystem",
+            "gcp-api-gateway",
+            "gcp-bigquery",
+            "gcp-cloud-run",
+            "gcp-compute-control-api",
+            "gcp-global-policy-store",
+            "google-workspace-apis",
+            "sc-asia-east1",
+            "sc-europe-west1",
+            "sc-us-central1"
+          ],
+          "blast_radius_pct": 90.91,
+          "deterministic_verified": true,
+          "engine_manifest": {
+            "app_version": "0.3.0-rc.1",
+            "cache_key": "b5689d94a0b1a014a85c22172d0c6df5155b5459b673acfad4652a754e29cc14",
+            "completeness_status": "COMPLETE",
+            "compute_engine_version": "0.3.0-rc.1",
+            "deterministic_seed": 42,
+            "engine_track": "simulation_runtime",
+            "max_sim_time_ms": 86400000,
+            "repetitions": 2,
+            "result_digest": "7598333f6d4e73c18c2295a268e42e8be103eac998c0f37d1425c1263e243178",
+            "runtime_mode": "propagation",
+            "status": "COMPLETED",
+            "unknown_data_policy": "conservative_indeterminate"
+          },
+          "engine_track": "simulation_runtime",
+          "raw_summary": {
+            "conflict_count": 0,
+            "delta_count": 10,
+            "error_detail": null,
+            "events_processed": 10,
+            "limit_reason": null,
+            "steps_executed": 3
+          },
+          "run_id": "run-runtime-domain",
+          "variant_id": "default",
+          "weighted_blast_radius_pct": null,
+          "weighted_blast_radius_presence": "not_applicable"
+        }
+      ],
+      "sensitivity": {
+        "assumption_sensitive_check_ids": [
+          "chk-gcp-sc-multi-region-cascade"
+        ],
+        "empirically_invariant_check_ids": [
+          "chk-gcp-sc-vm-dataplane-negative-control",
+          "chk-gcp-sc-runtime-consistency"
+        ],
+        "methodology_note": "Evaluated 2 assumption/topology sensitivity scenario(s) and 1 3VL UnknownDataPolicy sweep(s). Empirically invariant checks: 2; assumption-sensitive checks: 1.",
+        "scenarios": [
+          {
+            "affected_component_count": 5,
+            "affected_component_delta": -5,
+            "changed_component_ids": [
+              "gcp-bigquery",
+              "gcp-cloud-run",
+              "google-workspace-apis",
+              "sc-asia-east1",
+              "sc-europe-west1"
+            ],
+            "kind": "alternative_topology",
+            "label": "Post-Incident Remediation: Regional Policy Isolation (Canary Only in us-central1)",
+            "rationale": "Demonstrates how regionalized/staged policy rollout preserves Europe and Asia planes when a bad record hits us-central1.",
+            "run_id": "run-failure-domain-bfs",
+            "scenario_id": "sens-gcp-regional-policy-canaries",
+            "status_changes": {
+              "chk-gcp-sc-multi-region-cascade": {
+                "baseline": "MATCH",
+                "perturbed": "PARTIAL_MATCH"
+              }
+            },
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          },
+          {
+            "affected_component_count": 10,
+            "affected_component_delta": 0,
+            "changed_component_ids": [],
+            "kind": "alternative_topology",
+            "label": "Counterfactual: Single Regional Service Control Loss Without Global Store",
+            "rationale": "Verifies Track B sensitivity to shared global policy domain membership.",
+            "run_id": "run-runtime-domain",
+            "scenario_id": "sens-gcp-runtime-3vl-check",
+            "status_changes": {},
+            "variant_id": "default",
+            "weighted_blast_radius_pct": null
+          }
+        ],
+        "uncertainty_policy_summaries": [
+          {
+            "confirmed_impacted_count": 0,
+            "optimistic_impacted_count": 0,
+            "pessimistic_impacted_count": 0,
+            "run_id": "run-runtime-domain",
+            "summary_rationale": "Confirmed impacted=0, optimistic=0, pessimistic=0, uncertainty-sensitive components=0.",
+            "uncertainty_delta_component_ids": [],
+            "variant_id": "default"
+          }
+        ]
+      },
+      "source_model_unmutated": true,
+      "sources": [
+        {
+          "accessed_at": "2026-12-31",
+          "document_sections": [
+            "Root Cause: Automated quota-policy update with blank fields triggering unprotected null-pointer crash loop in Service Control",
+            "Global Replication: Regional datastores pulled malformed policy globally, defeating regional isolation",
+            "Impacted Products: Compute Engine API, Cloud Run, BigQuery, IAM, API Gateway, Google Workspace",
+            "Mitigation & Timeline: 10:49 PDT to 13:49 PDT (~3 hours), including us-central1 retry-herd lag"
+          ],
+          "id": "gcp-incident-2025-sc",
+          "published_at": "2025-06-13",
+          "publisher": "Google Cloud",
+          "reliability_notes": "Primary official Google Cloud incident report documenting the Service Control global quota-policy crash loop and multi-region blast radius.",
+          "source_type": "status_incident",
+          "title": "Google Cloud Service Health Incident ow5i3PPK96RduMcb1SsW (June 12, 2025)",
+          "url": "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW"
+        }
+      ],
+      "status_counts": {
+        "INSUFFICIENT_DATA": 0,
+        "MATCH": 3,
+        "MISMATCH": 0,
+        "NOT_EVALUATED": 0,
+        "PARTIAL_MATCH": 0,
+        "UNSUPPORTED": 1
+      },
+      "title": "Google Cloud Service Control Global Outage (2025)",
+      "unknown_dependencies_count": 1,
+      "validation_coverage_pct": 75.0
+    }
+  ],
+  "compute_engine_version": "0.3.0-rc.1",
+  "executed_at_utc": "2026-12-31T15:52:23.416747+00:00",
+  "suite_digest": "3e73e5e9365171dfdbd94cb69329de0bafe0df448655399a199b3401df05a134",
+  "suite_version": "1.0.0"
+}

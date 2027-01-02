@@ -16,6 +16,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertTriangle,
+  BookOpen,
   Box,
   Check,
   ChevronDown,
@@ -24,6 +25,7 @@ import {
   Link2,
   Lock,
   Map as MapIcon,
+  Play,
   Plus,
   RotateCcw,
   Sparkles,
@@ -156,6 +158,8 @@ interface GraphCanvasProps {
   onDropComponent: (typeKey: string, typeVersion: number, pos: { x: number; y: number }) => void;
   onClearImpact: () => void;
   onQuickStartTemplate: (templateKey: string, templateName: string) => void;
+  onQuickStartTemplateAndSimulate?: (templateKey: string) => void;
+  onOpenTemplatesCatalog?: (options?: { tab?: 'all' | 'reference' | 'case_studies'; caseId?: string }) => void;
   onQuickStartEmptyVariant: (preset: 'baseline' | 'scenario' | 'new_project') => void;
   onOpenBlueprint: (componentId: string, tab: BlueprintEditorTab) => void;
   onOverlayQuickAction?: (action: 'analysis' | 'attack' | 'failure' | 'security_center') => void;
@@ -213,6 +217,8 @@ export function GraphCanvas({
   onDropComponent,
   onClearImpact,
   onQuickStartTemplate,
+  onQuickStartTemplateAndSimulate,
+  onOpenTemplatesCatalog,
   onQuickStartEmptyVariant,
   onOpenBlueprint,
   onOverlayQuickAction,
@@ -254,8 +260,33 @@ export function GraphCanvas({
   const [contextMenu, setContextMenu] = useState<GraphContextMenuState | null>(null);
   const [canvasLocked, setCanvasLocked] = useState(false);
   const [liveA11yAnnouncement, setLiveA11yAnnouncement] = useState('');
+  const [welcomeCaseVariantByCase, setWelcomeCaseVariantByCase] = useState<Record<string, string>>({});
   const layoutMenuRef = useRef<HTMLDivElement | null>(null);
   const layoutMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const welcomeReferenceTemplates = useMemo(
+    () =>
+      templates.filter(
+        (tpl) => tpl.category !== 'Historical Case Studies' && !tpl.case_study_meta
+      ),
+    [templates]
+  );
+
+  const welcomeGroupedCaseStudies = useMemo(() => {
+    const map = new Map<string, TemplateSummary[]>();
+    for (const tpl of templates) {
+      if (tpl.category !== 'Historical Case Studies' && !tpl.case_study_meta) continue;
+      const cid = tpl.case_study_meta?.case_id ?? tpl.key;
+      const bucket = map.get(cid);
+      if (bucket) bucket.push(tpl);
+      else map.set(cid, [tpl]);
+    }
+    return Array.from(map.entries()).map(([caseId, variants]) => ({
+      caseId,
+      primary: variants[0],
+      variants,
+    }));
+  }, [templates]);
 
   // Fetch custom project layers AND their component memberships ONLY when 3D mode is active
   useEffect(() => {
@@ -1949,7 +1980,7 @@ export function GraphCanvas({
             </div>
 
             <div className="welcome-template-grid">
-              {templates.map((tpl) => (
+              {welcomeReferenceTemplates.map((tpl) => (
                 <button
                   key={tpl.key}
                   className="welcome-tpl-card"
@@ -1970,6 +2001,102 @@ export function GraphCanvas({
                 </button>
               ))}
             </div>
+
+            {welcomeGroupedCaseStudies.length > 0 && (
+              <div className="welcome-case-studies-section">
+                <div className="welcome-case-studies-head">
+                  <strong>
+                    <BookOpen size={14} /> {t('welcome.caseStudiesHeading')}
+                  </strong>
+                  {onOpenTemplatesCatalog && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      disabled={busy}
+                      onClick={() => onOpenTemplatesCatalog({ tab: 'case_studies' })}
+                    >
+                      <BookOpen size={12} /> {t('welcome.openFullCatalog')}
+                    </button>
+                  )}
+                </div>
+                <div className="welcome-template-grid">
+                  {welcomeGroupedCaseStudies.map((grp) => {
+                    const chosenKey = welcomeCaseVariantByCase[grp.caseId] ?? grp.primary.key;
+                    const activeVariant =
+                      grp.variants.find((v) => v.key === chosenKey) ?? grp.primary;
+                    const meta = activeVariant.case_study_meta;
+                    return (
+                      <div key={grp.caseId} className="welcome-tpl-card welcome-case-card">
+                        <div className="welcome-tpl-top">
+                          <span className="template-badge">
+                            {meta ? `${meta.organization} · ${meta.incident_date}` : 'Historical Case Studies'}
+                          </span>
+                          <small className="muted-text">
+                            {activeVariant.component_count} komp. · {activeVariant.relationship_count} rel.
+                          </small>
+                        </div>
+                        <strong>{activeVariant.name}</strong>
+                        <p>{activeVariant.description}</p>
+                        {grp.variants.length > 1 && (
+                          <select
+                            aria-label={`${t('caseStudies.variantLabel')} ${grp.caseId}`}
+                            className="welcome-case-variant-select"
+                            value={activeVariant.key}
+                            onChange={(e) =>
+                              setWelcomeCaseVariantByCase((prev) => ({
+                                ...prev,
+                                [grp.caseId]: e.target.value,
+                              }))
+                            }
+                          >
+                            {grp.variants.map((v) => (
+                              <option key={v.key} value={v.key}>
+                                {v.case_study_meta?.variant_label ?? v.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <div className="welcome-case-actions">
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            disabled={busy}
+                            onClick={() => onQuickStartTemplate(activeVariant.key, activeVariant.name)}
+                          >
+                            <Sparkles size={11} /> {t('welcome.openInEditor')}
+                          </button>
+                          {onQuickStartTemplateAndSimulate && meta?.failure_sim_preset && (
+                            <button
+                              type="button"
+                              className="btn-xs btn-primary"
+                              disabled={busy}
+                              onClick={() => onQuickStartTemplateAndSimulate(activeVariant.key)}
+                            >
+                              <Play size={11} /> {t('welcome.simulateOutage')}
+                            </button>
+                          )}
+                          {onOpenTemplatesCatalog && meta && (
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              disabled={busy}
+                              onClick={() =>
+                                onOpenTemplatesCatalog({
+                                  tab: 'case_studies',
+                                  caseId: meta.case_id,
+                                })
+                              }
+                            >
+                              <BookOpen size={11} /> {t('welcome.sourcesAndValidate')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <small className="muted-text">
               Możesz też użyć przycisków <Plus size={11} style={{ verticalAlign: 'middle' }} /> na pasku
               powyżej, aby utworzyć pusty projekt i składać infrastrukturę z modułów.

@@ -186,6 +186,8 @@ export interface AppModalsHostProps {
   analysisOpen: boolean;
   diffOpen: boolean;
   templatesOpen: boolean;
+  templatesInitialTab?: 'all' | 'reference' | 'case_studies';
+  templatesInitialCaseId?: string | null;
   graphExplorerOpen: boolean;
   iacOpen: boolean;
   aiOpen: boolean;
@@ -227,6 +229,7 @@ export interface AppModalsHostProps {
   onInspectModelResource: (componentId: string, fieldKey?: string, profile?: string) => void;
   onFocusComponentInEditor: (componentId: string, fieldKey?: string, profile?: string) => void;
   onLoadTemplate: (key: string) => void;
+  onLoadTemplateAndSimulate?: (key: string) => void;
   onOpenEventExplorer: (preset: EventExplorerPreset) => void;
   onAuthChanged: () => void;
 }
@@ -259,6 +262,8 @@ export function AppModalsHost({
   analysisOpen,
   diffOpen,
   templatesOpen,
+  templatesInitialTab = 'all',
+  templatesInitialCaseId = null,
   graphExplorerOpen,
   iacOpen,
   aiOpen,
@@ -295,6 +300,7 @@ export function AppModalsHost({
   onInspectModelResource,
   onFocusComponentInEditor,
   onLoadTemplate,
+  onLoadTemplateAndSimulate,
   onOpenEventExplorer,
   onAuthChanged,
 }: AppModalsHostProps) {
@@ -336,8 +342,11 @@ export function AppModalsHost({
             open={templatesOpen}
             templates={templates}
             busy={busy}
+            initialTab={templatesInitialTab}
+            initialCaseId={templatesInitialCaseId}
             onClose={onCloseTemplates}
             onSelectTemplate={onLoadTemplate}
+            onLoadAndOpenFailureSim={onLoadTemplateAndSimulate}
           />
         </Suspense>
       )}

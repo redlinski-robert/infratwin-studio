@@ -1,0 +1,134 @@
+{
+  "case_id": "cloudflare-2025-bot-management",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "cloudflare_bot_mgmt_2025_single_incident",
+      "observation_window": {
+        "start_utc": "2025-11-18T11:20:00Z",
+        "end_utc": "2025-11-18T14:30:00Z",
+        "duration_label": "Intermittent and sustained core HTTP proxy 5xx disruption on Nov 18, 2025",
+        "notes": "Window summarized from Cloudflare's November 18, 2025 official post-mortem."
+      },
+      "component_observations": [
+        {
+          "component_id": "cf-bot-feature-generator",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {"availability": "degraded"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Root Cause: ClickHouse database permissions change producing duplicate rows'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Feature file generator emitted a doubled configuration file exceeding the 200-feature limit."
+          }
+        },
+        {
+          "component_id": "cf-config-distributor",
+          "observed_affected": true,
+          "observed_availability": "degraded",
+          "observed_dimensions": {"availability": "degraded"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Root Cause'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Config distribution pushed the oversized feature file globally to edge proxies."
+          }
+        },
+        {
+          "component_id": "cf-core-fl2-proxy",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Proxy Panic: Oversized feature file exceeding hard-coded 200-feature limit'",
+            "confidence_level": "certain",
+            "confidence_rationale": "FL2 core proxy panicked when exceeding its 200-feature preallocation limit."
+          }
+        },
+        {
+          "component_id": "cf-core-fl-proxy",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Impact: Widespread HTTP 5xx errors across core proxy data plane'",
+            "confidence_level": "high",
+            "confidence_rationale": "Legacy FL proxy path also suffered degraded/error responses from the malformed Bot Management file."
+          }
+        },
+        {
+          "component_id": "biz-cf-http-edge",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Impact: Widespread HTTP 5xx errors across core proxy data plane'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Global customer HTTP traffic served through Cloudflare proxy returned widespread 5xx errors."
+          }
+        },
+        {
+          "component_id": "cf-authoritative-dns",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Impact: Widespread HTTP 5xx errors across core proxy data plane'",
+            "justification": "Failure was isolated to L7 HTTP proxy Bot Management parsing rather than Authoritative DNS.",
+            "confidence_level": "high",
+            "confidence_rationale": "Authoritative DNS does not consume L7 Bot Management feature files."
+          }
+        },
+        {
+          "component_id": "cf-magic-transit-l3",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Impact: Widespread HTTP 5xx errors across core proxy data plane'",
+            "justification": "L3/BGP network routing does not invoke L7 Bot Management feature-file parsing.",
+            "confidence_level": "high",
+            "confidence_rationale": "L3 Magic Transit path is independent of the L7 HTTP proxy panic."
+          }
+        },
+        {
+          "component_id": "biz-cf-l3-dns-plane",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "DERIVED",
+            "source_ids": ["cf-bot-mgmt-2025"],
+            "source_locator": "Section 'Impact: Widespread HTTP 5xx errors across core proxy data plane'",
+            "justification": "Out-of-band DNS and L3 routing services remained isolated from L7 Bot Management parsing.",
+            "confidence_level": "high",
+            "confidence_rationale": "Direct consequence of DNS and L3 separation."
+          }
+        }
+      ],
+      "observed_metrics": [],
+      "observed_event_sequence": []
+    }
+  ]
+}

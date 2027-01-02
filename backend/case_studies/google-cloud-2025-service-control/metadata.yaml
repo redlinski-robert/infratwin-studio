@@ -1,0 +1,48 @@
+id: google-cloud-2025-service-control
+version: "1.0.0"
+title: "Google Cloud Service Control Global Outage (2025)"
+organization: "Google Cloud"
+incident_date: 2025-06-12
+incident_end_date: 2025-06-12
+infrastructure_category: cloud_control_plane
+failure_classification:
+  - global_config_replication
+  - control_plane_crash_loop
+  - multi_region_isolation_breach
+  - iam_authorization_outage
+reconstruction_scope: partial_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - physical_failure_domains
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "GCP Global Policy Replication & Regional Service Control Planes (Jun 2025)"
+    file: architecture.json
+    incident_date: 2025-06-12
+    comparability_scope: gcp_service_control_2025_single_incident
+    description: "Partial reconstruction showing how globally replicated quota/policy data defeated regional isolation across US, Europe, and Asia Service Control planes, cascading via fail-closed API authorization to Compute Engine API, Cloud Run, BigQuery, API Gateway, and Workspace while pre-existing VM data-plane workloads stayed running."
+completeness_status: partial
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Existing failure_domain propagation (failed_domain_ids) and AUTHENTICATES_VIA cascades reproduce
+  how a globally replicated malformed quota-policy record defeated regional isolation across
+  us-central1, europe-west1, and asia-east1 Service Control planes and cascaded across API-gated
+  GCP/Workspace services, while keeping pre-existing running VM data-plane workloads isolated.
+  Null-pointer code-path activation, us-central1 retry-herd recovery lag, and ~3-hour duration
+  remain honestly marked UNSUPPORTED.
+summary: >-
+  On June 12, 2025, an automated quota-policy update containing unintended blank fields replicated
+  globally to Google Cloud's regional Service Control datastores, triggering an unprotected
+  null-pointer exception crash loop in Service Control binaries worldwide. Because GCP and Google
+  Workspace APIs depend on Service Control for request authorization and quota enforcement, global
+  API traffic returned HTTP 503 errors for roughly 3 hours (including a retry-herd recovery lag in
+  us-central1).
+tags:
+  - p2
+  - gcp
+  - service-control
+  - multi-region
+  - global-config-replication
+  - negative-control

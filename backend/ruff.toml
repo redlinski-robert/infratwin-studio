@@ -11,3 +11,4 @@ ignore = [
 "tests/**" = ["S101", "S105", "S106", "S603"]
 "tests_integration/**" = ["S101", "S105", "S106", "S603"]
 "tests_reference/**" = ["S101", "S105", "S106"]
+"tests_empirical/**" = ["S101", "S105", "S106"]

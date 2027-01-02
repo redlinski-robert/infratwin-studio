@@ -1,0 +1,59 @@
+id: cloudflare-2023-2024-dc-power
+version: "1.0.0"
+title: "Cloudflare Data Center Power Failures: PDX-04 Before vs After Modernization (2023/2024)"
+organization: "Cloudflare"
+incident_date: 2023-11-02
+incident_end_date: 2024-09-25
+infrastructure_category: datacenter_power
+failure_classification:
+  - physical_power_failure
+  - common_cause_failure_domain
+  - illusory_redundancy
+  - hidden_dependency
+  - control_plane_vs_data_plane
+  - automated_failover_modernization
+reconstruction_scope: partial_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - physical_failure_domains
+  - fail_safe_data_plane
+  - resilience_failover_contract
+  - negative_control_isolation
+  - uncertainty_variants
+architecture_variants:
+  - variant_id: before
+    label: "Before Modernization — PDX-04 Incident (2023-11-02)"
+    file: architecture_before.json
+    incident_date: 2023-11-02
+    comparability_scope: pdx04_2023_cold_dr_full_control_plane
+    description: "Pre-Code Orange architecture: Control Plane, Analytics, Dashboard, and hidden dependencies hosted in PDX-04 behind illusory A+B power redundancy; Edge Data Plane decoupled via fail_safe_data_plane."
+  - variant_id: after
+    label: "After Code Orange Modernization — PDX-04 Power Test (2024-09-25)"
+    file: architecture_after.json
+    incident_date: 2024-09-25
+    comparability_scope: pdx04_2024_automated_failover_migrated_services
+    description: "Post-Code Orange architecture: automated multi-DC failover for Control Plane and Analytics to an independent power failure domain while preserving Edge Data Plane isolation."
+completeness_status: partial
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Models physical power failure domains (POWERED_BY + shared facility power cascade), illusory
+  A+B power redundancy, strict separation between Control Plane failure and Edge Data Plane
+  continuity (MANAGED_BY.fail_safe_data_plane=true), automated multi-DC failover in 2024, and
+  before-vs-after resilience reduction. Programmatically prohibits directly comparing 2023 cold-DR
+  recovery time (~38h) with 2024 migrated failover times because they represent different functional
+  scopes.
+summary: >-
+  Compares two real power outages at the same Portland data center (Flexential PDX-04). On
+  November 2, 2023, a cascading utility/generator failure defeated A+B power feeds, knocking out
+  Cloudflare's Control Plane, Dashboard, Analytics, and hidden dependencies while the global Edge
+  Data Plane remained operational. After the 'Code Orange: Fail Small' modernization, an identical
+  PDX-04 power failure on September 25, 2024 triggered automated failover to independent DCs for
+  migrated services with dramatically reduced control-plane blast radius.
+tags:
+  - p0
+  - power-failure
+  - control-plane-vs-data-plane
+  - before-after
+  - common-cause
+  - code-orange

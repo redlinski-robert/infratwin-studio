@@ -1,0 +1,150 @@
+{
+  "case_id": "fastly-2021-cdn-outage",
+  "variant_observations": [
+    {
+      "variant_id": "default",
+      "comparability_scope": "fastly_2021_single_incident",
+      "observation_window": {
+        "start_utc": "2021-06-08T09:47:00Z",
+        "end_utc": "2021-06-08T10:36:00Z",
+        "duration_label": "~49 minutes to 95% global CDN restoration",
+        "notes": "Exact timeline reported in Fastly's June 8, 2021 summary."
+      },
+      "component_observations": [
+        {
+          "component_id": "fastly-pop-na-impacted",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: 85% of global Fastly network returning HTTP 503 errors'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Impacted edge PoPs returned HTTP 503 errors."
+          }
+        },
+        {
+          "component_id": "fastly-pop-eu-impacted",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: 85% of global Fastly network returning HTTP 503 errors'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Impacted European edge PoPs returned HTTP 503 errors."
+          }
+        },
+        {
+          "component_id": "fastly-pop-apac-impacted",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: 85% of global Fastly network returning HTTP 503 errors'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Impacted global PoPs returned HTTP 503 errors."
+          }
+        },
+        {
+          "component_id": "biz-global-cdn-customers",
+          "observed_affected": true,
+          "observed_availability": "unavailable",
+          "observed_dimensions": {"availability": "unavailable"},
+          "is_negative_control": false,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: 85% of global Fastly network returning HTTP 503 errors'",
+            "confidence_level": "certain",
+            "confidence_rationale": "Major websites relying on Fastly returned HTTP 503 globally."
+          }
+        },
+        {
+          "component_id": "fastly-pop-surviving-a",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: remaining ~15% operational'",
+            "confidence_level": "high",
+            "confidence_rationale": "Approximately 15% of Fastly's network continued serving traffic normally."
+          }
+        },
+        {
+          "component_id": "fastly-pop-surviving-b",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: remaining ~15% operational'",
+            "confidence_level": "high",
+            "confidence_rationale": "Surviving PoP cohort remained operational."
+          }
+        },
+        {
+          "component_id": "customer-origin-backends",
+          "observed_affected": false,
+          "observed_availability": "operational",
+          "observed_dimensions": {"availability": "operational"},
+          "is_negative_control": true,
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Root Cause'",
+            "confidence_level": "high",
+            "confidence_rationale": "Fault occurred at Fastly's CDN edge rather than inside customer origins."
+          }
+        }
+      ],
+      "observed_metrics": [
+        {
+          "metric_id": "global-network-503-impact-pct",
+          "label": "Observed Global Fastly Network Returning Errors (85%)",
+          "metric_kind": "request_failure_pct",
+          "value": 85.0,
+          "unit": "%",
+          "comparability_scope": "fastly_2021_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Impact: 85% of global Fastly network returning HTTP 503 errors'",
+            "unit": "%",
+            "confidence_level": "certain",
+            "confidence_rationale": "Exact 85% figure reported in Fastly's official outage summary."
+          }
+        },
+        {
+          "metric_id": "actual-recovery-duration-min",
+          "label": "Observed Time to 95% Network Restoration (49 min)",
+          "metric_kind": "recovery_time_actual",
+          "value": 49.0,
+          "unit": "min",
+          "comparability_scope": "fastly_2021_single_incident",
+          "provenance": {
+            "provenance_class": "OBSERVED",
+            "source_ids": ["fastly-postmortem-2021"],
+            "source_locator": "Section 'Timeline: 95% of network restored within 49 minutes'",
+            "unit": "min",
+            "confidence_level": "certain",
+            "confidence_rationale": "Exact 49-minute restoration window reported by Fastly."
+          }
+        }
+      ],
+      "observed_event_sequence": []
+    }
+  ]
+}

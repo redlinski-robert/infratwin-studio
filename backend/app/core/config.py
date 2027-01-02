@@ -59,6 +59,15 @@ SIM_EXEC_MAX_PERSISTED_BYTES = max(
 
 REGISTRY_DIR = Path(os.getenv("REGISTRY_DIR", str(BACKEND_ROOT / "registry")))
 TEMPLATES_DIR = Path(os.getenv("TEMPLATES_DIR", str(BACKEND_ROOT / "templates")))
+CASE_STUDIES_DIR = Path(os.getenv("CASE_STUDIES_DIR", str(BACKEND_ROOT / "case_studies")))
+
+
+def get_case_studies_dir() -> Path:
+    """Read historical case-studies registry directory dynamically (supports test overrides)."""
+    raw = os.getenv("CASE_STUDIES_DIR")
+    if raw and raw.strip():
+        return Path(raw.strip())
+    return CASE_STUDIES_DIR
 
 NVD_API_KEY = os.getenv("NVD_API_KEY", "").strip()
 VULN_FETCH_TIMEOUT_SEC = float(os.getenv("VULN_FETCH_TIMEOUT_SEC", "20"))

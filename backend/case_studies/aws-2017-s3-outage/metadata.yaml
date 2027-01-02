@@ -1,0 +1,46 @@
+id: aws-2017-s3-outage
+version: "1.0.0"
+title: "AWS S3 US-EAST-1 Service Disruption (2017)"
+organization: "Amazon Web Services"
+incident_date: 2017-02-28
+incident_end_date: 2017-02-28
+infrastructure_category: distributed_storage
+failure_classification:
+  - operator_error
+  - storage_metadata_outage
+  - cascading_failure
+  - hidden_dependency
+reconstruction_scope: partial_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - physical_failure_domains
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "AWS US-EAST-1 S3 Subsystems & Dependent Services (Feb 2017)"
+    file: architecture.json
+    incident_date: 2017-02-28
+    comparability_scope: aws_s3_2017_single_incident
+    description: "Partial reconstruction of S3 Index/Placement subsystems in US-EAST-1, cascading dependencies (EC2 instance launches, EBS, Lambda, S3 Console), the hidden Service Health Dashboard dependency on S3, and unaffected running EC2 instances and other AWS regions."
+completeness_status: partial
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Existing deterministic_bfs and SimulationRuntime propagation engines reproduce the cascading blast
+  radius from S3 Index/Placement subsystems to S3 APIs, EC2 new launches, EBS, Lambda, S3 Console,
+  and the hidden AWS Service Health Dashboard dependency while keeping running EC2 instances and
+  other AWS regions isolated as negative controls. Multi-hour cold-start index rebuild duration
+  (~4h 11m) and maintenance-tool capacity threshold guards remain honestly marked UNSUPPORTED.
+summary: >-
+  On February 28, 2017, an authorized AWS S3 debugging command intended to remove a small set of
+  billing subsystem hosts inadvertently removed a larger fleet supporting the S3 Index and Placement
+  subsystems in US-EAST-1. Because the S3 Index subsystem required a full cold restart, S3 GET/PUT/LIST
+  operations failed for over 4 hours, cascading into EC2 new launches, EBS, Lambda, and preventing
+  the AWS Service Health Dashboard (which depended on S3 US-EAST-1) from updating status icons.
+tags:
+  - p1
+  - aws
+  - s3
+  - hidden-dependency
+  - cascading-failure
+  - negative-control

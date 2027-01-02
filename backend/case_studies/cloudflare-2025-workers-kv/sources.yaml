@@ -1,0 +1,16 @@
+case_id: cloudflare-2025-workers-kv
+sources:
+  - id: cf-workers-kv-2025
+    title: "Cloudflare service outage June 12, 2025"
+    url: "https://blog.cloudflare.com/cloudflare-service-outage-june-12-2025/"
+    publisher: "Cloudflare"
+    published_at: 2025-06-13
+    source_type: official_postmortem
+    accessed_at: 2026-12-31
+    document_sections:
+      - "Root Cause: Third-party cloud storage and IAM authorization dependency behind Workers KV"
+      - "Affected Services: Workers KV (~90.22% uncached errors), Access, Gateway, WARP, Workers AI, Stream, Turnstile, Pages Builds, Dashboard APIs"
+      - "Partially Affected: Cloudflare Images (batch uploads failed while cached delivery continued)"
+      - "Unaffected Core Edge Services: Core CDN/Caching, DNS, WAF, Magic Transit"
+      - "Duration: 2 hours and 28 minutes (148 minutes)"
+    reliability_notes: "Primary official Cloudflare post-mortem documenting the third-party cloud dependency behind Workers KV, exact list of impacted vs unaffected services, and 2h 28m timeline."

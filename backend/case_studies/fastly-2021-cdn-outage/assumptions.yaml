@@ -1,0 +1,67 @@
+case_id: fastly-2021-cdn-outage
+reconstruction_disclaimer: >-
+  Abstract regional-cohort reconstruction of Fastly's global CDN network on June 8, 2021. Three
+  impacted PoP cohorts represent the documented 85% of Fastly's global network returning HTTP 503
+  errors, while two surviving PoP cohorts represent the remaining 15% of operational edge capacity.
+topology_simplifications:
+  - id: simp-fastly-pop-cohorts
+    variant_id: default
+    description: "Global Fastly edge PoPs are grouped into 3 impacted cohorts (35% + 30% + 20% = 85% traffic share) and 2 unaffected cohorts (8% + 7% = 15% traffic share)."
+    impact_on_validation: "Preserves the exact documented 85% vs 15% global network impact ratio under weighted_blast_radius_pct without fabricating per-PoP traffic numbers."
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [fastly-postmortem-2021]
+      source_locator: "Section 'Impact: 85% of global Fastly network returning HTTP 503 errors'"
+      justification: "Derived directly from Fastly's reported 85% global network error scope."
+      confidence_level: high
+      confidence_rationale: "Total 85% vs 15% split is directly documented; regional sub-cohorts are abstract buckets."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: fastly-pop-na-impacted
+    property_key: traffic_share_pct
+    value: 35.0
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [fastly-postmortem-2021]
+      justification: "Internal regional sub-allocation summing with EU (30%) and APAC (20%) to the documented 85% impacted network share."
+      unit: "%"
+      uncertainty_range:
+        low: 30.0
+        high: 40.0
+        unit: "%"
+        notes: "Combined impacted network share is documented at 85%; regional breakdown is assumed."
+      confidence_level: medium
+      confidence_rationale: "Aggregate 85% is OBSERVED; regional sub-split is ASSUMED and tested via sensitivity."
+unknown_dependencies:
+  - id: udep-origin-rerouting-load
+    variant_id: default
+    description: "Exact failover traffic load hitting customer origins or multi-CDN peers during the 49-minute window is not published."
+    affected_components: [customer-origin-backends]
+    provenance:
+      provenance_class: UNKNOWN
+      confidence_level: unknown
+      confidence_rationale: "Customer origin saturation varies by tenant multi-CDN configuration."
+sensitivity_scenarios:
+  - id: sens-fastly-share-80pct
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Parameter Range (Lower Bound): 80% Impacted Network Share"
+    description: "Perturbs impacted PoP cohort weights from 85% down to 80%."
+    kind: parameter_range
+    engine_target: failure_sim
+    component_property_overrides:
+      fastly-pop-na-impacted: {traffic_share_pct: 30.0}
+      fastly-pop-surviving-a: {traffic_share_pct: 13.0}
+    rationale: "Tests sensitivity of weighted_blast_radius_pct against lower-bound network error share."
+  - id: sens-fastly-share-90pct
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    label: "Parameter Range (Upper Bound): 90% Impacted Network Share"
+    description: "Perturbs impacted PoP cohort weights from 85% up to 90%."
+    kind: parameter_range
+    engine_target: failure_sim
+    component_property_overrides:
+      fastly-pop-na-impacted: {traffic_share_pct: 40.0}
+      fastly-pop-surviving-a: {traffic_share_pct: 3.0}
+    rationale: "Tests sensitivity of weighted_blast_radius_pct against upper-bound network error share."

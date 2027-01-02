@@ -1,0 +1,46 @@
+id: crowdstrike-2024-falcon-update
+version: "1.0.0"
+title: "CrowdStrike Falcon Channel File 291 Windows Outage (2024)"
+organization: "CrowdStrike"
+incident_date: 2024-07-19
+incident_end_date: 2024-07-19
+infrastructure_category: endpoint_fleet
+failure_classification:
+  - common_cause_update_failure
+  - endpoint_kernel_crash
+  - platform_scoped_blast_radius
+  - failure_domain_isolation
+reconstruction_scope: abstract_reconstruction
+model_schema_version: "0.1"
+required_engine_capabilities:
+  - failure_cascade_bfs
+  - physical_failure_domains
+  - fail_safe_data_plane
+  - negative_control_isolation
+architecture_variants:
+  - variant_id: default
+    label: "Representative Enterprise Hybrid Windows + Linux Fleet (Jul 2024)"
+    file: architecture.json
+    incident_date: 2024-07-19
+    comparability_scope: crowdstrike_2024_single_incident
+    description: "Abstract representative hybrid enterprise fleet running CrowdStrike Falcon EDR: Windows Server hosts, Active Directory, .NET ERP, Exchange, and Windows workstations crash simultaneously via shared failure_domain while Ubuntu Linux hosts and Linux services remain operational."
+completeness_status: abstract
+engine_support_status: PARTIALLY_SUPPORTED
+engine_support_notes: >-
+  Existing failure_domain propagation (failed_domain_ids), HOSTED_ON cascades, and
+  MANAGED_BY.fail_safe_data_plane cleanly separate affected Windows Server/workstation fleets and
+  hosted enterprise apps from unaffected Ubuntu Linux hosts and Linux services (negative controls).
+  Automatic OS/agent predicate evaluation (os_family == windows AND agent == falcon_sensor) and
+  per-host manual Safe-Mode/BitLocker recovery queue duration remain honestly marked UNSUPPORTED.
+summary: >-
+  On July 19, 2024, CrowdStrike pushed Rapid Response Content update Channel File 291 for Windows
+  Falcon sensors (v7.11+). An out-of-bounds memory read caused kernel crashes (BSOD boot loops)
+  strictly across Windows hosts and endpoints, cascading to Windows-hosted AD and enterprise apps,
+  while Linux and macOS hosts managed by the same Falcon cloud platform were completely unaffected.
+tags:
+  - p2
+  - crowdstrike
+  - windows
+  - failure-domains
+  - common-cause
+  - negative-control

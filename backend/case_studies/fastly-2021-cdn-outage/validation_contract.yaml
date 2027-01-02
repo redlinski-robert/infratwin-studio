@@ -1,0 +1,74 @@
+case_id: fastly-2021-cdn-outage
+contract_version: "1.0.0"
+engine_compatibility_version: ">=0.3.0-rc.1"
+checks:
+  - check_id: chk-fastly-weighted-85pct-blast-radius
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Traffic-weighted blast radius reproduces 85% global CDN impact"
+    metric_type: weighted_blast_radius
+    observed_metric_id: global-network-503-impact-pct
+    predicted_source: weighted_blast_radius_pct
+    predicted_semantic_kind: traffic_impact_pct
+    expected_unit: "%"
+    absolute_tolerance: 5.0
+    required_capabilities: [weighted_blast_radius, physical_failure_domains]
+    comparability_scope: fastly_2021_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Second independent empirical benchmark for weighted_blast_radius_pct (~85% vs Cloudflare 2022's ~50%)."
+
+  - check_id: chk-fastly-surviving-pops-negative-controls
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Negative control: surviving ~15% edge PoP cohorts and customer origins remain healthy"
+    metric_type: propagation_scope
+    target_component_ids: [fastly-pop-surviving-a, fastly-pop-surviving-b, customer-origin-backends]
+    predicted_source: affected_component_ids
+    predicted_semantic_kind: component_set
+    required_capabilities: [fail_safe_data_plane, negative_control_isolation]
+    comparability_scope: fastly_2021_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Verifies unaffected 15% edge cohorts and healthy upstream origins stayed isolated."
+
+  - check_id: chk-fastly-runtime-weighted-consistency
+    variant_id: default
+    run_id: run-runtime-domain
+    title: "SimulationRuntime explicit FailureDomainSpec reproduces 85% weighted blast radius"
+    metric_type: weighted_blast_radius
+    observed_metric_id: global-network-503-impact-pct
+    predicted_source: weighted_blast_radius_pct
+    predicted_semantic_kind: traffic_impact_pct
+    expected_unit: "%"
+    absolute_tolerance: 5.0
+    required_capabilities: [weighted_blast_radius, physical_failure_domains]
+    comparability_scope: fastly_2021_single_incident
+    hard_regression_gate: true
+    hard_regression_expected_statuses: [MATCH]
+    rationale: "Cross-checks Track B SimulationRuntime consistency with Track A."
+
+  - check_id: chk-fastly-latent-bug-trigger-unsupported
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Latent software defect activation by valid tenant configuration & origin rerouting saturation"
+    metric_type: unsupported_capability
+    predicted_source: software_bug_activation
+    predicted_semantic_kind: component_set
+    engine_supported: false
+    unsupported_reason: "Latent software-bug activation via valid tenant VCL config changes and surviving-PoP overload rerouting are outside current topological engines."
+    comparability_scope: fastly_2021_single_incident
+    rationale: "Honestly marks latent software-bug activation contract as UNSUPPORTED."
+
+  - check_id: chk-fastly-recovery-duration-unsupported
+    variant_id: default
+    run_id: run-failure-domain-bfs
+    title: "Operational detection and configuration disable timing (49 minutes)"
+    metric_type: unsupported_capability
+    observed_metric_id: actual-recovery-duration-min
+    predicted_source: actual_recovery_time
+    predicted_semantic_kind: recovery_time_actual
+    engine_supported: false
+    unsupported_reason: "Human diagnosis and global customer configuration disablement timing (49 min) cannot be predicted from static topology graphs."
+    comparability_scope: fastly_2021_single_incident
+    rationale: "Honestly marks operational recovery duration as UNSUPPORTED."

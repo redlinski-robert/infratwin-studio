@@ -1,0 +1,14 @@
+case_id: fastly-2021-cdn-outage
+sources:
+  - id: fastly-postmortem-2021
+    title: "Summary of June 8 outage"
+    url: "https://www.fastly.com/blog/summary-of-june-8-outage"
+    publisher: "Fastly"
+    published_at: 2021-06-08
+    source_type: official_postmortem
+    accessed_at: 2026-12-31
+    document_sections:
+      - "Root Cause: Latent software bug introduced May 12 triggered by valid customer configuration change"
+      - "Impact: 85% of global Fastly network returning HTTP 503 errors; remaining ~15% operational"
+      - "Timeline: Detected within 1 minute of 09:47 UTC; 95% of network restored within 49 minutes"
+    reliability_notes: "Primary official Fastly engineering post-mortem reporting the 85% network error scope and 49-minute recovery timeline."

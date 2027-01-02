@@ -659,4 +659,67 @@ describe('FailureSimulatorTab — Propagation Models, Explainability & Compariso
     const methPanel = await screen.findByTestId('failure-methodology-panel');
     expect(methPanel.textContent).toContain('HOSTED_ON');
   });
+
+  it('prefills trigger nodes, failure mode, propagation model, and resilience flags from a historical case study preset and displays weighted blast radius', async () => {
+    const weightedRes = makeWeightedResult();
+    weightedRes.metrics = {
+      ...(weightedRes.metrics ?? {
+        computation_time_ms: 1.5,
+        evaluated_edges_count: 1,
+        iteration_time_semantics: 'causal_hop',
+        simulated_time_ms: null,
+        estimated_outage_duration_hours: 8,
+        blast_radius_count: 2,
+        blast_radius_pct: 100,
+        avg_degradation: 0.8,
+        max_degradation: 1.0,
+        affected_business_services_count: 0,
+        indeterminate_count: 0,
+      }),
+      weighted_blast_radius_pct: 50.0,
+    };
+    const runSpy = vi.spyOn(api, 'runFailureSimulation').mockResolvedValue(weightedRes);
+
+    render(
+      <FailureSimulatorTab
+        hasTwin={true}
+        twinId="twin-case-1"
+        revision={1}
+        model={SAMPLE_MODEL}
+        types={SAMPLE_TYPES}
+        preset={{
+          case_id: 'gitlab-2017-db-outage',
+          variant_id: 'default',
+          label: 'GitLab 2017 Primary Deletion',
+          failed_component_ids: ['pg'],
+          failed_domain_ids: [],
+          failure_mode: 'hardware_destruction',
+          propagation_model: 'weighted_cascade',
+          ha_works: false,
+          failover_works: false,
+          replication_works: false,
+          nonce: 1,
+        }}
+        onFocusComponent={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('historical-failure-preset-banner').textContent).toContain(
+      'GitLab 2017 Primary Deletion'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Symuluj uszkodzenie' }));
+
+    await waitFor(() => {
+      expect(runSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(runSpy.mock.calls[0][0]).toMatchObject({
+      failed_component_ids: ['pg'],
+      failure_mode: 'hardware_destruction',
+      propagation_model: 'weighted_cascade',
+      ha_works: false,
+      failover_works: false,
+      replication_works: false,
+    });
+    expect(await screen.findByText(/50\.0%/)).toBeTruthy();
+  });
 });

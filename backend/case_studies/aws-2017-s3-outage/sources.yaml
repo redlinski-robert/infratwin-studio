@@ -1,0 +1,17 @@
+case_id: aws-2017-s3-outage
+sources:
+  - id: aws-s3-postmortem-2017
+    title: "Summary of the Amazon S3 Service Disruption in the Northern Virginia (US-EAST-1) Region"
+    url: "https://aws.amazon.com/message/41926/"
+    publisher: "Amazon Web Services"
+    published_at: 2017-03-02
+    source_type: official_postmortem
+    accessed_at: 2026-12-31
+    document_sections:
+      - "Root Cause: S3 billing debugging command removing larger-than-intended server set"
+      - "Impact on S3 Index and Placement Subsystems in US-EAST-1"
+      - "Cascading impact on S3 API, S3 Console, EC2 new instance launches, EBS, and AWS Lambda"
+      - "AWS Service Health Dashboard hidden dependency on S3 US-EAST-1"
+      - "Unaffected scope: existing running EC2 instances and other AWS regions"
+      - "Timeline: 9:37 AM PST to 1:54 PM PST (~4h 17m full recovery)"
+    reliability_notes: "Primary official AWS post-mortem detailing subsystem dependencies, hidden Service Health Dashboard coupling to S3 US-EAST-1, and unaffected scope."

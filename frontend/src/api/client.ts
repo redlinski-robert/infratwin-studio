@@ -117,6 +117,8 @@ import type {
   SnapshotSummary,
   SystemItem,
   TechnologyCatalogResponse,
+  CaseStudyDetail,
+  CaseValidationReport,
   TemplateFull,
   TemplateSummary,
   ThreatAssessmentDetail,
@@ -358,9 +360,23 @@ export const api = {
       }
     >(`/twins/${twinId}/migrate-blueprints`, 'POST'),
 
-  // Templates
+  // Templates & Historical Case Studies
   listTemplates: () => request<TemplateSummary[]>('/templates'),
-  getTemplate: (key: string) => request<TemplateFull>(`/templates/${key}`),
+  getTemplate: (key: string) => request<TemplateFull>(`/templates/${encodeURIComponent(key)}`),
+  getCaseStudy: (caseId: string) =>
+    request<CaseStudyDetail>(`/case-studies/${encodeURIComponent(caseId)}`),
+  validateCaseStudy: (
+    caseId: string,
+    payload: { include_sensitivity?: boolean; verify_determinism?: boolean } = {
+      include_sensitivity: true,
+      verify_determinism: false,
+    }
+  ) =>
+    request<CaseValidationReport>(
+      `/case-studies/${encodeURIComponent(caseId)}/validate`,
+      'POST',
+      payload
+    ),
 
   // Vulnerability Database & Model Scanner
   listVulnerabilities: (params?: {

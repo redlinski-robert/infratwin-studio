@@ -1,0 +1,96 @@
+case_id: github-2018-mysql-partition
+reconstruction_disclaimer: >-
+  Abstract reconstruction of GitHub's October 21, 2018 MySQL / Orchestrator multi-DC incident.
+  Multiple MySQL shard clusters and individual Raft nodes are abstracted into representative
+  regional clusters to model transient network partition, irreversible split-brain failover,
+  and asymmetric read/write degradation.
+topology_simplifications:
+  - id: simp-mysql-clusters-abstracted
+    variant_id: default
+    description: "Multiple MySQL clusters across US-East and US-West are abstracted as one primary/replica cluster pair."
+    impact_on_validation: "Captures the exact causal divergence mechanism without inventing unpublished per-shard inventory."
+    provenance:
+      provenance_class: ASSUMED
+      source_ids: [github-postmortem-2018]
+      justification: "Exact shard counts and internal hostnames are not published in the post-incident analysis."
+      confidence_level: medium
+      confidence_rationale: "Multi-cluster MySQL + Orchestrator Raft architecture is directly documented; shard cardinality is abstracted."
+property_provenance:
+  - variant_id: default
+    target_kind: component
+    target_id: orchestrator-raft
+    property_key: consensus_protocol
+    value: raft
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [github-postmortem-2018]
+      source_locator: "Section 'Background: MySQL architecture and Orchestrator'"
+      confidence_level: certain
+      confidence_rationale: "Post-incident analysis explicitly states Orchestrator uses Raft consensus across data centers."
+  - variant_id: default
+    target_kind: relationship
+    target_id: rel-mysql-rep
+    property_key: replication_mode
+    value: async
+    provenance:
+      provenance_class: OBSERVED
+      source_ids: [github-postmortem-2018]
+      source_locator: "Section 'Failover and split-brain divergence'"
+      confidence_level: certain
+      confidence_rationale: "Asynchronous cross-DC replication allowed US-East and US-West primaries to hold un-replicated diverging writes."
+  - variant_id: default
+    target_kind: component
+    target_id: orchestrator-raft
+    property_key: quorum_size
+    value: 2
+    provenance:
+      provenance_class: DERIVED
+      source_ids: [github-postmortem-2018]
+      source_locator: "3-DC Raft topology"
+      justification: "Standard Raft strict majority quorum for 3 consensus domains: floor(3/2)+1 = 2."
+      confidence_level: high
+      confidence_rationale: "Mathematical consequence of a 3-node/3-DC Raft consensus group."
+unknown_dependencies:
+  - id: udep-exact-failover-trigger-ms
+    variant_id: default
+    description: "Exact Orchestrator detection timeout in seconds within the 43-second partition window is not specified."
+    affected_components: [orchestrator-raft, mysql-uswest-replica]
+    provenance:
+      provenance_class: ASSUMED
+      justification: "Modeled at t=10s inside the 43-second partition window; sensitivity checks verify invariance for any failover timeout < 43s."
+      uncertainty_range:
+        low: 5
+        high: 40
+        unit: s
+        notes: "Any detection delay strictly below 43s triggers failover before WAN link heals."
+      confidence_level: medium
+      confidence_rationale: "Post-mortem confirms Orchestrator initiated failover during the 43s outage window without publishing exact millisecond timer."
+sensitivity_scenarios:
+  - id: sens-github-strict-fencing-blocks-split-brain
+    variant_id: default
+    run_id: run-quorum-propagation
+    label: "Counterfactual: Strict Fencing + Synchronous Replication"
+    description: "Evaluates SimulationRuntime FailoverContract when fencing_enabled=true and replication_mode=sync."
+    kind: optimistic_assumption
+    engine_target: simulation_runtime
+    parameter_overrides:
+      failover_contracts:
+        - primary_uid: mysql-useast-primary
+          standby_uid: mysql-uswest-replica
+          failover_mode: automatic
+          failover_mechanism_works: true
+          fencing_required: true
+          fencing_enabled: true
+          replication_mode: sync
+          quorum_required: true
+          quorum_satisfied: "true"
+    rationale: "Demonstrates how synchronous replication and strict fencing alter the FailoverContract evaluation."
+  - id: sens-github-pessimistic-unknown-policy
+    variant_id: default
+    run_id: run-quorum-propagation
+    label: "UnknownDataPolicy: Pessimistic Assume Exposed"
+    description: "Re-evaluates 3VL quorum/failover propagation under pessimistic_assume_exposed policy."
+    kind: unknown_data_policy
+    engine_target: simulation_runtime
+    unknown_data_policy: pessimistic_assume_exposed
+    rationale: "Tests sensitivity of quorum and failover checks to missing/unknown operational inputs."

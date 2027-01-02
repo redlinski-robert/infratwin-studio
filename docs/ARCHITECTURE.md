@@ -182,3 +182,20 @@ Szczegółowa specyfikacja formalna, pseudokod, ograniczenia, instrukcja dodawan
    - `1 000` komponentów (6 topologii, do `5 979` relacji): `prep=27.60–126.13 ms`, czysta propagacja `BFS=10.16–87.56 ms`, `Weighted=14.20–23.00 ms`, `LTM=14.43–301.55 ms`, szczyt `1.00–8.13 MB`.
    - `10 000` komponentów (6 topologii, do `59 979` relacji): `prep=232.05–1 161.54 ms`, czysta propagacja `BFS=81.45–558.96 ms`, `Weighted=124.37–198.15 ms`, `LTM=127.10–385.90 ms`, szczyt `9.55–37.18 MB`.
    - `100 000` komponentów (`sparse` 148,4k rel. / `hierarchical` 105k rel., jądro propagacji): `prep=1.93–2.76 s`, propagacja `BFS=0.78–4.94 s`, `Weighted=1.50–2.32 s`, `LTM=1.12–1.54 s`, szczyt `100.30–247.41 MB`.
+
+## ADR-015: Walidacja empiryczna silników obliczeniowych na podstawie historycznych incydentów IT (`Historical Case Studies`)
+Szczegółowa specyfikacja decyzji znajduje się w [ADR-015-empirical-validation.md](ADR-015-empirical-validation.md), a metodologia i raport wyników Iteracji 1 w [docs/empirical_validation/METHODOLOGY.md](empirical_validation/METHODOLOGY.md). Decyzja wprowadza trzecią, niezależną warstwę weryfikacji bez tworzenia równoległego silnika symulacyjnego ani nowych migracji bazodanowych:
+
+1. **Rozdzielenie trzech niewymiennych warstw weryfikacji:**
+   - *API Reference Oracles* (`backend/tests_reference/test_reference_oracles.py`),
+   - *Engine Reference Oracles* (`backend/tests_reference/test_optimization_oracles.py`),
+   - *Empirical Validation* (`backend/app/domain/empirical/`, wersjonowany rejestr `backend/case_studies/`, pakiet testów `backend/tests_empirical/`).
+2. **Wykorzystanie istniejących silników i minimalne rozszerzenia domenowe:**
+   - `EmpiricalValidationRunner` uruchamia bez mutacji modelu źródłowego (weryfikacja SHA-256) publiczne kontrakty obu istniejących ścieżek: `failure_sim` (`deterministic_bfs`, `weighted_cascade`, `linear_threshold`) oraz `SimulationRuntime` (`propagation`, `discrete_events`, `run_uncertainty_variants`).
+   - Rozszerzenia domenowe P0: opcjonalna właściwość `traffic_share_pct` i `weighted_blast_radius_pct` (z `DataPresenceState`), konfigurowalny horyzont `max_sim_time_ms` w `ResourceLimits`, typy infrastruktury fizycznej/szkieletowej/konsensusu (`backend/registry/components/physical_and_backbone.yaml`) oraz obsługa `MANAGED_BY.fail_safe_data_plane` i opcjonalnego `failed_domain_ids`.
+3. **Rygor pochodzenia danych, 6-stanowe metryki, anty-tautologia i analiza wrażliwości:**
+   - Klasy pochodzenia `EmpiricalProvenanceClass` (`OBSERVED`, `DERIVED`, `ASSUMED`, `UNKNOWN`) rozdzielone od `DataPresenceState` i `ValueProvenance`.
+   - 6 formalnych statusów (`MATCH`, `PARTIAL_MATCH`, `MISMATCH`, `INSUFFICIENT_DATA`, `UNSUPPORTED`, `NOT_EVALUATED`), bez arbitralnego zagregowanego wyniku, bez włączania nieobserwowanych węzłów do `TN`, ze strażnikiem anty-tautologicznym i ochroną zakresu porównywalności (`comparability_scope`).
+4. **Integracja UI i bramki CI/CD:**
+   - Podkategoria `Historical Case Studies` w istniejącym `TemplatesModal.tsx` (100% parytetu i18n PL/EN, RBAC, import niezależnej kopii, uruchamianie walidacji i porównanie *Before/After* dla Cloudflare 2023/2024).
+   - Rozdzielenie twardych bramek CI (schematy, pochodzenie, anty-tautologia, determinizm, offline-only w `tests_empirical/` + `test_optimization_oracles.py`) od nieblokującego raportu zgodności empirycznej.
