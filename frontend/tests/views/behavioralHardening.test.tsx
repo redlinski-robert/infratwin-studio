@@ -858,4 +858,119 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     fireEvent.click(screen.getByTestId('flow-palette-signal_sample'));
     expect(screen.getByText(/Własny Impuls PL|Custom Spike EN/i)).toBeTruthy();
   });
+
+  it('BehavioralLibraryDock clears stale signals from previous project when switching projectId', async () => {
+    const flowProj1 = {
+      id: 'flow-p1',
+      project_id: 'proj-1',
+      key: 'biz_p1',
+      name: 'Flow P1',
+      name_pl: 'Przepływ P1',
+      description: 'Test',
+      flow_kind: 'business_process' as const,
+      scope: 'project' as const,
+      owner_user_id: 'u1',
+      graph: {
+        schema_version: 'block_flow_v1',
+        nodes: [{ id: 's1', block_type: 'business_trigger', label: 'Start', x: 40, y: 60 }],
+        edges: [],
+      },
+      validation_status: 'valid' as const,
+      compiled_digest: 'd-p1',
+      version: 1,
+      is_builtin: false,
+      created_at: '2027-01-02T00:00:00Z',
+      updated_at: '2027-01-02T00:00:00Z',
+    };
+    const flowProj2 = { ...flowProj1, id: 'flow-p2', project_id: 'proj-2', key: 'biz_p2', name: 'Flow P2', name_pl: 'Przepływ P2' };
+    mockListBehaviorFlows.mockImplementation((pid: string) =>
+      Promise.resolve(pid === 'proj-1' ? [flowProj1] : [flowProj2])
+    );
+    mockListSignals.mockImplementation((pid: string) =>
+      pid === 'proj-1' ? Promise.resolve([CUSTOM_SIGNAL]) : Promise.resolve([])
+    );
+    mockGetBehavioralCatalog.mockResolvedValue({ module: 'behavioral_actor', archetypes: [], flow_blocks: [] });
+
+    const { rerender } = render(
+      <BehavioralLibraryDock
+        mode="flows"
+        projectId="proj-1"
+        components={COMPONENTS}
+        experimentalSimEnabled={true}
+        onOpenSimulation={vi.fn()}
+      />
+    );
+    await screen.findByTestId('behavioral-edit-biz_p1');
+
+    rerender(
+      <BehavioralLibraryDock
+        mode="flows"
+        projectId="proj-2"
+        components={COMPONENTS}
+        experimentalSimEnabled={true}
+        onOpenSimulation={vi.fn()}
+      />
+    );
+    const editP2 = await screen.findByTestId('behavioral-edit-biz_p2');
+    fireEvent.click(editP2);
+    fireEvent.click(screen.getByTestId('flow-palette-signal_sample'));
+    expect(screen.queryByText(/Własny Impuls PL|Custom Spike EN/i)).toBeNull();
+  });
+
+  it('UnrealFlowGraphEditor in PL locale lets user clear block label completely without snapping back to EN label', () => {
+    workspaceStore.setLocale('pl');
+    const flow = {
+      id: 'flow-pl-clear',
+      project_id: 'proj-1',
+      key: 'biz_pl_clear',
+      name: 'PL Label Test',
+      name_pl: 'Test etykiety PL',
+      description: 'Test',
+      flow_kind: 'business_process' as const,
+      scope: 'project' as const,
+      owner_user_id: 'u1',
+      graph: {
+        schema_version: 'block_flow_v1',
+        nodes: [
+          {
+            id: 'step_1',
+            block_type: 'business_step',
+            label: 'Authorize Payment',
+            label_pl: 'Autoryzacja płatności',
+            x: 40,
+            y: 60,
+          },
+        ],
+        edges: [],
+      },
+      validation_status: 'valid' as const,
+      compiled_digest: 'd-pl',
+      version: 1,
+      is_builtin: false,
+      created_at: '2027-01-02T00:00:00Z',
+      updated_at: '2027-01-02T00:00:00Z',
+    };
+
+    render(
+      <BehaviorFlowEditorModal
+        projectId="proj-1"
+        flow={flow}
+        blockCatalog={[]}
+        components={COMPONENTS}
+        signals={[]}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onCloneAndEdit={vi.fn()}
+      />
+    );
+
+    const labelInput = screen.getByTestId('flow-inspector-label') as HTMLInputElement;
+    expect(labelInput.value).toBe('Autoryzacja płatności');
+
+    fireEvent.change(labelInput, { target: { value: '' } });
+    expect(labelInput.value).toBe('');
+
+    fireEvent.change(labelInput, { target: { value: 'Weryfikacja płatności' } });
+    expect(labelInput.value).toBe('Weryfikacja płatności');
+  });
 });

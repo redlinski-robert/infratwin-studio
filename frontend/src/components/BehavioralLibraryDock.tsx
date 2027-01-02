@@ -254,6 +254,17 @@ export function BehavioralLibraryDock({
     setError('');
   }, [mode]);
 
+  useEffect(() => {
+    setSignals([]);
+    setActors([]);
+    setFlows([]);
+    setSignalPreviews({});
+    setEditingSignal(null);
+    setEditingActor(null);
+    setEditingFlow(null);
+    setError('');
+  }, [projectId]);
+
   const loadSeqRef = useRef(0);
 
   const loadData = useCallback(async () => {
@@ -262,6 +273,7 @@ export function BehavioralLibraryDock({
       setSignals([]);
       setActors([]);
       setFlows([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -274,22 +286,22 @@ export function BehavioralLibraryDock({
       } else if (mode === 'actors') {
         const [actList, sigList, flowList] = await Promise.all([
           api.listActors(projectId),
-          api.listSignals(projectId).catch(() => []),
-          api.listBehaviorFlows(projectId).catch(() => []),
+          api.listSignals(projectId).catch(() => null),
+          api.listBehaviorFlows(projectId).catch(() => null),
         ]);
         if (reqSeq !== loadSeqRef.current) return;
         setActors(actList);
-        if (sigList.length > 0) setSignals(sigList);
-        if (flowList.length > 0) setFlows(flowList);
+        if (sigList !== null) setSignals(sigList);
+        if (flowList !== null) setFlows(flowList);
       } else {
         const [flowList, sigList, cat] = await Promise.all([
           api.listBehaviorFlows(projectId),
-          api.listSignals(projectId).catch(() => []),
+          api.listSignals(projectId).catch(() => null),
           api.getBehavioralCatalog(projectId).catch(() => null),
         ]);
         if (reqSeq !== loadSeqRef.current) return;
         setFlows(flowList);
-        if (sigList.length > 0) setSignals(sigList);
+        if (sigList !== null) setSignals(sigList);
         if (cat?.flow_blocks) setBlockCatalog(cat.flow_blocks);
       }
     } catch (e) {

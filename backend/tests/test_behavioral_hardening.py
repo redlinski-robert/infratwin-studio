@@ -999,7 +999,11 @@ def test_deep_review_bot_and_ai_flows_strict_target_resolution_and_signal_pinnin
     )
     assert res_ai.request_conservation_ok is True
     vec_sum = next(c for c in res_ai.component_summaries if c.component_id == "vec_db")
+    checkout_sum = next(c for c in res_ai.component_summaries if c.component_id == "checkout_api")
     assert vec_sum.total_requests == res_ai.actor_summaries[0].total_emitted * 4
+    # Explicit tool_call targeting vec_db must NOT emit phantom calls onto primary tool_target (checkout_api)
+    assert checkout_sum.total_requests == 0
+    assert res_ai.actor_summaries[0].tool_calls == res_ai.actor_summaries[0].total_emitted * 4
 
     # 3. Unknown component_uid in Business Process does NOT silently fall back to first model component + signal_sample pinned in manifest
     sig_key = next(iter(BUILTIN_SIGNALS.keys()))
@@ -1061,3 +1065,155 @@ def test_deep_review_bot_and_ai_flows_strict_target_resolution_and_signal_pinnin
     res_seq = evaluate_block_flow_graph(self_seq_graph)
     assert res_seq.terminated_by_step_cap is True
     assert res_seq.steps_executed <= 34  # Stopped by MAX_CALL_DEPTH = 32 without RecursionError!
+
+
+@pytest.mark.contract
+def test_bot_forced_dlq_skips_retry_and_targeted_secondary_calls_respect_caps_without_double_counting():
+    model = Model.model_validate(_sample_three_tier_model())
+
+    # 1. Retry-capable bot whose flow routes directly to dead_letter sends 100% to dead_letter (0 retries / 0 backoff)
+    dlq_flow = {
+        "id": "bot_direct_dlq",
+        "key": "bot_direct_dlq",
+        "name": "Direct DLQ Bot",
+        "flow_kind": "bot_workflow",
+        "version": 1,
+        "compiled_digest": "d-bot-dlq",
+        "graph": {
+            "schema_version": "block_flow_v1",
+            "entry_node_id": "t1",
+            "nodes": [
+                {"id": "t1", "block_type": "trigger", "label": "Start", "params": {}},
+                {"id": "dlq", "block_type": "dead_letter", "label": "Direct DLQ", "params": {}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "t1", "target": "dlq", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            ],
+        },
+    }
+    dlq_bot = {
+        **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]),
+        "archetype_spec": {
+            **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]["archetype_spec"]),
+            "trigger_kind": "continuous_rate",
+            "rate_rps": 10.0,
+            "workflow_flow_key": "bot_direct_dlq",
+        },
+    }
+    res_dlq = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": dlq_bot, "instance_count": 3, "target_component_ids": ["checkout_api"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"bot_direct_dlq": dlq_flow},
+        duration_sec=6,
+        seed=42,
+    )
+    assert res_dlq.request_conservation_ok is True
+    bot_sum = res_dlq.actor_summaries[0]
+    assert bot_sum.total_emitted > 0
+    assert bot_sum.total_failed == bot_sum.total_emitted
+    assert bot_sum.total_dead_letter == bot_sum.total_emitted
+    assert bot_sum.total_retried == 0
+    for frame in res_dlq.frames:
+        assert frame.actor_states[bot_sum.actor_key]["states"]["backoff"] == 0
+    assert next(c for c in res_dlq.component_summaries if c.component_id == "checkout_api").total_requests == 0
+
+    # 2. Bot workflow with explicit http_call(component_uid="vec_db") does NOT double-hit checkout_api and enforces RPS cap
+    sec_bot_flow = {
+        "id": "bot_sec_only",
+        "key": "bot_sec_only",
+        "name": "Secondary Only Bot",
+        "flow_kind": "bot_workflow",
+        "version": 1,
+        "compiled_digest": "d-bot-sec",
+        "graph": {
+            "schema_version": "block_flow_v1",
+            "entry_node_id": "t1",
+            "nodes": [
+                {"id": "t1", "block_type": "trigger", "label": "Start", "params": {}},
+                {"id": "lp", "block_type": "for_loop", "label": "For 4", "params": {"count": 4}},
+                {"id": "hc", "block_type": "http_call", "label": "Hit VecDB", "component_uid": "vec_db", "params": {"expected_latency_ms": 20}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "t1", "target": "lp", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+                {"id": "e2", "source": "lp", "target": "hc", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            ],
+        },
+    }
+    capped_bot = {
+        **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]),
+        "capabilities": {
+            **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]["capabilities"]),
+            "max_requests_per_sec_cap": 20.0,
+        },
+        "archetype_spec": {
+            **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]["archetype_spec"]),
+            "trigger_kind": "continuous_rate",
+            "rate_rps": 10.0,
+            "workflow_flow_key": "bot_sec_only",
+        },
+    }
+    res_sec = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": capped_bot, "instance_count": 3, "target_component_ids": ["checkout_api"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"bot_sec_only": sec_bot_flow},
+        duration_sec=6,
+        seed=42,
+    )
+    assert res_sec.request_conservation_ok is True
+    assert next(c for c in res_sec.component_summaries if c.component_id == "checkout_api").total_requests == 0
+    vec_sum = next(c for c in res_sec.component_summaries if c.component_id == "vec_db")
+    assert vec_sum.total_requests > 0
+    assert vec_sum.peak_rps <= 20.0 + 1e-6
+
+    # 3. AI Agent secondary tool_call faults propagate into AI task failure accounting
+    ai_sec_flow = {
+        "id": "ai_sec_fault",
+        "key": "ai_sec_fault",
+        "name": "AI VecDB Tool",
+        "flow_kind": "ai_agent_policy",
+        "version": 1,
+        "compiled_digest": "d-ai-sec-fault",
+        "graph": {
+            "schema_version": "block_flow_v1",
+            "entry_node_id": "obs",
+            "nodes": [
+                {"id": "obs", "block_type": "mas_observe", "label": "Observe", "params": {}},
+                {"id": "plan", "block_type": "llm_plan", "label": "Plan", "params": {"tokens": 1200}},
+                {"id": "tc", "block_type": "tool_call", "label": "Query VecDB", "component_uid": "vec_db", "params": {"expected_latency_ms": 25}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "obs", "target": "plan", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+                {"id": "e2", "source": "plan", "target": "tc", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            ],
+        },
+    }
+    ai_actor = {
+        **dict(BUILTIN_ACTORS["builtin_ai_coordinator"]),
+        "archetype_spec": {
+            **dict(BUILTIN_ACTORS["builtin_ai_coordinator"]["archetype_spec"]),
+            "llm_gateway_component_uid": "llm_gw",
+            "policy_flow_key": "ai_sec_fault",
+        },
+    }
+    res_ai_fault = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": ai_actor, "instance_count": 2, "target_component_ids": ["checkout_api"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"ai_sec_fault": ai_sec_flow},
+        fault_windows=[
+            FaultWindowSpec(
+                component_id="vec_db",
+                start_sec=0.0,
+                end_sec=6.0,
+                capacity_scale=0.0,
+                forced_error_rate_pct=100.0,
+            )
+        ],
+        duration_sec=6,
+        seed=42,
+    )
+    assert res_ai_fault.request_conservation_ok is True
+    assert next(c for c in res_ai_fault.component_summaries if c.component_id == "checkout_api").total_requests == 0
+    assert res_ai_fault.actor_summaries[0].total_failed > 0

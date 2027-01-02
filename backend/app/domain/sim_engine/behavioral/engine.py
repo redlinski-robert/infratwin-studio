@@ -417,6 +417,18 @@ def _pin_and_compile_flow_signals(
                 compiled_signals[sig_key] = compile_signal_definition(s)
 
 
+_METRIC_CONSUMER_BLOCKS = frozenset({"get_metric", "component_call", "http_call", "tool_call"})
+
+
+def _flow_needs_comp_metrics(graph: dict[str, Any] | None) -> bool:
+    if not isinstance(graph, dict):
+        return False
+    return any(
+        isinstance(n, dict) and n.get("block_type") in _METRIC_CONSUMER_BLOCKS
+        for n in (graph.get("nodes") or [])
+    )
+
+
 def _build_live_comp_metrics(
     comps: dict[str, _ComponentState],
     time_sec: float,
@@ -800,11 +812,17 @@ def run_behavioral_simulation(
 
                 # Execute attached Bot Unreal Behavior Flow graph (loops, branches, math, signals, component calls)
                 bot_flow_forced_dlq = False
+                bot_flow_skip_primary = False
                 bot_flow_secondary_calls: dict[str, int] = {}
                 base_dispatched = dispatched
+                cap_per_tick = max(base_dispatched, int(round(rt.capabilities.max_requests_per_sec_cap * dt_sec)))
                 wf_graph = rt.workflow_flow.get("graph") if rt.workflow_flow else None
                 if dispatched > 0 and isinstance(wf_graph, dict) and wf_graph.get("edges"):
-                    live_metrics = _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
+                    live_metrics = (
+                        _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
+                        if _flow_needs_comp_metrics(wf_graph)
+                        else None
+                    )
                     bot_eval = evaluate_block_flow_graph(
                         wf_graph,
                         signals_by_key=signals_by_key,
@@ -815,20 +833,29 @@ def run_behavioral_simulation(
                         seed=seed,
                         consumer_id=f"{rt.actor_key}::{rt.workflow_flow['id']}",
                     )
-                    if bot_eval.http_calls > 1:
-                        cap_per_tick = max(dispatched, int(round(rt.capabilities.max_requests_per_sec_cap * dt_sec)))
-                        scaled_dispatched = min(cap_per_tick, dispatched * bot_eval.http_calls)
-                        delta = scaled_dispatched - dispatched
-                        dispatched = scaled_dispatched
-                        total_intended += delta
-                    elif bot_eval.http_calls == 0 and bot_eval.dead_lettered:
-                        bot_flow_forced_dlq = True
+                    primary_http_mult = bot_eval.untargeted_http_calls
+                    for comp_ref, call_mult in bot_eval.http_called_components.items():
+                        resolved_http = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
+                        if resolved_http and resolved_http[0] == chosen_target:
+                            primary_http_mult += max(1, int(call_mult))
                     for comp_ref, call_mult in bot_eval.called_components.items():
                         resolved_sec = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
                         if resolved_sec and resolved_sec[0] != chosen_target:
                             bot_flow_secondary_calls[resolved_sec[0]] = (
                                 bot_flow_secondary_calls.get(resolved_sec[0], 0) + max(1, int(call_mult))
                             )
+                    if bot_eval.http_calls == 0 and bot_eval.dead_lettered:
+                        bot_flow_forced_dlq = True
+                    elif bot_eval.http_calls > 0 and primary_http_mult == 0:
+                        # All http_call blocks explicitly targeted non-primary components (or unresolved UIDs)
+                        bot_flow_skip_primary = True
+                    elif primary_http_mult > 1:
+                        scaled_dispatched = min(cap_per_tick, base_dispatched * primary_http_mult)
+                        delta = scaled_dispatched - dispatched
+                        dispatched = scaled_dispatched
+                        total_intended += delta
+                        if fallback_routed > 0:
+                            fallback_routed = dispatched
 
                 failed = 0
                 succeeded = 0
@@ -836,6 +863,40 @@ def run_behavioral_simulation(
                 if bot_flow_forced_dlq and dispatched > 0:
                     failed = dispatched
                     succeeded = 0
+                elif bot_flow_skip_primary and dispatched > 0:
+                    if bot_flow_secondary_calls:
+                        rem_cap = cap_per_tick
+                        sec_total_reqs = 0
+                        sec_total_failed = 0
+                        for sec_cid, sec_mult in bot_flow_secondary_calls.items():
+                            sec_reqs = min(rem_cap, base_dispatched * sec_mult)
+                            if sec_reqs <= 0:
+                                continue
+                            rem_cap -= sec_reqs
+                            tick_comp_load[sec_cid] += sec_reqs
+                            sec_err, sec_lat = _component_effective_profile(
+                                comps[sec_cid], time_sec, faults, tick_comp_load[sec_cid] / dt_sec
+                            )
+                            comps[sec_cid].total_requests += sec_reqs
+                            comps[sec_cid].peak_rps = max(comps[sec_cid].peak_rps, tick_comp_load[sec_cid] / dt_sec)
+                            comps[sec_cid].latency_sum_ms += sec_lat * sec_reqs
+                            sec_failed = int(round(sec_reqs * sec_err))
+                            comps[sec_cid].total_errors += sec_failed
+                            sec_total_reqs += sec_reqs
+                            sec_total_failed += sec_failed
+                        delta = sec_total_reqs - dispatched
+                        dispatched = sec_total_reqs
+                        total_intended += delta
+                        if fallback_routed > 0:
+                            fallback_routed = dispatched
+                        failed = sec_total_failed
+                        succeeded = dispatched - failed
+                        if fallback_routed == 0 and dispatched > 0:
+                            rt.cb.record_batch(time_sec, succeeded, failed)
+                    else:
+                        # Explicit http_call targeted only unknown component_uid -> do not touch chosen_target
+                        succeeded = dispatched
+                    bot_flow_secondary_calls = {}
                 elif dispatched > 0 and chosen_target and chosen_target in comps:
                     tick_comp_load[chosen_target] += dispatched
                     err_prob, lat_ms = _component_effective_profile(
@@ -852,8 +913,12 @@ def run_behavioral_simulation(
                 elif dispatched > 0:
                     succeeded = dispatched
 
+                rem_sec_cap = max(0, cap_per_tick - dispatched)
                 for sec_cid, sec_mult in bot_flow_secondary_calls.items():
-                    sec_reqs = base_dispatched * sec_mult
+                    sec_reqs = min(rem_sec_cap, base_dispatched * sec_mult)
+                    if sec_reqs <= 0:
+                        continue
+                    rem_sec_cap -= sec_reqs
                     tick_comp_load[sec_cid] += sec_reqs
                     sec_err, sec_lat = _component_effective_profile(
                         comps[sec_cid], time_sec, faults, tick_comp_load[sec_cid] / dt_sec
@@ -867,7 +932,12 @@ def run_behavioral_simulation(
                 to_retry = 0
                 dead_letter = 0
                 if failed > 0:
-                    if rt.spec.retry_policy.strategy != RetryStrategyKind.NONE and rt.spec.retry_policy.max_retries > 0 and rt.capabilities.can_use_backoff:
+                    if (
+                        not bot_flow_forced_dlq
+                        and rt.spec.retry_policy.strategy != RetryStrategyKind.NONE
+                        and rt.spec.retry_policy.max_retries > 0
+                        and rt.capabilities.can_use_backoff
+                    ):
                         delay_ticks = max(1, int(round(rt.spec.retry_policy.base_delay_sec / dt_sec)))
                         if rt.cb.state != "open":
                             to_retry = min(failed, max(1, int(round(failed * 0.6))))
@@ -953,11 +1023,16 @@ def run_behavioral_simulation(
                     )
 
                 base_turns = 2
-                flow_tool_calls_per_task = 0
+                ai_flow_has_explicit_tools = False
+                primary_tool_calls_per_task = 0
                 ai_flow_secondary_calls: dict[str, int] = {}
                 pf_graph = rt.workflow_flow.get("graph") if rt.workflow_flow else None
                 if tasks_this_tick > 0 and isinstance(pf_graph, dict) and pf_graph.get("edges"):
-                    live_metrics = _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
+                    live_metrics = (
+                        _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
+                        if _flow_needs_comp_metrics(pf_graph)
+                        else None
+                    )
                     ai_eval = evaluate_block_flow_graph(
                         pf_graph,
                         signals_by_key=signals_by_key,
@@ -970,7 +1045,13 @@ def run_behavioral_simulation(
                     )
                     if ai_eval.llm_turns > 0:
                         base_turns = ai_eval.llm_turns
-                    flow_tool_calls_per_task = ai_eval.tool_calls
+                    if ai_eval.tool_calls > 0:
+                        ai_flow_has_explicit_tools = True
+                        primary_tool_calls_per_task = ai_eval.untargeted_tool_calls
+                        for comp_ref, call_mult in ai_eval.tool_called_components.items():
+                            resolved_tool = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
+                            if resolved_tool and resolved_tool[0] == tool_target:
+                                primary_tool_calls_per_task += max(1, int(call_mult))
                     for comp_ref, call_mult in ai_eval.called_components.items():
                         resolved_sec = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
                         if resolved_sec and resolved_sec[0] not in {tool_target, llm_target}:
@@ -997,12 +1078,28 @@ def run_behavioral_simulation(
                     actual_turns += 1
 
                 llm_calls_tick = tasks_this_tick * actual_turns
-                eff_tool_per_task = (
-                    min(ai_spec.budgets.max_turns_per_task * 4, max(flow_tool_calls_per_task, actual_turns - 1))
-                    if flow_tool_calls_per_task > 0
-                    else max(0, actual_turns - 1)
-                )
-                tool_calls_tick = tasks_this_tick * eff_tool_per_task
+                max_tools_per_task = ai_spec.budgets.max_turns_per_task * 4 if actual_turns > 0 else 0
+                if actual_turns == 0:
+                    eff_primary_tool_per_task = 0
+                elif ai_flow_has_explicit_tools:
+                    eff_primary_tool_per_task = min(max_tools_per_task, primary_tool_calls_per_task)
+                else:
+                    eff_primary_tool_per_task = max(0, actual_turns - 1)
+                primary_tool_calls_tick = tasks_this_tick * eff_primary_tool_per_task
+
+                rem_sec_tools_per_task = max(0, max_tools_per_task - eff_primary_tool_per_task)
+                planned_ai_secondary: list[tuple[str, int]] = []
+                secondary_tool_calls_tick = 0
+                for sec_cid, sec_mult in ai_flow_secondary_calls.items():
+                    bounded_mult = min(rem_sec_tools_per_task, sec_mult)
+                    if bounded_mult <= 0:
+                        continue
+                    rem_sec_tools_per_task -= bounded_mult
+                    sec_reqs = tasks_this_tick * bounded_mult
+                    planned_ai_secondary.append((sec_cid, sec_reqs))
+                    secondary_tool_calls_tick += sec_reqs
+
+                tool_calls_tick = primary_tool_calls_tick + secondary_tool_calls_tick
                 rt.llm_calls += llm_calls_tick
                 rt.tool_calls += tool_calls_tick
                 rt.tokens_consumed += tokens_per_task * tasks_this_tick
@@ -1015,21 +1112,21 @@ def run_behavioral_simulation(
                     comps[llm_target].peak_rps = max(comps[llm_target].peak_rps, tick_comp_load[llm_target] / dt_sec)
                     comps[llm_target].latency_sum_ms += llm_lat * llm_calls_tick
 
-                if tool_target and tool_target in comps:
-                    tick_comp_load[tool_target] += tool_calls_tick
+                total_called_tool_reqs = 0
+                weighted_tool_err = 0.0
+                if primary_tool_calls_tick > 0 and tool_target and tool_target in comps:
+                    tick_comp_load[tool_target] += primary_tool_calls_tick
                     tool_err_prob, tool_lat = _component_effective_profile(
                         comps[tool_target], time_sec, faults, tick_comp_load[tool_target] / dt_sec
                     )
-                    comps[tool_target].total_requests += tool_calls_tick
+                    comps[tool_target].total_requests += primary_tool_calls_tick
                     comps[tool_target].peak_rps = max(comps[tool_target].peak_rps, tick_comp_load[tool_target] / dt_sec)
-                    comps[tool_target].latency_sum_ms += tool_lat * tool_calls_tick
-                    failed_tasks = min(tasks_this_tick, exhausted + int(round((tasks_this_tick - exhausted) * tool_err_prob)))
-                    comps[tool_target].total_errors += int(round(tool_calls_tick * tool_err_prob))
-                else:
-                    failed_tasks = exhausted
+                    comps[tool_target].latency_sum_ms += tool_lat * primary_tool_calls_tick
+                    comps[tool_target].total_errors += int(round(primary_tool_calls_tick * tool_err_prob))
+                    total_called_tool_reqs += primary_tool_calls_tick
+                    weighted_tool_err += primary_tool_calls_tick * tool_err_prob
 
-                for sec_cid, sec_mult in ai_flow_secondary_calls.items():
-                    sec_reqs = tasks_this_tick * sec_mult
+                for sec_cid, sec_reqs in planned_ai_secondary:
                     tick_comp_load[sec_cid] += sec_reqs
                     sec_err, sec_lat = _component_effective_profile(
                         comps[sec_cid], time_sec, faults, tick_comp_load[sec_cid] / dt_sec
@@ -1038,6 +1135,14 @@ def run_behavioral_simulation(
                     comps[sec_cid].peak_rps = max(comps[sec_cid].peak_rps, tick_comp_load[sec_cid] / dt_sec)
                     comps[sec_cid].latency_sum_ms += sec_lat * sec_reqs
                     comps[sec_cid].total_errors += int(round(sec_reqs * sec_err))
+                    total_called_tool_reqs += sec_reqs
+                    weighted_tool_err += sec_reqs * sec_err
+
+                if total_called_tool_reqs > 0:
+                    eff_tool_err_prob = weighted_tool_err / float(total_called_tool_reqs)
+                    failed_tasks = min(tasks_this_tick, exhausted + int(round((tasks_this_tick - exhausted) * eff_tool_err_prob)))
+                else:
+                    failed_tasks = exhausted
 
                 succeeded_tasks = tasks_this_tick - failed_tasks
                 rt.total_emitted += tasks_this_tick

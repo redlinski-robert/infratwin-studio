@@ -36,9 +36,13 @@ class FlowEvalResult:
     compensated: bool = False
     terminated_by_step_cap: bool = False
     http_calls: int = 0
+    untargeted_http_calls: int = 0
+    http_called_components: dict[str, int] = field(default_factory=dict)
     llm_turns: int = 0
     llm_tokens: int = 0
     tool_calls: int = 0
+    untargeted_tool_calls: int = 0
+    tool_called_components: dict[str, int] = field(default_factory=dict)
     dead_lettered: bool = False
     emitted_signals: dict[str, float] = field(default_factory=dict)
 
@@ -394,8 +398,16 @@ def evaluate_block_flow_graph(
                 err_pct = _to_float(cm.get("error_rate_pct"), 0.0)
                 if bt == "http_call":
                     res.http_calls += 1
+                    if cref:
+                        res.http_called_components[cref] = res.http_called_components.get(cref, 0) + 1
+                    else:
+                        res.untargeted_http_calls += 1
                 elif bt == "tool_call":
                     res.tool_calls += 1
+                    if cref:
+                        res.tool_called_components[cref] = res.tool_called_components.get(cref, 0) + 1
+                    else:
+                        res.untargeted_tool_calls += 1
                 if cref:
                     res.called_components[cref] = res.called_components.get(cref, 0) + 1
                 res.total_latency_ms += lat

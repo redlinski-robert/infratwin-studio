@@ -1033,6 +1033,28 @@ export function UnrealFlowGraphEditor({
     [edges, selectedNodeId]
   );
 
+  const displayedSelectedLabel = selectedNode
+    ? locale === 'pl'
+      ? selectedNode.label_pl || selectedNode.label
+      : selectedNode.label
+    : '';
+  const [labelInputVal, setLabelInputVal] = useState(displayedSelectedLabel);
+  const labelClearedRef = useRef(false);
+
+  useEffect(() => {
+    labelClearedRef.current = false;
+    setLabelInputVal(displayedSelectedLabel);
+    // Sync draft only when switching selected block or UI locale
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNode?.id, locale]);
+
+  useEffect(() => {
+    if (labelClearedRef.current && locale === 'pl' && !(selectedNode?.label_pl ?? '')) {
+      return;
+    }
+    setLabelInputVal(displayedSelectedLabel);
+  }, [displayedSelectedLabel, locale, selectedNode?.label_pl]);
+
   const categoryLabel = (cat: BehaviorFlowBlockCategory): string => {
     switch (cat) {
       case 'control': return t('behavioral.flowEditor.catControl');
@@ -1669,9 +1691,12 @@ export function UnrealFlowGraphEditor({
                   <input
                     type="text"
                     disabled={readOnly}
-                    value={locale === 'pl' ? selectedNode.label_pl || selectedNode.label : selectedNode.label}
+                    value={labelInputVal}
+                    placeholder={locale === 'pl' ? selectedNode.label : selectedNode.block_type}
                     onChange={(e) => {
                       const v = e.target.value;
+                      labelClearedRef.current = v === '';
+                      setLabelInputVal(v);
                       patchSelectedNode(
                         locale === 'pl'
                           ? { label_pl: v, ...(selectedNode.label ? {} : { label: v || selectedNode.block_type }) }
