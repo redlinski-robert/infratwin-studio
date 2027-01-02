@@ -892,3 +892,172 @@ def test_unreal_flow_preview_endpoint_and_owner_component_binding(client):
     assert bind_res.status_code == 200, bind_res.text
     bdata = bind_res.json()
     assert any(f["key"] == "bp_comp_ecommerce_sales" for f in bdata["bound_flows"])
+
+
+@pytest.mark.contract
+def test_deep_review_bot_and_ai_flows_strict_target_resolution_and_signal_pinning():
+    from pydantic import ValidationError
+    from app.domain.sim_engine.behavioral import BehaviorFlowPreviewRequest, evaluate_block_flow_graph
+
+    model = Model.model_validate(_sample_three_tier_model())
+
+    # 1. Bot workflow with for_loop(count=3) -> http_call scales bot load 3x while preserving conservation
+    bot_loop_flow = {
+        "id": "bot_loop3",
+        "key": "bot_loop3",
+        "name": "Bot Loop 3x",
+        "flow_kind": "bot_workflow",
+        "version": 1,
+        "compiled_digest": "d-bot-loop3",
+        "graph": {
+            "schema_version": "block_flow_v1",
+            "entry_node_id": "t1",
+            "nodes": [
+                {"id": "t1", "block_type": "trigger", "label": "Start", "params": {}},
+                {"id": "lp", "block_type": "for_loop", "label": "For 3", "params": {"count": 3}},
+                {"id": "hc", "block_type": "http_call", "label": "Call", "params": {"expected_latency_ms": 20}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "t1", "target": "lp", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+                {"id": "e2", "source": "lp", "target": "hc", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            ],
+        },
+    }
+    bot_actor = {
+        **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]),
+        "archetype_spec": {
+            **dict(BUILTIN_ACTORS["builtin_retry_api_bot"]["archetype_spec"]),
+            "trigger_kind": "continuous_rate",
+            "rate_rps": 10.0,
+            "concurrency_limit": 50,
+            "workflow_flow_key": "bot_loop3",
+        },
+    }
+    bot_base_actor = {
+        **bot_actor,
+        "archetype_spec": {**bot_actor["archetype_spec"], "workflow_flow_key": None},
+    }
+    res_bot_base = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": bot_base_actor, "instance_count": 5, "target_component_ids": ["checkout_api"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={},
+        duration_sec=8,
+        seed=42,
+    )
+    res_bot_loop = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": bot_actor, "instance_count": 5, "target_component_ids": ["checkout_api"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"bot_loop3": bot_loop_flow},
+        duration_sec=8,
+        seed=42,
+    )
+    assert res_bot_loop.request_conservation_ok is True
+    assert res_bot_loop.actor_summaries[0].has_frustration is False
+    assert res_bot_loop.actor_summaries[0].total_emitted >= res_bot_base.actor_summaries[0].total_emitted * 2
+
+    # 2. AI Agent policy with for_loop(count=4) -> tool_call(component_uid="vec_db") multiplies tool calls on vec_db
+    ai_policy_flow = {
+        "id": "ai_loop4",
+        "key": "ai_loop4",
+        "name": "AI Loop 4 Tools",
+        "flow_kind": "ai_agent_policy",
+        "version": 1,
+        "compiled_digest": "d-ai-loop4",
+        "graph": {
+            "schema_version": "block_flow_v1",
+            "entry_node_id": "obs",
+            "nodes": [
+                {"id": "obs", "block_type": "mas_observe", "label": "Observe", "params": {}},
+                {"id": "plan", "block_type": "llm_plan", "label": "Plan", "params": {"tokens": 1200}},
+                {"id": "lp", "block_type": "for_loop", "label": "For 4", "params": {"count": 4}},
+                {"id": "tc", "block_type": "tool_call", "label": "Query VecDB", "component_uid": "vec_db", "params": {"expected_latency_ms": 25}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "obs", "target": "plan", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+                {"id": "e2", "source": "plan", "target": "lp", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+                {"id": "e3", "source": "lp", "target": "tc", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            ],
+        },
+    }
+    ai_actor = {
+        **dict(BUILTIN_ACTORS["builtin_ai_coordinator"]),
+        "archetype_spec": {
+            **dict(BUILTIN_ACTORS["builtin_ai_coordinator"]["archetype_spec"]),
+            "llm_gateway_component_uid": "llm_gw",
+            "policy_flow_key": "ai_loop4",
+        },
+    }
+    res_ai = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[{"actor": ai_actor, "instance_count": 2, "target_component_ids": ["checkout_api"]}],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"ai_loop4": ai_policy_flow},
+        duration_sec=6,
+        seed=42,
+    )
+    assert res_ai.request_conservation_ok is True
+    vec_sum = next(c for c in res_ai.component_summaries if c.component_id == "vec_db")
+    assert vec_sum.total_requests == res_ai.actor_summaries[0].total_emitted * 4
+
+    # 3. Unknown component_uid in Business Process does NOT silently fall back to first model component + signal_sample pinned in manifest
+    sig_key = next(iter(BUILTIN_SIGNALS.keys()))
+    biz_missing_ref = {
+        "id": "biz_missing_ref",
+        "key": "biz_missing_ref",
+        "name": "Missing Target + Signal Sample",
+        "flow_kind": "business_process",
+        "version": 1,
+        "compiled_digest": "d-biz-miss",
+        "graph": {
+            "schema_version": "block_flow_v1",
+            "entry_node_id": "s",
+            "nodes": [
+                {"id": "s", "block_type": "business_trigger", "label": "Start", "params": {}},
+                {"id": "sig", "block_type": "signal_sample", "label": "Sig", "params": {"signal_key": sig_key}},
+                {"id": "call", "block_type": "component_call", "label": "Ghost Service", "component_uid": "nonexistent_ghost_svc", "params": {"expected_latency_ms": 30}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "s", "target": "call", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            ],
+        },
+    }
+    res_miss = run_behavioral_simulation(
+        model=model,
+        resolved_bindings=[
+            {
+                "actor": dict(BUILTIN_ACTORS["builtin_standard_web_user"]),
+                "instance_count": 10,
+                "target_component_ids": ["checkout_api"],
+                "business_flow": biz_missing_ref,
+            }
+        ],
+        signals_by_key=BUILTIN_SIGNALS,
+        flows_by_key={"biz_missing_ref": biz_missing_ref},
+        duration_sec=6,
+        seed=42,
+    )
+    # llm_gw is the FIRST component in _sample_three_tier_model() — it must remain completely unhit (NOT_APPLICABLE)!
+    llm_sum = next(c for c in res_miss.component_summaries if c.component_id == "llm_gw")
+    assert llm_sum.total_requests == 0
+    assert llm_sum.data_presence == "NOT_APPLICABLE"
+    assert sig_key in res_miss.manifest["signals"]
+
+    # 4. Preview request validates component_metrics finiteness & bounds, and cyclic sequence respects MAX_CALL_DEPTH
+    with pytest.raises(ValidationError):
+        BehaviorFlowPreviewRequest(
+            flow_kind="business_process",
+            graph={"schema_version": "block_flow_v1", "nodes": [], "edges": []},
+            component_metrics={"c1": {"latency_ms": float("nan")}},
+        )
+
+    self_seq_graph = {
+        "schema_version": "block_flow_v1",
+        "entry_node_id": "seq",
+        "nodes": [{"id": "seq", "block_type": "sequence", "label": "Self Seq", "params": {}}],
+        "edges": [{"id": "e1", "source": "seq", "target": "seq", "source_port": "then_0", "target_port": "exec_in", "edge_kind": "exec"}],
+    }
+    res_seq = evaluate_block_flow_graph(self_seq_graph)
+    assert res_seq.terminated_by_step_cap is True
+    assert res_seq.steps_executed <= 34  # Stopped by MAX_CALL_DEPTH = 32 without RecursionError!

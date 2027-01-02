@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Activity,
   Bot,
@@ -254,7 +254,10 @@ export function BehavioralLibraryDock({
     setError('');
   }, [mode]);
 
+  const loadSeqRef = useRef(0);
+
   const loadData = useCallback(async () => {
+    const reqSeq = ++loadSeqRef.current;
     if (!projectId) {
       setSignals([]);
       setActors([]);
@@ -265,28 +268,35 @@ export function BehavioralLibraryDock({
     setError('');
     try {
       if (mode === 'signals') {
-        setSignals(await api.listSignals(projectId));
+        const sigList = await api.listSignals(projectId);
+        if (reqSeq !== loadSeqRef.current) return;
+        setSignals(sigList);
       } else if (mode === 'actors') {
         const [actList, sigList, flowList] = await Promise.all([
           api.listActors(projectId),
           api.listSignals(projectId).catch(() => []),
           api.listBehaviorFlows(projectId).catch(() => []),
         ]);
+        if (reqSeq !== loadSeqRef.current) return;
         setActors(actList);
         if (sigList.length > 0) setSignals(sigList);
         if (flowList.length > 0) setFlows(flowList);
       } else {
-        const [flowList, cat] = await Promise.all([
+        const [flowList, sigList, cat] = await Promise.all([
           api.listBehaviorFlows(projectId),
+          api.listSignals(projectId).catch(() => []),
           api.getBehavioralCatalog(projectId).catch(() => null),
         ]);
+        if (reqSeq !== loadSeqRef.current) return;
         setFlows(flowList);
+        if (sigList.length > 0) setSignals(sigList);
         if (cat?.flow_blocks) setBlockCatalog(cat.flow_blocks);
       }
     } catch (e) {
+      if (reqSeq !== loadSeqRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (reqSeq === loadSeqRef.current) setLoading(false);
     }
   }, [mode, projectId]);
 

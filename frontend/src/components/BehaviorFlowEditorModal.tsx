@@ -10,6 +10,7 @@ import type {
 } from '../types/infratwin';
 import {
   UnrealFlowGraphEditor,
+  normalizeFlowNodesForApi,
   resolveEntryNodeId,
   type FlowGraphEdgeSpec,
   type FlowGraphNodeSpec,
@@ -91,14 +92,15 @@ export function BehaviorFlowEditorModal({
         locale === 'pl'
           ? { name_pl: trimmedName || flow.name_pl || flow.name }
           : { name: trimmedName || flow.name };
+      const normalizedNodes = normalizeFlowNodesForApi(nodes);
       const updated = await api.updateBehaviorFlow(projectId, flow.id, {
         ...namePatch,
         description: description.trim(),
         graph: {
           schema_version: 'block_flow_v1',
-          entry_node_id: resolveEntryNodeId(nodes),
+          entry_node_id: resolveEntryNodeId(normalizedNodes),
           owner_component_uid: rawGraph.owner_component_uid ?? null,
-          nodes,
+          nodes: normalizedNodes,
           edges,
           target_component_uids: boundCompUids,
           actor_role_tags: roleTags,

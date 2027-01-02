@@ -18,6 +18,7 @@ from app.domain.sim_engine.behavioral.signal_eval import CompiledSignal, evaluat
 
 MAX_EXEC_STEPS = 128
 MAX_LOOP_ITERS = 64
+MAX_CALL_DEPTH = 32
 
 _ENTRY_BLOCK_TYPES = frozenset({"trigger", "business_trigger", "mas_observe"})
 _DATA_ONLY_BLOCK_TYPES = frozenset({"const_number", "math_op", "compare_op", "logic_op", "signal_sample", "get_metric", "var_get"})
@@ -34,6 +35,12 @@ class FlowEvalResult:
     sla_breached: bool = False
     compensated: bool = False
     terminated_by_step_cap: bool = False
+    http_calls: int = 0
+    llm_turns: int = 0
+    llm_tokens: int = 0
+    tool_calls: int = 0
+    dead_lettered: bool = False
+    emitted_signals: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -291,7 +298,10 @@ def evaluate_block_flow_graph(
             if str(nodes_by_id.get(dnid, {}).get("block_type") or "") in _DATA_ONLY_BLOCK_TYPES:
                 runtime_outputs.pop(dnid, None)
 
-    def _exec_from(start_id: str) -> None:
+    def _exec_from(start_id: str, depth: int = 0) -> None:
+        if depth > MAX_CALL_DEPTH:
+            res.terminated_by_step_cap = True
+            return
         cur: str | None = start_id
         while cur is not None:
             if res.steps_executed >= MAX_EXEC_STEPS:
@@ -317,7 +327,7 @@ def evaluate_block_flow_graph(
             if bt == "sequence":
                 for p in ("then_0", "then_1", "then_2"):
                     for nxt in _next_exec_targets(cur, (p,)):
-                        _exec_from(nxt)
+                        _exec_from(nxt, depth + 1)
                         if res.terminated_by_step_cap:
                             return
                 return
@@ -331,7 +341,7 @@ def evaluate_block_flow_graph(
                     _clear_pure_cache()
                     runtime_outputs[cur] = {"index": float(idx), "count": float(iters)}
                     for btgt in body_targets:
-                        _exec_from(btgt)
+                        _exec_from(btgt, depth + 1)
                         if res.terminated_by_step_cap:
                             return
                 done_targets = _next_exec_targets(cur, ("completed",))
@@ -350,7 +360,7 @@ def evaluate_block_flow_graph(
                     if not cond:
                         break
                     for btgt in body_targets:
-                        _exec_from(btgt)
+                        _exec_from(btgt, depth + 1)
                         if res.terminated_by_step_cap:
                             return
                     iter_idx += 1
@@ -382,6 +392,10 @@ def evaluate_block_flow_graph(
                 cm = comp_metrics.get(cref) or {}
                 lat = _to_float(cm.get("latency_ms"), _to_float(params.get("expected_latency_ms"), 120.0))
                 err_pct = _to_float(cm.get("error_rate_pct"), 0.0)
+                if bt == "http_call":
+                    res.http_calls += 1
+                elif bt == "tool_call":
+                    res.tool_calls += 1
                 if cref:
                     res.called_components[cref] = res.called_components.get(cref, 0) + 1
                 res.total_latency_ms += lat
@@ -419,9 +433,11 @@ def evaluate_block_flow_graph(
                 continue
 
             if bt == "llm_plan":
-                tok = _to_float(params.get("tokens"), 2200.0)
-                lat = _to_float(params.get("latency_ms"), 650.0)
+                tok = max(0.0, _to_float(params.get("tokens"), 2200.0))
+                lat = max(0.0, _to_float(params.get("latency_ms"), 650.0))
                 budget = _to_float(_read_input(cur, "max_tokens", 64_000.0), 64_000.0)
+                res.llm_turns += 1
+                res.llm_tokens += int(round(tok))
                 res.total_latency_ms += lat
                 runtime_outputs[cur] = {"tokens_used": tok}
                 next_ids = _next_exec_targets(cur, ("budget_hit",) if tok > budget else ("exec_out",))
@@ -432,7 +448,11 @@ def evaluate_block_flow_graph(
                 res.compensated = True
                 return
 
-            if bt in {"business_complete", "complete", "dead_letter"}:
+            if bt == "dead_letter":
+                res.dead_lettered = True
+                return
+
+            if bt in {"business_complete", "complete"}:
                 return
 
             # Generic passthrough (trigger, business_trigger, mas_observe, shared_memory_*, backoff_delay, etc.)
@@ -444,6 +464,8 @@ def evaluate_block_flow_graph(
                 runtime_outputs[cur] = {"delay_sec": round(delay_s, 3)}
             elif bt == "emit_signal":
                 v = _to_float(_read_input(cur, "value", 0.0), 0.0)
+                mname = str(params.get("metric") or "custom_event")
+                res.emitted_signals[mname] = v
                 runtime_outputs[cur] = {"value": v}
 
             next_ids = _next_exec_targets(cur, ("exec_out", "ok", "ok_2xx", "allowed", "healthy", "closed", "true"))

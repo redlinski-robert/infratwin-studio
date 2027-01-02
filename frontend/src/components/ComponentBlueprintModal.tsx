@@ -82,6 +82,7 @@ import type {
 } from '../types/infratwin';
 import {
   UnrealFlowGraphEditor,
+  normalizeFlowNodesForApi,
   resolveEntryNodeId,
   type FlowGraphEdgeSpec,
   type FlowGraphNodeSpec,
@@ -612,9 +613,9 @@ export function ComponentBlueprintModal({
     if (open && node && bp) onBlueprintSnapshot?.(node.id, bp);
   }, [open, node?.id, bp, onBlueprintSnapshot]);
 
-  // Fetch authoritative backend technology catalog once per session
+  // Fetch authoritative backend technology catalog once per session (skipped for Business components)
   useEffect(() => {
-    if (!open || techCatalog) return;
+    if (!open || isBusinessComponent || techCatalog) return;
     let cancelled = false;
     loadTechnologyCatalogOnce().then((cat) => {
       if (!cancelled && cat) setTechCatalog(cat);
@@ -622,11 +623,11 @@ export function ComponentBlueprintModal({
     return () => {
       cancelled = true;
     };
-  }, [open, techCatalog]);
+  }, [open, isBusinessComponent, techCatalog]);
 
-  // Fetch authoritative documented misconfigurations catalog for this component type
+  // Fetch authoritative documented misconfigurations catalog for this component type (skipped for Business components)
   useEffect(() => {
-    if (!open || !node) return;
+    if (!open || !node || isBusinessComponent) return;
     let cancelled = false;
     api
       .listTypeMisconfigs(node.type_key)
@@ -639,7 +640,7 @@ export function ComponentBlueprintModal({
     return () => {
       cancelled = true;
     };
-  }, [open, node?.type_key]);
+  }, [open, node?.type_key, isBusinessComponent]);
 
   // Connected infrastructure components for Business Process flow scaffolding & selector grouping
   const connectedInfraComponents = useMemo(() => {
@@ -912,11 +913,12 @@ export function ComponentBlueprintModal({
       const roleTags = Array.from(
         new Set(bizFlowNodes.map((n) => n.actor_role_tag).filter((v): v is string => Boolean(v)))
       );
+      const normalizedBizNodes = normalizeFlowNodesForApi(bizFlowNodes);
       const graphPayload = {
         schema_version: 'block_flow_v1',
-        entry_node_id: resolveEntryNodeId(bizFlowNodes),
+        entry_node_id: resolveEntryNodeId(normalizedBizNodes),
         owner_component_uid: ownerRef,
-        nodes: bizFlowNodes,
+        nodes: normalizedBizNodes,
         edges: bizFlowEdges,
         target_component_uids: boundCompUids,
         actor_role_tags: roleTags,

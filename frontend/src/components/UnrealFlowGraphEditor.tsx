@@ -97,6 +97,29 @@ export function resolveEntryNodeId(nodes: FlowGraphNodeSpec[]): string | null {
   return execNode?.id ?? nodes[0]?.id ?? null;
 }
 
+export function normalizeFlowNodesForApi(nodes: FlowGraphNodeSpec[]): FlowGraphNodeSpec[] {
+  return nodes.map((n) => {
+    const cleanLabel = (n.label ?? '').trim() || (n.label_pl ?? '').trim() || n.block_type;
+    return {
+      ...n,
+      label: cleanLabel,
+      label_pl: (n.label_pl ?? '').trim(),
+    };
+  });
+}
+
+function generateUniqueEdgeId(existingEdges: FlowGraphEdgeSpec[]): string {
+  const used = new Set(existingEdges.map((e) => e.id));
+  const stamp = Date.now().toString(36).slice(-4);
+  let seq = existingEdges.length + 1;
+  let candidate = `e_${stamp}_${seq}`;
+  while (used.has(candidate)) {
+    seq += 1;
+    candidate = `e_${stamp}_${seq}`;
+  }
+  return candidate;
+}
+
 const ALL_FLOW_KINDS: BehaviorFlowKind[] = [
   'bot_workflow',
   'ai_agent_policy',
@@ -942,6 +965,12 @@ export function UnrealFlowGraphEditor({
   const [previewResult, setPreviewResult] = useState<BehaviorFlowPreviewResponse | null>(null);
   const [previewError, setPreviewError] = useState('');
 
+  // Invalidate stale preview badges whenever the graph topology/params change (e.g. template switch or edit)
+  useEffect(() => {
+    setPreviewResult(null);
+    setPreviewError('');
+  }, [nodes, edges, flowKind]);
+
   // Merge API catalog with full local Unreal definitions so every block always has typed pins
   const mergedCatalog = useMemo(() => {
     const map = new Map<string, BehaviorFlowBlockMeta>();
@@ -1058,11 +1087,10 @@ export function UnrealFlowGraphEditor({
       const firstExecOut = (selMeta.outputs ?? []).find((p) => p.pin_type === 'exec');
       const firstExecIn = (meta.inputs ?? []).find((p) => p.pin_type === 'exec');
       if (firstExecOut && firstExecIn) {
-        const edgeId = `e_${Date.now().toString(36).slice(-4)}_${edges.length + 1}`;
         onChangeEdges((prev) => [
           ...prev,
           {
-            id: edgeId,
+            id: generateUniqueEdgeId(prev),
             source: sel.id,
             target: id,
             source_port: firstExecOut.name,
@@ -1083,6 +1111,7 @@ export function UnrealFlowGraphEditor({
 
   const patchSelectedParam = (key: string, value: unknown) => {
     if (readOnly || !selectedNodeId) return;
+    if (typeof value === 'number' && !Number.isFinite(value)) return;
     onChangeNodes((prev) =>
       prev.map((n) =>
         n.id === selectedNodeId ? { ...n, params: { ...(n.params ?? {}), [key]: value } } : n
@@ -1100,12 +1129,13 @@ export function UnrealFlowGraphEditor({
     setPreviewBusy(true);
     setPreviewError('');
     try {
+      const normalizedNodes = normalizeFlowNodesForApi(nodes);
       const res = await api.previewBehaviorFlow(projectId, {
         flow_kind: flowKind,
         graph: {
           schema_version: 'block_flow_v1',
-          entry_node_id: resolveEntryNodeId(nodes),
-          nodes,
+          entry_node_id: resolveEntryNodeId(normalizedNodes),
+          nodes: normalizedNodes,
           edges,
         },
       });
@@ -1326,7 +1356,6 @@ export function UnrealFlowGraphEditor({
       const srcMeta = srcNode ? resolveBlockMeta(srcNode.block_type, catalogByType) : null;
       const sPin = (srcMeta?.outputs ?? []).find((p) => p.name === sParsed?.pinName);
       const isExec = (sPin?.pin_type ?? 'exec') === 'exec';
-      const edgeId = `e_${Date.now().toString(36).slice(-4)}_${edges.length + 1}`;
       onChangeEdges((prev) => {
         // For data input pins, replace existing wire into the same input pin (Unreal Blueprints semantics)
         const base = !isExec && tParsed?.pinName
@@ -1335,7 +1364,7 @@ export function UnrealFlowGraphEditor({
         return [
           ...base,
           {
-            id: edgeId,
+            id: generateUniqueEdgeId(base),
             source: conn.source!,
             target: conn.target!,
             source_port: sParsed?.pinName ?? null,
@@ -1346,7 +1375,7 @@ export function UnrealFlowGraphEditor({
         ];
       });
     },
-    [isValidConnection, nodes, catalogByType, edges.length, onChangeEdges]
+    [isValidConnection, nodes, catalogByType, onChangeEdges]
   );
 
   const handleAddManualEdge = () => {
@@ -1362,19 +1391,23 @@ export function UnrealFlowGraphEditor({
       (tgtMeta.inputs ?? []).find((p) => p.pin_type === sPin?.pin_type) ??
       (tgtMeta.inputs ?? [])[0];
     const isExec = (sPin?.pin_type ?? 'exec') === 'exec';
-    const edgeId = `e_${edges.length + 1}_${Date.now().toString(36).slice(-3)}`;
-    onChangeEdges((prev) => [
-      ...prev,
-      {
-        id: edgeId,
-        source: selectedNode.id,
-        target: newEdgeTarget,
-        source_port: sPin?.name ?? null,
-        target_port: tPin?.name ?? null,
-        edge_kind: isExec ? 'exec' : 'data',
-        condition: isExec ? (sPin?.name && sPin.name !== 'exec_out' ? sPin.name : 'always') : 'data',
-      },
-    ]);
+    onChangeEdges((prev) => {
+      const base = !isExec && tPin?.name
+        ? prev.filter((e) => !(e.target === newEdgeTarget && e.target_port === tPin.name))
+        : prev;
+      return [
+        ...base,
+        {
+          id: generateUniqueEdgeId(base),
+          source: selectedNode.id,
+          target: newEdgeTarget,
+          source_port: sPin?.name ?? null,
+          target_port: tPin?.name ?? null,
+          edge_kind: isExec ? 'exec' : 'data',
+          condition: isExec ? (sPin?.name && sPin.name !== 'exec_out' ? sPin.name : 'always') : 'data',
+        },
+      ];
+    });
     setNewEdgeTarget('');
   };
 
@@ -1637,9 +1670,14 @@ export function UnrealFlowGraphEditor({
                     type="text"
                     disabled={readOnly}
                     value={locale === 'pl' ? selectedNode.label_pl || selectedNode.label : selectedNode.label}
-                    onChange={(e) =>
-                      patchSelectedNode({ label: e.target.value, label_pl: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      patchSelectedNode(
+                        locale === 'pl'
+                          ? { label_pl: v, ...(selectedNode.label ? {} : { label: v || selectedNode.block_type }) }
+                          : { label: v }
+                      );
+                    }}
                     data-testid="flow-inspector-label"
                   />
                 </label>

@@ -372,6 +372,8 @@ def _extract_model_components(model: Model) -> dict[str, _ComponentState]:
 def _resolve_target_ids(
     requested: list[str],
     comps: dict[str, _ComponentState],
+    *,
+    fallback_to_first: bool = True,
 ) -> list[str]:
     uid_to_id = {st.component_uid: cid for cid, st in comps.items() if st.component_uid}
     resolved: list[str] = []
@@ -380,9 +382,62 @@ def _resolve_target_ids(
             resolved.append(ref)
         elif ref in uid_to_id:
             resolved.append(uid_to_id[ref])
-    if not resolved and comps:
+    if not resolved and fallback_to_first and comps:
         resolved = [next(iter(comps.keys()))]
     return resolved
+
+
+def _pin_and_compile_flow_signals(
+    flow: dict[str, Any] | None,
+    signals_by_key: dict[str, dict[str, Any]],
+    pinned_signals: dict[str, dict[str, Any]],
+    compiled_signals: dict[str, CompiledSignal],
+) -> None:
+    """Pin & precompile any `signal_sample` signals referenced inside a Behavior Flow graph."""
+    if not flow:
+        return
+    graph = flow.get("graph")
+    if not isinstance(graph, dict):
+        return
+    for node in graph.get("nodes") or []:
+        if not isinstance(node, dict) or node.get("block_type") != "signal_sample":
+            continue
+        params = node.get("params") if isinstance(node.get("params"), dict) else {}
+        sig_key = str(params.get("signal_key") or "").strip()
+        if sig_key and sig_key in signals_by_key:
+            s = signals_by_key[sig_key]
+            pinned_signals[sig_key] = {
+                "id": s["id"],
+                "key": s["key"],
+                "version": s["version"],
+                "kind": s["kind"],
+                "sharing_mode": s["sharing_mode"],
+            }
+            if sig_key not in compiled_signals:
+                compiled_signals[sig_key] = compile_signal_definition(s)
+
+
+def _build_live_comp_metrics(
+    comps: dict[str, _ComponentState],
+    time_sec: float,
+    faults: list[FaultWindowSpec],
+    tick_comp_load: dict[str, int],
+    dt_sec: float,
+) -> dict[str, dict[str, float]]:
+    live: dict[str, dict[str, float]] = {}
+    for cid_m, st_m in comps.items():
+        c_err_m, c_lat_m = _component_effective_profile(
+            st_m, time_sec, faults, tick_comp_load[cid_m] / dt_sec
+        )
+        m_payload = {
+            "latency_ms": round(c_lat_m, 2),
+            "error_rate_pct": round(c_err_m * 100.0, 2),
+            "rps": round(tick_comp_load[cid_m] / dt_sec, 2),
+        }
+        live[cid_m] = m_payload
+        if st_m.component_uid:
+            live[st_m.component_uid] = m_payload
+    return live
 
 
 def run_behavioral_simulation(
@@ -476,9 +531,11 @@ def run_behavioral_simulation(
                 "version": workflow_flow["version"],
                 "compiled_digest": workflow_flow["compiled_digest"],
             }
+        _pin_and_compile_flow_signals(workflow_flow, signals_by_key, pinned_signals, compiled_signals)
 
         biz_flow: dict[str, Any] | None = entry.get("business_flow")
         if biz_flow is not None:
+            _pin_and_compile_flow_signals(biz_flow, signals_by_key, pinned_signals, compiled_signals)
             pinned_flows[biz_flow["key"]] = {
                 "id": biz_flow["id"],
                 "key": biz_flow["key"],
@@ -724,7 +781,11 @@ def run_behavioral_simulation(
 
                 if cb_state == "open":
                     # Circuit Breaker OPEN -> block primary traffic! Optionally route to healthy fallback
-                    fallback_ids = _resolve_target_ids(list(rt.spec.fallback_target_uids), comps) if rt.spec.fallback_target_uids else []
+                    fallback_ids = (
+                        _resolve_target_ids(list(rt.spec.fallback_target_uids), comps, fallback_to_first=False)
+                        if rt.spec.fallback_target_uids
+                        else []
+                    )
                     if rt.capabilities.can_switch_target and fallback_ids:
                         chosen_target = fallback_ids[0]
                         fallback_routed = total_intended
@@ -737,10 +798,45 @@ def run_behavioral_simulation(
                     cb_blocked = total_intended - probe_cap
                     dispatched = probe_cap
 
+                # Execute attached Bot Unreal Behavior Flow graph (loops, branches, math, signals, component calls)
+                bot_flow_forced_dlq = False
+                bot_flow_secondary_calls: dict[str, int] = {}
+                base_dispatched = dispatched
+                wf_graph = rt.workflow_flow.get("graph") if rt.workflow_flow else None
+                if dispatched > 0 and isinstance(wf_graph, dict) and wf_graph.get("edges"):
+                    live_metrics = _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
+                    bot_eval = evaluate_block_flow_graph(
+                        wf_graph,
+                        signals_by_key=signals_by_key,
+                        compiled_signals=compiled_signals,
+                        component_metrics=live_metrics,
+                        time_sec=time_sec,
+                        dt_sec=dt_sec,
+                        seed=seed,
+                        consumer_id=f"{rt.actor_key}::{rt.workflow_flow['id']}",
+                    )
+                    if bot_eval.http_calls > 1:
+                        cap_per_tick = max(dispatched, int(round(rt.capabilities.max_requests_per_sec_cap * dt_sec)))
+                        scaled_dispatched = min(cap_per_tick, dispatched * bot_eval.http_calls)
+                        delta = scaled_dispatched - dispatched
+                        dispatched = scaled_dispatched
+                        total_intended += delta
+                    elif bot_eval.http_calls == 0 and bot_eval.dead_lettered:
+                        bot_flow_forced_dlq = True
+                    for comp_ref, call_mult in bot_eval.called_components.items():
+                        resolved_sec = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
+                        if resolved_sec and resolved_sec[0] != chosen_target:
+                            bot_flow_secondary_calls[resolved_sec[0]] = (
+                                bot_flow_secondary_calls.get(resolved_sec[0], 0) + max(1, int(call_mult))
+                            )
+
                 failed = 0
                 succeeded = 0
                 lat_ms = 20.0
-                if dispatched > 0 and chosen_target and chosen_target in comps:
+                if bot_flow_forced_dlq and dispatched > 0:
+                    failed = dispatched
+                    succeeded = 0
+                elif dispatched > 0 and chosen_target and chosen_target in comps:
                     tick_comp_load[chosen_target] += dispatched
                     err_prob, lat_ms = _component_effective_profile(
                         comps[chosen_target], time_sec, faults, tick_comp_load[chosen_target] / dt_sec
@@ -755,6 +851,17 @@ def run_behavioral_simulation(
                         rt.cb.record_batch(time_sec, succeeded, failed)
                 elif dispatched > 0:
                     succeeded = dispatched
+
+                for sec_cid, sec_mult in bot_flow_secondary_calls.items():
+                    sec_reqs = base_dispatched * sec_mult
+                    tick_comp_load[sec_cid] += sec_reqs
+                    sec_err, sec_lat = _component_effective_profile(
+                        comps[sec_cid], time_sec, faults, tick_comp_load[sec_cid] / dt_sec
+                    )
+                    comps[sec_cid].total_requests += sec_reqs
+                    comps[sec_cid].peak_rps = max(comps[sec_cid].peak_rps, tick_comp_load[sec_cid] / dt_sec)
+                    comps[sec_cid].latency_sum_ms += sec_lat * sec_reqs
+                    comps[sec_cid].total_errors += int(round(sec_reqs * sec_err))
 
                 # Purely technical backoff / dead-letter (NEVER frustration or abandonment)
                 to_retry = 0
@@ -826,11 +933,12 @@ def run_behavioral_simulation(
                     rt.instance_count,
                     max(1, int(round(min(rt.capabilities.max_requests_per_sec_cap, float(rt.instance_count)) * dt_sec))),
                 )
-                llm_target = (
-                    _resolve_target_ids([ai_spec.llm_gateway_component_uid], comps)[0]
+                resolved_llm = (
+                    _resolve_target_ids([ai_spec.llm_gateway_component_uid], comps, fallback_to_first=False)
                     if ai_spec.llm_gateway_component_uid and comps
-                    else target_id
+                    else []
                 )
+                llm_target = resolved_llm[0] if resolved_llm else target_id
                 tool_target = target_id
 
                 # Cognitive-tool turn simulation with hard token cap enforcement
@@ -845,6 +953,31 @@ def run_behavioral_simulation(
                     )
 
                 base_turns = 2
+                flow_tool_calls_per_task = 0
+                ai_flow_secondary_calls: dict[str, int] = {}
+                pf_graph = rt.workflow_flow.get("graph") if rt.workflow_flow else None
+                if tasks_this_tick > 0 and isinstance(pf_graph, dict) and pf_graph.get("edges"):
+                    live_metrics = _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
+                    ai_eval = evaluate_block_flow_graph(
+                        pf_graph,
+                        signals_by_key=signals_by_key,
+                        compiled_signals=compiled_signals,
+                        component_metrics=live_metrics,
+                        time_sec=time_sec,
+                        dt_sec=dt_sec,
+                        seed=seed,
+                        consumer_id=f"{rt.actor_key}::{rt.workflow_flow['id']}",
+                    )
+                    if ai_eval.llm_turns > 0:
+                        base_turns = ai_eval.llm_turns
+                    flow_tool_calls_per_task = ai_eval.tool_calls
+                    for comp_ref, call_mult in ai_eval.called_components.items():
+                        resolved_sec = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
+                        if resolved_sec and resolved_sec[0] not in {tool_target, llm_target}:
+                            ai_flow_secondary_calls[resolved_sec[0]] = (
+                                ai_flow_secondary_calls.get(resolved_sec[0], 0) + max(1, int(call_mult))
+                            )
+
                 extra_replan_turns = int(round(err_prob * ai_spec.replan_probability_on_tool_error * 3.0))
                 eff_turns = min(ai_spec.budgets.max_turns_per_task, base_turns + extra_replan_turns)
 
@@ -864,7 +997,12 @@ def run_behavioral_simulation(
                     actual_turns += 1
 
                 llm_calls_tick = tasks_this_tick * actual_turns
-                tool_calls_tick = tasks_this_tick * max(0, actual_turns - 1)
+                eff_tool_per_task = (
+                    min(ai_spec.budgets.max_turns_per_task * 4, max(flow_tool_calls_per_task, actual_turns - 1))
+                    if flow_tool_calls_per_task > 0
+                    else max(0, actual_turns - 1)
+                )
+                tool_calls_tick = tasks_this_tick * eff_tool_per_task
                 rt.llm_calls += llm_calls_tick
                 rt.tool_calls += tool_calls_tick
                 rt.tokens_consumed += tokens_per_task * tasks_this_tick
@@ -889,6 +1027,17 @@ def run_behavioral_simulation(
                     comps[tool_target].total_errors += int(round(tool_calls_tick * tool_err_prob))
                 else:
                     failed_tasks = exhausted
+
+                for sec_cid, sec_mult in ai_flow_secondary_calls.items():
+                    sec_reqs = tasks_this_tick * sec_mult
+                    tick_comp_load[sec_cid] += sec_reqs
+                    sec_err, sec_lat = _component_effective_profile(
+                        comps[sec_cid], time_sec, faults, tick_comp_load[sec_cid] / dt_sec
+                    )
+                    comps[sec_cid].total_requests += sec_reqs
+                    comps[sec_cid].peak_rps = max(comps[sec_cid].peak_rps, tick_comp_load[sec_cid] / dt_sec)
+                    comps[sec_cid].latency_sum_ms += sec_lat * sec_reqs
+                    comps[sec_cid].total_errors += int(round(sec_reqs * sec_err))
 
                 succeeded_tasks = tasks_this_tick - failed_tasks
                 rt.total_emitted += tasks_this_tick
@@ -932,20 +1081,7 @@ def run_behavioral_simulation(
                     graph_sla_breached = False
 
                     if edges:
-                        live_comp_metrics: dict[str, dict[str, float]] = {}
-                        for cid_m, st_m in comps.items():
-                            c_err_m, c_lat_m = _component_effective_profile(
-                                st_m, time_sec, faults, tick_comp_load[cid_m] / dt_sec
-                            )
-                            m_payload = {
-                                "latency_ms": round(c_lat_m, 2),
-                                "error_rate_pct": round(c_err_m * 100.0, 2),
-                                "rps": round(tick_comp_load[cid_m] / dt_sec, 2),
-                            }
-                            live_comp_metrics[cid_m] = m_payload
-                            if st_m.component_uid:
-                                live_comp_metrics[st_m.component_uid] = m_payload
-
+                        live_comp_metrics = _build_live_comp_metrics(comps, time_sec, faults, tick_comp_load, dt_sec)
                         eval_res = evaluate_block_flow_graph(
                             graph,
                             signals_by_key=signals_by_key,
@@ -960,7 +1096,7 @@ def run_behavioral_simulation(
                         graph_sla_breached = eval_res.sla_breached
                         step_lat_sum = eval_res.total_latency_ms
                         for comp_ref, call_mult in eval_res.called_components.items():
-                            resolved_cids = _resolve_target_ids([str(comp_ref)], comps)
+                            resolved_cids = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
                             if resolved_cids:
                                 cid = resolved_cids[0]
                                 tracker.bound_components.add(cid)
@@ -981,7 +1117,7 @@ def run_behavioral_simulation(
                             params = node.get("params") or {}
                             comp_ref = node.get("component_uid")
                             if comp_ref:
-                                resolved_cids = _resolve_target_ids([str(comp_ref)], comps)
+                                resolved_cids = _resolve_target_ids([str(comp_ref)], comps, fallback_to_first=False)
                                 if resolved_cids:
                                     cid = resolved_cids[0]
                                     tracker.bound_components.add(cid)

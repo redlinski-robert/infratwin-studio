@@ -1,6 +1,7 @@
 """ADR-016 Phase 2: Canonical discriminated 3-archetype actor models, SignalRef, Behavior Flow block catalog, and BAS contracts."""
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
@@ -673,6 +674,22 @@ class BehaviorFlowPreviewRequest(StrictModel):
     time_sec: float = Field(default=0.0, ge=0.0, le=86_400.0)
     seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
     component_metrics: dict[str, dict[str, float]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_component_metrics(self) -> "BehaviorFlowPreviewRequest":
+        if len(self.component_metrics) > 256:
+            raise ValueError("component_metrics cannot exceed 256 components")
+        for comp_ref, metrics in self.component_metrics.items():
+            if len(comp_ref) > 80:
+                raise ValueError("component_metrics key too long")
+            if len(metrics) > 32:
+                raise ValueError(f"Too many metrics for component '{comp_ref}' (max 32)")
+            for mkey, mval in metrics.items():
+                if len(mkey) > 64:
+                    raise ValueError("Metric name too long")
+                if not math.isfinite(mval):
+                    raise ValueError(f"Non-finite metric value for '{comp_ref}.{mkey}'")
+        return self
 
 
 class FaultWindowSpec(FrozenStrictModel):

@@ -748,6 +748,9 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     expect(payload.graph.target_component_uids).toContain('uid-llm-gw');
     expect(onSaveTwin).not.toHaveBeenCalled();
     expect(workspaceStore.getState().view.behavioralLibrariesVersion).toBeGreaterThan(versionBefore);
+    // Variant A hygiene: opening a Business component must NOT fire IT tech-catalog or misconfig API calls
+    expect(mockListTypeMisconfigs).not.toHaveBeenCalled();
+    expect(mockGetTechnologyCatalog).not.toHaveBeenCalled();
   });
 
   it('UnrealFlowGraphEditor mounts real ReactFlow when ResizeObserver exists and keeps nodes visible across edits', async () => {
@@ -809,5 +812,50 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     } finally {
       (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = origRO;
     }
+  });
+
+  it('BehavioralLibraryDock in flows mode eagerly loads global signals so signal_sample dropdown is populated immediately', async () => {
+    const customFlow = {
+      id: 'flow-sig-1',
+      project_id: 'proj-1',
+      key: 'biz_with_signal',
+      name: 'Flow With Signal',
+      name_pl: 'Przepływ z sygnałem',
+      description: 'Test',
+      flow_kind: 'business_process' as const,
+      scope: 'project' as const,
+      owner_user_id: 'u1',
+      graph: {
+        schema_version: 'block_flow_v1',
+        nodes: [{ id: 's1', block_type: 'business_trigger', label: 'Start', x: 40, y: 60 }],
+        edges: [],
+      },
+      validation_status: 'valid' as const,
+      compiled_digest: 'd-sig',
+      version: 1,
+      is_builtin: false,
+      created_at: '2027-01-02T00:00:00Z',
+      updated_at: '2027-01-02T00:00:00Z',
+    };
+    mockListBehaviorFlows.mockResolvedValue([customFlow]);
+    mockListSignals.mockResolvedValue([CUSTOM_SIGNAL]);
+    mockGetBehavioralCatalog.mockResolvedValue({ module: 'behavioral_actor', archetypes: [], flow_blocks: [] });
+
+    render(
+      <BehavioralLibraryDock
+        mode="flows"
+        projectId="proj-1"
+        components={COMPONENTS}
+        experimentalSimEnabled={true}
+        onOpenSimulation={vi.fn()}
+      />
+    );
+
+    const editBtn = await screen.findByTestId('behavioral-edit-biz_with_signal');
+    expect(mockListSignals).toHaveBeenCalledWith('proj-1');
+    fireEvent.click(editBtn);
+
+    fireEvent.click(screen.getByTestId('flow-palette-signal_sample'));
+    expect(screen.getByText(/Własny Impuls PL|Custom Spike EN/i)).toBeTruthy();
   });
 });
