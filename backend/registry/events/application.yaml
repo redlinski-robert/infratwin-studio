@@ -1,0 +1,111 @@
+catalog_version: "1.0.0"
+domain: application
+notes: "Application, authentication/IAM, TLS certificates, third-party cloud, and overload simulation events (ADR-006, ADR-015, INFRA-104)."
+events:
+  - key: builtin_tls_certificate_expiration
+    name: "TLS / mTLS Certificate Expiration"
+    name_pl: "Wygaśnięcie certyfikatu TLS / mTLS"
+    description: "Scheduled expiration of a server or internal mTLS certificate rejecting encrypted connections on TLS-enabled endpoints."
+    domain: application
+    event_kind: disruption
+    severity: high
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: certificate_expiration
+      default_duration_min: 90
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [shared_dependency]
+      applicable_component_types: [nginx, fastapi, keycloak, api_gateway, load_balancer]
+      required_properties: [tls_enabled]
+      direct_effects:
+        connectivity: unreachable
+        availability: unavailable
+      mitigating_controls: [ctrl.automated_cert_rotation, ctrl.cert_expiry_monitoring]
+      reference_case_studies: []
+      limitations:
+        - "Non-TLS components are unaffected; components with unknown tls_enabled return 3VL INDETERMINATE."
+
+  - key: builtin_iam_control_plane_outage
+    name: "IAM / Service Control Plane Fail-Closed Outage"
+    name_pl: "Awaria IAM / płaszczyzny sterowania (fail-closed)"
+    description: "Unavailability of authentication or policy control plane halting token issuance and failing closed dependent APIs."
+    domain: application
+    event_kind: disruption
+    severity: critical
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: iam_outage
+      default_duration_min: 120
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [shared_dependency, region]
+      applicable_component_types: [keycloak, active_directory, fastapi, api_gateway]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+      mitigating_controls: [ctrl.redundant_idp, ctrl.regional_policy_isolation, ctrl.break_glass_access]
+      reference_case_studies: [google-cloud-2025-service-control]
+      limitations:
+        - "Active JWT/session grace lifetimes require explicit discrete-time delay configuration."
+
+  - key: builtin_third_party_cloud_outage
+    name: "Third-Party Cloud / Upstream Dependency Outage"
+    name_pl: "Awaria zewnętrznego dostawcy chmurowego / API"
+    description: "External SaaS or third-party cloud storage outage impacting dependent services while preserving fail-safe data planes."
+    domain: application
+    event_kind: disruption
+    severity: high
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: crash_outage
+      default_duration_min: 150
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [cloud_account, shared_dependency, region]
+      applicable_component_types: [object_storage, storage, fastapi, worker]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      mitigating_controls: [ctrl.multi_cloud_failover, ctrl.fail_safe_data_plane, ctrl.edge_caching]
+      reference_case_studies: [cloudflare-2025-workers-kv]
+      limitations:
+        - "Cache-hit ratio shielding (e.g. cached vs uncached requests) is approximated via dependency weights."
+
+  - key: builtin_retry_storm_queue_saturation
+    name: "Retry Storm & Queue Saturation Overload"
+    name_pl: "Burza ponowień (Retry Storm) i saturacja kolejek"
+    description: "Synchronized client retries or traffic burst saturating request queues and degrading service throughput across dependent tiers."
+    domain: application
+    event_kind: degradation
+    severity: high
+    target_scope: component
+    simulation_support: PARTIALLY_SUPPORTED
+    spec:
+      failure_mode: degradation_50pct
+      default_duration_min: 45
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: true
+      applicable_domain_kinds: [shared_dependency]
+      applicable_component_types: [fastapi, nginx, rabbitmq, kafka, worker]
+      required_properties: []
+      intensity_signal_key: builtin_poisson_traffic_burst
+      direct_effects:
+        availability: degraded
+        execution: degraded
+      mitigating_controls: [ctrl.circuit_breaker, ctrl.exponential_backoff_jitter, ctrl.rate_limiting]
+      reference_case_studies: [google-cloud-2025-service-control]
+      limitations:
+        - "Full closed-loop retry amplification and queueing dynamics are modeled in BAS; static failure_sim approximates impact as degradation."

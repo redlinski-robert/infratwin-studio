@@ -618,6 +618,45 @@ MVP_FAILURE_MODES: tuple[FailureModeDefinition, ...] = (
         ),
         reference_cases=("ref.fail.cert_expiration",),
     ),
+    FailureModeDefinition(
+        id="fm.power_outage",
+        mode_code="power_outage",
+        name="Temporary Power Outage (Utility / UPS Loss)",
+        label="Tymczasowy brak prądu / utrata zasilania (odwracalna)",
+        description=(
+            "Reversible loss of electrical power to a facility, power feed, UPS/PDU, or host. "
+            "Halts execution and availability across POWERED_BY dependents without permanent "
+            "physical hardware destruction or CAPEX replacement cost."
+        ),
+        failure_domain=FailureDomain.PHYSICAL,
+        initiation_modes=(
+            FailureInitiationMode.DIRECT_INJECTION,
+            FailureInitiationMode.SCHEDULED_EVENT,
+            FailureInitiationMode.COMMON_CAUSE,
+        ),
+        trigger_event_type="failure.power_outage",
+        direct_effects=(
+            SetDimensionEffect(dimension=StateDimension.AVAILABILITY, value="unavailable"),
+            SetDimensionEffect(dimension=StateDimension.EXECUTION, value="stopped"),
+            SetCapabilityEffect(capability="compute", status=CapabilityStatus.UNAVAILABLE),
+            SetCapabilityEffect(capability="request_handling", status=CapabilityStatus.UNAVAILABLE),
+        ),
+        dependency_propagation_class=EventClass.AVAILABILITY_LOSS,
+        propagates_hosted_degradation=True,
+        degrade_only=False,
+        data_loss_risk=False,
+        replace_mult=Decimal("0"),
+        default_duration=QuantityValue.known(45, "min"),
+        reversible=True,
+        recoverable=True,
+        recovery_capabilities=("power_restoration", "ups_transfer", "generator_start", "failover"),
+        related_controls=("ctrl.dual_power_feed", "ctrl.ups_battery_backup", "ctrl.ats_generator", "ctrl.multi_az_redundancy"),
+        model_limitations=(
+            "Models power availability and UPS/ATS thresholds rather than electrical load-flow physics.",
+            "Assumes clean filesystem recovery upon power restoration unless paired with data_corruption.",
+        ),
+        reference_cases=("ref.fail.power_outage", "cloudflare-2023-2024-dc-power"),
+    ),
 )
 
 MVP_FAILURE_MODES_BY_ID: dict[str, FailureModeDefinition] = {m.id: m for m in MVP_FAILURE_MODES}

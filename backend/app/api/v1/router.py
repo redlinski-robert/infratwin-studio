@@ -20,6 +20,7 @@ from app.api.v1 import (
     registry,
     security,
     settings,
+    simulation_events,
     simulations,
     templates,
     views,
@@ -48,6 +49,7 @@ api_router.include_router(manuals.router)
 api_router.include_router(simulations.router)
 api_router.include_router(simulations.project_router)
 api_router.include_router(behavioral.router)
+api_router.include_router(simulation_events.router)
 api_router.include_router(playground.router)
 api_router.include_router(iac.router)
 api_router.include_router(discovery.router)

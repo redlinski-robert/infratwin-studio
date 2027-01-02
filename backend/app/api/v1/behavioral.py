@@ -388,6 +388,7 @@ def preview_project_behavior_flow(
         normalized_graph,
         signals_by_key=signals_by_key,
         component_metrics=body.component_metrics,
+        event_context=body.event_context,
         time_sec=body.time_sec,
         dt_sec=1.0,
         seed=body.seed,

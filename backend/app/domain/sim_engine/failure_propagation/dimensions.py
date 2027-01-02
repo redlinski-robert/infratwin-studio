@@ -76,6 +76,10 @@ def derive_final_component_dimensions(
         if mode_code == "crash_outage":
             dims["availability"] = "unavailable"
             dims["execution"] = "crashed"
+        elif mode_code == "power_outage":
+            dims["availability"] = "unavailable"
+            dims["execution"] = "stopped"
+            dims["connectivity"] = "unreachable"
         elif mode_code == "hardware_destruction":
             dims["availability"] = "unavailable"
             dims["execution"] = "stopped"

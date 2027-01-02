@@ -3,6 +3,7 @@ import {
   Activity,
   Bot,
   Briefcase,
+  CloudLightning,
   Copy,
   LineChart,
   Pencil,
@@ -14,6 +15,7 @@ import {
   User,
   Users,
   Workflow,
+  Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n, type I18nKey } from '../i18n';
@@ -21,6 +23,7 @@ import { workspaceStore } from '../state/workspaceStore';
 import { ActorArchetypeEditorModal } from './ActorArchetypeEditorModal';
 import { BehaviorFlowEditorModal } from './BehaviorFlowEditorModal';
 import { SignalEditorModal } from './SignalEditorModal';
+import { SimulationEventEditorModal } from './SimulationEventEditorModal';
 import type {
   ActorArchetype,
   ActorDefinitionItem,
@@ -30,19 +33,28 @@ import type {
   BehaviorFlowItem,
   BehaviorFlowKind,
   ComponentNode,
+  InfraModel,
   SignalDefinitionItem,
   SignalKind,
   SignalPreviewResponse,
+  SimulationEventDomain,
+  SimulationEventItem,
+  SimulationEventKind,
+  SimulationEventSeverity,
+  SimulationEventTargetScope,
 } from '../types/infratwin';
 
-export type BehavioralDockMode = 'signals' | 'actors' | 'flows';
+export type BehavioralDockMode = 'signals' | 'actors' | 'flows' | 'sim_events';
 
 interface Props {
   mode: BehavioralDockMode;
   projectId: string;
   components?: ComponentNode[];
+  model?: InfraModel;
   experimentalSimEnabled: boolean;
   onOpenSimulation: () => void;
+  onOpenFailureSim?: () => void;
+  onSimulateEvent?: (eventItem: SimulationEventItem) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -60,8 +72,33 @@ const FLOW_KINDS: readonly BehaviorFlowKind[] = [
   'business_process',
   'bot_workflow',
   'ai_agent_policy',
+  'event_flow',
   'decision_modifier',
   'subgraph',
+];
+const EVENT_DOMAINS: readonly SimulationEventDomain[] = [
+  'physical',
+  'os_process',
+  'network',
+  'data_storage',
+  'application',
+  'operational',
+];
+const EVENT_KINDS: readonly SimulationEventKind[] = [
+  'disruption',
+  'degradation',
+  'environmental',
+  'maintenance',
+  'operational_change',
+  'recovery',
+];
+const EVENT_SEVERITIES: readonly SimulationEventSeverity[] = ['low', 'medium', 'high', 'critical'];
+const EVENT_TARGET_SCOPES: readonly SimulationEventTargetScope[] = [
+  'component',
+  'failure_domain',
+  'location',
+  'relationship',
+  'architecture',
 ];
 
 function slugifyKey(raw: string, fallbackPrefix: string): string {
@@ -156,6 +193,43 @@ function defaultFlowGraph(flowKind: BehaviorFlowKind): Record<string, unknown> {
       ],
     };
   }
+  if (flowKind === 'event_flow') {
+    return {
+      schema_version: 'block_flow_v1',
+      entry_node_id: 'evt_start',
+      nodes: [
+        {
+          id: 'evt_start',
+          block_type: 'event_trigger',
+          label: 'Event Trigger',
+          label_pl: 'Wyzwalacz zdarzenia',
+          params: { duration_min: 45, severity: 3 },
+          x: 20,
+          y: 80,
+        },
+        {
+          id: 'evt_effect',
+          block_type: 'emit_state_effect',
+          label: 'Emit Power Outage',
+          label_pl: 'Emituj brak prądu',
+          params: { failure_mode: 'power_outage', reversible: true, replace_mult: 0.0 },
+          x: 310,
+          y: 80,
+        },
+      ],
+      edges: [
+        {
+          id: 'e1',
+          source: 'evt_start',
+          target: 'evt_effect',
+          source_port: 'exec_out',
+          target_port: 'exec_in',
+          edge_kind: 'exec',
+          condition: 'always',
+        },
+      ],
+    };
+  }
   return {
     schema_version: 'block_flow_v1',
     entry_node_id: 'trigger',
@@ -218,19 +292,24 @@ export function BehavioralLibraryDock({
   mode,
   projectId,
   components = [],
+  model,
   experimentalSimEnabled,
   onOpenSimulation,
+  onOpenFailureSim,
+  onSimulateEvent,
   onNotify,
 }: Props) {
   const { locale, t } = useI18n();
   const [signals, setSignals] = useState<SignalDefinitionItem[]>([]);
   const [actors, setActors] = useState<ActorDefinitionItem[]>([]);
   const [flows, setFlows] = useState<BehaviorFlowItem[]>([]);
+  const [simEvents, setSimEvents] = useState<SimulationEventItem[]>([]);
   const [blockCatalog, setBlockCatalog] = useState<BehaviorFlowBlockMeta[]>([]);
   const [signalPreviews, setSignalPreviews] = useState<Record<string, SignalPreviewResponse>>({});
   const [editingSignal, setEditingSignal] = useState<SignalDefinitionItem | null>(null);
   const [editingActor, setEditingActor] = useState<ActorDefinitionItem | null>(null);
   const [editingFlow, setEditingFlow] = useState<BehaviorFlowItem | null>(null);
+  const [editingEvent, setEditingEvent] = useState<SimulationEventItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -247,6 +326,11 @@ export function BehavioralLibraryDock({
   const [actorArchetypeInput, setActorArchetypeInput] = useState<ActorArchetype>('human');
   const [actorInstancesInput, setActorInstancesInput] = useState<number>(25);
   const [flowKindInput, setFlowKindInput] = useState<BehaviorFlowKind>('business_process');
+  const [eventDomainInput, setEventDomainInput] = useState<SimulationEventDomain>('physical');
+  const [eventKindInput, setEventKindInput] = useState<SimulationEventKind>('disruption');
+  const [eventSeverityInput, setEventSeverityInput] = useState<SimulationEventSeverity>('high');
+  const [eventTargetScopeInput, setEventTargetScopeInput] =
+    useState<SimulationEventTargetScope>('failure_domain');
 
   useEffect(() => {
     setSubtypeFilter('all');
@@ -259,6 +343,7 @@ export function BehavioralLibraryDock({
       setSignals([]);
       setActors([]);
       setFlows([]);
+      setSimEvents([]);
       return;
     }
     setLoading(true);
@@ -275,13 +360,26 @@ export function BehavioralLibraryDock({
         setActors(actList);
         if (sigList.length > 0) setSignals(sigList);
         if (flowList.length > 0) setFlows(flowList);
+      } else if (mode === 'sim_events') {
+        const [evtList, sigList, flowList, cat] = await Promise.all([
+          api.listSimulationEvents(projectId),
+          api.listSignals(projectId).catch(() => []),
+          api.listBehaviorFlows(projectId).catch(() => []),
+          api.getBehavioralCatalog(projectId).catch(() => null),
+        ]);
+        setSimEvents(evtList);
+        if (sigList.length > 0) setSignals(sigList);
+        if (flowList.length > 0) setFlows(flowList);
+        if (cat?.flow_blocks) setBlockCatalog(cat.flow_blocks);
       } else {
-        const [flowList, cat] = await Promise.all([
+        const [flowList, cat, sigList] = await Promise.all([
           api.listBehaviorFlows(projectId),
           api.getBehavioralCatalog(projectId).catch(() => null),
+          api.listSignals(projectId).catch(() => []),
         ]);
         setFlows(flowList);
         if (cat?.flow_blocks) setBlockCatalog(cat.flow_blocks);
+        if (sigList.length > 0) setSignals(sigList);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -312,10 +410,15 @@ export function BehavioralLibraryDock({
         (item) => matchCommon(item) && (subtypeFilter === 'all' || item.archetype === subtypeFilter)
       );
     }
+    if (mode === 'sim_events') {
+      return simEvents.filter(
+        (item) => matchCommon(item) && (subtypeFilter === 'all' || item.domain === subtypeFilter)
+      );
+    }
     return flows.filter(
       (item) => matchCommon(item) && (subtypeFilter === 'all' || item.flow_kind === subtypeFilter)
     );
-  }, [mode, signals, actors, flows, search, scopeFilter, subtypeFilter]);
+  }, [mode, signals, actors, flows, simEvents, search, scopeFilter, subtypeFilter]);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -348,6 +451,24 @@ export function BehavioralLibraryDock({
           default_instance_count: Math.max(1, Math.min(100000, Math.round(actorInstancesInput || 1))),
           scope: scopeInput,
           archetype_spec: defaultArchetypeSpec(actorArchetypeInput),
+        });
+      } else if (mode === 'sim_events') {
+        await api.createSimulationEvent(projectId, {
+          key: resolvedKey,
+          name: trimmedName,
+          name_pl: trimmedName,
+          description: descInput.trim(),
+          domain: eventDomainInput,
+          event_kind: eventKindInput,
+          severity: eventSeverityInput,
+          target_scope: eventTargetScopeInput,
+          scope: scopeInput,
+          spec: {
+            failure_mode: eventDomainInput === 'physical' ? 'power_outage' : 'crash_outage',
+            default_duration_min: 45,
+            reversible: true,
+            replace_mult: 0.0,
+          },
         });
       } else {
         await api.createBehaviorFlow(projectId, {
@@ -382,6 +503,8 @@ export function BehavioralLibraryDock({
         await api.cloneSignal(projectId, id, { scope: 'project' });
       } else if (mode === 'actors') {
         await api.cloneActor(projectId, id, { scope: 'project' });
+      } else if (mode === 'sim_events') {
+        await api.cloneSimulationEvent(projectId, id, { scope: 'project' });
       } else {
         await api.cloneBehaviorFlow(projectId, id, { scope: 'project' });
       }
@@ -401,6 +524,8 @@ export function BehavioralLibraryDock({
         await api.deleteSignal(projectId, id);
       } else if (mode === 'actors') {
         await api.deleteActor(projectId, id);
+      } else if (mode === 'sim_events') {
+        await api.deleteSimulationEvent(projectId, id);
       } else {
         await api.deleteBehaviorFlow(projectId, id);
       }
@@ -439,30 +564,44 @@ export function BehavioralLibraryDock({
     }
     if (target) {
       setEditingActor(null);
+      setEditingEvent(null);
       setEditingFlow(target);
     }
   };
 
-  const HeaderIcon = mode === 'signals' ? Activity : mode === 'actors' ? Users : Workflow;
+  const HeaderIcon =
+    mode === 'signals'
+      ? Activity
+      : mode === 'actors'
+        ? Users
+        : mode === 'sim_events'
+          ? CloudLightning
+          : Workflow;
   const titleKey: I18nKey =
     mode === 'signals'
       ? 'behavioral.signalsTitle'
       : mode === 'actors'
         ? 'behavioral.actorsTitle'
-        : 'behavioral.flowsTitle';
+        : mode === 'sim_events'
+          ? 'behavioral.eventsTitle'
+          : 'behavioral.flowsTitle';
   const subtitleKey: I18nKey =
     mode === 'signals'
       ? 'behavioral.signalsSubtitle'
       : mode === 'actors'
         ? 'behavioral.actorsSubtitle'
-        : 'behavioral.flowsSubtitle';
+        : mode === 'sim_events'
+          ? 'behavioral.eventsSubtitle'
+          : 'behavioral.flowsSubtitle';
 
   const subtypeOptions: readonly { value: string; label: string }[] =
     mode === 'signals'
       ? SIGNAL_KINDS.map((k) => ({ value: k, label: t(`behavioral.signalKind.${k}` as I18nKey) }))
       : mode === 'actors'
         ? ACTOR_ARCHETYPES.map((a) => ({ value: a, label: t(`behavioral.archetype.${a}` as I18nKey) }))
-        : FLOW_KINDS.map((fk) => ({ value: fk, label: t(`behavioral.flowKind.${fk}` as I18nKey) }));
+        : mode === 'sim_events'
+          ? EVENT_DOMAINS.map((d) => ({ value: d, label: t(`behavioral.eventDomain.${d}` as I18nKey) }))
+          : FLOW_KINDS.map((fk) => ({ value: fk, label: t(`behavioral.flowKind.${fk}` as I18nKey) }));
 
   return (
     <aside className="behavioral-dock" data-testid={`behavioral-dock-${mode}`} aria-label={t(titleKey)}>
@@ -628,6 +767,67 @@ export function BehavioralLibraryDock({
                 </label>
               )}
 
+              {mode === 'sim_events' && (
+                <>
+                  <label>
+                    <span>{t('behavioral.fieldEventDomain')}</span>
+                    <select
+                      value={eventDomainInput}
+                      onChange={(e) => setEventDomainInput(e.target.value as SimulationEventDomain)}
+                      data-testid="behavioral-form-event-domain"
+                    >
+                      {EVENT_DOMAINS.map((d) => (
+                        <option key={d} value={d}>
+                          {t(`behavioral.eventDomain.${d}` as I18nKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>{t('behavioral.fieldEventKind')}</span>
+                    <select
+                      value={eventKindInput}
+                      onChange={(e) => setEventKindInput(e.target.value as SimulationEventKind)}
+                      data-testid="behavioral-form-event-kind"
+                    >
+                      {EVENT_KINDS.map((ek) => (
+                        <option key={ek} value={ek}>
+                          {t(`behavioral.eventKind.${ek}` as I18nKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>{t('behavioral.fieldEventSeverity')}</span>
+                    <select
+                      value={eventSeverityInput}
+                      onChange={(e) => setEventSeverityInput(e.target.value as SimulationEventSeverity)}
+                    >
+                      {EVENT_SEVERITIES.map((sv) => (
+                        <option key={sv} value={sv}>
+                          {t(`behavioral.eventSeverity.${sv}` as I18nKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>{t('behavioral.fieldEventTargetScope')}</span>
+                    <select
+                      value={eventTargetScopeInput}
+                      onChange={(e) =>
+                        setEventTargetScopeInput(e.target.value as SimulationEventTargetScope)
+                      }
+                    >
+                      {EVENT_TARGET_SCOPES.map((ts) => (
+                        <option key={ts} value={ts}>
+                          {t(`behavioral.eventScope.${ts}` as I18nKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
+
               <label>
                 <span>{t('behavioral.fieldScope')}</span>
                 <select
@@ -692,6 +892,11 @@ export function BehavioralLibraryDock({
                   typeLabel = t(`behavioral.archetype.${act.archetype}` as I18nKey);
                   metaText = `${act.default_instance_count} ${t('behavioral.instancesShort')} · ${act.role_tag}`;
                   TypeIcon = act.archetype === 'bot' ? Bot : act.archetype === 'ai_agent' ? Sparkles : User;
+                } else if (mode === 'sim_events') {
+                  const evt = item as SimulationEventItem;
+                  typeLabel = t(`behavioral.eventDomain.${evt.domain}` as I18nKey);
+                  metaText = `${evt.spec.default_duration_min} min · ${evt.spec.failure_mode}${evt.spec.reversible ? ' · rev' : ''}`;
+                  TypeIcon = CloudLightning;
                 } else {
                   const fl = item as BehaviorFlowItem;
                   typeLabel = t(`behavioral.flowKind.${fl.flow_kind}` as I18nKey);
@@ -699,7 +904,12 @@ export function BehavioralLibraryDock({
                     ? ((fl.graph as { nodes?: unknown[] }).nodes?.length ?? 0)
                     : 0;
                   metaText = `${nodes} ${t('behavioral.nodesShort')} · v${fl.version}`;
-                  TypeIcon = fl.flow_kind === 'business_process' ? Briefcase : Workflow;
+                  TypeIcon =
+                    fl.flow_kind === 'business_process'
+                      ? Briefcase
+                      : fl.flow_kind === 'event_flow'
+                        ? CloudLightning
+                        : Workflow;
                 }
 
                 return (
@@ -726,6 +936,27 @@ export function BehavioralLibraryDock({
                     {item.description && (
                       <p className="behavioral-dock-card-desc">{item.description}</p>
                     )}
+
+                    {mode === 'sim_events' && (() => {
+                      const evt = item as SimulationEventItem;
+                      return (
+                        <div className="sim-event-badges">
+                          <span className={`sim-event-pill sev-${evt.severity}`}>
+                            {t(`behavioral.eventSeverity.${evt.severity}` as I18nKey)}
+                          </span>
+                          {evt.spec.event_flow_key && (
+                            <span className="sim-event-pill">
+                              <Workflow size={10} /> EventFlow
+                            </span>
+                          )}
+                          {evt.spec.duration_signal_key && (
+                            <span className="sim-event-pill">
+                              <Activity size={10} /> SignalRef
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {mode === 'signals' && signalPreviews[item.id] && (() => {
                       const prev = signalPreviews[item.id];
@@ -777,6 +1008,29 @@ export function BehavioralLibraryDock({
                               {item.is_builtin ? t('behavioral.inspect') : t('behavioral.edit')}
                             </button>
                           </>
+                        ) : mode === 'sim_events' ? (
+                          <>
+                            {onSimulateEvent && (
+                              <button
+                                type="button"
+                                className="btn-xs primary"
+                                title={t('behavioral.eventEditor.simulateBtn')}
+                                data-testid={`behavioral-simulate-${item.key}`}
+                                onClick={() => onSimulateEvent(item as SimulationEventItem)}
+                              >
+                                <Zap size={11} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              data-testid={`behavioral-edit-${item.key}`}
+                              onClick={() => setEditingEvent(item as SimulationEventItem)}
+                            >
+                              <Pencil size={11} />
+                              {item.is_builtin ? t('behavioral.inspect') : t('behavioral.edit')}
+                            </button>
+                          </>
                         ) : (
                           <button
                             type="button"
@@ -820,18 +1074,32 @@ export function BehavioralLibraryDock({
             )}
           </div>
 
-          {experimentalSimEnabled && (
+          {mode === 'sim_events' && onOpenFailureSim ? (
             <div className="behavioral-dock-footer">
               <button
                 type="button"
                 className="btn-xs primary behavioral-dock-open-sim"
-                data-testid="behavioral-dock-open-sim"
-                onClick={onOpenSimulation}
+                data-testid="behavioral-dock-open-failure-sim"
+                onClick={onOpenFailureSim}
               >
-                <Play size={12} />
-                {t('behavioral.openSimulation')}
+                <Zap size={12} />
+                {t('behavioral.openFailureSim')}
               </button>
             </div>
+          ) : (
+            experimentalSimEnabled && (
+              <div className="behavioral-dock-footer">
+                <button
+                  type="button"
+                  className="btn-xs primary behavioral-dock-open-sim"
+                  data-testid="behavioral-dock-open-sim"
+                  onClick={onOpenSimulation}
+                >
+                  <Play size={12} />
+                  {t('behavioral.openSimulation')}
+                </button>
+              </div>
+            )
           )}
 
           {editingSignal && (
@@ -906,6 +1174,35 @@ export function BehavioralLibraryDock({
                 await loadData();
                 setEditingFlow(cloned);
               }}
+            />
+          )}
+
+          {editingEvent && (
+            <SimulationEventEditorModal
+              key={editingEvent.id}
+              projectId={projectId}
+              eventItem={editingEvent}
+              signals={signals}
+              flows={flows}
+              model={model}
+              onClose={() => setEditingEvent(null)}
+              onSaved={(updated) => {
+                setEditingEvent(null);
+                setSimEvents((prev) => prev.map((ev) => (ev.id === updated.id ? updated : ev)));
+                workspaceStore.bumpBehavioralLibrariesVersion();
+                onNotify?.(t('behavioral.updatedNotice'));
+              }}
+              onCloneAndEdit={async (src) => {
+                const cloned = await api.cloneSimulationEvent(projectId, src.id, { scope: 'project' });
+                workspaceStore.bumpBehavioralLibrariesVersion();
+                onNotify?.(t('behavioral.clonedNotice'));
+                await loadData();
+                setEditingEvent(cloned);
+              }}
+              onOpenFlowEditor={(flowKey) => {
+                void handleOpenFlowByKey(flowKey);
+              }}
+              onSimulateEvent={onSimulateEvent}
             />
           )}
         </>

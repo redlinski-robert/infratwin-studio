@@ -541,6 +541,41 @@ def _resolve_optional_failure_signal(
     return resolved
 
 
+def _resolve_optional_failure_event(
+    db: Session,
+    actor: Actor,
+    project_id: str | None,
+    event_definition_id: str | None,
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]] | None, dict[str, dict[str, Any]] | None]:
+    if not event_definition_id:
+        return None, None, None
+    from app.domain.simulation_events import (
+        get_builtin_event,
+        load_project_signals_and_flows_maps,
+        lookup_accessible_event,
+    )
+
+    builtin = get_builtin_event(event_definition_id)
+    if builtin is not None:
+        if project_id:
+            require_project_permission(db, actor, project_id, "view:read", resource_type="simulation_event")
+            sigs, flws = load_project_signals_and_flows_maps(db, project_id, actor)
+            return builtin, sigs, flws
+        return builtin, None, None
+
+    if not project_id:
+        raise HTTPException(
+            status_code=422,
+            detail="project_id is required to resolve custom event_definition_id",
+        )
+    require_project_permission(db, actor, project_id, "view:read", resource_type="simulation_event")
+    resolved = lookup_accessible_event(db, project_id, actor, event_definition_id)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Simulation event definition not found")
+    sigs, flws = load_project_signals_and_flows_maps(db, project_id, actor)
+    return resolved, sigs, flws
+
+
 @router.post("/attack")
 def run_attack_simulation(
     body: AttackSimulationRequest,
@@ -598,8 +633,18 @@ def run_failure_simulation(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure"
     )
     resolved_signal = _resolve_optional_failure_signal(db, actor, body.project_id, body.disturbance_signal_id)
+    resolved_event, event_signals, event_flows = _resolve_optional_failure_event(
+        db, actor, body.project_id, body.event_definition_id
+    )
     try:
-        result = simulate_failure(db, body, signal_def=resolved_signal)
+        result = simulate_failure(
+            db,
+            body,
+            signal_def=resolved_signal,
+            event_def=resolved_event,
+            signals_by_key=event_signals,
+            flows_by_key=event_flows,
+        )
     except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     conv = result.get("convergence") if isinstance(result.get("convergence"), dict) else {}
@@ -616,6 +661,7 @@ def run_failure_simulation(
             "propagation_model": body.propagation_model,
             "converged": conv.get("converged", True),
             "disturbance_signal_id": body.disturbance_signal_id,
+            "event_definition_id": body.event_definition_id,
         },
     )
     db.commit()
@@ -633,8 +679,18 @@ def run_failure_simulation_comparison(
         db, actor, "security:simulate", resource_type="simulation", resource_id="failure_compare"
     )
     resolved_signal = _resolve_optional_failure_signal(db, actor, body.project_id, body.disturbance_signal_id)
+    resolved_event, event_signals, event_flows = _resolve_optional_failure_event(
+        db, actor, body.project_id, body.event_definition_id
+    )
     try:
-        result = compare_failure_simulations(db, body, signal_def=resolved_signal)
+        result = compare_failure_simulations(
+            db,
+            body,
+            signal_def=resolved_signal,
+            event_def=resolved_event,
+            signals_by_key=event_signals,
+            flows_by_key=event_flows,
+        )
     except (InvalidModel, UnknownPropagationModelError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit_action(
@@ -649,6 +705,7 @@ def run_failure_simulation_comparison(
             "failed_component_ids_count": len(body.failed_component_ids),
             "models": [spec.model_id for spec in body.models],
             "disturbance_signal_id": body.disturbance_signal_id,
+            "event_definition_id": body.event_definition_id,
         },
     )
     db.commit()

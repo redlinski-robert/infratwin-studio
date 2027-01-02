@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Briefcase, Copy, Workflow, X } from 'lucide-react';
+import { Briefcase, CloudLightning, Copy, Workflow, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
 import type {
@@ -113,7 +113,12 @@ export function BehaviorFlowEditorModal({
     }
   };
 
-  const FlowIcon = flow.flow_kind === 'business_process' ? Briefcase : Workflow;
+  const FlowIcon =
+    flow.flow_kind === 'business_process'
+      ? Briefcase
+      : flow.flow_kind === 'event_flow'
+        ? CloudLightning
+        : Workflow;
 
   return (
     <div

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useReactFlow, type Connection } from '@xyflow/react';
-import { Activity, Box, Layers, Link2, Maximize, Minimize, PanelRight, Rows3, Sparkles, Users, Workflow, X } from 'lucide-react';
+import { Activity, Box, CloudLightning, Layers, Link2, Maximize, Minimize, PanelRight, Rows3, Sparkles, Users, Workflow, X } from 'lucide-react';
 import { api } from './api/client';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AppModalsHost } from './components/AppModalsHost';
@@ -1003,6 +1003,7 @@ export function App() {
                   ['signals', Activity, t('docks.signals')],
                   ['actors', Users, t('docks.actors')],
                   ['flows', Workflow, t('docks.flows')],
+                  ['sim_events', CloudLightning, t('docks.simEvents')],
                 ] as const).map(([tool, Icon, label]) => {
                   const pressed = leftSidebarMode === tool;
                   return (
@@ -1050,13 +1051,55 @@ export function App() {
                   onDeleteCustomModule={handleDeleteCustomModule}
                   onRegisterCustomType={handleRegisterCustomType}
                 />
-              ) : leftSidebarMode === 'signals' || leftSidebarMode === 'actors' || leftSidebarMode === 'flows' ? (
+              ) : leftSidebarMode === 'signals' ||
+                leftSidebarMode === 'actors' ||
+                leftSidebarMode === 'flows' ||
+                leftSidebarMode === 'sim_events' ? (
                 <BehavioralLibraryDock
                   mode={leftSidebarMode}
                   projectId={pid}
                   components={model.components}
+                  model={model}
                   experimentalSimEnabled={experimentalPlaygroundEnabled}
                   onOpenSimulation={() => setActiveTab('playground')}
+                  onOpenFailureSim={() => setActiveTab('failure')}
+                  onSimulateEvent={(evt) => {
+                    const applicableTypes = new Set(evt.spec.applicable_component_types ?? []);
+                    const matchedComps =
+                      applicableTypes.size > 0
+                        ? model.components.filter((c) => applicableTypes.has(c.type_key))
+                        : [];
+                    const matchedDomains =
+                      evt.target_scope === 'failure_domain'
+                        ? Array.from(
+                            new Set(
+                              matchedComps
+                                .map((c) => c.properties?.failure_domain)
+                                .filter((fd): fd is string => typeof fd === 'string' && fd.trim().length > 0)
+                                .map((fd) => fd.trim().replace(/^fd:/, ''))
+                            )
+                          ).slice(0, 2)
+                        : [];
+                    const finalIds =
+                      matchedDomains.length > 0
+                        ? []
+                        : matchedComps.slice(0, 3).map((c) => c.id);
+                    setFailurePreset({
+                      case_id: `event:${evt.key}`,
+                      variant_id: evt.domain,
+                      label: evt.name_pl || evt.name,
+                      failed_component_ids: finalIds,
+                      failed_domain_ids: matchedDomains,
+                      failure_mode: evt.spec.failure_mode,
+                      propagation_model: 'deterministic_bfs',
+                      ha_works: true,
+                      failover_works: true,
+                      replication_works: true,
+                      event_definition_id: evt.id,
+                      nonce: Date.now(),
+                    });
+                    setActiveTab('failure');
+                  }}
                   onNotify={(msg) => setNotice(msg)}
                 />
               ) : <div ref={setViewDockHost} className="workspace-view-dock" />}

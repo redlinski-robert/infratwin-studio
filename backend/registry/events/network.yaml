@@ -1,0 +1,125 @@
+catalog_version: "1.0.0"
+domain: network
+notes: "Network, WAN partition, BGP routing, DNS, and congestion simulation events (ADR-006, ADR-015, INFRA-104)."
+events:
+  - key: builtin_wan_transient_partition
+    name: "Transient Inter-DC WAN Partition"
+    name_pl: "Krótkotrwała partycja WAN między DC (split-brain)"
+    description: "Brief cross-datacenter network split (e.g. 43 seconds to several minutes) that can outlast failover/election timeouts and trigger asymmetric write degradation."
+    domain: network
+    event_kind: disruption
+    severity: high
+    target_scope: failure_domain
+    simulation_support: PARTIALLY_SUPPORTED
+    spec:
+      failure_mode: network_partition
+      default_duration_min: 2
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      grace_period_property: failover_timeout_sec
+      applicable_domain_kinds: [network_switch, availability_zone, region]
+      applicable_component_types: [backbone_network, bgp_router, core_switch, consensus_cluster, postgresql]
+      required_properties: []
+      event_flow_key: builtin_wan_partition_quorum_flow
+      direct_effects:
+        connectivity: partitioned
+        availability: degraded
+        replication: split_brain
+      secondary_events:
+        - event_type: evt.wan_link_healed
+          trigger: on_revert
+          description: "WAN connectivity restored; clusters reconcile replication state."
+      mitigating_controls: [ctrl.redundant_links, ctrl.quorum_fencing]
+      reference_case_studies: [github-2018-mysql-partition]
+      limitations:
+        - "Autonomous Raft/Orchestrator leader election and post-heal binlog divergence are not simulated natively."
+
+  - key: builtin_bgp_route_withdrawal
+    name: "BGP Prefix Withdrawal / Backbone Isolation"
+    name_pl: "Wycofanie prefiksów BGP / izolacja sieci szkieletowej"
+    description: "Erroneous backbone configuration or BGP policy change withdrawing advertised prefixes from edge routers and severing external reachability."
+    domain: network
+    event_kind: disruption
+    severity: critical
+    target_scope: failure_domain
+    simulation_support: PARTIALLY_SUPPORTED
+    spec:
+      failure_mode: network_partition
+      default_duration_min: 90
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [network_switch, region, shared_dependency]
+      applicable_component_types: [bgp_router, backbone_network, firewall]
+      required_properties: []
+      direct_effects:
+        connectivity: partitioned
+        availability: unavailable
+      mitigating_controls: [ctrl.out_of_band_management, ctrl.bgp_route_validation, ctrl.staged_rollout_rings]
+      reference_case_studies: [facebook-2021-global-outage, cloudflare-2022-bgp-outage]
+      limitations:
+        - "Global Internet BGP convergence timing and RPKI/route-flap damping are abstracted into topological reachability loss."
+
+  - key: builtin_dns_authoritative_outage
+    name: "Authoritative DNS Resolution Outage (TTL Grace)"
+    name_pl: "Awaria autorytatywnego DNS (z buforem TTL)"
+    description: "Loss of authoritative DNS service impairing service discovery and client reachability once cached DNS TTL records expire."
+    domain: network
+    event_kind: disruption
+    severity: critical
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: dns_failure
+      default_duration_min: 60
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      grace_period_property: dns_ttl_seconds
+      applicable_domain_kinds: [shared_dependency, network_switch]
+      applicable_component_types: [bind_dns, backbone_network, bgp_router]
+      required_properties: []
+      event_flow_key: builtin_dns_ttl_grace_flow
+      direct_effects:
+        connectivity: unreachable
+        availability: unavailable
+      secondary_events:
+        - event_type: evt.dns_restored
+          trigger: on_revert
+          description: "Authoritative DNS resumed answering queries."
+      mitigating_controls: [ctrl.redundant_dns, ctrl.dns_cache]
+      reference_case_studies: [facebook-2021-global-outage]
+      limitations:
+        - "External ISP recursive resolver cache decay curves are simplified to a single dns_ttl_seconds grace period."
+
+  - key: builtin_packet_loss_congestion
+    name: "Network Congestion & Packet Loss Burst"
+    name_pl: "Zator sieciowy i utrata pakietów (Packet Loss)"
+    description: "Intermittent packet drops and elevated RTT across a network link or edge tier causing TCP retransmissions and throughput collapse."
+    domain: network
+    event_kind: degradation
+    severity: medium
+    target_scope: relationship
+    simulation_support: NOT_SUPPORTED
+    spec:
+      failure_mode: degradation_50pct
+      default_duration_min: 30
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: true
+      applicable_domain_kinds: [network_switch]
+      applicable_component_types: [core_switch, firewall, bgp_router, backbone_network, nginx]
+      required_properties: [bandwidth_mbps, latency_ms]
+      intensity_signal_key: builtin_network_packet_loss_burst
+      direct_effects:
+        availability: degraded
+      mitigating_controls: [ctrl.qos_traffic_shaping, ctrl.redundant_links, ctrl.circuit_breaker]
+      reference_case_studies: []
+      limitations:
+        - "NOT_SUPPORTED in deterministic topological engine: packet-level TCP congestion control and queue saturation require Motter-Lai / queueing simulation."
+        - "Available as a BAS disturbance signal overlay or degradation approximation."

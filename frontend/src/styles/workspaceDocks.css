@@ -1974,6 +1974,7 @@
 .uflow-palette-btn.cat-bot { border-left-color: var(--accent); }
 .uflow-palette-btn.cat-business { border-left-color: var(--orange); }
 .uflow-palette-btn.cat-ai_mas { border-left-color: var(--purple); }
+.uflow-palette-btn.cat-event { border-left-color: var(--crit); }
 
 .uflow-canvas-wrap {
   position: relative;
@@ -2055,6 +2056,7 @@
 .uflow-node-head.cat-bot { background: var(--accent-bg); border-bottom-color: var(--accent-border); }
 .uflow-node-head.cat-business { background: var(--orange-bg-soft); border-bottom-color: var(--orange-border-soft); }
 .uflow-node-head.cat-ai_mas { background: var(--purple-bg); border-bottom-color: var(--purple-border); }
+.uflow-node-head.cat-event { background: var(--crit-bg-soft); border-bottom-color: var(--crit-border-soft); }
 
 .uflow-node-title {
   overflow: hidden;
@@ -2298,4 +2300,143 @@
   background: var(--warn-bg-soft);
   color: var(--warn-text);
   font-size: 11.5px;
+}
+
+/* Simulation Events Library & Evaluation Cards */
+.sim-event-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.sim-event-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.sim-event-pill.sev-critical {
+  border-color: var(--crit-border);
+  background: var(--crit-bg-soft);
+  color: var(--crit-text);
+}
+
+.sim-event-pill.sev-high {
+  border-color: var(--warn-border);
+  background: var(--warn-bg-soft);
+  color: var(--warn-text);
+}
+
+.sim-event-pill.sev-medium {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+
+.sim-event-pill.sev-low,
+.sim-event-pill.is-ok {
+  border-color: var(--ok-border);
+  background: var(--ok-bg-soft);
+  color: var(--ok-text);
+}
+
+.sim-event-eval-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-border);
+  background: var(--bg-panel);
+  margin-bottom: 10px;
+}
+
+.sim-event-eval-card.is-absorbed {
+  border-color: var(--ok-border);
+  background: var(--ok-bg-soft);
+}
+
+.sim-event-eval-card.is-triggered {
+  border-color: var(--crit-border-soft);
+  background: var(--bg-elevated);
+}
+
+.sim-event-eval-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 6px;
+}
+
+.sim-event-eval-stat {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  font-size: 11px;
+}
+
+.sim-event-eval-stat span {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.sim-event-eval-stat strong {
+  font-size: 12.5px;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-event-3vl-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--warn-border-soft);
+  background: var(--warn-bg-soft);
+  color: var(--warn-text);
+  font-size: 11px;
+}
+
+.uflow-event-ctx-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  font-size: 11px;
+}
+
+.uflow-event-ctx-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.uflow-event-ctx-field input,
+.uflow-event-ctx-field select {
+  width: 96px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.sim-domain-selector {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  gap: 6px;
 }

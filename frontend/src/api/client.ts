@@ -32,6 +32,15 @@ import type {
   SignalDefinitionItem,
   SignalKind,
   SignalPreviewResponse,
+  SimulationEventCatalogMetaResponse,
+  SimulationEventCreatePayload,
+  SimulationEventDomain,
+  SimulationEventEvaluatePayload,
+  SimulationEventEvaluationResponse,
+  SimulationEventItem,
+  SimulationEventKind,
+  SimulationEventSeverity,
+  SimulationEventSupportStatus,
   CriterionDefinitionItem,
   SingleAttackPathEvaluateRequest,
   SinglePathEvaluationResult,
@@ -1212,6 +1221,67 @@ export const api = {
       `/projects/${projectId}/components/${encodeURIComponent(componentId)}/behavioral-bindings${qs}`
     );
   },
+
+  // Modular Simulation Events / Disruptions Library
+  listSimulationEvents: (
+    projectId: string,
+    params?: {
+      scope?: BehavioralLibraryScope;
+      domain?: SimulationEventDomain;
+      event_kind?: SimulationEventKind;
+      severity?: SimulationEventSeverity;
+      simulation_support?: SimulationEventSupportStatus;
+      q?: string;
+    }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.domain) sp.set('domain', params.domain);
+    if (params?.event_kind) sp.set('event_kind', params.event_kind);
+    if (params?.severity) sp.set('severity', params.severity);
+    if (params?.simulation_support) sp.set('simulation_support', params.simulation_support);
+    if (params?.q) sp.set('q', params.q);
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return request<SimulationEventItem[]>(`/projects/${projectId}/simulation-events${qs}`);
+  },
+  getSimulationEventsCatalogMeta: (projectId: string) =>
+    request<SimulationEventCatalogMetaResponse>(`/projects/${projectId}/simulation-events/catalog-meta`),
+  getSimulationEvent: (projectId: string, eventId: string) =>
+    request<SimulationEventItem>(`/projects/${projectId}/simulation-events/${encodeURIComponent(eventId)}`),
+  createSimulationEvent: (projectId: string, payload: SimulationEventCreatePayload) =>
+    request<SimulationEventItem>(`/projects/${projectId}/simulation-events`, 'POST', payload),
+  updateSimulationEvent: (
+    projectId: string,
+    eventId: string,
+    payload: Partial<SimulationEventCreatePayload>
+  ) =>
+    request<SimulationEventItem>(
+      `/projects/${projectId}/simulation-events/${encodeURIComponent(eventId)}`,
+      'PATCH',
+      payload
+    ),
+  deleteSimulationEvent: (projectId: string, eventId: string) =>
+    request<void>(`/projects/${projectId}/simulation-events/${encodeURIComponent(eventId)}`, 'DELETE'),
+  cloneSimulationEvent: (
+    projectId: string,
+    eventId: string,
+    payload: BehavioralLibraryClonePayload = {}
+  ) =>
+    request<SimulationEventItem>(
+      `/projects/${projectId}/simulation-events/${encodeURIComponent(eventId)}/clone`,
+      'POST',
+      payload
+    ),
+  evaluateSimulationEvent: (
+    projectId: string,
+    eventId: string,
+    payload: SimulationEventEvaluatePayload = {}
+  ) =>
+    request<SimulationEventEvaluationResponse>(
+      `/projects/${projectId}/simulation-events/${encodeURIComponent(eventId)}/evaluate`,
+      'POST',
+      payload
+    ),
 
   // Experimental Simulation Playground V2 (DO NOT MERGE)
   playgroundRunRetryStorm: (params?: Partial<RetryStormParams>) =>

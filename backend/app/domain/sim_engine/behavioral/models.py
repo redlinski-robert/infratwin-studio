@@ -137,7 +137,7 @@ ActorArchetypeUnion = Annotated[
 # Behavior Flow Block Catalog (Bot FSM, Business Process, AI Agent Policy)
 # ---------------------------------------------------------------------------
 
-_ALL_FLOW_KINDS = ["bot_workflow", "business_process", "ai_agent_policy", "decision_modifier", "subgraph"]
+_ALL_FLOW_KINDS = ["bot_workflow", "business_process", "ai_agent_policy", "decision_modifier", "subgraph", "event_flow"]
 
 
 BEHAVIOR_FLOW_BLOCK_CATALOG: tuple[dict[str, Any], ...] = (
@@ -650,6 +650,93 @@ BEHAVIOR_FLOW_BLOCK_CATALOG: tuple[dict[str, Any], ...] = (
         ],
         "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
     },
+    # --- Modular Simulation Event / Disruption Flow blocks ---
+    {
+        "block_type": "event_trigger",
+        "category": "event",
+        "flow_kinds": ["event_flow"],
+        "label": "Event Trigger (Start)",
+        "label_pl": "Wyzwalacz zdarzenia (Start)",
+        "default_params": {"duration_min": 45.0, "severity": 3.0},
+        "inputs": [],
+        "outputs": [
+            {"name": "exec_out", "pin_type": "exec", "label": "Start"},
+            {"name": "duration_min", "pin_type": "number", "label": "Dur (min)"},
+            {"name": "severity", "pin_type": "number", "label": "Severity"},
+        ],
+    },
+    {
+        "block_type": "read_component_prop",
+        "category": "event",
+        "flow_kinds": _ALL_FLOW_KINDS,
+        "label": "Read Infrastructure Property (3VL)",
+        "label_pl": "Odczytaj właściwość komponentu (3VL)",
+        "default_params": {"property_key": "battery_runtime_minutes", "fallback_value": 0.0, "fallback_bool": False},
+        "inputs": [],
+        "outputs": [
+            {"name": "value", "pin_type": "number", "label": "Num"},
+            {"name": "bool_val", "pin_type": "bool", "label": "Bool"},
+            {"name": "is_known", "pin_type": "bool", "label": "Known"},
+        ],
+    },
+    {
+        "block_type": "check_control",
+        "category": "event",
+        "flow_kinds": ["event_flow", "decision_modifier"],
+        "label": "Check Protection / Control (3VL)",
+        "label_pl": "Sprawdź zabezpieczenie / mechanizm (3VL)",
+        "default_params": {"control_key": "auto_transfer_switch"},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [
+            {"name": "active", "pin_type": "exec", "label": "Active"},
+            {"name": "inactive", "pin_type": "exec", "label": "Inactive"},
+            {"name": "unknown", "pin_type": "exec", "label": "Unknown"},
+            {"name": "is_active", "pin_type": "bool", "label": "Active?"},
+        ],
+    },
+    {
+        "block_type": "emit_state_effect",
+        "category": "event",
+        "flow_kinds": ["event_flow"],
+        "label": "Emit Infrastructure State Effect",
+        "label_pl": "Emituj efekt stanu infrastruktury",
+        "default_params": {
+            "failure_mode": "power_outage",
+            "availability": "unavailable",
+            "execution": "stopped",
+            "reversible": True,
+            "replace_mult": 0.0,
+            "degrade_only": False,
+        },
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "grace_delay_min", "pin_type": "number", "label": "Grace (min)"},
+        ],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
+    },
+    {
+        "block_type": "emit_secondary_event",
+        "category": "event",
+        "flow_kinds": ["event_flow"],
+        "label": "Emit Follow-up Event",
+        "label_pl": "Emituj zdarzenie wtórne",
+        "default_params": {"event_type": "evt.power_restored", "delay_min": 0.0, "reversible": True},
+        "inputs": [
+            {"name": "exec_in", "pin_type": "exec", "label": "In"},
+            {"name": "delay_min", "pin_type": "number", "label": "Delay min"},
+        ],
+        "outputs": [{"name": "exec_out", "pin_type": "exec", "label": "Out"}],
+    },
+    {
+        "block_type": "absorb_event",
+        "category": "event",
+        "flow_kinds": ["event_flow"],
+        "label": "Absorb / Mitigate Locally",
+        "label_pl": "Pochłoń zdarzenie (mitygacja lokalna)",
+        "default_params": {"reason": "Absorbed by local redundancy / buffer", "degrade_redundancy": True},
+        "inputs": [{"name": "exec_in", "pin_type": "exec", "label": "In"}],
+        "outputs": [],
+    },
 )
 
 
@@ -668,11 +755,19 @@ class SignalPreviewRequest(StrictModel):
 
 
 class BehaviorFlowPreviewRequest(StrictModel):
-    flow_kind: Literal["bot_workflow", "ai_agent_policy", "business_process", "decision_modifier", "subgraph"] = "business_process"
+    flow_kind: Literal[
+        "bot_workflow",
+        "ai_agent_policy",
+        "business_process",
+        "decision_modifier",
+        "subgraph",
+        "event_flow",
+    ] = "business_process"
     graph: dict[str, Any]
     time_sec: float = Field(default=0.0, ge=0.0, le=86_400.0)
     seed: int = Field(default=42, ge=0, le=MAX_BAS_SEED)
     component_metrics: dict[str, dict[str, float]] = Field(default_factory=dict)
+    event_context: dict[str, Any] = Field(default_factory=dict)
 
 
 class FaultWindowSpec(FrozenStrictModel):

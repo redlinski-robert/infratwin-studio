@@ -1,0 +1,120 @@
+catalog_version: "1.0.0"
+domain: operational
+notes: "Operational, human error, bad configuration rollout, DR drill, and planned maintenance events (ADR-006, ADR-015, INFRA-104)."
+events:
+  - key: builtin_bad_config_feature_rollout
+    name: "Defective Global Configuration / Feature-File Rollout"
+    name_pl: "Wadliwy globalny rollout konfiguracji / pliku cech"
+    description: "Faulty configuration artifact or oversized feature bundle pushed globally across edge/proxy nodes, triggering immediate crashes unless fail-safe data plane isolation is active."
+    domain: operational
+    event_kind: operational_change
+    severity: critical
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: data_corruption
+      default_duration_min: 60
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [shared_dependency, region, custom]
+      applicable_component_types: [nginx, cloudflare_waf, fastapi, worker, consensus_cluster]
+      required_properties: []
+      direct_effects:
+        integrity: corrupted
+        availability: unavailable
+      secondary_events:
+        - event_type: evt.config_rollback_complete
+          trigger: on_revert
+          description: "Last-known-good configuration restored across affected nodes."
+      mitigating_controls: [ctrl.fail_safe_data_plane, ctrl.canary_deployment, ctrl.schema_size_guards]
+      reference_case_studies: [fastly-2021-cdn-outage, cloudflare-2025-bot-management]
+      limitations:
+        - "Parser limits (e.g. hard-coded 200-feature cap) and regeneration oscillation cycles are abstracted into rollout failure domains."
+
+  - key: builtin_accidental_subsystem_shutdown
+    name: "Accidental Operator Subsystem Shutdown"
+    name_pl: "Omyłkowe wyłączenie podsystemu przez operatora"
+    description: "Human playbook typo removing more capacity or storage index servers than intended during routine maintenance."
+    domain: operational
+    event_kind: operational_change
+    severity: critical
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: crash_outage
+      default_duration_min: 240
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [shared_dependency, availability_zone, custom]
+      applicable_component_types: [object_storage, storage, kubernetes, physical_server]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      mitigating_controls: [ctrl.blast_radius_guardrails, ctrl.two_person_approval, ctrl.automated_safety_limits]
+      reference_case_studies: [aws-2017-s3-outage]
+      limitations:
+        - "Cold index rebuild duration is driven by configured duration/MTTR rather than dataset cardinality physics."
+
+  - key: builtin_planned_maintenance_window
+    name: "Planned Maintenance / Node Drain Window"
+    name_pl: "Planowane okno serwisowe / draining węzła"
+    description: "Controlled temporary shutdown of a node or power feed for patching/maintenance to verify HA, failover, and zero-downtime resilience."
+    domain: operational
+    event_kind: maintenance
+    severity: low
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: crash_outage
+      default_duration_min: 30
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [host, rack, power_feed]
+      applicable_component_types: [physical_server, virtual_machine, postgresql, kubernetes, power_feed]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      secondary_events:
+        - event_type: evt.maintenance_complete
+          trigger: on_revert
+          description: "Maintenance window closed and drained node returned to service."
+      mitigating_controls: [ctrl.ha_cluster, ctrl.failover, ctrl.graceful_drain]
+      reference_case_studies: []
+      limitations:
+        - "Models graceful drain as a reversible outage on the drained node to test whether redundant peers absorb traffic."
+
+  - key: builtin_failed_dr_failover_drill
+    name: "Failed DR Failover / Broken Standby Mechanism"
+    name_pl: "Nieudane przełączenie DR / niesprawny failover"
+    description: "Primary component outage combined with a broken or untested failover/HA mechanism exposing hidden single points of failure."
+    domain: operational
+    event_kind: disruption
+    severity: critical
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: crash_outage
+      default_duration_min: 180
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      force_failover_works: false
+      applicable_domain_kinds: [host, availability_zone, power_feed]
+      applicable_component_types: [postgresql, physical_server, datacenter_facility, consensus_cluster]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      mitigating_controls: [ctrl.regular_dr_drills, ctrl.automated_failover_fencing]
+      reference_case_studies: [cloudflare-2023-2024-dc-power, gitlab-2017-db-outage]
+      limitations:
+        - "Forces failover_works=False for the scenario to measure worst-case blast radius when DR switching fails."

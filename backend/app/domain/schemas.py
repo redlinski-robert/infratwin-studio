@@ -382,6 +382,7 @@ class FailureSimulationRequest(Strict):
         "dns_failure",
         "iam_outage",
         "certificate_expiration",
+        "power_outage",
     ] = "crash_outage"
     duration_hours: float | None = Field(default=None, ge=0.01, le=8760, allow_inf_nan=False)
     ha_works: bool | None = None
@@ -400,11 +401,16 @@ class FailureSimulationRequest(Strict):
     disturbance_signal_id: str | None = Field(default=None, max_length=80)
     disturbance_signal_seed: int = Field(default=42, ge=0, le=2**62)
     disturbance_duration_steps: int = Field(default=60, ge=2, le=500)
+    # Modular Simulation Events Library integration (optional, backwards-compatible)
+    event_definition_id: str | None = Field(default=None, max_length=80)
+    event_seed: int = Field(default=42, ge=0, le=2**62)
+    event_monte_carlo_runs: int = Field(default=1, ge=1, le=50)
+    event_use_stochastic_duration: bool = False
 
     @model_validator(mode="after")
     def require_failed_source(self) -> "FailureSimulationRequest":
-        if not self.failed_component_ids and not self.failed_domain_ids:
-            raise ValueError("Provide at least one failed_component_id or failed_domain_id.")
+        if not self.failed_component_ids and not self.failed_domain_ids and not self.event_definition_id:
+            raise ValueError("Provide at least one failed_component_id, failed_domain_id, or event_definition_id.")
         return self
 
 
@@ -429,6 +435,7 @@ class FailureSimulationCompareRequest(Strict):
         "dns_failure",
         "iam_outage",
         "certificate_expiration",
+        "power_outage",
     ] = "crash_outage"
     duration_hours: float | None = Field(default=None, ge=0.01, le=8760, allow_inf_nan=False)
     ha_works: bool | None = None
@@ -444,11 +451,16 @@ class FailureSimulationCompareRequest(Strict):
     disturbance_signal_id: str | None = Field(default=None, max_length=80)
     disturbance_signal_seed: int = Field(default=42, ge=0, le=2**62)
     disturbance_duration_steps: int = Field(default=60, ge=2, le=500)
+    # Modular Simulation Events Library integration (optional, backwards-compatible)
+    event_definition_id: str | None = Field(default=None, max_length=80)
+    event_seed: int = Field(default=42, ge=0, le=2**62)
+    event_monte_carlo_runs: int = Field(default=1, ge=1, le=50)
+    event_use_stochastic_duration: bool = False
 
     @model_validator(mode="after")
     def require_failed_source(self) -> "FailureSimulationCompareRequest":
-        if not self.failed_component_ids and not self.failed_domain_ids:
-            raise ValueError("Provide at least one failed_component_id or failed_domain_id.")
+        if not self.failed_component_ids and not self.failed_domain_ids and not self.event_definition_id:
+            raise ValueError("Provide at least one failed_component_id, failed_domain_id, or event_definition_id.")
         return self
 
 

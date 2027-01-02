@@ -1521,7 +1521,7 @@ class BehaviorFlow(Base):
             name="ck_behavior_flow_scope_project",
         ),
         CheckConstraint(
-            "flow_kind IN ('bot_workflow', 'ai_agent_policy', 'business_process', 'decision_modifier', 'subgraph')",
+            "flow_kind IN ('bot_workflow', 'ai_agent_policy', 'business_process', 'decision_modifier', 'subgraph', 'event_flow')",
             name="ck_behavior_flow_kind",
         ),
         CheckConstraint(
@@ -1677,6 +1677,88 @@ class BehavioralScenario(Base):
         ),
         Index(
             "uq_beh_scenario_org_key",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'org'"),
+            sqlite_where=text("scope = 'org'"),
+        ),
+    )
+
+
+class EventDefinition(Base):
+    """Modular Simulation Event / Disruption definition (6 domains, SignalRef & event_flow bindings)."""
+
+    __tablename__ = "event_definitions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(120))
+    name_pl: Mapped[str] = mapped_column(String(120), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    domain: Mapped[str] = mapped_column(String(32), default="physical")
+    event_kind: Mapped[str] = mapped_column(String(32), default="disruption")
+    severity: Mapped[str] = mapped_column(String(16), default="high")
+    target_scope: Mapped[str] = mapped_column(String(32), default="component")
+    simulation_support: Mapped[str] = mapped_column(String(32), default="SIMULATION_SUPPORTED")
+    scope: Mapped[str] = mapped_column(String(20), default="project")
+    owner_user_id: Mapped[str] = mapped_column(String(80), index=True)
+    spec_json: Mapped[dict] = mapped_column(JSONType, default=dict)
+    compiled_digest: Mapped[str] = mapped_column(String(64), default="")
+    validation_status: Mapped[str] = mapped_column(String(24), default="valid")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("scope IN ('private', 'project', 'org')", name="ck_event_def_scope"),
+        CheckConstraint(
+            "(scope = 'org' AND project_id IS NULL) OR (scope IN ('private', 'project') AND project_id IS NOT NULL)",
+            name="ck_event_def_scope_project",
+        ),
+        CheckConstraint(
+            "domain IN ('physical', 'os_process', 'network', 'data_storage', 'application', 'operational')",
+            name="ck_event_def_domain",
+        ),
+        CheckConstraint(
+            "event_kind IN ('disruption', 'degradation', 'environmental', 'maintenance', 'operational_change', 'recovery')",
+            name="ck_event_def_kind",
+        ),
+        CheckConstraint("severity IN ('low', 'medium', 'high', 'critical')", name="ck_event_def_severity"),
+        CheckConstraint(
+            "target_scope IN ('component', 'failure_domain', 'location', 'relationship', 'architecture')",
+            name="ck_event_def_target_scope",
+        ),
+        CheckConstraint(
+            "simulation_support IN ('SIMULATION_SUPPORTED', 'PARTIALLY_SUPPORTED', 'DETECTION_ONLY', 'NOT_SUPPORTED')",
+            name="ck_event_def_sim_support",
+        ),
+        CheckConstraint(
+            "validation_status IN ('draft', 'valid', 'deprecated')",
+            name="ck_event_def_status",
+        ),
+        Index(
+            "uq_event_def_private_key",
+            "project_id",
+            "owner_user_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'private'"),
+            sqlite_where=text("scope = 'private'"),
+        ),
+        Index(
+            "uq_event_def_project_key",
+            "project_id",
+            "key",
+            unique=True,
+            postgresql_where=text("scope = 'project'"),
+            sqlite_where=text("scope = 'project'"),
+        ),
+        Index(
+            "uq_event_def_org_key",
             "key",
             unique=True,
             postgresql_where=text("scope = 'org'"),

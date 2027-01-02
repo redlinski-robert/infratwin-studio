@@ -1,0 +1,113 @@
+catalog_version: "1.0.0"
+domain: data_storage
+notes: "Database, storage volume, replication, quorum, and data integrity simulation events (ADR-006, ADR-015, INFRA-104)."
+events:
+  - key: builtin_disk_space_exhaustion
+    name: "Storage Volume 100% Full (Read-Only Degradation)"
+    name_pl: "Wyczerpanie miejsca na dysku 100% (tryb tylko do odczytu)"
+    description: "Storage volume or WAL partition hits 100% utilization, blocking database and log writes while preserving read operations where supported."
+    domain: data_storage
+    event_kind: degradation
+    severity: high
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: disk_exhaustion
+      default_duration_min: 90
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: true
+      applicable_domain_kinds: [storage_array, host]
+      applicable_component_types: [postgresql, storage, object_storage, minio, ceph, kafka, rabbitmq]
+      required_properties: [storage_gb]
+      direct_effects:
+        data: read_only
+        availability: degraded
+      mitigating_controls: [ctrl.disk_monitoring, ctrl.log_rotation, ctrl.storage_autoscaling]
+      reference_case_studies: []
+      limitations:
+        - "Requires storage_gb on target component for full 3VL evaluation; inode exhaustion is simplified to write-block."
+
+  - key: builtin_logical_data_corruption
+    name: "Logical Data Corruption / Bad Schema Migration"
+    name_pl: "Korupcja danych / wadliwa migracja schematu"
+    description: "Logical corruption propagated across synchronous replicas, compromising integrity and requiring point-in-time recovery from immutable backups."
+    domain: data_storage
+    event_kind: disruption
+    severity: critical
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: data_corruption
+      default_duration_min: 360
+      reversible: false
+      replace_mult: 0.15
+      data_loss_risk: true
+      degrade_only: false
+      applicable_domain_kinds: [storage_array]
+      applicable_component_types: [postgresql, storage, object_storage, redis, minio]
+      required_properties: []
+      direct_effects:
+        integrity: corrupted
+        data: corrupted
+        availability: unavailable
+      mitigating_controls: [ctrl.immutable_backup, ctrl.pitr_wal, ctrl.checksum_verification]
+      reference_case_studies: [cloudflare-2025-bot-management]
+      limitations:
+        - "Corruption detection dwell time is not modeled probabilistically."
+
+  - key: builtin_accidental_db_deletion
+    name: "Accidental Database Directory Deletion"
+    name_pl: "Omyłkowe usunięcie katalogu danych bazy (rm -rf)"
+    description: "Human operational error wiping primary database storage without damaging physical hardware; tests backup integrity and RPO/RTO recovery."
+    domain: data_storage
+    event_kind: operational_change
+    severity: critical
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: hardware_destruction
+      default_duration_min: 480
+      reversible: false
+      replace_mult: 0.0
+      data_loss_risk: true
+      degrade_only: false
+      applicable_domain_kinds: [storage_array]
+      applicable_component_types: [postgresql, storage, backup_storage]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+        data: lost
+      mitigating_controls: [ctrl.immutable_backup, ctrl.tested_restore_drills, ctrl.change_approval_guardrails]
+      reference_case_studies: [gitlab-2017-db-outage]
+      limitations:
+        - "Bulk data copy time (e.g. 300 GB over WAN) is not predicted from first principles; uses configured duration or MTTR."
+
+  - key: builtin_replication_lag_quorum_loss
+    name: "Database Replication Failure & Quorum Loss"
+    name_pl: "Awaria replikacji i utrata quorum klastra"
+    description: "Asynchronous replication lag or node isolation dropping a consensus/database cluster below quorum, halting writes while reads remain partially served."
+    domain: data_storage
+    event_kind: disruption
+    severity: high
+    target_scope: failure_domain
+    simulation_support: PARTIALLY_SUPPORTED
+    spec:
+      failure_mode: network_partition
+      default_duration_min: 45
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [storage_array, availability_zone]
+      applicable_component_types: [postgresql, consensus_cluster, kafka, rabbitmq, redis]
+      required_properties: [quorum_size]
+      direct_effects:
+        replication: split_brain
+        availability: degraded
+      mitigating_controls: [ctrl.quorum_fencing, ctrl.multi_az_redundancy]
+      reference_case_studies: [github-2018-mysql-partition]
+      limitations:
+        - "Dynamic WAL/binlog replay catch-up rate and read/write split capabilities are partially abstracted."

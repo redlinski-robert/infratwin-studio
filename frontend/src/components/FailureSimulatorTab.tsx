@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  CloudLightning,
   Flame,
   GitCompare,
   HardDrive,
@@ -16,7 +17,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { useI18n } from '../i18n';
+import { useI18n, type I18nKey } from '../i18n';
+import { useWorkspaceStore } from '../state/workspaceStore';
 import type {
   AggregationMethod,
   CompatibilityMode,
@@ -34,9 +36,11 @@ import type {
   LinearThresholdVariant,
   PropagationModelId,
   SignalDefinitionItem,
+  SimulationEventDomain,
+  SimulationEventEvaluationResponse,
+  SimulationEventItem,
   WeightNormalizationPolicy,
 } from '../types/infratwin';
-import { useI18n } from '../i18n';
 import {
   formatDurationHours,
   formatInt,
@@ -77,6 +81,11 @@ const FAILURE_MODES: { value: FailureMode; label: string; desc: string }[] = [
     value: 'crash_outage',
     label: 'Awaria / Crash (nagła niedostępność)',
     desc: 'Zatrzymanie hosta, bazy lub usługi bez zniszczenia danych na dysku.',
+  },
+  {
+    value: 'power_outage',
+    label: 'Tymczasowy brak prądu (zanik zasilania)',
+    desc: 'Odwracalna utrata zasilania bez fizycznego zniszczenia sprzętu (0 PLN CAPEX wymiany); bufory UPS/ATS mogą pochłonąć zdarzenie.',
   },
   {
     value: 'hardware_destruction',
@@ -238,8 +247,10 @@ export function FailureSimulatorTab({
 }: FailureSimulatorTabProps) {
   const { locale, t } = useI18n();
   const isEn = locale === 'en';
+  const behavioralLibrariesVersion = useWorkspaceStore((s) => s.view.behavioralLibrariesVersion);
   // Core scenario controls
   const [failedIds, setFailedIds] = useState<string[]>([]);
+  const [failedDomainIds, setFailedDomainIds] = useState<string[]>([]);
   const [mode, setMode] = useState<FailureMode>('crash_outage');
   const [costModel, setCostModel] = useState<CostModelKey>('ponemon_ibm');
   const [durationValue, setDurationValue] = useState<number>(8);
@@ -300,6 +311,13 @@ export function FailureSimulatorTab({
   const [availableSignals, setAvailableSignals] = useState<SignalDefinitionItem[]>([]);
   const [disturbanceSignalId, setDisturbanceSignalId] = useState<string>('');
 
+  // Modular Simulation Events Library bridge (6-domain catalog + Event Flow + SignalRef Monte Carlo)
+  const [availableEvents, setAvailableEvents] = useState<SimulationEventItem[]>([]);
+  const [selectedEventId, setSelectedEventId] = useState<string>('');
+  const [eventSeed, setEventSeed] = useState<number>(42);
+  const [eventMonteCarloRuns, setEventMonteCarloRuns] = useState<number>(1);
+  const [eventUseStochasticDuration, setEventUseStochasticDuration] = useState<boolean>(false);
+
   // Interactive visualization filters & explainability inspector
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>('all');
   const [selectedIteration, setSelectedIteration] = useState<number | null>(null);
@@ -358,7 +376,49 @@ export function FailureSimulatorTab({
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, [projectId, behavioralLibrariesVersion]);
+
+  // Load Simulation Events library entries for optional modular event bridge
+  useEffect(() => {
+    let active = true;
+    if (!projectId || typeof api.listSimulationEvents !== 'function') {
+      setAvailableEvents([]);
+      return;
+    }
+    api
+      .listSimulationEvents(projectId)
+      .then((items) => {
+        if (active && Array.isArray(items)) setAvailableEvents(items);
+      })
+      .catch(() => {
+        if (active) setAvailableEvents([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId, behavioralLibrariesVersion]);
+
+  const eventsByDomain = useMemo(() => {
+    const order: SimulationEventDomain[] = [
+      'physical',
+      'os_process',
+      'network',
+      'data_storage',
+      'application',
+      'operational',
+    ];
+    return order
+      .map((dom) => ({
+        domain: dom,
+        items: availableEvents.filter((e) => e.domain === dom),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [availableEvents]);
+
+  const selectedEventObj = useMemo(
+    () => availableEvents.find((e) => e.id === selectedEventId || e.key === selectedEventId) ?? null,
+    [availableEvents, selectedEventId]
+  );
 
   const matchedPresetIds = useMemo(() => {
     if (!preset) return [];
@@ -367,6 +427,26 @@ export function FailureSimulatorTab({
   }, [model.components, preset]);
 
   const activeHistoricalPreset = preset && matchedPresetIds.length > 0 ? preset : null;
+
+  const availableFailureDomains = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of model.components) {
+      const raw = c.properties?.failure_domain;
+      if (typeof raw === 'string' && raw.trim()) {
+        const key = raw.trim().replace(/^fd:/, '');
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([id, count]) => ({ id, count }));
+  }, [model.components]);
+
+  const toggleDomainId = (domId: string) => {
+    setFailedDomainIds((prev) =>
+      prev.includes(domId) ? prev.filter((x) => x !== domId) : [...prev, domId]
+    );
+  };
 
   useEffect(() => {
     setResult(null);
@@ -378,18 +458,23 @@ export function FailureSimulatorTab({
     if (preset) {
       const modelIds = new Set(model.components.map((c) => c.id));
       const matched = preset.failed_component_ids.filter((id) => modelIds.has(id));
-      if (matched.length > 0) {
+      const presetDomains = (preset.failed_domain_ids ?? []).map((d) => d.trim().replace(/^fd:/, '')).filter(Boolean);
+      if (matched.length > 0 || presetDomains.length > 0 || preset.event_definition_id) {
         setFailedIds(matched);
+        setFailedDomainIds(presetDomains);
         setMode(preset.failure_mode);
         setPropagationModel(preset.propagation_model);
         setHaWorks(preset.ha_works);
         setFailoverWorks(preset.failover_works);
         setReplicationWorks(preset.replication_works);
+        setSelectedEventId(preset.event_definition_id ?? '');
         setViewMode('single');
         return;
       }
     }
     setFailedIds([]);
+    setFailedDomainIds([]);
+    setSelectedEventId('');
   }, [model, preset]);
 
   const typeMap = useMemo(
@@ -584,9 +669,10 @@ export function FailureSimulatorTab({
 
   const runSim = async (overrideIds?: string[], overrideMode?: FailureMode) => {
     const targetIds = overrideIds ?? failedIds;
+    const targetDomainIds = overrideIds ? [] : failedDomainIds;
     const targetMode = overrideMode ?? mode;
-    if (targetIds.length === 0) {
-      setErr('Zaznacz co najmniej jeden komponent do uszkodzenia lub wybierz szybki scenariusz.');
+    if (targetIds.length === 0 && targetDomainIds.length === 0 && !selectedEventId) {
+      setErr('Zaznacz co najmniej jeden komponent, domenę awarii lub zdarzenie symulacyjne.');
       return;
     }
     if (paramValidationError) {
@@ -599,6 +685,8 @@ export function FailureSimulatorTab({
     setStatusFilter('all');
     try {
       const computedHours = computeHours();
+      const effectiveDurationHours =
+        autoMttr || (Boolean(selectedEventId) && eventUseStochasticDuration) ? null : computedHours;
       const startModel = model;
       const startTwinId = twinId;
       const startRevision = revision;
@@ -614,8 +702,9 @@ export function FailureSimulatorTab({
         const cmp = await api.compareFailureSimulations({
           model: startModel,
           failed_component_ids: targetIds,
+          ...(targetDomainIds.length > 0 ? { failed_domain_ids: targetDomainIds } : {}),
           failure_mode: targetMode,
-          duration_hours: autoMttr ? null : computedHours,
+          duration_hours: effectiveDurationHours,
           ha_works: haWorks,
           failover_works: failoverWorks,
           replication_works: replicationWorks,
@@ -633,6 +722,15 @@ export function FailureSimulatorTab({
                 disturbance_signal_id: disturbanceSignalId,
               }
             : {}),
+          ...(selectedEventId
+            ? {
+                project_id: projectId || undefined,
+                event_definition_id: selectedEventId,
+                event_seed: Math.max(0, Math.round(eventSeed)),
+                event_monte_carlo_runs: Math.max(1, Math.min(50, Math.round(eventMonteCarloRuns))),
+                event_use_stochastic_duration: eventUseStochasticDuration,
+              }
+            : {}),
         });
         setCompareResult(cmp);
         const firstRes = Object.values(cmp.results_by_model)[0];
@@ -643,8 +741,9 @@ export function FailureSimulatorTab({
         const res = await api.runFailureSimulation({
           model: startModel,
           failed_component_ids: targetIds,
+          ...(targetDomainIds.length > 0 ? { failed_domain_ids: targetDomainIds } : {}),
           failure_mode: targetMode,
-          duration_hours: autoMttr ? null : computedHours,
+          duration_hours: effectiveDurationHours,
           ha_works: haWorks,
           failover_works: failoverWorks,
           replication_works: replicationWorks,
@@ -658,6 +757,15 @@ export function FailureSimulatorTab({
             ? {
                 project_id: projectId || undefined,
                 disturbance_signal_id: disturbanceSignalId,
+              }
+            : {}),
+          ...(selectedEventId
+            ? {
+                project_id: projectId || undefined,
+                event_definition_id: selectedEventId,
+                event_seed: Math.max(0, Math.round(eventSeed)),
+                event_monte_carlo_runs: Math.max(1, Math.min(50, Math.round(eventMonteCarloRuns))),
+                event_use_stochastic_duration: eventUseStochasticDuration,
               }
             : {}),
         });
@@ -820,6 +928,108 @@ export function FailureSimulatorTab({
 
   const maxTimelineLoss = Math.max(...(result?.timeline.map((t) => t.total_loss_pln) ?? [1]), 1);
 
+  const renderEventEvaluationCard = (ev: SimulationEventEvaluationResponse) => (
+    <div
+      className={`sim-event-eval-card ${ev.event_absorbed ? 'is-absorbed' : 'is-triggered'}`}
+      data-testid="failure-event-evaluation-card"
+    >
+      <div className="behavioral-bridge-result-head">
+        <strong>
+          {ev.event_absorbed ? (
+            <ShieldCheck size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+          ) : (
+            <CloudLightning size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+          )}
+          {t('failure.eventBridge.cardTitle')}:{' '}
+          {isEn ? ev.event_name : ev.event_name_pl || ev.event_name}
+        </strong>
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+          <span className={`sim-event-pill ${ev.event_absorbed ? 'is-ok' : 'sev-critical'}`}>
+            {ev.event_absorbed
+              ? t('behavioral.eventEditor.absorbedBadge')
+              : t('behavioral.eventEditor.triggeredBadge')}
+          </span>
+          {ev.reversible && ev.replace_mult === 0 && (
+            <span className="sim-event-pill is-ok">
+              {t('behavioral.eventEditor.reversibleBadge')}
+            </span>
+          )}
+        </div>
+      </div>
+      <small>
+        {ev.absorbed_reason ||
+          (ev.event_absorbed
+            ? t('failure.eventBridge.absorbedBanner')
+            : t('failure.eventBridge.triggeredBanner'))}
+      </small>
+      <div className="sim-event-eval-grid">
+        <div className="sim-event-eval-stat">
+          <span>{t('behavioral.eventEditor.effectiveDuration')}</span>
+          <strong>{ev.duration_minutes} min</strong>
+        </div>
+        <div className="sim-event-eval-stat">
+          <span>{t('behavioral.eventEditor.graceDelay')}</span>
+          <strong>{ev.grace_delay_minutes} min</strong>
+        </div>
+        {!ev.event_absorbed &&
+          ev.grace_delay_minutes > 0 &&
+          typeof ev.effective_outage_minutes === 'number' && (
+            <div className="sim-event-eval-stat" data-testid="failure-event-effective-outage">
+              <span>{t('behavioral.eventEditor.effectiveOutage')}</span>
+              <strong>{ev.effective_outage_minutes} min</strong>
+            </div>
+          )}
+        <div className="sim-event-eval-stat">
+          <span>{t('behavioral.eventEditor.failureMode')}</span>
+          <strong>{ev.effective_failure_mode}</strong>
+        </div>
+        {ev.stochastic_summary && (
+          <>
+            <div className="sim-event-eval-stat">
+              <span>{t('behavioral.eventEditor.outageProb')}</span>
+              <strong>
+                {ev.stochastic_summary.outage_probability_pct}% (
+                {ev.stochastic_summary.outage_triggered_count}/
+                {ev.stochastic_summary.runs})
+              </strong>
+            </div>
+            <div className="sim-event-eval-stat">
+              <span>Duration P50 / P95</span>
+              <strong>
+                {ev.stochastic_summary.duration_p50_min} /{' '}
+                {ev.stochastic_summary.duration_p95_min} min
+              </strong>
+            </div>
+          </>
+        )}
+      </div>
+      {ev.indeterminate_inputs.length > 0 && (
+        <div className="sim-event-3vl-warn" data-testid="failure-event-3vl-warn">
+          <AlertTriangle size={13} />
+          <span>
+            {t('behavioral.eventEditor.missing3vl')}:{' '}
+            <code>{ev.indeterminate_inputs.join(', ')}</code>
+          </span>
+        </div>
+      )}
+      {ev.secondary_events.length > 0 && (
+        <div className="sim-event-badges">
+          <small className="muted-text">{t('behavioral.eventEditor.secondaryEvents')}:</small>
+          {ev.secondary_events.map((se, idx) => (
+            <span key={`${se.event_type}-${idx}`} className="sim-event-pill">
+              {se.event_type} (+{se.delay_min} min)
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const compareEventEval =
+    compareResult
+      ? Object.values(compareResult.results_by_model)[0]?.simulation_event_evaluation ?? null
+      : null;
+
   return (
     <div className="sim-layout">
       {/* Left Config Sidebar (Section 12 layout) */}
@@ -941,6 +1151,36 @@ export function FailureSimulatorTab({
               );
             })}
           </div>
+          {availableFailureDomains.length > 0 && (
+            <div className="sim-domain-selector" data-testid="failure-domain-selector">
+              <div className="sim-group-head">
+                <small className="muted-text">
+                  {t('failure.domains.label')} ({failedDomainIds.length})
+                </small>
+                {failedDomainIds.length > 0 && (
+                  <button type="button" className="link-btn" onClick={() => setFailedDomainIds([])}>
+                    {t('failure.domains.clear')}
+                  </button>
+                )}
+              </div>
+              <div className="preset-chips">
+                {availableFailureDomains.map((dom) => {
+                  const active = failedDomainIds.includes(dom.id);
+                  return (
+                    <button
+                      key={dom.id}
+                      type="button"
+                      className={`btn-xs${active ? ' primary' : ''}`}
+                      data-testid={`failure-domain-chip-${dom.id}`}
+                      onClick={() => toggleDomainId(dom.id)}
+                    >
+                      {dom.id} ({dom.count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 2. Failure Mode */}
@@ -1508,6 +1748,87 @@ export function FailureSimulatorTab({
           )}
         </div>
 
+        {/* 6a. Modular Simulation Events Library Bridge */}
+        {availableEvents.length > 0 && (
+          <div className="behavioral-bridge-box">
+            <label className="prop-field">
+              <div className="prop-field-label">
+                <span>
+                  <CloudLightning size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  {t('failure.eventBridge.label')}
+                </span>
+              </div>
+              <select
+                data-testid="failure-simulation-event-select"
+                value={selectedEventId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedEventId(nextId);
+                  const found = availableEvents.find((ev) => ev.id === nextId || ev.key === nextId);
+                  if (found) {
+                    setMode(found.spec.failure_mode);
+                    setEventUseStochasticDuration(Boolean(found.spec.duration_signal_key));
+                  }
+                }}
+              >
+                <option value="">{t('failure.eventBridge.none')}</option>
+                {eventsByDomain.map((grp) => (
+                  <optgroup
+                    key={grp.domain}
+                    label={t(`behavioral.eventDomain.${grp.domain}` as I18nKey)}
+                  >
+                    {grp.items.map((evt) => (
+                      <option key={evt.id} value={evt.id}>
+                        {isEn ? evt.name : evt.name_pl || evt.name} ({evt.spec.default_duration_min}m)
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <small className="field-hint">{t('failure.eventBridge.hint')}</small>
+            </label>
+            {selectedEventId && (
+              <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
+                <div className="fp-param-grid">
+                  <label className="prop-field">
+                    <small className="muted-text">{t('failure.eventBridge.seed')}</small>
+                    <input
+                      type="number"
+                      min={0}
+                      value={eventSeed}
+                      onChange={(e) => setEventSeed(Number(e.target.value))}
+                      data-testid="failure-event-seed-input"
+                    />
+                  </label>
+                  <label className="prop-field">
+                    <small className="muted-text">{t('failure.eventBridge.mcRuns')}</small>
+                    <select
+                      value={eventMonteCarloRuns}
+                      onChange={(e) => setEventMonteCarloRuns(Number(e.target.value))}
+                      data-testid="failure-event-mc-select"
+                    >
+                      <option value={1}>1</option>
+                      <option value={10}>10</option>
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                    </select>
+                  </label>
+                </div>
+                {selectedEventObj?.spec.duration_signal_key && (
+                  <label className="check-box-row">
+                    <input
+                      type="checkbox"
+                      checked={eventUseStochasticDuration}
+                      onChange={(e) => setEventUseStochasticDuration(e.target.checked)}
+                    />
+                    <span style={{ fontSize: 11 }}>{t('failure.eventBridge.stochasticDuration')}</span>
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 6b. ADR-016 Phase 4: Optional global Signal disturbance overlay */}
         {availableSignals.length > 0 && (
           <div className="behavioral-bridge-box">
@@ -1539,7 +1860,7 @@ export function FailureSimulatorTab({
           style={{ width: '100%' }}
           disabled={
             running ||
-            failedIds.length === 0 ||
+            (failedIds.length === 0 && failedDomainIds.length === 0 && !selectedEventId) ||
             Boolean(paramValidationError) ||
             (viewMode === 'compare' && compareModels.length < 2)
           }
@@ -1574,12 +1895,15 @@ export function FailureSimulatorTab({
         )}
 
         {viewMode === 'compare' && compareResult ? (
-          <FailureModelComparisonPanel
-            model={model}
-            types={types}
-            compareResult={compareResult}
-            onFocusComponent={onFocusComponent}
-          />
+          <>
+            {compareEventEval && renderEventEvaluationCard(compareEventEval)}
+            <FailureModelComparisonPanel
+              model={model}
+              types={types}
+              compareResult={compareResult}
+              onFocusComponent={onFocusComponent}
+            />
+          </>
         ) : !result ? (
           <div className="sim-placeholder">
             <HardDrive size={36} className="text-warn" />
@@ -1627,6 +1951,10 @@ export function FailureSimulatorTab({
                 </strong>
               </span>
             </div>
+
+            {/* Modular Simulation Event Evaluation Summary Card */}
+            {result.simulation_event_evaluation &&
+              renderEventEvaluationCard(result.simulation_event_evaluation)}
 
             {/* ADR-016 Phase 4: BAS Disturbance Signal Overlay Summary */}
             {result.behavioral_signal_overlay && (

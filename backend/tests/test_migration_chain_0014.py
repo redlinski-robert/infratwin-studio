@@ -55,7 +55,7 @@ def test_alembic_single_linear_head_0014():
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0023"], f"Expected single Alembic head ['0023'], got {heads}"
+    assert heads == ["0024"], f"Expected single Alembic head ['0024'], got {heads}"
 
     revisions = list(script.walk_revisions(base="base", head="heads"))
     rev_ids = [r.revision for r in revisions]
@@ -74,6 +74,7 @@ def test_alembic_single_linear_head_0014():
     assert rev_map["0021"].down_revision == "0020"
     assert rev_map["0022"].down_revision == "0021"
     assert rev_map["0023"].down_revision == "0022"
+    assert rev_map["0024"].down_revision == "0023"
     assert "0012_dom02_dom03" in Path(rev_map["0012"].path).name
     assert "0013_view_ms_a" in Path(rev_map["0013"].path).name
     assert "0014_sim_sem" in Path(rev_map["0014"].path).name
@@ -86,6 +87,7 @@ def test_alembic_single_linear_head_0014():
     assert "0021_dom05_drop_legacy_environments" in Path(rev_map["0021"].path).name
     assert "0022_adr016_behavioral_libraries" in Path(rev_map["0022"].path).name
     assert "0023_behavioral_scenarios_org_scope" in Path(rev_map["0023"].path).name
+    assert "0024_simulation_events_library" in Path(rev_map["0024"].path).name
 
 
 def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
@@ -94,6 +96,7 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
     db_url = f"sqlite:///{db_file.as_posix()}"
 
     sim_sem_tables = [
+        "event_definitions",
         "behavioral_scenarios",
         "actor_definitions",
         "behavior_flows",
@@ -233,7 +236,7 @@ def test_sqlite_migration_0014_upgrade_downgrade_upgrade(tmp_path: Path):
             assert idx_name in idx_names, f"0016 index {idx_name} missing after upgrade head"
         with engine.connect() as conn:
             ver = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0023"
+            assert ver == "0024"
     finally:
         engine.dispose()
 

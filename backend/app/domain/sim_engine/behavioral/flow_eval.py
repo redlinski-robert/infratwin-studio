@@ -19,8 +19,19 @@ from app.domain.sim_engine.behavioral.signal_eval import CompiledSignal, evaluat
 MAX_EXEC_STEPS = 128
 MAX_LOOP_ITERS = 64
 
-_ENTRY_BLOCK_TYPES = frozenset({"trigger", "business_trigger", "mas_observe"})
-_DATA_ONLY_BLOCK_TYPES = frozenset({"const_number", "math_op", "compare_op", "logic_op", "signal_sample", "get_metric", "var_get"})
+_ENTRY_BLOCK_TYPES = frozenset({"trigger", "business_trigger", "mas_observe", "event_trigger"})
+_DATA_ONLY_BLOCK_TYPES = frozenset(
+    {
+        "const_number",
+        "math_op",
+        "compare_op",
+        "logic_op",
+        "signal_sample",
+        "get_metric",
+        "var_get",
+        "read_component_prop",
+    }
+)
 
 
 @dataclass
@@ -34,6 +45,13 @@ class FlowEvalResult:
     sla_breached: bool = False
     compensated: bool = False
     terminated_by_step_cap: bool = False
+    # Event flow outputs (modular simulation events)
+    emitted_effects: list[dict[str, Any]] = field(default_factory=list)
+    emitted_secondary_events: list[dict[str, Any]] = field(default_factory=list)
+    event_absorbed: bool = False
+    absorbed_reason: str | None = None
+    indeterminate_inputs: list[str] = field(default_factory=list)
+    grace_delay_min: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +64,12 @@ class FlowEvalResult:
             "sla_breached": self.sla_breached,
             "compensated": self.compensated,
             "terminated_by_step_cap": self.terminated_by_step_cap,
+            "emitted_effects": list(self.emitted_effects),
+            "emitted_secondary_events": list(self.emitted_secondary_events),
+            "event_absorbed": self.event_absorbed,
+            "absorbed_reason": self.absorbed_reason,
+            "indeterminate_inputs": list(self.indeterminate_inputs),
+            "grace_delay_min": round(self.grace_delay_min, 3),
         }
 
 
@@ -140,6 +164,7 @@ def evaluate_block_flow_graph(
     signals_by_key: dict[str, dict[str, Any]] | None = None,
     compiled_signals: dict[str, CompiledSignal] | None = None,
     component_metrics: dict[str, dict[str, float]] | None = None,
+    event_context: dict[str, Any] | None = None,
     time_sec: float = 0.0,
     dt_sec: float = 1.0,
     seed: int = 42,
@@ -182,8 +207,16 @@ def evaluate_block_flow_graph(
     signals = signals_by_key or {}
     compiled = compiled_signals or {}
     comp_metrics = component_metrics or {}
+    evt_ctx = event_context or {}
+    target_props: dict[str, Any] = dict(evt_ctx.get("target_properties") or {})
+    target_controls: dict[str, Any] = dict(evt_ctx.get("target_controls") or {})
+    per_comp_props: dict[str, dict[str, Any]] = dict(evt_ctx.get("component_properties") or {})
     variables: dict[str, float] = {}
     runtime_outputs: dict[str, dict[str, Any]] = {}
+
+    def _record_indeterminate(prop_key: str) -> None:
+        if prop_key and prop_key not in res.indeterminate_inputs:
+            res.indeterminate_inputs.append(prop_key)
 
     def _eval_data_port(node_id: str, port_name: str, stack: set[str]) -> Any:
         if node_id in runtime_outputs and port_name in runtime_outputs[node_id]:
@@ -230,7 +263,9 @@ def evaluate_block_flow_graph(
             return out
 
         if bt == "signal_sample":
-            sig_key = str(params.get("signal_key") or "")
+            sig_overrides = evt_ctx.get("signal_overrides") if isinstance(evt_ctx.get("signal_overrides"), dict) else {}
+            sig_role = str(params.get("signal_role") or "")
+            sig_key = str(sig_overrides.get(sig_role) or params.get("signal_key") or "")
             sig_def = signals.get(sig_key)
             if sig_def is not None:
                 raw = evaluate_signal_value(
@@ -255,6 +290,33 @@ def evaluate_block_flow_graph(
             val = _to_float((comp_metrics.get(cref) or {}).get(mkey), 0.0)
             runtime_outputs.setdefault(node_id, {})["value"] = val
             return val
+
+        if bt == "read_component_prop":
+            cref = str(node.get("component_uid") or params.get("component_uid") or "")
+            pkey = str(params.get("property_key") or "")
+            raw_val: Any = None
+            if cref and cref in per_comp_props and pkey in per_comp_props[cref]:
+                raw_val = per_comp_props[cref][pkey]
+            elif pkey in target_props:
+                raw_val = target_props[pkey]
+            is_known = raw_val is not None
+            if not is_known:
+                _record_indeterminate(pkey)
+                num_val = _to_float(params.get("fallback_value"), 0.0)
+                bool_val = _to_bool(params.get("fallback_bool"), False)
+            else:
+                num_val = _to_float(raw_val, 0.0)
+                bool_val = _to_bool(raw_val, False)
+            out_map = {"value": num_val, "bool_val": bool_val, "is_known": is_known}
+            runtime_outputs.setdefault(node_id, {}).update(out_map)
+            return out_map.get(port_name, num_val)
+
+        if bt == "event_trigger":
+            dur = _to_float(evt_ctx.get("duration_min"), _to_float(params.get("duration_min"), 45.0))
+            sev = _to_float(evt_ctx.get("severity_score"), _to_float(params.get("severity"), 3.0))
+            out_map = {"duration_min": dur, "severity": sev}
+            runtime_outputs.setdefault(node_id, {}).update(out_map)
+            return out_map.get(port_name, dur)
 
         return runtime_outputs.get(node_id, {}).get(port_name, 0.0)
 
@@ -427,6 +489,80 @@ def evaluate_block_flow_graph(
                 next_ids = _next_exec_targets(cur, ("budget_hit",) if tok > budget else ("exec_out",))
                 cur = next_ids[0] if next_ids else None
                 continue
+
+            if bt == "event_trigger":
+                dur = _to_float(evt_ctx.get("duration_min"), _to_float(params.get("duration_min"), 45.0))
+                sev = _to_float(evt_ctx.get("severity_score"), _to_float(params.get("severity"), 3.0))
+                runtime_outputs[cur] = {"duration_min": dur, "severity": sev}
+                next_ids = _next_exec_targets(cur, ("exec_out",))
+                cur = next_ids[0] if next_ids else None
+                continue
+
+            if bt == "check_control":
+                ckey = str(params.get("control_key") or "auto_transfer_switch")
+                raw_ctrl = target_controls.get(ckey, target_props.get(ckey))
+                if raw_ctrl is None:
+                    _record_indeterminate(ckey)
+                    runtime_outputs[cur] = {"is_active": False, "state": "unknown"}
+                    next_ids = _next_exec_targets(cur, ("unknown", "inactive"))
+                elif _to_bool(raw_ctrl, False):
+                    runtime_outputs[cur] = {"is_active": True, "state": "active"}
+                    next_ids = _next_exec_targets(cur, ("active", "exec_out"))
+                else:
+                    runtime_outputs[cur] = {"is_active": False, "state": "inactive"}
+                    next_ids = _next_exec_targets(cur, ("inactive",))
+                cur = next_ids[0] if next_ids else None
+                continue
+
+            if bt == "emit_state_effect":
+                wired_grace = _read_input(cur, "grace_delay_min", None)
+                if wired_grace is not None:
+                    grace_min = round(max(0.0, _to_float(wired_grace, 0.0)), 3)
+                else:
+                    grace_min = round(res.total_latency_ms / 60_000.0, 3)
+                if not res.emitted_effects:
+                    res.grace_delay_min = grace_min
+                eff_record = {
+                    "node_id": cur,
+                    "failure_mode": str(params.get("failure_mode") or "power_outage"),
+                    "availability": str(params.get("availability") or "unavailable"),
+                    "execution": str(params.get("execution") or "stopped"),
+                    "connectivity": params.get("connectivity"),
+                    "data": params.get("data"),
+                    "reversible": _to_bool(params.get("reversible"), True),
+                    "replace_mult": max(0.0, min(1.0, _to_float(params.get("replace_mult"), 0.0))),
+                    "degrade_only": _to_bool(params.get("degrade_only"), False),
+                    "grace_delay_min": grace_min,
+                }
+                res.emitted_effects.append(eff_record)
+                runtime_outputs[cur] = {"emitted": True, "failure_mode": eff_record["failure_mode"], "grace_min": grace_min}
+                next_ids = _next_exec_targets(cur, ("exec_out",))
+                cur = next_ids[0] if next_ids else None
+                continue
+
+            if bt == "emit_secondary_event":
+                delay_m = max(0.0, _to_float(_read_input(cur, "delay_min", params.get("delay_min", 0.0)), 0.0))
+                sec_rec = {
+                    "node_id": cur,
+                    "event_type": str(params.get("event_type") or "evt.power_restored"),
+                    "delay_min": round(delay_m, 3),
+                    "reversible": _to_bool(params.get("reversible"), True),
+                    "description": str(params.get("description") or node.get("label") or ""),
+                }
+                res.emitted_secondary_events.append(sec_rec)
+                runtime_outputs[cur] = {"event_type": sec_rec["event_type"], "delay_min": sec_rec["delay_min"]}
+                next_ids = _next_exec_targets(cur, ("exec_out",))
+                cur = next_ids[0] if next_ids else None
+                continue
+
+            if bt == "absorb_event":
+                res.event_absorbed = True
+                res.absorbed_reason = str(params.get("reason") or node.get("label") or "Absorbed locally")
+                runtime_outputs[cur] = {
+                    "absorbed": True,
+                    "degrade_redundancy": _to_bool(params.get("degrade_redundancy"), True),
+                }
+                return
 
             if bt == "business_compensate":
                 res.compensated = True

@@ -78,7 +78,7 @@ export interface UnrealFlowGraphEditorProps {
   onChangeEdges: (updater: (prev: FlowGraphEdgeSpec[]) => FlowGraphEdgeSpec[]) => void;
 }
 
-const ENTRY_BLOCK_TYPES = new Set(['trigger', 'business_trigger', 'mas_observe']);
+const ENTRY_BLOCK_TYPES = new Set(['trigger', 'business_trigger', 'mas_observe', 'event_trigger']);
 const PURE_DATA_BLOCK_TYPES = new Set([
   'const_number',
   'math_op',
@@ -87,6 +87,7 @@ const PURE_DATA_BLOCK_TYPES = new Set([
   'signal_sample',
   'get_metric',
   'var_get',
+  'read_component_prop',
 ]);
 
 export function resolveEntryNodeId(nodes: FlowGraphNodeSpec[]): string | null {
@@ -103,6 +104,7 @@ const ALL_FLOW_KINDS: BehaviorFlowKind[] = [
   'business_process',
   'decision_modifier',
   'subgraph',
+  'event_flow',
 ];
 
 export const DEFAULT_UNREAL_FLOW_BLOCKS: BehaviorFlowBlockMeta[] = [
@@ -611,6 +613,97 @@ export const DEFAULT_UNREAL_FLOW_BLOCKS: BehaviorFlowBlockMeta[] = [
     ],
     outputs: [{ name: 'exec_out', pin_type: 'exec', label: 'Out' }],
   },
+  // Simulation Event & Protective Buffer domain (`event_flow`)
+  {
+    block_type: 'event_trigger',
+    category: 'event',
+    flow_kinds: ['event_flow'],
+    label: 'Event Trigger (Start)',
+    label_pl: 'Wyzwalacz zdarzenia (Start)',
+    default_params: { duration_min: 45.0, severity: 3.0 },
+    inputs: [],
+    outputs: [
+      { name: 'exec_out', pin_type: 'exec', label: 'Start' },
+      { name: 'duration_min', pin_type: 'number', label: 'Dur (min)' },
+      { name: 'severity', pin_type: 'number', label: 'Severity' },
+    ],
+  },
+  {
+    block_type: 'read_component_prop',
+    category: 'event',
+    flow_kinds: ALL_FLOW_KINDS,
+    label: 'Read Infrastructure Property (3VL)',
+    label_pl: 'Odczytaj właściwość komponentu (3VL)',
+    default_params: { property_key: 'battery_runtime_minutes', fallback_value: 0.0, fallback_bool: false },
+    inputs: [],
+    outputs: [
+      { name: 'value', pin_type: 'number', label: 'Num' },
+      { name: 'bool_val', pin_type: 'bool', label: 'Bool' },
+      { name: 'is_known', pin_type: 'bool', label: 'Known' },
+    ],
+  },
+  {
+    block_type: 'check_control',
+    category: 'event',
+    flow_kinds: ['event_flow', 'decision_modifier'],
+    label: 'Check Protection / Control (3VL)',
+    label_pl: 'Sprawdź zabezpieczenie / mechanizm (3VL)',
+    default_params: { control_key: 'auto_transfer_switch' },
+    inputs: [{ name: 'exec_in', pin_type: 'exec', label: 'In' }],
+    outputs: [
+      { name: 'active', pin_type: 'exec', label: 'Active' },
+      { name: 'inactive', pin_type: 'exec', label: 'Inactive' },
+      { name: 'unknown', pin_type: 'exec', label: 'Unknown' },
+      { name: 'is_active', pin_type: 'bool', label: 'Active?' },
+    ],
+  },
+  {
+    block_type: 'emit_state_effect',
+    category: 'event',
+    flow_kinds: ['event_flow'],
+    label: 'Emit Infrastructure State Effect',
+    label_pl: 'Emituj efekt stanu infrastruktury',
+    default_params: {
+      failure_mode: 'power_outage',
+      availability: 'unavailable',
+      execution: 'stopped',
+      reversible: true,
+      replace_mult: 0.0,
+      degrade_only: false,
+    },
+    inputs: [
+      { name: 'exec_in', pin_type: 'exec', label: 'In' },
+      { name: 'grace_delay_min', pin_type: 'number', label: 'Grace (min)' },
+    ],
+    outputs: [{ name: 'exec_out', pin_type: 'exec', label: 'Out' }],
+  },
+  {
+    block_type: 'emit_secondary_event',
+    category: 'event',
+    flow_kinds: ['event_flow'],
+    label: 'Emit Follow-up Event',
+    label_pl: 'Emituj zdarzenie wtórne',
+    default_params: {
+      event_type: 'evt.power_restored',
+      delay_min: 0.0,
+      reversible: true,
+    },
+    inputs: [
+      { name: 'exec_in', pin_type: 'exec', label: 'In' },
+      { name: 'delay_min', pin_type: 'number', label: 'Delay min' },
+    ],
+    outputs: [{ name: 'exec_out', pin_type: 'exec', label: 'Out' }],
+  },
+  {
+    block_type: 'absorb_event',
+    category: 'event',
+    flow_kinds: ['event_flow'],
+    label: 'Absorb / Mitigate Locally',
+    label_pl: 'Pochłoń zdarzenie (mitygacja lokalna)',
+    default_params: { reason: 'Absorbed by local redundancy / buffer', degrade_redundancy: true },
+    inputs: [{ name: 'exec_in', pin_type: 'exec', label: 'In' }],
+    outputs: [],
+  },
 ];
 
 const FALLBACK_BY_TYPE = new Map(DEFAULT_UNREAL_FLOW_BLOCKS.map((b) => [b.block_type, b]));
@@ -728,6 +821,14 @@ function UnrealBlueprintNode({ id, data, selected }: NodeProps<Node<UnrealNodeDa
     summaryChips.push({ text: `SLA ≤ ${String(params.sla_limit_ms ?? 2500)}ms` });
   } else if (spec.block_type === 'delay_wait') {
     summaryChips.push({ text: `${String(params.seconds ?? 0.5)}s` });
+  } else if (spec.block_type === 'event_trigger') {
+    summaryChips.push({ text: `${String(params.duration_min ?? 45)}m` });
+  } else if (spec.block_type === 'read_component_prop') {
+    summaryChips.push({ text: String(params.property_key ?? 'battery_runtime_minutes') });
+  } else if (spec.block_type === 'check_control') {
+    summaryChips.push({ text: String(params.control_key ?? 'auto_transfer_switch') });
+  } else if (spec.block_type === 'emit_state_effect') {
+    summaryChips.push({ text: String(params.failure_mode ?? 'power_outage') });
   }
 
   return (
@@ -913,8 +1014,10 @@ function categoryOrderForFlow(flowKind: BehaviorFlowKind): BehaviorFlowBlockCate
       ? 'business'
       : flowKind === 'ai_agent_policy'
         ? 'ai_mas'
-        : 'bot';
-  const rest: BehaviorFlowBlockCategory[] = ['control', 'math', 'logic', 'signal', 'business', 'bot', 'ai_mas'];
+        : flowKind === 'event_flow'
+          ? 'event'
+          : 'bot';
+  const rest: BehaviorFlowBlockCategory[] = ['control', 'math', 'logic', 'signal', 'event', 'business', 'bot', 'ai_mas'];
   return [domainFirst, ...rest.filter((c) => c !== domainFirst)];
 }
 
@@ -941,6 +1044,9 @@ export function UnrealFlowGraphEditor({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewResult, setPreviewResult] = useState<BehaviorFlowPreviewResponse | null>(null);
   const [previewError, setPreviewError] = useState('');
+  const [testEventDurationMin, setTestEventDurationMin] = useState<number>(45);
+  const [testEventAts, setTestEventAts] = useState<'unknown' | 'true' | 'false'>('unknown');
+  const [testEventBatteryMin, setTestEventBatteryMin] = useState<string>('');
 
   // Merge API catalog with full local Unreal definitions so every block always has typed pins
   const mergedCatalog = useMemo(() => {
@@ -1013,6 +1119,7 @@ export function UnrealFlowGraphEditor({
       case 'bot': return t('behavioral.flowEditor.catBot');
       case 'business': return t('behavioral.flowEditor.catBusiness');
       case 'ai_mas': return t('behavioral.flowEditor.catAiMas');
+      case 'event': return t('behavioral.flowEditor.catEvent');
     }
   };
 
@@ -1100,6 +1207,27 @@ export function UnrealFlowGraphEditor({
     setPreviewBusy(true);
     setPreviewError('');
     try {
+      let eventContext: Record<string, unknown> | undefined;
+      if (flowKind === 'event_flow') {
+        const targetProps: Record<string, unknown> = {};
+        const targetControls: Record<string, unknown> = {};
+        if (testEventAts === 'true') {
+          targetProps.auto_transfer_switch = true;
+          targetControls.auto_transfer_switch = true;
+        } else if (testEventAts === 'false') {
+          targetProps.auto_transfer_switch = false;
+          targetControls.auto_transfer_switch = false;
+        }
+        const parsedBat = testEventBatteryMin.trim() !== '' ? Number(testEventBatteryMin) : Number.NaN;
+        if (Number.isFinite(parsedBat) && parsedBat >= 0) {
+          targetProps.battery_runtime_minutes = parsedBat;
+        }
+        eventContext = {
+          duration_min: Math.max(0.5, Number.isFinite(testEventDurationMin) ? testEventDurationMin : 45),
+          target_properties: targetProps,
+          target_controls: targetControls,
+        };
+      }
       const res = await api.previewBehaviorFlow(projectId, {
         flow_kind: flowKind,
         graph: {
@@ -1108,6 +1236,7 @@ export function UnrealFlowGraphEditor({
           nodes,
           edges,
         },
+        ...(eventContext ? { event_context: eventContext } : {}),
       });
       setPreviewResult(res);
     } catch (e) {
@@ -1431,6 +1560,46 @@ export function UnrealFlowGraphEditor({
         </div>
       </div>
 
+      {flowKind === 'event_flow' && (
+        <div className="uflow-event-ctx-bar" data-testid="uflow-event-test-context">
+          <label className="uflow-event-ctx-field">
+            <span>{t('behavioral.flowEditor.eventCtxDuration')}</span>
+            <input
+              type="number"
+              min={0.5}
+              step="any"
+              value={testEventDurationMin}
+              onChange={(e) => setTestEventDurationMin(Number(e.target.value))}
+              data-testid="uflow-test-duration"
+            />
+          </label>
+          <label className="uflow-event-ctx-field">
+            <span>{t('behavioral.flowEditor.eventCtxAts')}</span>
+            <select
+              value={testEventAts}
+              onChange={(e) => setTestEventAts(e.target.value as 'unknown' | 'true' | 'false')}
+              data-testid="uflow-test-ats"
+            >
+              <option value="unknown">{t('behavioral.flowEditor.eventCtxUnknown')}</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label className="uflow-event-ctx-field">
+            <span>{t('behavioral.flowEditor.eventCtxBattery')}</span>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              placeholder={t('behavioral.flowEditor.eventCtxUnknown')}
+              value={testEventBatteryMin}
+              onChange={(e) => setTestEventBatteryMin(e.target.value)}
+              data-testid="uflow-test-battery"
+            />
+          </label>
+        </div>
+      )}
+
       {previewError && (
         <div className="behavioral-dock-error" role="alert">
           {previewError}
@@ -1480,6 +1649,21 @@ export function UnrealFlowGraphEditor({
           {previewResult.compensated && (
             <span className="uflow-preview-chip warn">{t('behavioral.flowEditor.compensated')}</span>
           )}
+          {previewResult.event_absorbed && (
+            <span className="uflow-preview-chip">
+              <strong>{t('behavioral.eventEditor.absorbedBadge')}</strong>
+            </span>
+          )}
+          {typeof previewResult.grace_delay_min === 'number' && previewResult.grace_delay_min > 0 && (
+            <span className="uflow-preview-chip">
+              {t('behavioral.eventEditor.graceDelay')}: <strong>{previewResult.grace_delay_min} min</strong>
+            </span>
+          )}
+          {previewResult.indeterminate_inputs && previewResult.indeterminate_inputs.length > 0 && (
+            <span className="uflow-preview-chip warn">
+              3VL: <strong>{previewResult.indeterminate_inputs.join(', ')}</strong>
+            </span>
+          )}
         </div>
       )}
 
@@ -1505,7 +1689,7 @@ export function UnrealFlowGraphEditor({
             >
               {t('behavioral.flowEditor.catAll')}
             </button>
-            {(['control', 'math', 'logic', 'signal'] as BehaviorFlowBlockCategory[]).map((cat) => (
+            {(['control', 'math', 'logic', 'signal', ...(flowKind === 'event_flow' ? (['event'] as const) : [])] as BehaviorFlowBlockCategory[]).map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -2002,6 +2186,165 @@ export function UnrealFlowGraphEditor({
                         disabled={readOnly}
                         value={Number(selectedNode.params?.failure_threshold_pct ?? 50)}
                         onChange={(e) => patchSelectedParam('failure_threshold_pct', Number(e.target.value))}
+                      />
+                    </label>
+                  )}
+
+                  {selectedNode.block_type === 'event_trigger' && (
+                    <>
+                      <label>
+                        <span>Default Duration (min)</span>
+                        <input
+                          type="number"
+                          min={0.5}
+                          step="any"
+                          disabled={readOnly}
+                          value={Number(selectedNode.params?.duration_min ?? 45)}
+                          onChange={(e) => patchSelectedParam('duration_min', Number(e.target.value))}
+                          data-testid="flow-param-duration-min"
+                        />
+                      </label>
+                      <label>
+                        <span>Severity (1–4)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={4}
+                          step={1}
+                          disabled={readOnly}
+                          value={Number(selectedNode.params?.severity ?? 3)}
+                          onChange={(e) => patchSelectedParam('severity', Number(e.target.value))}
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {selectedNode.block_type === 'read_component_prop' && (
+                    <>
+                      <label>
+                        <span>Property Key</span>
+                        <input
+                          type="text"
+                          disabled={readOnly}
+                          value={String(selectedNode.params?.property_key ?? 'battery_runtime_minutes')}
+                          onChange={(e) => patchSelectedParam('property_key', e.target.value)}
+                          data-testid="flow-param-property-key"
+                        />
+                      </label>
+                      <label>
+                        <span>Fallback Value</span>
+                        <input
+                          type="number"
+                          step="any"
+                          disabled={readOnly}
+                          value={Number(selectedNode.params?.fallback_value ?? 0)}
+                          onChange={(e) => patchSelectedParam('fallback_value', Number(e.target.value))}
+                          data-testid="flow-param-fallback-value"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {selectedNode.block_type === 'check_control' && (
+                    <label>
+                      <span>Control Key</span>
+                      <input
+                        type="text"
+                        disabled={readOnly}
+                        value={String(selectedNode.params?.control_key ?? 'auto_transfer_switch')}
+                        onChange={(e) => patchSelectedParam('control_key', e.target.value)}
+                        data-testid="flow-param-control-key"
+                      />
+                    </label>
+                  )}
+
+                  {selectedNode.block_type === 'emit_state_effect' && (
+                    <>
+                      <label>
+                        <span>Failure Mode</span>
+                        <select
+                          disabled={readOnly}
+                          value={String(selectedNode.params?.failure_mode ?? 'power_outage')}
+                          onChange={(e) => patchSelectedParam('failure_mode', e.target.value)}
+                        >
+                          <option value="power_outage">power_outage</option>
+                          <option value="crash_outage">crash_outage</option>
+                          <option value="hardware_destruction">hardware_destruction</option>
+                          <option value="degradation_50pct">degradation_50pct</option>
+                          <option value="network_partition">network_partition</option>
+                          <option value="data_corruption">data_corruption</option>
+                          <option value="disk_exhaustion">disk_exhaustion</option>
+                          <option value="dns_failure">dns_failure</option>
+                          <option value="iam_outage">iam_outage</option>
+                          <option value="certificate_expiration">certificate_expiration</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>CAPEX Replace Mult</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          disabled={readOnly}
+                          value={Number(selectedNode.params?.replace_mult ?? 0)}
+                          onChange={(e) => patchSelectedParam('replace_mult', Number(e.target.value))}
+                        />
+                      </label>
+                      <label className="check-box-row">
+                        <input
+                          type="checkbox"
+                          disabled={readOnly}
+                          checked={selectedNode.params?.reversible !== false}
+                          onChange={(e) => patchSelectedParam('reversible', e.target.checked)}
+                        />
+                        <span>Reversible</span>
+                      </label>
+                      <label className="check-box-row">
+                        <input
+                          type="checkbox"
+                          disabled={readOnly}
+                          checked={Boolean(selectedNode.params?.degrade_only)}
+                          onChange={(e) => patchSelectedParam('degrade_only', e.target.checked)}
+                        />
+                        <span>Degrade Only</span>
+                      </label>
+                    </>
+                  )}
+
+                  {selectedNode.block_type === 'emit_secondary_event' && (
+                    <>
+                      <label>
+                        <span>Secondary Event Type</span>
+                        <input
+                          type="text"
+                          disabled={readOnly}
+                          value={String(selectedNode.params?.event_type ?? 'evt.power_restored')}
+                          onChange={(e) => patchSelectedParam('event_type', e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        <span>Default Delay (min)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          disabled={readOnly}
+                          value={Number(selectedNode.params?.delay_min ?? 0)}
+                          onChange={(e) => patchSelectedParam('delay_min', Number(e.target.value))}
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {selectedNode.block_type === 'absorb_event' && (
+                    <label>
+                      <span>Absorption Reason</span>
+                      <input
+                        type="text"
+                        disabled={readOnly}
+                        value={String(selectedNode.params?.reason ?? '')}
+                        onChange={(e) => patchSelectedParam('reason', e.target.value)}
                       />
                     </label>
                   )}

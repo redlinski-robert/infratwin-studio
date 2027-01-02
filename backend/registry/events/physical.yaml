@@ -1,0 +1,189 @@
+catalog_version: "1.0.0"
+domain: physical
+notes: "Physical & environmental simulation events (power, UPS/PDU, HVAC cooling, hardware destruction, fiber cuts) aligned with ADR-006, ADR-015, ADR-016, and INFRA-104."
+events:
+  - key: builtin_power_outage_temporary
+    name: "Temporary Utility Power Outage"
+    name_pl: "Tymczasowy brak prądu (zanik zasilania sieciowego)"
+    description: "Reversible utility power loss targeting a power feed, UPS/PDU, or datacenter failure domain. Evaluates ATS/generator transfer and UPS battery runtime before cutting equipment power without physical hardware destruction."
+    domain: physical
+    event_kind: environmental
+    severity: critical
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: power_outage
+      default_duration_min: 45
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      grace_period_property: battery_runtime_minutes
+      applicable_domain_kinds: [power_feed, pdu_ups, rack, availability_zone]
+      applicable_component_types: [power_feed, datacenter_facility, ups_pdu, physical_server]
+      required_properties: [battery_runtime_minutes, auto_transfer_switch]
+      duration_signal_key: builtin_power_outage_duration_lognormal
+      mitigation_failure_signal_key: builtin_ats_generator_fail_bernoulli
+      event_flow_key: builtin_power_outage_ups_ats_flow
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      secondary_events:
+        - event_type: evt.power_restored
+          trigger: on_revert
+          description: "Utility power restored; dependent servers begin cold-boot sequence."
+      mitigating_controls: [ctrl.dual_power_feed, ctrl.ups_battery_backup, ctrl.ats_generator, ctrl.multi_az_redundancy]
+      reference_case_studies: [cloudflare-2023-2024-dc-power]
+      limitations:
+        - "Models power availability, ATS transfer failure probability, and UPS runtime threshold rather than electrical load-flow physics."
+        - "Missing battery_runtime_minutes or auto_transfer_switch properties are surfaced explicitly as 3VL indeterminate_inputs."
+
+  - key: builtin_power_brownout_voltage_dip
+    name: "Utility Power Brownout / Voltage Dip"
+    name_pl: "Spadek napięcia / niestabilność zasilania (Brownout)"
+    description: "Temporary voltage instability causing UPS switch-over strain, redundancy degradation, and transient throttling without full power loss."
+    domain: physical
+    event_kind: degradation
+    severity: medium
+    target_scope: failure_domain
+    simulation_support: PARTIALLY_SUPPORTED
+    spec:
+      failure_mode: degradation_50pct
+      default_duration_min: 15
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: true
+      grace_period_property: battery_runtime_minutes
+      applicable_domain_kinds: [power_feed, pdu_ups, rack]
+      applicable_component_types: [power_feed, ups_pdu, datacenter_facility]
+      required_properties: [battery_runtime_minutes]
+      intensity_signal_key: builtin_gaussian_jitter
+      direct_effects:
+        availability: degraded
+        execution: degraded
+      mitigating_controls: [ctrl.online_double_conversion_ups, ctrl.dual_power_feed]
+      reference_case_studies: [cloudflare-2023-2024-dc-power]
+      limitations:
+        - "Electrical transient harmonics and PSU hold-up milliseconds are abstracted into capacity/availability degradation."
+
+  - key: builtin_ups_battery_exhaustion
+    name: "UPS Battery Exhaustion / PDU Feed Loss"
+    name_pl: "Wyczerpanie baterii UPS / utrata listwy PDU"
+    description: "Immediate hard power loss after UPS battery depletion or PDU breaker trip across all components wired via POWERED_BY."
+    domain: physical
+    event_kind: disruption
+    severity: critical
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: power_outage
+      default_duration_min: 120
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [pdu_ups, power_feed, rack]
+      applicable_component_types: [ups_pdu, power_feed, datacenter_facility]
+      required_properties: []
+      duration_signal_key: builtin_power_outage_duration_lognormal
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      secondary_events:
+        - event_type: evt.power_restored
+          trigger: on_revert
+          description: "PDU feed restored after UPS bypass or utility recovery."
+      mitigating_controls: [ctrl.dual_power_feed, ctrl.multi_az_redundancy, ctrl.failover]
+      reference_case_studies: [cloudflare-2023-2024-dc-power]
+      limitations:
+        - "Assumes clean power restoration without latent filesystem corruption unless combined with data_corruption."
+
+  - key: builtin_dc_cooling_hvac_failure
+    name: "Datacenter Cooling / HVAC Failure"
+    name_pl: "Awaria chłodzenia / klimatyzacji HVAC w DC"
+    description: "Progressive thermal buildup in a datacenter room or rack; equipment degrades during thermal buffer exhaustion before triggering protective thermal shutdown."
+    domain: physical
+    event_kind: environmental
+    severity: high
+    target_scope: failure_domain
+    simulation_support: PARTIALLY_SUPPORTED
+    spec:
+      failure_mode: power_outage
+      default_duration_min: 90
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      grace_period_property: thermal_buffer_minutes
+      applicable_domain_kinds: [cooling, rack, availability_zone]
+      applicable_component_types: [datacenter_facility, physical_server]
+      required_properties: [thermal_buffer_minutes]
+      intensity_signal_key: builtin_thermal_ramp_curve
+      event_flow_key: builtin_cooling_thermal_ramp_flow
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+      secondary_events:
+        - event_type: evt.cooling_restored
+          trigger: on_revert
+          description: "Ambient inlet temperature returned within operating envelope."
+      mitigating_controls: [ctrl.redundant_hvac, ctrl.multi_az_redundancy]
+      reference_case_studies: []
+      limitations:
+        - "Does not simulate computational fluid dynamics (CFD) or per-rack airflow; relies on declared thermal_buffer_minutes threshold."
+
+  - key: builtin_physical_hardware_destruction
+    name: "Physical Hardware Destruction / Rack Fire"
+    name_pl: "Fizyczne zniszczenie sprzętu / pożar szafy rack"
+    description: "Irreversible physical destruction of server, storage media, or rack requiring hardware replacement (CAPEX) and backup restoration."
+    domain: physical
+    event_kind: disruption
+    severity: critical
+    target_scope: component
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: hardware_destruction
+      default_duration_min: 1440
+      reversible: false
+      replace_mult: 1.0
+      data_loss_risk: true
+      degrade_only: false
+      applicable_domain_kinds: [host, rack, storage_array]
+      applicable_component_types: [physical_server, storage, datacenter_facility]
+      required_properties: []
+      direct_effects:
+        availability: unavailable
+        execution: stopped
+        data: lost
+      mitigating_controls: [ctrl.offsite_backup, ctrl.multi_az_redundancy, ctrl.raid_protection]
+      reference_case_studies: []
+      limitations:
+        - "Physical fire/smoke propagation outside declared failure domains is not modeled."
+
+  - key: builtin_fiber_cut_physical_link
+    name: "Physical Fiber Cut / Backbone Link Severance"
+    name_pl: "Przecięcie światłowodu / utrata fizycznego łącza"
+    description: "Loss of physical optical interconnect isolating an availability zone, edge site, or inter-DC WAN path until traffic reroutes or fiber is spliced."
+    domain: physical
+    event_kind: disruption
+    severity: high
+    target_scope: failure_domain
+    simulation_support: SIMULATION_SUPPORTED
+    spec:
+      failure_mode: network_partition
+      default_duration_min: 240
+      reversible: true
+      replace_mult: 0.0
+      data_loss_risk: false
+      degrade_only: false
+      applicable_domain_kinds: [network_switch, availability_zone, region]
+      applicable_component_types: [backbone_network, bgp_router, core_switch, firewall]
+      required_properties: []
+      direct_effects:
+        connectivity: partitioned
+        availability: degraded
+      mitigating_controls: [ctrl.redundant_links, ctrl.diverse_fiber_paths]
+      reference_case_studies: [github-2018-mysql-partition]
+      limitations:
+        - "Optical protection switching (<50 ms) and packet-level BGP convergence delays are abstracted into link partition state."

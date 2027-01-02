@@ -34,10 +34,13 @@ from app.domain.sim_engine.failure_modes import (
 from app.domain.sim_engine.failure_propagation import (
     DEFAULT_FAILURE_PROPAGATION_REGISTRY,
     DEFAULT_RELATION_TYPE_WEIGHTS,
+    ComponentPropagationDetail,
+    ConvergenceReport,
     SharedFailureTopology,
     StrategyExecutionOutput,
     build_run_context,
     build_shared_topology,
+    initial_component_dimensions,
     resolve_propagation_params,
     run_models_comparison,
 )
@@ -158,6 +161,7 @@ def _assemble_failure_result(
     replication_works: bool,
     mode_info: dict[str, Any],
     signal_disturbance: dict[str, Any] | None = None,
+    event_evaluation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the unified Simulation Result contract combining propagation output + impact/financial analysis."""
     nodes = topology.nodes
@@ -914,7 +918,80 @@ def _assemble_failure_result(
     }
     if signal_disturbance is not None:
         result_payload["behavioral_signal_overlay"] = signal_disturbance
+    if event_evaluation is not None:
+        result_payload["simulation_event_evaluation"] = event_evaluation
     return result_payload
+
+
+def _build_absorbed_event_output(
+    topology: SharedFailureTopology,
+    req: FailureSimulationRequest,
+    *,
+    resolved_params: Any,
+    event_evaluation: dict[str, Any],
+) -> StrategyExecutionOutput:
+    """Build a canonical zero-outage StrategyExecutionOutput when a Simulation Event is absorbed locally (e.g. UPS/ATS)."""
+    strategy = DEFAULT_FAILURE_PROPAGATION_REGISTRY.get(req.propagation_model)
+    reason_text = str(
+        event_evaluation.get("absorbed_reason")
+        or "Zdarzenie zostało pochłonięte przez lokalny mechanizm ochronny (np. UPS / ATS)."
+    )
+    details: dict[str, ComponentPropagationDetail] = {}
+    for cid in topology.node_ids:
+        node = topology.nodes[cid]
+        init_dims = initial_component_dimensions(cid, topology)
+        details[cid] = ComponentPropagationDetail(
+            component_id=cid,
+            component_name=node.name,
+            status="healthy",
+            degradation=0.0,
+            initial_dimensions=init_dims,
+            final_dimensions=dict(init_dims),
+            primary_reason=reason_text,
+            causes=[],
+            in_cycle=cid in topology.cyclic_node_ids,
+        )
+    return StrategyExecutionOutput(
+        model_descriptor=strategy.descriptor(),
+        params=resolved_params,
+        initial_state_id=topology.initial_state_id,
+        direct_failure_ids=(),
+        state={cid: "healthy" for cid in topology.node_ids},
+        degradation={cid: 0.0 for cid in topology.node_ids},
+        reason={cid: reason_text for cid in topology.node_ids},
+        protection_kind={},
+        cascade_edges=set(),
+        edge_weights_used={},
+        component_details=details,
+        causal_edges=[],
+        iterations=[],
+        convergence=ConvergenceReport(
+            converged=True,
+            termination_status="CONVERGED",
+            iterations_executed=0,
+            max_iterations=resolved_params.max_iterations,
+            final_max_delta=0.0,
+            epsilon=resolved_params.convergence_epsilon,
+        ),
+        indeterminate_checks=[
+            {
+                "component_id": None,
+                "check": f"event_missing_property:{prop}",
+                "detail": f"Brak zadeklarowanej właściwości '{prop}' dla zdarzenia {event_evaluation['event_key']}.",
+            }
+            for prop in (event_evaluation.get("indeterminate_inputs") or [])
+        ],
+        warnings=[
+            {
+                "code": "EVENT_ABSORBED_LOCALLY",
+                "severity": "info",
+                "message": reason_text,
+            }
+        ],
+        config_provenance={"event_key": event_evaluation["event_key"], "event_absorbed": True},
+        computation_time_ms=0.0,
+        evaluated_edges_count=0,
+    )
 
 
 def simulate_failure_on_topology(
@@ -922,10 +999,100 @@ def simulate_failure_on_topology(
     req: FailureSimulationRequest,
     *,
     signal_disturbance: dict[str, Any] | None = None,
+    event_evaluation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run a single failure simulation against a pre-built immutable `SharedFailureTopology`."""
-    direct_set: set[str] = {cid for cid in req.failed_component_ids if cid in topology.nodes}
-    for raw_dom in req.failed_domain_ids:
+    effective_req = req
+    if event_evaluation is not None:
+        eff_mode = str(event_evaluation.get("effective_failure_mode") or req.failure_mode)
+        eff_comp_ids = list(req.failed_component_ids)
+        eff_dom_ids = list(req.failed_domain_ids)
+        if not eff_comp_ids and not eff_dom_ids:
+            eff_comp_ids = list(event_evaluation.get("resolved_target_component_ids") or [])
+            eff_dom_ids = list(event_evaluation.get("resolved_target_domain_ids") or [])
+        dur_source = str(event_evaluation.get("duration_source") or "")
+        if dur_source.startswith("signal:") or req.duration_hours is None:
+            total_dur_min = float(
+                event_evaluation.get("duration_minutes")
+                or (float(event_evaluation.get("duration_hours") or 0.75) * 60.0)
+            )
+        else:
+            total_dur_min = float(req.duration_hours) * 60.0
+        grace_min = float(event_evaluation.get("grace_delay_minutes") or 0.0)
+        if not bool(event_evaluation.get("event_absorbed")) and grace_min > 0.0:
+            eff_outage_min = max(0.6, total_dur_min - grace_min)
+            eff_duration = eff_outage_min / 60.0
+        else:
+            eff_duration = total_dur_min / 60.0
+        eff_failover = (
+            bool(event_evaluation["force_failover_works"])
+            if event_evaluation.get("force_failover_works") is not None
+            else req.failover_works
+        )
+        eff_ha = (
+            bool(event_evaluation["force_ha_works"])
+            if event_evaluation.get("force_ha_works") is not None
+            else req.ha_works
+        )
+        effective_req = req.model_copy(
+            update={
+                "failed_component_ids": eff_comp_ids,
+                "failed_domain_ids": eff_dom_ids,
+                "failure_mode": eff_mode,
+                "duration_hours": round(max(0.01, eff_duration), 4),
+                "failover_works": eff_failover,
+                "ha_works": eff_ha,
+            }
+        )
+
+    mode_def = get_failure_mode(effective_req.failure_mode)
+    mode_info = dict(mode_def.to_legacy_meta())
+    if event_evaluation is not None:
+        if bool(event_evaluation.get("degrade_only")) and not mode_def.degrade_only:
+            mode_def = mode_def.model_copy(update={"degrade_only": True})
+            mode_info["degrade_only"] = True
+        mode_info["replace_mult"] = float(event_evaluation.get("replace_mult", mode_info["replace_mult"]))
+        mode_info["data_loss_risk"] = bool(event_evaluation.get("data_loss_risk", mode_info["data_loss_risk"]))
+        mode_info["reversible"] = bool(event_evaluation.get("reversible", mode_info["reversible"]))
+
+    ha_works = effective_req.failover_works if effective_req.ha_works is None else effective_req.ha_works
+    failover_works = effective_req.failover_works
+    replication_works = (
+        effective_req.failover_works if effective_req.replication_works is None else effective_req.replication_works
+    )
+
+    try:
+        resolved_params = resolve_propagation_params(
+            effective_req.propagation_model,
+            effective_req.propagation_params,
+            source_degradation_override=effective_req.source_degradation,
+            compatibility_mode_override=effective_req.compatibility_mode,
+        )
+    except ValueError as exc:
+        raise InvalidModel(str(exc)) from exc
+
+    if event_evaluation is not None and bool(event_evaluation.get("event_absorbed")):
+        absorbed_out = _build_absorbed_event_output(
+            topology,
+            effective_req,
+            resolved_params=resolved_params,
+            event_evaluation=event_evaluation,
+        )
+        return _assemble_failure_result(
+            model=effective_req.model,
+            topology=topology,
+            req=effective_req,
+            strat_out=absorbed_out,
+            ha_works=ha_works,
+            failover_works=failover_works,
+            replication_works=replication_works,
+            mode_info=mode_info,
+            signal_disturbance=signal_disturbance,
+            event_evaluation=event_evaluation,
+        )
+
+    direct_set: set[str] = {cid for cid in effective_req.failed_component_ids if cid in topology.nodes}
+    for raw_dom in effective_req.failed_domain_ids:
         dom = raw_dom.strip()
         if not dom:
             continue
@@ -940,23 +1107,6 @@ def simulate_failure_on_topology(
     if not direct_ids:
         raise InvalidModel("Wybierz co najmniej jeden istniejący komponent lub domenę awarii do symulacji uszkodzenia.")
 
-    mode_def = get_failure_mode(req.failure_mode)
-    mode_info = mode_def.to_legacy_meta()
-
-    ha_works = req.failover_works if req.ha_works is None else req.ha_works
-    failover_works = req.failover_works
-    replication_works = req.failover_works if req.replication_works is None else req.replication_works
-
-    try:
-        resolved_params = resolve_propagation_params(
-            req.propagation_model,
-            req.propagation_params,
-            source_degradation_override=req.source_degradation,
-            compatibility_mode_override=req.compatibility_mode,
-        )
-    except ValueError as exc:
-        raise InvalidModel(str(exc)) from exc
-
     ctx = build_run_context(
         topology,
         direct_failure_ids=direct_ids,
@@ -964,24 +1114,60 @@ def simulate_failure_on_topology(
         ha_works=ha_works,
         failover_works=failover_works,
         replication_works=replication_works,
-        degraded_impact_pct=req.degraded_impact_pct,
+        degraded_impact_pct=effective_req.degraded_impact_pct,
         params=resolved_params,
-        scenario_dependency_groups=tuple(req.dependency_groups),
+        scenario_dependency_groups=tuple(effective_req.dependency_groups),
     )
 
-    strategy = DEFAULT_FAILURE_PROPAGATION_REGISTRY.get(req.propagation_model)
+    strategy = DEFAULT_FAILURE_PROPAGATION_REGISTRY.get(effective_req.propagation_model)
     strat_out = strategy.propagate(topology, ctx)
 
     return _assemble_failure_result(
-        model=req.model,
+        model=effective_req.model,
         topology=topology,
-        req=req,
+        req=effective_req,
         strat_out=strat_out,
         ha_works=ha_works,
         failover_works=failover_works,
         replication_works=replication_works,
         mode_info=mode_info,
         signal_disturbance=signal_disturbance,
+        event_evaluation=event_evaluation,
+    )
+
+
+def _evaluate_optional_event_for_failure(
+    req: FailureSimulationRequest | FailureSimulationCompareRequest,
+    *,
+    event_def: dict[str, Any] | None,
+    signals_by_key: dict[str, dict[str, Any]] | None,
+    flows_by_key: dict[str, dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    resolved_event = event_def
+    if resolved_event is None and req.event_definition_id:
+        from app.domain.simulation_events import get_builtin_event
+
+        resolved_event = get_builtin_event(req.event_definition_id)
+    if resolved_event is None:
+        return None
+    from app.domain.behavioral_libraries import BUILTIN_BEHAVIOR_FLOWS, BUILTIN_SIGNALS
+    from app.domain.simulation_events import evaluate_event_for_simulation
+
+    sigs = {k: v for k, v in (signals_by_key or {}).items() if k not in BUILTIN_SIGNALS}
+    sigs.update(BUILTIN_SIGNALS)
+    flws = {k: v for k, v in (flows_by_key or {}).items() if k not in BUILTIN_BEHAVIOR_FLOWS}
+    flws.update(BUILTIN_BEHAVIOR_FLOWS)
+    return evaluate_event_for_simulation(
+        resolved_event,
+        model=req.model,
+        target_component_ids=list(req.failed_component_ids),
+        target_domain_ids=list(req.failed_domain_ids),
+        signals_by_key=sigs,
+        flows_by_key=flws,
+        duration_minutes_override=(req.duration_hours * 60.0) if req.duration_hours is not None else None,
+        seed=req.event_seed,
+        monte_carlo_runs=req.event_monte_carlo_runs,
+        use_stochastic_duration=req.event_use_stochastic_duration,
     )
 
 
@@ -990,6 +1176,9 @@ def simulate_failure(
     req: FailureSimulationRequest,
     *,
     signal_def: dict[str, Any] | None = None,
+    event_def: dict[str, Any] | None = None,
+    signals_by_key: dict[str, dict[str, Any]] | None = None,
+    flows_by_key: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Validate infrastructure model and execute failure simulation with the chosen propagation model."""
     types = validate_model(db, req.model)
@@ -1009,7 +1198,18 @@ def simulate_failure(
         if resolved_signal is not None
         else None
     )
-    return simulate_failure_on_topology(topology, req, signal_disturbance=signal_disturbance)
+    event_evaluation = _evaluate_optional_event_for_failure(
+        req,
+        event_def=event_def,
+        signals_by_key=signals_by_key,
+        flows_by_key=flows_by_key,
+    )
+    return simulate_failure_on_topology(
+        topology,
+        req,
+        signal_disturbance=signal_disturbance,
+        event_evaluation=event_evaluation,
+    )
 
 
 def compare_failure_simulations(
@@ -1017,6 +1217,9 @@ def compare_failure_simulations(
     req: FailureSimulationCompareRequest,
     *,
     signal_def: dict[str, Any] | None = None,
+    event_def: dict[str, Any] | None = None,
+    signals_by_key: dict[str, dict[str, Any]] | None = None,
+    flows_by_key: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run multiple failure propagation models on one shared immutable topology and compare outcomes."""
     types = validate_model(db, req.model)
@@ -1038,6 +1241,12 @@ def compare_failure_simulations(
         )
         if resolved_signal is not None
         else None
+    )
+    event_evaluation = _evaluate_optional_event_for_failure(
+        req,
+        event_def=event_def,
+        signals_by_key=signals_by_key,
+        flows_by_key=flows_by_key,
     )
 
     # Ensure unique model keys even if the user compares two parameter sets of the same model_id
@@ -1070,11 +1279,18 @@ def compare_failure_simulations(
             disturbance_signal_id=req.disturbance_signal_id,
             disturbance_signal_seed=req.disturbance_signal_seed,
             disturbance_duration_steps=req.disturbance_duration_steps,
+            event_definition_id=req.event_definition_id,
+            event_seed=req.event_seed,
+            event_monte_carlo_runs=req.event_monte_carlo_runs,
+            event_use_stochastic_duration=req.event_use_stochastic_duration,
         )
 
         def _make_runner(bound_req: FailureSimulationRequest):
             return lambda shared_topo: simulate_failure_on_topology(
-                shared_topo, bound_req, signal_disturbance=signal_disturbance
+                shared_topo,
+                bound_req,
+                signal_disturbance=signal_disturbance,
+                event_evaluation=event_evaluation,
             )
 
         specs.append((model_key, label, _make_runner(single_req)))

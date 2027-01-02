@@ -1066,6 +1066,7 @@ export interface FailureSimPreset {
   ha_works: boolean;
   failover_works: boolean;
   replication_works: boolean;
+  event_definition_id?: string | null;
   nonce?: number;
 }
 
@@ -2053,6 +2054,7 @@ export interface AttackSimulationResult {
 
 export type FailureMode =
   | 'crash_outage'
+  | 'power_outage'
   | 'hardware_destruction'
   | 'degradation_50pct'
   | 'network_partition'
@@ -2132,6 +2134,7 @@ export interface FailurePropagationModelsResponse {
 export interface FailureSimulationRequest {
   model: InfraModel;
   failed_component_ids: string[];
+  failed_domain_ids?: string[];
   failure_mode: FailureMode;
   duration_hours?: number | null;
   ha_works?: boolean;
@@ -2148,6 +2151,10 @@ export interface FailureSimulationRequest {
   disturbance_signal_id?: string | null;
   disturbance_signal_seed?: number;
   disturbance_duration_steps?: number;
+  event_definition_id?: string | null;
+  event_seed?: number;
+  event_monte_carlo_runs?: number;
+  event_use_stochastic_duration?: boolean;
 }
 
 export interface FailureModelCompareSpec {
@@ -2160,6 +2167,7 @@ export interface FailureModelCompareSpec {
 export interface FailureSimulationCompareRequest {
   model: InfraModel;
   failed_component_ids: string[];
+  failed_domain_ids?: string[];
   failure_mode: FailureMode;
   duration_hours?: number | null;
   ha_works?: boolean;
@@ -2174,6 +2182,10 @@ export interface FailureSimulationCompareRequest {
   disturbance_signal_id?: string | null;
   disturbance_signal_seed?: number;
   disturbance_duration_steps?: number;
+  event_definition_id?: string | null;
+  event_seed?: number;
+  event_monte_carlo_runs?: number;
+  event_use_stochastic_duration?: boolean;
 }
 
 export type FailureNodeStatus =
@@ -2431,6 +2443,7 @@ export interface FailureSimulationResult {
   iterations?: FailureIterationSnapshot[];
   convergence?: FailureConvergenceReport;
   behavioral_signal_overlay?: FailureBehavioralSignalOverlay | null;
+  simulation_event_evaluation?: SimulationEventEvaluationResponse | null;
   metrics?: {
     computation_time_ms: number;
     evaluated_edges_count: number;
@@ -4210,7 +4223,8 @@ export type BehaviorFlowKind =
   | 'ai_agent_policy'
   | 'business_process'
   | 'decision_modifier'
-  | 'subgraph';
+  | 'subgraph'
+  | 'event_flow';
 
 export interface BehaviorFlowItem {
   id: string;
@@ -4351,7 +4365,8 @@ export type BehaviorFlowBlockCategory =
   | 'signal'
   | 'bot'
   | 'business'
-  | 'ai_mas';
+  | 'ai_mas'
+  | 'event';
 
 export interface BehaviorFlowPinMeta {
   name: string;
@@ -4376,6 +4391,7 @@ export interface BehaviorFlowPreviewPayload {
   time_sec?: number;
   seed?: number;
   component_metrics?: Record<string, Record<string, number>>;
+  event_context?: Record<string, unknown> | null;
 }
 
 export interface BehaviorFlowPreviewResponse {
@@ -4388,6 +4404,17 @@ export interface BehaviorFlowPreviewResponse {
   sla_breached: boolean;
   compensated: boolean;
   terminated_by_step_cap: boolean;
+  emitted_effects?: Record<string, unknown>[];
+  emitted_secondary_events?: {
+    event_type: string;
+    delay_min: number;
+    target_scope?: string;
+    description?: string;
+  }[];
+  event_absorbed?: boolean;
+  absorbed_reason?: string | null;
+  indeterminate_inputs?: string[];
+  grace_delay_min?: number;
 }
 
 export interface BehavioralCatalogResponse {
@@ -4664,4 +4691,190 @@ export interface ComponentBehavioralBindingsResponse {
   bound_flows: ComponentBehavioralBoundFlow[];
   bound_scenarios: ComponentBehavioralBoundScenario[];
   total_bindings: number;
+}
+
+// Modular Simulation Events / Disruptions Library (6 domains, YAML builtins + DB CRUD + event_flow + SignalRef)
+export type SimulationEventDomain =
+  | 'physical'
+  | 'os_process'
+  | 'network'
+  | 'data_storage'
+  | 'application'
+  | 'operational';
+
+export type SimulationEventKind =
+  | 'disruption'
+  | 'degradation'
+  | 'environmental'
+  | 'maintenance'
+  | 'operational_change'
+  | 'recovery';
+
+export type SimulationEventSeverity = 'low' | 'medium' | 'high' | 'critical';
+
+export type SimulationEventTargetScope =
+  | 'component'
+  | 'failure_domain'
+  | 'location'
+  | 'relationship'
+  | 'architecture';
+
+export type SimulationEventSupportStatus =
+  | 'SIMULATION_SUPPORTED'
+  | 'PARTIALLY_SUPPORTED'
+  | 'DETECTION_ONLY'
+  | 'NOT_SUPPORTED';
+
+export interface SimulationEventSecondaryTemplate {
+  event_type: string;
+  trigger: 'on_start' | 'on_revert' | 'delayed';
+  delay_min: number;
+  description: string;
+}
+
+export interface SimulationEventSpec {
+  failure_mode: FailureMode;
+  default_duration_min: number;
+  reversible: boolean;
+  replace_mult: number;
+  data_loss_risk: boolean;
+  degrade_only: boolean;
+  force_failover_works?: boolean | null;
+  force_ha_works?: boolean | null;
+  grace_period_property?: string | null;
+  applicable_domain_kinds?: string[];
+  applicable_component_types?: string[];
+  required_properties?: string[];
+  duration_signal_key?: string | null;
+  mitigation_failure_signal_key?: string | null;
+  intensity_signal_key?: string | null;
+  occurrence_signal_key?: string | null;
+  event_flow_key?: string | null;
+  direct_effects?: Record<string, string>;
+  secondary_events?: SimulationEventSecondaryTemplate[];
+  mitigating_controls?: string[];
+  reference_case_studies?: string[];
+  limitations?: string[];
+}
+
+export interface SimulationEventItem {
+  id: string;
+  project_id: string | null;
+  key: string;
+  name: string;
+  name_pl: string;
+  description: string;
+  domain: SimulationEventDomain;
+  event_kind: SimulationEventKind;
+  severity: SimulationEventSeverity;
+  target_scope: SimulationEventTargetScope;
+  simulation_support: SimulationEventSupportStatus;
+  scope: BehavioralLibraryScope;
+  owner_user_id: string;
+  spec: SimulationEventSpec;
+  compiled_digest: string;
+  validation_status: BehavioralValidationStatus;
+  version: number;
+  is_builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SimulationEventCreatePayload {
+  key: string;
+  name: string;
+  name_pl?: string;
+  description?: string;
+  domain?: SimulationEventDomain;
+  event_kind?: SimulationEventKind;
+  severity?: SimulationEventSeverity;
+  target_scope?: SimulationEventTargetScope;
+  simulation_support?: SimulationEventSupportStatus;
+  scope?: BehavioralPersistedScope;
+  spec?: Partial<SimulationEventSpec>;
+  validation_status?: BehavioralValidationStatus;
+}
+
+export interface SimulationEventEvaluatePayload {
+  twin_id?: string | null;
+  model?: InfraModel | null;
+  target_component_ids?: string[];
+  target_domain_ids?: string[];
+  duration_minutes?: number | null;
+  seed?: number;
+  monte_carlo_runs?: number;
+  use_stochastic_duration?: boolean;
+}
+
+export interface SimulationEventStochasticSummary {
+  runs: number;
+  seed_start: number;
+  seed_end: number;
+  outage_triggered_count: number;
+  absorbed_count: number;
+  outage_probability_pct: number;
+  duration_p50_min: number;
+  duration_p95_min: number;
+  duration_max_min: number;
+  grace_delay_p50_min: number;
+}
+
+export interface SimulationEventEvaluationResponse {
+  event_id: string;
+  event_key: string;
+  event_name: string;
+  event_name_pl: string;
+  domain: SimulationEventDomain;
+  event_kind: SimulationEventKind;
+  severity: SimulationEventSeverity;
+  target_scope: SimulationEventTargetScope;
+  simulation_support: SimulationEventSupportStatus;
+  event_flow_key?: string | null;
+  resolved_target_component_ids: string[];
+  resolved_target_domain_ids: string[];
+  observed_target_properties: Record<string, unknown>;
+  limitations: string[];
+  mitigating_controls: string[];
+  reference_case_studies: string[];
+  seed: number;
+  duration_minutes: number;
+  duration_hours: number;
+  duration_source: string;
+  grace_delay_minutes: number;
+  effective_outage_minutes?: number;
+  event_absorbed: boolean;
+  absorbed_reason?: string | null;
+  effective_failure_mode: FailureMode;
+  reversible: boolean;
+  replace_mult: number;
+  data_loss_risk: boolean;
+  degrade_only: boolean;
+  force_failover_works?: boolean | null;
+  force_ha_works?: boolean | null;
+  sampled_signals: Record<string, number>;
+  emitted_effects: Record<string, unknown>[];
+  secondary_events: {
+    event_type: string;
+    delay_min: number;
+    trigger?: string;
+    description?: string;
+  }[];
+  indeterminate_inputs: string[];
+  flow_trace?: Record<string, unknown> | null;
+  simulation_events?: Record<string, unknown>[];
+  stochastic_summary?: SimulationEventStochasticSummary | null;
+}
+
+export interface SimulationEventCatalogMetaResponse {
+  catalog_version: string;
+  catalog_digest: string;
+  builtin_count: number;
+  total_visible: number;
+  domains: SimulationEventDomain[];
+  event_kinds: SimulationEventKind[];
+  severities: SimulationEventSeverity[];
+  target_scopes: SimulationEventTargetScope[];
+  simulation_support_statuses: SimulationEventSupportStatus[];
+  counts_by_domain: Partial<Record<SimulationEventDomain, number>>;
+  counts_by_support: Partial<Record<SimulationEventSupportStatus, number>>;
 }

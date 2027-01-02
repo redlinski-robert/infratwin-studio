@@ -149,7 +149,7 @@ export interface WorkspaceViewState {
   focusScope: FocusScopeEntry | null;
   navHistory: FocusScopeEntry[];
   explorerPerspective: ExplorerPerspective;
-  leftSidebarMode: 'catalog' | 'explorer' | 'signals' | 'actors' | 'flows' | null;
+  leftSidebarMode: 'catalog' | 'explorer' | 'signals' | 'actors' | 'flows' | 'sim_events' | null;
   behavioralLibrariesVersion: number;
   analysisDrawerOpen: boolean;
   inspectorPinned: boolean;
@@ -518,7 +518,8 @@ function loadDockPreferences(key: string | null): StoredDockPreferences {
       left === 'explorer' ||
       left === 'signals' ||
       left === 'actors' ||
-      left === 'flows'
+      left === 'flows' ||
+      left === 'sim_events'
     ) {
       result.leftSidebarMode = left;
     }
