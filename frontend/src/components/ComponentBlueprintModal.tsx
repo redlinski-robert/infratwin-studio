@@ -1513,8 +1513,13 @@ export function ComponentBlueprintModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className={`modal-card bp-modal${importOnly ? ' inventory-import-modal' : ''}`} onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`modal-card bp-modal${importOnly ? ' inventory-import-modal' : ''}`} onMouseDown={(e) => e.stopPropagation()}>
         {/* Top Bar */}
         <div className="bp-topbar">
           <div className="bp-topbar-title">

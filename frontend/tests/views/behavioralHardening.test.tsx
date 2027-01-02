@@ -749,4 +749,65 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     expect(onSaveTwin).not.toHaveBeenCalled();
     expect(workspaceStore.getState().view.behavioralLibrariesVersion).toBeGreaterThan(versionBefore);
   });
+
+  it('UnrealFlowGraphEditor mounts real ReactFlow when ResizeObserver exists and keeps nodes visible across edits', async () => {
+    const origRO = globalThis.ResizeObserver;
+    class StubResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    (globalThis as unknown as { ResizeObserver: typeof StubResizeObserver }).ResizeObserver = StubResizeObserver;
+    try {
+      const flow = {
+        id: 'flow-rf-1',
+        project_id: 'proj-1',
+        key: 'cloned_bot_flow',
+        name: 'Cloned Bot Flow',
+        name_pl: 'Sklonowany przepływ bota',
+        description: 'Cloned',
+        flow_kind: 'bot_workflow' as const,
+        scope: 'project' as const,
+        owner_user_id: 'u1',
+        graph: {
+          schema_version: 'block_flow_v1',
+          nodes: [
+            { id: 'trigger', block_type: 'trigger', label: 'Trigger', x: 0, y: 80 },
+            { id: 'http_call', block_type: 'http_call', label: 'HTTP Call', x: 240, y: 80 },
+          ],
+          edges: [{ id: 'e1', source: 'trigger', target: 'http_call', condition: 'always' }],
+        },
+        validation_status: 'valid' as const,
+        compiled_digest: 'd-rf',
+        version: 1,
+        is_builtin: false,
+        created_at: '2027-01-02T00:00:00Z',
+        updated_at: '2027-01-02T00:00:00Z',
+      };
+
+      render(
+        <BehaviorFlowEditorModal
+          projectId="proj-1"
+          flow={flow}
+          blockCatalog={[]}
+          components={COMPONENTS}
+          signals={[CUSTOM_SIGNAL]}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onCloneAndEdit={vi.fn()}
+        />
+      );
+
+      expect(screen.getByTestId('flow-block-trigger')).toBeInTheDocument();
+      expect(screen.getByTestId('flow-block-http_call')).toBeInTheDocument();
+      // Adding a new block and running Auto-Layout keeps existing nodes mounted cleanly
+      fireEvent.click(screen.getByTestId('flow-palette-for_loop'));
+      fireEvent.click(screen.getByTestId('uflow-auto-layout-btn'));
+      expect(screen.getByTestId('flow-block-trigger')).toBeInTheDocument();
+      expect(screen.getByTestId('flow-block-http_call')).toBeInTheDocument();
+      expect(screen.getByTestId('flow-block-for_loop_3')).toBeInTheDocument();
+    } finally {
+      (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = origRO;
+    }
+  });
 });

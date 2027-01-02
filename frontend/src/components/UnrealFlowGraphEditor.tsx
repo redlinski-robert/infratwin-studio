@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -798,6 +798,9 @@ const UFLOW_NODE_TYPES = {
   unrealBlock: UnrealBlueprintNode,
 };
 
+const UFLOW_FIT_VIEW_OPTIONS = { padding: 0.2 };
+const UFLOW_DELETE_KEYS = ['Delete', 'Backspace'];
+
 function computeAutoLayout(
   nodes: FlowGraphNodeSpec[],
   edges: FlowGraphEdgeSpec[],
@@ -1100,6 +1103,10 @@ export function UnrealFlowGraphEditor({
     [previewResult]
   );
 
+  // Preserve ReactFlow v12 measured node dimensions across controlled state updates so dragging / editing
+  // NEVER resets `node.measured` (which causes `@xyflow/react` to hide nodes with `visibility: hidden`).
+  const measuredSizesRef = useRef<Map<string, { width: number; height: number }>>(new Map());
+
   // Build ReactFlow nodes & edges
   const rfNodes = useMemo<Node<UnrealNodeData>[]>(() => {
     return nodes.map((n, idx) => {
@@ -1107,11 +1114,13 @@ export function UnrealFlowGraphEditor({
       const boundComp = components.find(
         (c) => c.id === n.component_uid || c.component_uid === n.component_uid
       );
+      const knownMeasured = measuredSizesRef.current.get(n.id);
       return {
         id: n.id,
         type: 'unrealBlock',
         position: { x: typeof n.x === 'number' ? n.x : 40 + (idx % 4) * 270, y: typeof n.y === 'number' ? n.y : 40 + Math.floor(idx / 4) * 155 },
         selected: n.id === selectedNodeId,
+        ...(knownMeasured ? { measured: knownMeasured } : {}),
         data: {
           spec: n,
           meta,
@@ -1180,47 +1189,92 @@ export function UnrealFlowGraphEditor({
       });
   }, [edges, nodes, catalogByType, visitedSet]);
 
+  const [localNodes, setLocalNodes] = useState<Node<UnrealNodeData>[]>(rfNodes);
+  const [localEdges, setLocalEdges] = useState<Edge[]>(rfEdges);
+
+  useEffect(() => {
+    setLocalNodes((prev) => {
+      const prevById = new Map(prev.map((n) => [n.id, n]));
+      return rfNodes.map((n) => {
+        const old = prevById.get(n.id);
+        if (!old) return n;
+        const measured = old.measured ?? n.measured;
+        return {
+          ...n,
+          ...(measured ? { measured } : {}),
+          ...(old.width !== undefined ? { width: old.width } : {}),
+          ...(old.height !== undefined ? { height: old.height } : {}),
+          dragging: old.dragging,
+          position: old.dragging ? old.position : n.position,
+        };
+      });
+    });
+  }, [rfNodes]);
+
+  useEffect(() => {
+    setLocalEdges(rfEdges);
+  }, [rfEdges]);
+
   const onNodesChange = useCallback(
     (changes: NodeChange<Node<UnrealNodeData>>[]) => {
-      const updated = applyNodeChanges(changes, rfNodes);
-      let posChanged = false;
-      const posById = new Map<string, { x: number; y: number }>();
+      // Cache measured dimensions so any subsequent sync from parent preserves visibility
       for (const ch of changes) {
-        if (ch.type === 'position' && ch.position) {
-          posChanged = true;
-          posById.set(ch.id, { x: Math.round(ch.position.x), y: Math.round(ch.position.y) });
-        } else if (ch.type === 'select' && ch.selected) {
+        if (ch.type === 'dimensions' && ch.dimensions && ch.dimensions.width > 0 && ch.dimensions.height > 0) {
+          measuredSizesRef.current.set(ch.id, {
+            width: ch.dimensions.width,
+            height: ch.dimensions.height,
+          });
+        }
+      }
+
+      setLocalNodes((prev) => applyNodeChanges(changes, prev));
+
+      for (const ch of changes) {
+        if (ch.type === 'select' && ch.selected) {
           setSelectedNodeId(ch.id);
         } else if (ch.type === 'remove' && !readOnly) {
           handleDeleteNode(ch.id);
         }
       }
-      if (posChanged && !readOnly) {
+    },
+    [readOnly, handleDeleteNode]
+  );
+
+  const onNodeDragStop = useCallback(
+    (_evt: unknown, draggedNode: Node<UnrealNodeData>, draggedNodes?: Node<UnrealNodeData>[]) => {
+      if (readOnly) return;
+      const moved = new Map<string, { x: number; y: number }>();
+      const list = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [draggedNode];
+      for (const item of list) {
+        if (item?.position && Number.isFinite(item.position.x) && Number.isFinite(item.position.y)) {
+          moved.set(item.id, {
+            x: Math.round(item.position.x),
+            y: Math.round(item.position.y),
+          });
+        }
+      }
+      if (moved.size > 0) {
         onChangeNodes((prev) =>
           prev.map((n) => {
-            const np = posById.get(n.id);
+            const np = moved.get(n.id);
             return np ? { ...n, x: np.x, y: np.y } : n;
           })
         );
-      } else if (updated.length !== rfNodes.length && !readOnly) {
-        const keepIds = new Set(updated.map((u) => u.id));
-        onChangeNodes((prev) => prev.filter((n) => keepIds.has(n.id)));
       }
     },
-    [rfNodes, readOnly, onChangeNodes, handleDeleteNode]
+    [readOnly, onChangeNodes]
   );
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
+      setLocalEdges((prev) => applyEdgeChanges(changes, prev));
       if (readOnly) return;
       const removedIds = new Set(changes.filter((c) => c.type === 'remove').map((c) => c.id));
       if (removedIds.size > 0) {
         onChangeEdges((prev) => prev.filter((e) => !removedIds.has(e.id)));
-      } else {
-        applyEdgeChanges(changes, rfEdges);
       }
     },
-    [readOnly, onChangeEdges, rfEdges]
+    [readOnly, onChangeEdges]
   );
 
   const isValidConnection = useCallback(
@@ -1470,21 +1524,22 @@ export function UnrealFlowGraphEditor({
           {canRenderReactFlow ? (
             <ReactFlowProvider>
               <ReactFlow
-                nodes={rfNodes}
-                edges={rfEdges}
+                nodes={localNodes}
+                edges={localEdges}
                 nodeTypes={UFLOW_NODE_TYPES}
                 onNodesChange={onNodesChange}
+                onNodeDragStop={onNodeDragStop}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}
                 isValidConnection={isValidConnection}
                 onNodeClick={(_e, n) => setSelectedNodeId(n.id)}
                 onPaneClick={() => setSelectedNodeId(null)}
                 fitView
-                fitViewOptions={{ padding: 0.2 }}
+                fitViewOptions={UFLOW_FIT_VIEW_OPTIONS}
                 nodesDraggable={!readOnly}
                 nodesConnectable={!readOnly}
                 elementsSelectable
-                deleteKeyCode={readOnly ? null : ['Delete', 'Backspace']}
+                deleteKeyCode={readOnly ? null : UFLOW_DELETE_KEYS}
               >
                 <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--canvas-dot)" />
                 <Controls showInteractive={!readOnly} />
