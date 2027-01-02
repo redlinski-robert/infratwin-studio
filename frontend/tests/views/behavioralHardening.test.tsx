@@ -624,7 +624,34 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
   it('ComponentBlueprintModal opens Business Process Unreal Flow tab for Business components and persists to Behavior Flows without mutating Twin', async () => {
     mockListTypeMisconfigs.mockResolvedValue([]);
     mockGetTechnologyCatalog.mockResolvedValue({ families: [], items: [] });
-    mockListBehaviorFlows.mockResolvedValue([]);
+    mockListBehaviorFlows.mockResolvedValue([
+      {
+        id: 'builtin_bp_checkout',
+        project_id: null,
+        key: 'builtin_bp_checkout',
+        name: 'Checkout Saga Template',
+        name_pl: 'Szablon Checkout Saga',
+        description: 'Built-in template',
+        flow_kind: 'business_process',
+        scope: 'builtin',
+        owner_user_id: null,
+        graph: {
+          schema_version: 'block_flow_v1',
+          sla_target_ms: 1900,
+          nodes: [
+            { id: 't_start', block_type: 'business_trigger', label: 'Start', x: 40, y: 80 },
+            { id: 't_call', block_type: 'component_call', label: 'Call Pay', component_uid: 'uid-vec-db', x: 300, y: 80 },
+          ],
+          edges: [{ id: 'te1', source: 't_start', target: 't_call', source_port: 'exec_out', target_port: 'exec_in', edge_kind: 'exec' }],
+        },
+        validation_status: 'valid',
+        compiled_digest: 'd-tpl',
+        version: 1,
+        is_builtin: true,
+        created_at: '2027-01-01T00:00:00Z',
+        updated_at: '2027-01-01T00:00:00Z',
+      },
+    ]);
     mockListSignals.mockResolvedValue([CUSTOM_SIGNAL]);
     mockGetBehavioralCatalog.mockResolvedValue({ module: 'behavioral_actor', archetypes: [], flow_blocks: [] });
     mockCreateBehaviorFlow.mockResolvedValue({
@@ -639,6 +666,7 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
       owner_user_id: 'u1',
       graph: { schema_version: 'block_flow_v1', owner_component_uid: 'uid-bp-ecom', nodes: [], edges: [] },
       validation_status: 'valid',
+      compiled_digest: 'd-saved',
       version: 1,
       is_builtin: false,
       created_at: '2027-01-01T00:00:00Z',
@@ -673,11 +701,12 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     const onSaveTwin = vi.fn();
     const versionBefore = workspaceStore.getState().view.behavioralLibrariesVersion;
 
+    // Even if initialTab="stack" is passed, Business component opens strictly in clean Business Process Flow mode (Variant A)
     render(
       <ComponentBlueprintModal
         open={true}
         projectId="proj-1"
-        initialTab="business_flow"
+        initialTab="stack"
         node={bizNode}
         nodeType={bizType}
         allTypes={[bizType, ...TYPES]}
@@ -690,8 +719,22 @@ describe('ADR-016 Technical Review #1 Hardening Suite', () => {
     );
 
     expect(screen.getByTestId('bp-tab-business-flow')).toBeVisible();
+    // Technical IT tabs & stack compiler button MUST NOT appear for Business components
+    expect(screen.queryByText(/Stos technologiczny/i)).toBeNull();
+    expect(screen.queryByText(/Obiekty logiczne/i)).toBeNull();
+    expect(screen.queryByText(/Błędy konfig\./i)).toBeNull();
+    expect(screen.queryByText(/Synchronizacja/i)).toBeNull();
+    expect(screen.queryByText(/Sprawdź:/i)).toBeNull();
+
     expect(await screen.findByTestId('bp-business-flow-new-banner')).toBeVisible();
-    // Auto-scaffolded connected infra node (LLM Gateway) + added For Loop
+    // Template selector allows loading a built-in template from Behavior Flows
+    const tplSelect = await screen.findByTestId('bp-business-flow-template-select');
+    fireEvent.change(tplSelect, { target: { value: 'builtin_bp_checkout' } });
+    // Template calls uid-vec-db which is not linked on diagram -> subtle consistency hint shown
+    expect(await screen.findByTestId('bp-business-flow-unlinked-hint')).toBeVisible();
+
+    // Rebuild from diagram links -> restores connected LLM Gateway call
+    fireEvent.click(screen.getByTestId('bp-business-flow-scaffold-btn'));
     fireEvent.click(screen.getByTestId('flow-palette-for_loop'));
     fireEvent.click(screen.getByTestId('bp-save-business-flow-btn'));
 

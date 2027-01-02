@@ -330,9 +330,10 @@ export function ComponentBlueprintModal({
 }: ComponentBlueprintModalProps) {
   const { locale, t } = useI18n();
   const isBusinessComponent = (nodeType?.category ?? '').toLowerCase() === 'business';
-  const [tab, setTab] = useState<BlueprintEditorTab>(initialTab);
+  const [tab, setTab] = useState<BlueprintEditorTab>(isBusinessComponent ? 'business_flow' : initialTab);
   // Business Process Unreal Flow state (persisted to Behavior Flows without mutating Twin.revision)
   const [bizFlowRecord, setBizFlowRecord] = useState<BehaviorFlowItem | null>(null);
+  const [bizAvailableFlows, setBizAvailableFlows] = useState<BehaviorFlowItem[]>([]);
   const [bizFlowLoading, setBizFlowLoading] = useState(false);
   const [bizFlowSaving, setBizFlowSaving] = useState(false);
   const [bizFlowError, setBizFlowError] = useState('');
@@ -434,7 +435,11 @@ export function ComponentBlueprintModal({
   useEffect(() => {
     if (!open || !node) return;
     const profile = getComponentIacProfile(node.type_key, nodeType?.category, nodeType?.iac_profile);
-    setTab(initialTab === 'iac' && !profile.tabVisible ? 'stack' : initialTab);
+    if ((nodeType?.category ?? '').toLowerCase() === 'business') {
+      setTab('business_flow');
+    } else {
+      setTab(initialTab === 'iac' && !profile.tabVisible ? 'stack' : initialTab);
+    }
     setIacExportFormat(profile.defaultExportFormat);
     setIacExportRes(null);
     setIacImportFmt(profile.defaultImportFormat);
@@ -635,24 +640,28 @@ export function ComponentBlueprintModal({
     };
   }, [open, node?.type_key]);
 
-  // Load or auto-scaffold Business Process Unreal Flow when editing a Business component
-  useEffect(() => {
-    if (!open || !node || !isBusinessComponent || tab !== 'business_flow') return;
-    const ownerRef = node.component_uid || node.id;
-    const defaultSlug = `bp_comp_${node.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'flow'}`;
+  // Connected infrastructure components for Business Process flow scaffolding & selector grouping
+  const connectedInfraComponents = useMemo(() => {
+    if (!node || !isBusinessComponent) return [] as ComponentNode[];
+    const neighborIds = new Set<string>();
+    for (const rel of model.relationships) {
+      if (rel.source === node.id) neighborIds.add(rel.target);
+      if (rel.target === node.id) neighborIds.add(rel.source);
+    }
+    return model.components.filter((c) => {
+      if (!neighborIds.has(c.id)) return false;
+      const ct = allTypes.find((ty) => ty.key === c.type_key && ty.version === c.type_version);
+      return (ct?.category ?? '').toLowerCase() !== 'business';
+    });
+  }, [node, isBusinessComponent, model.relationships, model.components, allTypes]);
 
-    const buildStarterGraph = (): { nodes: FlowGraphNodeSpec[]; edges: FlowGraphEdgeSpec[] } => {
-      const neighborIds = new Set<string>();
-      for (const rel of model.relationships) {
-        if (rel.source === node.id) neighborIds.add(rel.target);
-        if (rel.target === node.id) neighborIds.add(rel.source);
-      }
-      const connectedInfra = model.components.filter((c) => {
-        if (!neighborIds.has(c.id)) return false;
-        const ct = allTypes.find((ty) => ty.key === c.type_key && ty.version === c.type_version);
-        return (ct?.category ?? '').toLowerCase() !== 'business';
-      });
+  const connectedInfraIds = useMemo(
+    () => connectedInfraComponents.flatMap((c) => (c.component_uid ? [c.id, c.component_uid] : [c.id])),
+    [connectedInfraComponents]
+  );
 
+  const buildStarterBusinessGraph = useMemo(() => {
+    return (): { nodes: FlowGraphNodeSpec[]; edges: FlowGraphEdgeSpec[] } => {
       const scaffoldNodes: FlowGraphNodeSpec[] = [
         {
           id: 'start_1',
@@ -669,8 +678,8 @@ export function ComponentBlueprintModal({
       let prevPort = 'exec_out';
       let curX = 320;
 
-      if (connectedInfra.length > 0) {
-        connectedInfra.slice(0, 6).forEach((comp, idx) => {
+      if (connectedInfraComponents.length > 0) {
+        connectedInfraComponents.slice(0, 6).forEach((comp, idx) => {
           const nid = `call_${idx + 1}`;
           scaffoldNodes.push({
             id: nid,
@@ -779,10 +788,25 @@ export function ComponentBlueprintModal({
       );
       return { nodes: scaffoldNodes, edges: scaffoldEdges };
     };
+  }, [connectedInfraComponents]);
+
+  // Keep Business components pinned to the dedicated Business Process tab even if nodeType resolves asynchronously
+  useEffect(() => {
+    if (open && isBusinessComponent && tab !== 'business_flow') {
+      setTab('business_flow');
+    }
+  }, [open, isBusinessComponent, tab]);
+
+  // Load or auto-scaffold Business Process Unreal Flow when editing a Business component
+  useEffect(() => {
+    if (!open || !node || !isBusinessComponent || tab !== 'business_flow') return;
+    const ownerRef = node.component_uid || node.id;
+    const defaultSlug = `bp_comp_${node.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'flow'}`;
 
     if (!projectId) {
-      const starter = buildStarterGraph();
+      const starter = buildStarterBusinessGraph();
       setBizFlowRecord(null);
+      setBizAvailableFlows([]);
       setBizFlowName(node.name);
       setBizFlowSla('2500');
       setBizFlowNodes(starter.nodes);
@@ -803,6 +827,7 @@ export function ComponentBlueprintModal({
     ])
       .then(([flows, sigs, cat]) => {
         if (cancelled) return;
+        setBizAvailableFlows(flows);
         setBizSignals(sigs);
         setBizBlockCatalog(cat?.flow_blocks ?? []);
         const matched = flows.find((f) => {
@@ -825,7 +850,7 @@ export function ComponentBlueprintModal({
           setBizFlowNodes(Array.isArray(g.nodes) ? g.nodes.map((n) => ({ ...n, params: { ...(n.params ?? {}) } })) : []);
           setBizFlowEdges(Array.isArray(g.edges) ? g.edges.map((e) => ({ ...e })) : []);
         } else {
-          const starter = buildStarterGraph();
+          const starter = buildStarterBusinessGraph();
           setBizFlowRecord(null);
           setBizFlowName(node.name);
           setBizFlowSla('2500');
@@ -844,6 +869,33 @@ export function ComponentBlueprintModal({
       cancelled = true;
     };
   }, [open, node?.id, isBusinessComponent, tab, projectId]);
+
+  const handleLoadBusinessTemplate = (flowId: string) => {
+    const src = bizAvailableFlows.find((f) => f.id === flowId);
+    if (!src) return;
+    const g = (src.graph || {}) as {
+      nodes?: FlowGraphNodeSpec[];
+      edges?: FlowGraphEdgeSpec[];
+      sla_target_ms?: number | null;
+    };
+    setBizFlowNodes(Array.isArray(g.nodes) ? g.nodes.map((n) => ({ ...n, params: { ...(n.params ?? {}) } })) : []);
+    setBizFlowEdges(Array.isArray(g.edges) ? g.edges.map((e) => ({ ...e })) : []);
+    if (g.sla_target_ms != null) setBizFlowSla(String(g.sla_target_ms));
+    setBizFlowSavedMsg('');
+  };
+
+  const unlinkedBusinessCallsCount = useMemo(() => {
+    if (!isBusinessComponent) return 0;
+    const connSet = new Set(connectedInfraIds);
+    const called = new Set(
+      bizFlowNodes.map((n) => n.component_uid).filter((v): v is string => Boolean(v))
+    );
+    let unlinked = 0;
+    for (const cref of called) {
+      if (!connSet.has(cref)) unlinked += 1;
+    }
+    return unlinked;
+  }, [isBusinessComponent, connectedInfraIds, bizFlowNodes]);
 
   const handleSaveBusinessFlow = async () => {
     if (!projectId || !node || bizFlowSaving) return;
@@ -1481,57 +1533,60 @@ export function ComponentBlueprintModal({
           </div>
 
           {!importOnly && <div className="bp-mode-tabs">
-            {isBusinessComponent && (
+            {isBusinessComponent ? (
               <button
                 type="button"
-                className={`bp-mode-btn${tab === 'business_flow' ? ' bp-mode-active' : ''}`}
+                className="bp-mode-btn bp-mode-active"
                 data-testid="bp-tab-business-flow"
                 onClick={() => setTab('business_flow')}
               >
                 <Workflow size={14} /> {t('behavioral.flowEditor.businessFlowTab')} ({bizFlowNodes.length})
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`bp-mode-btn${tab === 'stack' ? ' bp-mode-active' : ''}`}
+                  onClick={() => setTab('stack')}
+                >
+                  <Cpu size={14} /> Stos technologiczny ({activeStackCount}/{stack.length})
+                </button>
+                <button
+                  type="button"
+                  className={`bp-mode-btn${tab === 'logical' ? ' bp-mode-active' : ''}`}
+                  onClick={() => setTab('logical')}
+                >
+                  <GitBranch size={14} />{' '}
+                  {usesHierarchicalWorkspace
+                    ? `Topologia (${currentDescendants.length})`
+                    : `Obiekty logiczne (${bp.nodes.length})`}
+                </button>
+                <button
+                  type="button"
+                  className={`bp-mode-btn${tab === 'misconfigs' ? ' bp-mode-active' : ''}`}
+                  onClick={() => setTab('misconfigs')}
+                >
+                  <AlertTriangle size={14} /> Błędy konfig. ({activeMisconfigs.length})
+                </button>
+                {iacProfile.tabVisible && (
+                  <button
+                    type="button"
+                    className={`bp-mode-btn${tab === 'iac' ? ' bp-mode-active' : ''}`}
+                    data-testid="bp-tab-iac"
+                    onClick={() => setTab('iac')}
+                  >
+                    <Code2 size={14} /> IaC (Kod)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`bp-mode-btn${tab === 'sync' ? ' bp-mode-active' : ''}`}
+                  onClick={() => setTab('sync')}
+                >
+                  <RefreshCw size={14} /> Synchronizacja
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              className={`bp-mode-btn${tab === 'stack' ? ' bp-mode-active' : ''}`}
-              onClick={() => setTab('stack')}
-            >
-              <Cpu size={14} /> Stos technologiczny ({activeStackCount}/{stack.length})
-            </button>
-            <button
-              type="button"
-              className={`bp-mode-btn${tab === 'logical' ? ' bp-mode-active' : ''}`}
-              onClick={() => setTab('logical')}
-            >
-              <GitBranch size={14} />{' '}
-              {usesHierarchicalWorkspace
-                ? `Topologia (${currentDescendants.length})`
-                : `Obiekty logiczne (${bp.nodes.length})`}
-            </button>
-            <button
-              type="button"
-              className={`bp-mode-btn${tab === 'misconfigs' ? ' bp-mode-active' : ''}`}
-              onClick={() => setTab('misconfigs')}
-            >
-              <AlertTriangle size={14} /> Błędy konfig. ({activeMisconfigs.length})
-            </button>
-            {iacProfile.tabVisible && (
-              <button
-                type="button"
-                className={`bp-mode-btn${tab === 'iac' ? ' bp-mode-active' : ''}`}
-                data-testid="bp-tab-iac"
-                onClick={() => setTab('iac')}
-              >
-                <Code2 size={14} /> IaC (Kod)
-              </button>
-            )}
-            <button
-              type="button"
-              className={`bp-mode-btn${tab === 'sync' ? ' bp-mode-active' : ''}`}
-              onClick={() => setTab('sync')}
-            >
-              <RefreshCw size={14} /> Synchronizacja
-            </button>
           </div>}
 
           <div className="bp-topbar-actions">
@@ -1545,7 +1600,7 @@ export function ComponentBlueprintModal({
                 <Bot size={13} /> Asystent AI
               </button>
             )}
-            {!importOnly && <button
+            {!importOnly && !isBusinessComponent && <button
               type="button"
               className={`btn-xs bp-compile-btn bp-compile-${compileReport.status}`}
               onClick={() => setShowCompileDrawer((v) => !v)}
@@ -1630,21 +1685,63 @@ export function ComponentBlueprintModal({
                     data-testid="bp-business-flow-sla"
                   />
                 </label>
+                {bizAvailableFlows.length > 0 && (
+                  <label>
+                    <span>{t('behavioral.flowEditor.loadTemplate')}</span>
+                    <select
+                      value=""
+                      disabled={bizFlowLoading}
+                      data-testid="bp-business-flow-template-select"
+                      onChange={(e) => {
+                        if (e.target.value) handleLoadBusinessTemplate(e.target.value);
+                      }}
+                    >
+                      <option value="">{t('behavioral.flowEditor.templatePlaceholder')}</option>
+                      {bizAvailableFlows.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {locale === 'pl' ? f.name_pl || f.name : f.name} ({f.scope})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {bizFlowRecord && (
                   <span className="behavioral-dock-badge scope-project">
                     {bizFlowRecord.key} · v{bizFlowRecord.version}
                   </span>
                 )}
+                {unlinkedBusinessCallsCount > 0 && (
+                  <span className="bp-business-flow-warn-chip" data-testid="bp-business-flow-unlinked-hint">
+                    <AlertTriangle size={11} />
+                    {t('behavioral.flowEditor.unlinkedCallsHint')}: {unlinkedBusinessCallsCount}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                className="btn-primary btn-xs"
-                disabled={!projectId || bizFlowSaving || bizFlowLoading}
-                data-testid="bp-save-business-flow-btn"
-                onClick={() => void handleSaveBusinessFlow()}
-              >
-                <Save size={13} /> {t('behavioral.flowEditor.saveBusinessFlow')}
-              </button>
+              <div className="bp-business-flow-actions">
+                <button
+                  type="button"
+                  className="btn-xs"
+                  disabled={bizFlowLoading}
+                  data-testid="bp-business-flow-scaffold-btn"
+                  onClick={() => {
+                    const starter = buildStarterBusinessGraph();
+                    setBizFlowNodes(starter.nodes);
+                    setBizFlowEdges(starter.edges);
+                    setBizFlowSavedMsg('');
+                  }}
+                >
+                  <RotateCcw size={12} /> {t('behavioral.flowEditor.scaffoldFromDiagram')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-xs"
+                  disabled={!projectId || bizFlowSaving || bizFlowLoading}
+                  data-testid="bp-save-business-flow-btn"
+                  onClick={() => void handleSaveBusinessFlow()}
+                >
+                  <Save size={13} /> {t('behavioral.flowEditor.saveBusinessFlow')}
+                </button>
+              </div>
             </div>
 
             {!projectId && (
@@ -1674,7 +1771,12 @@ export function ComponentBlueprintModal({
               nodes={bizFlowNodes}
               edges={bizFlowEdges}
               blockCatalog={bizBlockCatalog}
-              components={model.components.filter((c) => c.id !== node.id)}
+              components={model.components.filter((c) => {
+                if (c.id === node.id) return false;
+                const ct = allTypes.find((ty) => ty.key === c.type_key && ty.version === c.type_version);
+                return (ct?.category ?? '').toLowerCase() !== 'business';
+              })}
+              connectedComponentIds={connectedInfraIds}
               signals={bizSignals}
               readOnly={Boolean(bizFlowRecord?.is_builtin)}
               onChangeNodes={setBizFlowNodes}

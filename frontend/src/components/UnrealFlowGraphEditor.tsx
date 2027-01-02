@@ -71,6 +71,7 @@ export interface UnrealFlowGraphEditorProps {
   edges: FlowGraphEdgeSpec[];
   blockCatalog: BehaviorFlowBlockMeta[];
   components: ComponentNode[];
+  connectedComponentIds?: string[];
   signals?: SignalDefinitionItem[];
   readOnly?: boolean;
   onChangeNodes: (updater: (prev: FlowGraphNodeSpec[]) => FlowGraphNodeSpec[]) => void;
@@ -902,6 +903,7 @@ export function UnrealFlowGraphEditor({
   edges,
   blockCatalog,
   components,
+  connectedComponentIds,
   signals = [],
   readOnly = false,
   onChangeNodes,
@@ -1577,11 +1579,42 @@ export function UnrealFlowGraphEditor({
                     data-testid="flow-inspector-component"
                   >
                     <option value="">{t('behavioral.editor.noComponent')}</option>
-                    {components.map((c) => (
-                      <option key={c.id} value={c.component_uid || c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {(() => {
+                      const connSet = new Set(connectedComponentIds ?? []);
+                      const connected = connSet.size > 0
+                        ? components.filter((c) => connSet.has(c.id) || (c.component_uid ? connSet.has(c.component_uid) : false))
+                        : [];
+                      const others = connected.length > 0
+                        ? components.filter((c) => !connected.includes(c))
+                        : components;
+                      if (connected.length === 0) {
+                        return components.map((c) => (
+                          <option key={c.id} value={c.component_uid || c.id}>
+                            {c.name}
+                          </option>
+                        ));
+                      }
+                      return (
+                        <>
+                          <optgroup label={t('behavioral.flowEditor.connectedComponentsGroup')}>
+                            {connected.map((c) => (
+                              <option key={c.id} value={c.component_uid || c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                          {others.length > 0 && (
+                            <optgroup label={t('behavioral.flowEditor.otherComponentsGroup')}>
+                              {others.map((c) => (
+                                <option key={c.id} value={c.component_uid || c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </>
+                      );
+                    })()}
                   </select>
                 </label>
 
