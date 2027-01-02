@@ -286,6 +286,11 @@ def evaluate_block_flow_graph(
             return [str(e["target"]) for e in edges if not e.get("source_port")]
         return []
 
+    def _clear_pure_cache() -> None:
+        for dnid in list(runtime_outputs.keys()):
+            if str(nodes_by_id.get(dnid, {}).get("block_type") or "") in _DATA_ONLY_BLOCK_TYPES:
+                runtime_outputs.pop(dnid, None)
+
     def _exec_from(start_id: str) -> None:
         cur: str | None = start_id
         while cur is not None:
@@ -323,6 +328,7 @@ def evaluate_block_flow_graph(
                 iters = max(0, min(cap, raw_cnt))
                 body_targets = _next_exec_targets(cur, ("loop_body",))
                 for idx in range(iters):
+                    _clear_pure_cache()
                     runtime_outputs[cur] = {"index": float(idx), "count": float(iters)}
                     for btgt in body_targets:
                         _exec_from(btgt)
@@ -338,9 +344,7 @@ def evaluate_block_flow_graph(
                 iter_idx = 0
                 while iter_idx < cap:
                     # Re-evaluate pure condition dynamically each iteration (clear cached data outputs!)
-                    for dnid in list(runtime_outputs.keys()):
-                        if str(nodes_by_id.get(dnid, {}).get("block_type") or "") in _DATA_ONLY_BLOCK_TYPES:
-                            runtime_outputs.pop(dnid, None)
+                    _clear_pure_cache()
                     cond = _to_bool(_read_input(cur, "condition", False), False)
                     runtime_outputs[cur] = {"iteration": float(iter_idx), "condition": cond}
                     if not cond:
@@ -357,9 +361,7 @@ def evaluate_block_flow_graph(
             if bt == "var_set":
                 vname = str(params.get("var_name") or "counter")
                 # Clear cached pure nodes so expressions reading the variable compute freshly
-                for dnid in list(runtime_outputs.keys()):
-                    if str(nodes_by_id.get(dnid, {}).get("block_type") or "") in _DATA_ONLY_BLOCK_TYPES:
-                        runtime_outputs.pop(dnid, None)
+                _clear_pure_cache()
                 val = _to_float(_read_input(cur, "value", params.get("value", 0.0)), 0.0)
                 variables[vname] = val
                 runtime_outputs[cur] = {"value": val}
@@ -411,7 +413,7 @@ def evaluate_block_flow_graph(
                 thr = _to_float(params.get("failure_threshold_pct"), 50.0)
                 err_rate = _to_float(_read_input(cur, "error_rate", 0.0), 0.0)
                 is_open = err_rate >= thr
-                runtime_outputs[cur] = {"open": is_open}
+                runtime_outputs[cur] = {"open_flag": is_open}
                 next_ids = _next_exec_targets(cur, ("open",) if is_open else ("closed", "exec_out"))
                 cur = next_ids[0] if next_ids else None
                 continue
@@ -447,9 +449,16 @@ def evaluate_block_flow_graph(
             next_ids = _next_exec_targets(cur, ("exec_out", "ok", "ok_2xx", "allowed", "healthy", "closed", "true"))
             cur = next_ids[0] if next_ids else None
 
-    # Find entry node
-    entry_id = graph.get("entry_node_id")
-    if not entry_id or str(entry_id) not in nodes_by_id:
+    # Find entry node (never let a pure data node hijack execution entry)
+    raw_entry = graph.get("entry_node_id")
+    entry_id: str | None = (
+        str(raw_entry)
+        if raw_entry
+        and str(raw_entry) in nodes_by_id
+        and str(nodes_by_id[str(raw_entry)].get("block_type") or "") not in _DATA_ONLY_BLOCK_TYPES
+        else None
+    )
+    if entry_id is None:
         entry_id = next(
             (nid for nid in node_order if str(nodes_by_id[nid].get("block_type") or "") in _ENTRY_BLOCK_TYPES),
             None,

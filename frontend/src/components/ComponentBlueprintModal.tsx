@@ -82,6 +82,7 @@ import type {
 } from '../types/infratwin';
 import {
   UnrealFlowGraphEditor,
+  resolveEntryNodeId,
   type FlowGraphEdgeSpec,
   type FlowGraphNodeSpec,
 } from './UnrealFlowGraphEditor';
@@ -801,7 +802,7 @@ export function ComponentBlueprintModal({
   useEffect(() => {
     if (!open || !node || !isBusinessComponent || tab !== 'business_flow') return;
     const ownerRef = node.component_uid || node.id;
-    const defaultSlug = `bp_comp_${node.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'flow'}`;
+    const defaultSlug = `bp_comp_${ownerRef.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'flow'}`;
 
     if (!projectId) {
       const starter = buildStarterBusinessGraph();
@@ -835,7 +836,7 @@ export function ComponentBlueprintModal({
           return (
             g.owner_component_uid === ownerRef ||
             g.owner_component_uid === node.id ||
-            f.key === defaultSlug
+            (!g.owner_component_uid && f.key === defaultSlug)
           );
         });
         if (matched) {
@@ -913,7 +914,7 @@ export function ComponentBlueprintModal({
       );
       const graphPayload = {
         schema_version: 'block_flow_v1',
-        entry_node_id: bizFlowNodes[0]?.id ?? null,
+        entry_node_id: resolveEntryNodeId(bizFlowNodes),
         owner_component_uid: ownerRef,
         nodes: bizFlowNodes,
         edges: bizFlowEdges,
@@ -922,18 +923,20 @@ export function ComponentBlueprintModal({
         sla_target_ms: parsedSla && Number.isFinite(parsedSla) && parsedSla > 0 ? parsedSla : null,
       };
       let saved: BehaviorFlowItem;
+      const trimmedBizName = bizFlowName.trim() || node.name;
       if (bizFlowRecord && !bizFlowRecord.is_builtin) {
+        const namePatch =
+          locale === 'pl' ? { name_pl: trimmedBizName } : { name: trimmedBizName };
         saved = await api.updateBehaviorFlow(projectId, bizFlowRecord.id, {
-          name: bizFlowName.trim() || node.name,
-          name_pl: bizFlowName.trim() || node.name,
+          ...namePatch,
           graph: graphPayload,
         });
       } else {
-        const keyBase = `bp_comp_${node.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 44) || 'flow'}`;
+        const keyBase = `bp_comp_${ownerRef.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'flow'}`;
         saved = await api.createBehaviorFlow(projectId, {
           key: keyBase,
-          name: bizFlowName.trim() || node.name,
-          name_pl: bizFlowName.trim() || node.name,
+          name: trimmedBizName,
+          name_pl: trimmedBizName,
           description: `Business Process flow for ${node.name}`,
           flow_kind: 'business_process',
           scope: 'project',
@@ -941,6 +944,10 @@ export function ComponentBlueprintModal({
         });
       }
       setBizFlowRecord(saved);
+      setBizAvailableFlows((prev) => {
+        const exists = prev.some((f) => f.id === saved.id);
+        return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
+      });
       workspaceStore.bumpBehavioralLibrariesVersion();
       setBizFlowSavedMsg(t('behavioral.flowEditor.businessFlowSaved'));
     } catch (e) {

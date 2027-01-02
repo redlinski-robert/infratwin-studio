@@ -10,6 +10,7 @@ import type {
 } from '../types/infratwin';
 import {
   UnrealFlowGraphEditor,
+  resolveEntryNodeId,
   type FlowGraphEdgeSpec,
   type FlowGraphNodeSpec,
 } from './UnrealFlowGraphEditor';
@@ -57,7 +58,21 @@ export function BehaviorFlowEditorModal({
     Array.isArray(rawGraph.edges) ? rawGraph.edges.map((e) => ({ ...e })) : []
   );
   const [saving, setSaving] = useState(false);
+  const [cloning, setCloning] = useState(false);
   const [error, setError] = useState('');
+
+  const handleClone = async () => {
+    if (cloning) return;
+    setCloning(true);
+    setError('');
+    try {
+      await onCloneAndEdit(flow);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCloning(false);
+    }
+  };
 
   const handleSave = async () => {
     if (readOnly || saving) return;
@@ -71,13 +86,17 @@ export function BehaviorFlowEditorModal({
       const roleTags = Array.from(
         new Set(nodes.map((n) => n.actor_role_tag).filter((v): v is string => Boolean(v)))
       );
+      const trimmedName = name.trim();
+      const namePatch =
+        locale === 'pl'
+          ? { name_pl: trimmedName || flow.name_pl || flow.name }
+          : { name: trimmedName || flow.name };
       const updated = await api.updateBehaviorFlow(projectId, flow.id, {
-        name: name.trim() || flow.name,
-        name_pl: name.trim() || flow.name_pl,
+        ...namePatch,
         description: description.trim(),
         graph: {
           schema_version: 'block_flow_v1',
-          entry_node_id: nodes[0]?.id ?? null,
+          entry_node_id: resolveEntryNodeId(nodes),
           owner_component_uid: rawGraph.owner_component_uid ?? null,
           nodes,
           edges,
@@ -125,8 +144,9 @@ export function BehaviorFlowEditorModal({
             <button
               type="button"
               className="btn-xs primary"
+              disabled={cloning}
               data-testid="flow-editor-clone-btn"
-              onClick={() => void onCloneAndEdit(flow)}
+              onClick={() => void handleClone()}
             >
               <Copy size={12} />
               {t('behavioral.cloneAndEdit')}

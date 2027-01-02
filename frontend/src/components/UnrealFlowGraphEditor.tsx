@@ -78,6 +78,25 @@ export interface UnrealFlowGraphEditorProps {
   onChangeEdges: (updater: (prev: FlowGraphEdgeSpec[]) => FlowGraphEdgeSpec[]) => void;
 }
 
+const ENTRY_BLOCK_TYPES = new Set(['trigger', 'business_trigger', 'mas_observe']);
+const PURE_DATA_BLOCK_TYPES = new Set([
+  'const_number',
+  'math_op',
+  'compare_op',
+  'logic_op',
+  'signal_sample',
+  'get_metric',
+  'var_get',
+]);
+
+export function resolveEntryNodeId(nodes: FlowGraphNodeSpec[]): string | null {
+  if (nodes.length === 0) return null;
+  const trigger = nodes.find((n) => ENTRY_BLOCK_TYPES.has(n.block_type));
+  if (trigger) return trigger.id;
+  const execNode = nodes.find((n) => !PURE_DATA_BLOCK_TYPES.has(n.block_type));
+  return execNode?.id ?? nodes[0]?.id ?? null;
+}
+
 const ALL_FLOW_KINDS: BehaviorFlowKind[] = [
   'bot_workflow',
   'ai_agent_policy',
@@ -1085,7 +1104,7 @@ export function UnrealFlowGraphEditor({
         flow_kind: flowKind,
         graph: {
           schema_version: 'block_flow_v1',
-          entry_node_id: nodes[0]?.id ?? null,
+          entry_node_id: resolveEntryNodeId(nodes),
           nodes,
           edges,
         },

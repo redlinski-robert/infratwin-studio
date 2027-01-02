@@ -781,6 +781,46 @@ def test_unreal_flow_eval_loops_math_logic_signals_and_step_cap():
     assert bp_sum.executions > 0
     assert checkout_sum.total_requests == bp_sum.executions * 3
 
+    # 5. Review #3 regression guards:
+    # (a) entry_node_id pointing to a pure data node must fall back to the trigger node
+    # (b) for_loop clears pure data cache between iterations (sum of (index + 1) * 10ms for index=0,1,2 -> 10+20+30 = 60ms)
+    # (c) circuit_breaker_gate writes output bool to 'open_flag' pin matching catalog
+    dyn_for_graph = {
+        "schema_version": "block_flow_v1",
+        "entry_node_id": "c_one",  # pure data node listed first must NOT hijack execution
+        "nodes": [
+            {"id": "c_one", "block_type": "const_number", "label": "1", "params": {"value": 1}},
+            {"id": "c_ten", "block_type": "const_number", "label": "10", "params": {"value": 10}},
+            {"id": "start", "block_type": "business_trigger", "label": "Start", "params": {}},
+            {"id": "loop", "block_type": "for_loop", "label": "For 3", "params": {"count": 3}},
+            {"id": "add1", "block_type": "math_op", "label": "idx+1", "params": {"op": "add"}},
+            {"id": "mul10", "block_type": "math_op", "label": "*10", "params": {"op": "mul"}},
+            {"id": "step", "block_type": "business_step", "label": "Dynamic Step", "params": {}},
+            {"id": "cb", "block_type": "circuit_breaker_gate", "label": "CB", "params": {"failure_threshold_pct": 50}},
+            {"id": "err_hi", "block_type": "const_number", "label": "80", "params": {"value": 80}},
+            {"id": "br", "block_type": "branch_if", "label": "If Open", "params": {}},
+            {"id": "comp", "block_type": "business_compensate", "label": "Compensate", "params": {}},
+        ],
+        "edges": [
+            {"id": "e1", "source": "start", "target": "loop", "source_port": "exec_out", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e2", "source": "loop", "target": "step", "source_port": "loop_body", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e3", "source": "loop", "target": "add1", "source_port": "index", "target_port": "a", "edge_kind": "data"},
+            {"id": "e4", "source": "c_one", "target": "add1", "source_port": "value", "target_port": "b", "edge_kind": "data"},
+            {"id": "e5", "source": "add1", "target": "mul10", "source_port": "result", "target_port": "a", "edge_kind": "data"},
+            {"id": "e6", "source": "c_ten", "target": "mul10", "source_port": "value", "target_port": "b", "edge_kind": "data"},
+            {"id": "e7", "source": "mul10", "target": "step", "source_port": "result", "target_port": "latency_ms", "edge_kind": "data"},
+            {"id": "e8", "source": "loop", "target": "cb", "source_port": "completed", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e9", "source": "err_hi", "target": "cb", "source_port": "value", "target_port": "error_rate", "edge_kind": "data"},
+            {"id": "e10", "source": "cb", "target": "br", "source_port": "open", "target_port": "exec_in", "edge_kind": "exec"},
+            {"id": "e11", "source": "cb", "target": "br", "source_port": "open_flag", "target_port": "condition", "edge_kind": "data"},
+            {"id": "e12", "source": "br", "target": "comp", "source_port": "true", "target_port": "exec_in", "edge_kind": "exec"},
+        ],
+    }
+    res_dyn = evaluate_block_flow_graph(dyn_for_graph)
+    assert res_dyn.total_latency_ms == 60.0  # 10 + 20 + 30ms (recomputed each iteration, not 3x10ms!)
+    assert res_dyn.node_outputs["cb"]["open_flag"] is True
+    assert res_dyn.compensated is True
+
 
 @pytest.mark.integration
 def test_unreal_flow_preview_endpoint_and_owner_component_binding(client):
